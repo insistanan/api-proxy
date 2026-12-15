@@ -1,5 +1,9 @@
 <template>
-  <AppDialog v-model="open" :title="conversation ? `对话详情 · ${displayConversationName(conversation)}` : '对话详情'" size="xl">
+  <AppDialog
+    v-model="open"
+    :title="conversation ? `对话详情 · ${displayConversationName(conversation)}` : '对话详情'"
+    size="xl"
+  >
     <!-- ID & Meta -->
     <div class="flex flex-wrap items-center justify-between mb-4 gap-2">
       <div class="flex items-center gap-2">
@@ -7,12 +11,28 @@
           <div class="text-xs text-muted-foreground">内部对话 ID</div>
           <span class="text-base font-medium font-bold font-mono conversation-detail-id">{{ conversation?.id }}</span>
         </div>
-        <UiButton icon="mdi-content-copy" size="x-small" variant="text" color="primary" title="复制ID" @click="emit('copy-text', conversation?.id || '')" />
+        <UiButton
+          icon="mdi-content-copy"
+          size="x-small"
+          variant="text"
+          color="primary"
+          title="复制ID"
+          @click="emit('copy-text', conversation?.id || '')"
+        />
       </div>
       <div class="flex items-center gap-2">
         <UiBadge size="small" color="primary" variant="tonal" class="uppercase">{{ conversation?.apiKind }}</UiBadge>
-        <UiBadge v-if="conversation?.isSending" size="small" color="success" variant="tonal" prepend-icon="mdi-loading" class="sending-chip">
-          <template v-if="(conversation?.activeRequests || 0) > 1">{{ conversation?.activeRequests }} 个请求进行中</template>
+        <UiBadge
+          v-if="conversation?.isSending"
+          size="small"
+          color="success"
+          variant="tonal"
+          prepend-icon="mdi-loading"
+          class="sending-chip"
+        >
+          <template v-if="(conversation?.activeRequests || 0) > 1"
+            >{{ conversation?.activeRequests }} 个请求进行中</template
+          >
           <template v-else>请求进行中</template>
         </UiBadge>
         <UiBadge v-else size="small" color="grey" variant="tonal">已完成/空闲</UiBadge>
@@ -20,8 +40,22 @@
     </div>
 
     <form class="flex items-start flex-wrap gap-2 mb-4" @submit.prevent="emit('save-name')">
-      <UiInput v-model="detailName" label="对话名称" placeholder="为对话命名" maxlength="120" counter="120" density="compact" :disabled="savingName" />
-      <UiButton type="submit" color="primary" :loading="savingName" :disabled="!detailName.trim() || detailName.trim() === (conversation?.name || '')">保存名称</UiButton>
+      <UiInput
+        v-model="detailName"
+        label="对话名称"
+        placeholder="为对话命名"
+        maxlength="120"
+        counter="120"
+        density="compact"
+        :disabled="savingName"
+      />
+      <UiButton
+        type="submit"
+        color="primary"
+        :loading="savingName"
+        :disabled="!detailName.trim() || detailName.trim() === (conversation?.name || '')"
+        >保存名称</UiButton
+      >
       <UiButton variant="tonal" prepend-icon="mdi-history" @click="emit('open-trace')">查看上下文与轨迹</UiButton>
     </form>
 
@@ -42,13 +76,17 @@
       <div class="min-w-0 col-span-12 sm:col-span-6">
         <div class="info-card">
           <span class="info-label">首次看到时间</span>
-          <span class="info-value text-xs">{{ conversation?.firstSeenAt ? formatConversationDateTime(conversation.firstSeenAt) : '--' }}</span>
+          <span class="info-value text-xs">{{
+            conversation?.firstSeenAt ? formatConversationDateTime(conversation.firstSeenAt) : '--'
+          }}</span>
         </div>
       </div>
       <div class="min-w-0 col-span-12 sm:col-span-6">
         <div class="info-card">
           <span class="info-label">最近活动时间</span>
-          <span class="info-value text-xs">{{ conversation?.lastSeenAt ? formatConversationDateTime(conversation.lastSeenAt) : '--' }}</span>
+          <span class="info-value text-xs">{{
+            conversation?.lastSeenAt ? formatConversationDateTime(conversation.lastSeenAt) : '--'
+          }}</span>
         </div>
       </div>
       <div class="min-w-0 col-span-12 sm:col-span-4">
@@ -67,9 +105,7 @@
         <div class="info-card text-center">
           <span class="info-label">固定渠道</span>
           <span class="info-value text-sm">
-            <span v-if="conversation?.routeOverride">
-              #{{ conversation.routeOverride.channelIndex }}
-            </span>
+            <span v-if="conversation?.routeOverride"> #{{ conversation.routeOverride.channelIndex }} </span>
             <span v-else class="text-muted-foreground">默认调度</span>
           </span>
         </div>
@@ -79,7 +115,9 @@
           <span class="info-label">客户端身份</span>
           <span class="info-value font-mono">
             {{ conversation?.clientFamily || '未知客户端' }}
-            <span v-if="conversation?.identitySource" class="text-muted-foreground"> · {{ conversation.identitySource }}</span>
+            <span v-if="conversation?.identitySource" class="text-muted-foreground">
+              · {{ conversation.identitySource }}</span
+            >
           </span>
         </div>
       </div>
@@ -96,7 +134,14 @@
       <div v-else class="image-fingerprint-list">
         <div v-for="fingerprint in conversation.imageFingerprints" :key="fingerprint" class="image-fingerprint-item">
           <span class="font-mono">{{ fingerprint }}</span>
-          <UiButton size="x-small" icon="mdi-content-copy" variant="text" color="primary" title="复制图片指纹" @click="emit('copy-text', fingerprint)" />
+          <UiButton
+            size="x-small"
+            icon="mdi-content-copy"
+            variant="text"
+            color="primary"
+            title="复制图片指纹"
+            @click="emit('copy-text', fingerprint)"
+          />
         </div>
       </div>
     </div>
@@ -111,14 +156,18 @@
     >
       <div class="flex items-start justify-between mt-1">
         <pre class="error-pre">{{ conversation.lastError }}</pre>
-        <UiButton size="x-small" icon="mdi-content-copy" variant="text" color="error" title="复制报错" @click="emit('copy-text', conversation.lastError || '')" />
+        <UiButton
+          size="x-small"
+          icon="mdi-content-copy"
+          variant="text"
+          color="error"
+          title="复制报错"
+          @click="emit('copy-text', conversation.lastError || '')"
+        />
       </div>
     </UiAlert>
 
-    <CommandSafetyHistory
-      v-if="open && conversation"
-      :conversation-id="conversation.id"
-    />
+    <CommandSafetyHistory v-if="open && conversation" :conversation-id="conversation.id" />
 
     <!-- 提示词详情 -->
     <div class="mt-4">
@@ -129,21 +178,18 @@
       <!-- 保存该会话前 3 条不同的真实用户输入；展示与复制均使用完整原文 -->
 
       <!-- 无提示词 -->
-      <div v-if="!conversation || conversationPrompts(conversation).length === 0" class="prompt-empty text-center py-4 rounded text-muted-foreground text-sm">
+      <div
+        v-if="!conversation || conversationPrompts(conversation).length === 0"
+        class="prompt-empty text-center py-4 rounded text-muted-foreground text-sm"
+      >
         暂无提示词记录
       </div>
 
       <!-- 提示词卡片列表 -->
       <div v-else class="flex flex-col gap-3">
-        <div
-          v-for="(prompt, idx) in conversationPrompts(conversation)"
-          :key="idx"
-          class="prompt-detail-card"
-        >
+        <div v-for="(prompt, idx) in conversationPrompts(conversation)" :key="idx" class="prompt-detail-card">
           <div class="prompt-card-header">
-            <UiBadge size="x-small" color="primary" variant="flat" class="font-bold">
-              输入 #{{ idx + 1 }}
-            </UiBadge>
+            <UiBadge size="x-small" color="primary" variant="flat" class="font-bold"> 输入 #{{ idx + 1 }} </UiBadge>
             <span class="flex-1"></span>
             <span class="prompt-length text-xs text-muted-foreground">{{ prompt.length.toLocaleString() }} 字符</span>
             <UiButton

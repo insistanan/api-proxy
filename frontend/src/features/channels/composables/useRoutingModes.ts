@@ -24,7 +24,7 @@ const disguiseClients: Record<ClientDisguiseProtocol, string> = {
   gemini: 'Gemini'
 }
 
-const errorText = (error: unknown) => error instanceof Error ? error.message : '未知错误'
+const errorText = (error: unknown) => (error instanceof Error ? error.message : '未知错误')
 // 401 由认证流程统一提示，这里不再重复弹出加载失败。
 const isAuthFailure = (error: unknown) => error instanceof ApiError && error.status === 401
 
@@ -155,7 +155,12 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
 
   // 对话入口共享身份选择。
   const disguiseProtocol = computed<ClientDisguiseProtocol | null>(() =>
-    channelStore.activeTab === 'chat' || channelStore.activeTab === 'messages' || channelStore.activeTab === 'responses' || channelStore.activeTab === 'gemini' ? channelStore.activeTab : null
+    channelStore.activeTab === 'chat' ||
+    channelStore.activeTab === 'messages' ||
+    channelStore.activeTab === 'responses' ||
+    channelStore.activeTab === 'gemini'
+      ? channelStore.activeTab
+      : null
   )
   const disguiseIdentity = computed<ClientDisguiseIdentity>(() => {
     if (!disguiseProtocol.value) return 'off'
@@ -171,9 +176,9 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
     disguiseProtocol.value === 'gemini'
       ? [{ label: 'Antigravity', value: 'antigravity' as ClientDisguiseIdentity, active: true }]
       : CLIENT_IDENTITY_OPTIONS.map(option => ({
-        ...option,
-        active: option.value === disguiseIdentity.value
-      }))
+          ...option,
+          active: option.value === disguiseIdentity.value
+        }))
   )
   const disguiseTooltip = computed(() => {
     if (!disguiseProtocol.value) return ''
@@ -191,22 +196,41 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
     if (protocol === 'gemini') return
     const previous = disguiseIdentity.value
     if (previous === identity) return
-    return runWithBusy(disguiseLoading, async () => {
-      await settingsApi.setClientDisguise(protocol, identity)
-      preferencesStore.setClientDisguise(protocol, identity)
-      const action = identity === 'off' ? '已关闭' : `已切换为 ${clientIdentityLabel(identity)}`
-      notify(`${disguiseClients[protocol]} 客户端伪装${action}`, 'success')
-    }, (error) => {
-      preferencesStore.setClientDisguise(protocol, previous)
-      notify(`切换客户端伪装失败: ${errorText(error)}`, 'error')
-    })
+    return runWithBusy(
+      disguiseLoading,
+      async () => {
+        await settingsApi.setClientDisguise(protocol, identity)
+        preferencesStore.setClientDisguise(protocol, identity)
+        const action = identity === 'off' ? '已关闭' : `已切换为 ${clientIdentityLabel(identity)}`
+        notify(`${disguiseClients[protocol]} 客户端伪装${action}`, 'success')
+      },
+      error => {
+        preferencesStore.setClientDisguise(protocol, previous)
+        notify(`切换客户端伪装失败: ${errorText(error)}`, 'error')
+      }
+    )
   }
 
   return {
     loadModes,
-    fuzzyEnabled, fuzzyLoading, fuzzyUnknown, fuzzyTooltip, toggleFuzzyMode,
-    circuitEnabled, circuitLoading, circuitUnknown, circuitTooltip, toggleCircuitBreaker,
-    disguiseProtocol, disguiseIdentity, disguiseEnabled, disguiseLabel, disguiseOptions, disguiseTooltip,
-    disguiseLoading, disguiseUnknown, setClientDisguiseIdentity
+    fuzzyEnabled,
+    fuzzyLoading,
+    fuzzyUnknown,
+    fuzzyTooltip,
+    toggleFuzzyMode,
+    circuitEnabled,
+    circuitLoading,
+    circuitUnknown,
+    circuitTooltip,
+    toggleCircuitBreaker,
+    disguiseProtocol,
+    disguiseIdentity,
+    disguiseEnabled,
+    disguiseLabel,
+    disguiseOptions,
+    disguiseTooltip,
+    disguiseLoading,
+    disguiseUnknown,
+    setClientDisguiseIdentity
   }
 }

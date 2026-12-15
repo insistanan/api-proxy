@@ -1,76 +1,69 @@
 <template>
-<section class="border-b border-border pb-3">
-  <div class="ui-card-title text-sm font-semibold flex items-center justify-between flex-wrap gap-2 pb-2">
-    <div class="flex items-center flex-wrap gap-2">
-      <UiIcon :color="form.apiKeys.length > 0 ? 'primary' : 'error'">mdi-key</UiIcon>
-      <span class="text-base font-bold">API 密钥 *</span>
-      <UiBadge v-if="form.apiKeys.length" size="x-small" variant="tonal">{{ form.apiKeys.length }} 个</UiBadge>
-      <UiBadge v-if="form.apiKeys.length === 0" size="x-small" color="error" variant="tonal">
-        至少需要一个密钥
-      </UiBadge>
+  <section class="border-b border-border pb-3">
+    <div class="ui-card-title text-sm font-semibold flex items-center justify-between flex-wrap gap-2 pb-2">
+      <div class="flex items-center flex-wrap gap-2">
+        <UiIcon :color="form.apiKeys.length > 0 ? 'primary' : 'error'">mdi-key</UiIcon>
+        <span class="text-base font-bold">API 密钥 *</span>
+        <UiBadge v-if="form.apiKeys.length" size="x-small" variant="tonal">{{ form.apiKeys.length }} 个</UiBadge>
+        <UiBadge v-if="form.apiKeys.length === 0" size="x-small" color="error" variant="tonal">
+          至少需要一个密钥
+        </UiBadge>
+      </div>
+      <span class="text-xs text-muted-foreground">支持多个密钥</span>
     </div>
-    <span class="text-xs text-muted-foreground">支持多个密钥</span>
-  </div>
 
-  <div class="pt-2">
-    <!-- 现有密钥列表 -->
-    <div v-if="form.apiKeys.length" class="mb-4">
-      <div>
-        <div
-          v-for="(key, index) in form.apiKeys"
-          :key="key"
-          class="mb-2 flex flex-wrap items-center gap-2 rounded-control bg-muted/50 p-3"
-          :class="{ 'animate-pulse': duplicateKeyIndex === index }"
-        >
+    <div class="pt-2">
+      <!-- 现有密钥列表 -->
+      <div v-if="form.apiKeys.length" class="mb-4">
+        <div>
+          <div
+            v-for="(key, index) in form.apiKeys"
+            :key="key"
+            class="mb-2 flex flex-wrap items-center gap-2 rounded-control bg-muted/50 p-3"
+            :class="{ 'animate-pulse': duplicateKeyIndex === index }"
+          >
             <UiIcon size="small" :color="duplicateKeyIndex === index ? 'error' : 'primary'">
               {{ duplicateKeyIndex === index ? 'mdi-alert' : 'mdi-key' }}
             </UiIcon>
 
-          <div class="min-w-0 grow basis-56 space-y-2">
-            <UiInput v-model="form.apiKeyNames[key]" label="名称（可选）" :aria-label="`密钥 ${index + 1} 名称`" placeholder="给这个 Key 取个名字" density="compact" hide-details />
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <code class="text-xs">{{ maskApiKey(key) }}</code>
-              <div class="flex items-center gap-1">
-                <!-- Models 状态标签 -->
-                <UiBadge
-                  v-if="keyModelsStatus.get(key)?.loading"
-                  size="x-small"
-                  color="info"
-                  variant="tonal"
-                >
-                  <UiIcon start size="12">mdi-loading</UiIcon>
-                  检测中...
-                </UiBadge>
-                <UiBadge
-                  v-else-if="keyModelsStatus.get(key)?.success"
-                  size="x-small"
-                  color="success"
-                  variant="tonal"
-                >
-                  models {{ keyModelsStatus.get(key)?.statusCode }} ({{ keyModelsStatus.get(key)?.modelCount }} 个)
-                </UiBadge>
-                <UiTooltip
-                  v-else-if="keyModelsStatus.get(key)?.error"
-                  :text="keyModelsStatus.get(key)?.error"
-                  location="top"
-                >
-                  <template #activator>
-                    <UiBadge
-                      size="x-small"
-                      color="error"
-                      variant="tonal"
-                    >
-                      models {{ keyModelsStatus.get(key)?.statusCode || 'ERR' }}
-                    </UiBadge>
-                  </template>
-                </UiTooltip>
-                <!-- 重复密钥标签 -->
-                <UiBadge v-if="duplicateKeyIndex === index" size="x-small" color="error" variant="text">
-                  重复密钥
-                </UiBadge>
+            <div class="min-w-0 grow basis-56 space-y-2">
+              <UiInput
+                v-model="form.apiKeyNames[key]"
+                label="名称（可选）"
+                :aria-label="`密钥 ${index + 1} 名称`"
+                placeholder="给这个 Key 取个名字"
+                density="compact"
+                hide-details
+              />
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <code class="text-xs">{{ maskApiKey(key) }}</code>
+                <div class="flex items-center gap-1">
+                  <!-- Models 状态标签 -->
+                  <UiBadge v-if="keyModelsStatus.get(key)?.loading" size="x-small" color="info" variant="tonal">
+                    <UiIcon start size="12">mdi-loading</UiIcon>
+                    检测中...
+                  </UiBadge>
+                  <UiBadge v-else-if="keyModelsStatus.get(key)?.success" size="x-small" color="success" variant="tonal">
+                    models {{ keyModelsStatus.get(key)?.statusCode }} ({{ keyModelsStatus.get(key)?.modelCount }} 个)
+                  </UiBadge>
+                  <UiTooltip
+                    v-else-if="keyModelsStatus.get(key)?.error"
+                    :text="keyModelsStatus.get(key)?.error"
+                    location="top"
+                  >
+                    <template #activator>
+                      <UiBadge size="x-small" color="error" variant="tonal">
+                        models {{ keyModelsStatus.get(key)?.statusCode || 'ERR' }}
+                      </UiBadge>
+                    </template>
+                  </UiTooltip>
+                  <!-- 重复密钥标签 -->
+                  <UiBadge v-if="duplicateKeyIndex === index" size="x-small" color="error" variant="text">
+                    重复密钥
+                  </UiBadge>
+                </div>
               </div>
             </div>
-          </div>
 
             <div class="flex items-center gap-1">
               <UiSwitch
@@ -113,37 +106,31 @@
                 @click="removeApiKey(index)"
               />
             </div>
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- 添加新密钥 -->
-    <div class="flex items-end gap-2.5">
-      <UiInput
-        v-model="newApiKey"
-        label="添加新的API密钥"
-        placeholder="输入完整的API密钥"
-        prepend-inner-icon="mdi-plus"
-        density="compact"
-        type="password"
-        hide-details
-        :error-messages="apiKeyError"
-        class="grow"
-        @keydown.enter.prevent="addApiKey"
-        @input="handleApiKeyInput"
-      />
-      <UiButton
-        color="primary"
-        variant="tonal"
-        size="default"
-        :disabled="!newApiKey.trim()"
-        @click="addApiKey"
-      >
-        添加
-      </UiButton>
+      <!-- 添加新密钥 -->
+      <div class="flex items-end gap-2.5">
+        <UiInput
+          v-model="newApiKey"
+          label="添加新的API密钥"
+          placeholder="输入完整的API密钥"
+          prepend-inner-icon="mdi-plus"
+          density="compact"
+          type="password"
+          hide-details
+          :error-messages="apiKeyError"
+          class="grow"
+          @keydown.enter.prevent="addApiKey"
+          @input="handleApiKeyInput"
+        />
+        <UiButton color="primary" variant="tonal" size="default" :disabled="!newApiKey.trim()" @click="addApiKey">
+          添加
+        </UiButton>
+      </div>
     </div>
-  </div>
-</section>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -159,9 +146,19 @@ import type { useChannelModal } from '@/features/channels/composables/useChannel
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
 const {
-  form, duplicateKeyIndex, keyModelsStatus, maskApiKey,
-  moveApiKeyToTop, moveApiKeyToBottom, copiedKeyIndex, copyApiKey,
-  removeApiKey, newApiKey, apiKeyError, addApiKey, handleApiKeyInput
+  form,
+  duplicateKeyIndex,
+  keyModelsStatus,
+  maskApiKey,
+  moveApiKeyToTop,
+  moveApiKeyToBottom,
+  copiedKeyIndex,
+  copyApiKey,
+  removeApiKey,
+  newApiKey,
+  apiKeyError,
+  addApiKey,
+  handleApiKeyInput
 } = props.editor
 
 function setKeyEnabled(key: string, enabled: boolean) {

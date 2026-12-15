@@ -24,16 +24,15 @@ export const securityGateApi = {
 
   listGateDecisions: apiEndpoint<GateDecisionResponse>('/security/gate/decisions'),
 
-  addGateDecision: apiJSONEndpoint<{ conversationId: string; decision: 'allow' | 'block'; commandHash: string; rule?: string; command?: string; }, { decision: GateDecision; }>('/security/gate/decisions', 'POST'),
+  addGateDecision: apiJSONEndpoint<
+    { conversationId: string; decision: 'allow' | 'block'; commandHash: string; rule?: string; command?: string },
+    { decision: GateDecision }
+  >('/security/gate/decisions', 'POST'),
 
-  async removeGateDecisions(
-    conversationId: string,
-    commandHash: string
-  ): Promise<{ removed: number }> {
+  async removeGateDecisions(conversationId: string, commandHash: string): Promise<{ removed: number }> {
     return apiRequest(
       `/security/gate/decisions/${encodeURIComponent(conversationId)}?commandHash=${encodeURIComponent(commandHash)}`,
       { method: 'DELETE' }
     )
-  },
-
+  }
 }

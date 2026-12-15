@@ -12,38 +12,77 @@ import PiAgentView from '@/features/clients/views/PiAgentView.vue'
 
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
 vi.mock('@/features/clients/composables/useProxyProtocolPick', async importOriginal => ({
-  ...await importOriginal<typeof import('@/features/clients/composables/useProxyProtocolPick')>(),
+  ...(await importOriginal<typeof import('@/features/clients/composables/useProxyProtocolPick')>()),
   defaultQuickPickTypeOptions: [],
   useProxyProtocolPick: () => ({ selectedType: ref(null), defaultBaseUrl: ref(''), loading: ref(false) })
 }))
 
 type State = Record<string, unknown>
-interface Draft { id: string; localId: string; name: string; persisted: boolean; apiKeyAction: string; apiKeyPresent: boolean }
+interface Draft {
+  id: string
+  localId: string
+  name: string
+  persisted: boolean
+  apiKeyAction: string
+  apiKeyPresent: boolean
+}
 const value = <T>(state: State, key: string) => (state[key] as Ref<T>).value
 const run = (state: State, key: string) => (state[key] as () => Promise<void>)()
 const setupView = async (component: unknown): Promise<State> => {
   let state!: State
   const setup = (component as { setup: (props: object, context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({
-    setup(props, context) {
-      state = setup(props, context)
-      return () => null
-    }
-  }))
+  await renderToString(
+    createSSRApp({
+      setup(props, context) {
+        state = setup(props, context)
+        return () => null
+      }
+    })
+  )
   return state
 }
 
 const piProviders = (providers: PiAgentProvider[], revision = 'r1') => ({ revision, providers, rawExists: true })
 const openConfig = (revision = 'r1', apiKeyPresent = false): OpenCodeConfig => ({
-  revision, path: '/test/opencode.json', exists: true, jsonc: false, format: 'v2', writeFormat: 'v2', model: '', smallModel: '',
-  providers: [{ id: 'local', name: 'local', protocol: 'chat', npm: '@ai-sdk/openai-compatible', baseUrl: '', apiKeyMasked: apiKeyPresent ? 'masked' : '', apiKeyPresent, headers: {}, options: {}, models: [] }]
+  revision,
+  path: '/test/opencode.json',
+  exists: true,
+  jsonc: false,
+  format: 'v2',
+  writeFormat: 'v2',
+  model: '',
+  smallModel: '',
+  providers: [
+    {
+      id: 'local',
+      name: 'local',
+      protocol: 'chat',
+      npm: '@ai-sdk/openai-compatible',
+      baseUrl: '',
+      apiKeyMasked: apiKeyPresent ? 'masked' : '',
+      apiKeyPresent,
+      headers: {},
+      options: {},
+      models: []
+    }
+  ]
 })
 beforeEach(() => {
   setActivePinia(createPinia())
-  vi.spyOn(clientConfigApi, 'getPiAgentStatus').mockResolvedValue({ configDir: '/test', exists: true, writable: true, files: {} as PiAgentStatus['files'] })
-  vi.spyOn(clientConfigApi, 'getPiAgentModelSettings').mockResolvedValue({ revision: 's1', settings: { defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] } })
+  vi.spyOn(clientConfigApi, 'getPiAgentStatus').mockResolvedValue({
+    configDir: '/test',
+    exists: true,
+    writable: true,
+    files: {} as PiAgentStatus['files']
+  })
+  vi.spyOn(clientConfigApi, 'getPiAgentModelSettings').mockResolvedValue({
+    revision: 's1',
+    settings: { defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] }
+  })
 })
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('pi 配置草稿与提交阶段', () => {
   it('供应商提交失败时保留默认模型草稿并报告未执行', async () => {
@@ -61,15 +100,30 @@ describe('pi 配置草稿与提交阶段', () => {
   })
 
   it('保存一项只刷新该项，其他供应商草稿不丢失', async () => {
-    const list = vi.spyOn(clientConfigApi, 'getPiAgentProviders').mockResolvedValue(piProviders([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]))
-    const update = vi.spyOn(clientConfigApi, 'updatePiAgentProvider').mockResolvedValue({ success: true, revision: 'r2' })
+    const list = vi.spyOn(clientConfigApi, 'getPiAgentProviders').mockResolvedValue(
+      piProviders([
+        { id: 'a', name: 'A' },
+        { id: 'b', name: 'B' }
+      ])
+    )
+    const update = vi
+      .spyOn(clientConfigApi, 'updatePiAgentProvider')
+      .mockResolvedValue({ success: true, revision: 'r2' })
     const state = await setupView(PiAgentView)
     await run(state, 'loadAll')
     const providers = value<Draft[]>(state, 'providers')
     providers[0].name = 'A 修改'
     providers[1].name = 'B 草稿'
     const draftId = providers[1].localId
-    list.mockResolvedValue(piProviders([{ id: 'a', name: 'A 已保存' }, { id: 'b', name: 'B' }], 'r2'))
+    list.mockResolvedValue(
+      piProviders(
+        [
+          { id: 'a', name: 'A 已保存' },
+          { id: 'b', name: 'B' }
+        ],
+        'r2'
+      )
+    )
     await run(state, 'saveSelectedProvider')
     expect(update).toHaveBeenCalledWith('a', expect.objectContaining({ revision: 'r1' }))
     expect(value<Draft[]>(state, 'providers').map(p => p.name)).toEqual(['A 已保存', 'B 草稿'])
@@ -77,8 +131,12 @@ describe('pi 配置草稿与提交阶段', () => {
   })
 
   it('版本冲突保留当前编辑，不自动刷新覆盖草稿', async () => {
-    const list = vi.spyOn(clientConfigApi, 'getPiAgentProviders').mockResolvedValue(piProviders([{ id: 'a', name: 'A' }]))
-    vi.spyOn(clientConfigApi, 'updatePiAgentProvider').mockRejectedValue(new ApiError('冲突', 409, undefined, 'revision_conflict'))
+    const list = vi
+      .spyOn(clientConfigApi, 'getPiAgentProviders')
+      .mockResolvedValue(piProviders([{ id: 'a', name: 'A' }]))
+    vi.spyOn(clientConfigApi, 'updatePiAgentProvider').mockRejectedValue(
+      new ApiError('冲突', 409, undefined, 'revision_conflict')
+    )
     const state = await setupView(PiAgentView)
     await run(state, 'loadAll')
     value<Draft[]>(state, 'providers')[0].name = '未保存修改'
@@ -90,8 +148,12 @@ describe('pi 配置草稿与提交阶段', () => {
 
   it('创建成功后刷新失败，重新读取前禁止再次写入', async () => {
     const list = vi.spyOn(clientConfigApi, 'getPiAgentProviders').mockResolvedValue(piProviders([]))
-    const create = vi.spyOn(clientConfigApi, 'createPiAgentProvider').mockResolvedValue({ success: true, revision: 'r2' })
-    const update = vi.spyOn(clientConfigApi, 'updatePiAgentProvider').mockResolvedValue({ success: true, revision: 'r3' })
+    const create = vi
+      .spyOn(clientConfigApi, 'createPiAgentProvider')
+      .mockResolvedValue({ success: true, revision: 'r2' })
+    const update = vi
+      .spyOn(clientConfigApi, 'updatePiAgentProvider')
+      .mockResolvedValue({ success: true, revision: 'r3' })
     const state = await setupView(PiAgentView)
     await run(state, 'loadAll')
     await run(state, 'addProvider')
@@ -152,13 +214,21 @@ describe('OpenCode 配置提交阶段', () => {
     await run(state.editor as State, 'load')
     const applyProtocol = state.applyProtocol as (type: ApiTab, url: string) => void
     applyProtocol(protocol as ApiTab, root)
-    expect(value<OpenCodeConfig['providers']>(state, 'providers')[0]).toMatchObject({ protocol, npm, baseUrl: expectedUrl })
+    expect(value<OpenCodeConfig['providers']>(state, 'providers')[0]).toMatchObject({
+      protocol,
+      npm,
+      baseUrl: expectedUrl
+    })
   })
 
   it('保存后刷新密钥元数据与 revision，重复点击只写一次', async () => {
     const read = vi.spyOn(clientConfigApi, 'getOpenCodeConfig').mockResolvedValue(openConfig())
     let resolve!: (result: { success: boolean; path: string; revision: string }) => void
-    const write = vi.spyOn(clientConfigApi, 'saveOpenCodeConfig').mockReturnValue(new Promise(res => { resolve = res }))
+    const write = vi.spyOn(clientConfigApi, 'saveOpenCodeConfig').mockReturnValue(
+      new Promise(res => {
+        resolve = res
+      })
+    )
     const state = await setupView(OpenCodeView)
     await run(state.editor as State, 'load')
     const pending = run(state, 'saveConfig')
@@ -175,7 +245,9 @@ describe('OpenCode 配置提交阶段', () => {
 
   it('保存成功但刷新失败显示 warning，并保留新 revision', async () => {
     const read = vi.spyOn(clientConfigApi, 'getOpenCodeConfig').mockResolvedValue(openConfig())
-    const write = vi.spyOn(clientConfigApi, 'saveOpenCodeConfig').mockResolvedValue({ success: true, path: '/test/opencode.json', revision: 'r2' })
+    const write = vi
+      .spyOn(clientConfigApi, 'saveOpenCodeConfig')
+      .mockResolvedValue({ success: true, path: '/test/opencode.json', revision: 'r2' })
     const state = await setupView(OpenCodeView)
     await run(state.editor as State, 'load')
     read.mockRejectedValue(new Error('断连'))
@@ -184,7 +256,10 @@ describe('OpenCode 配置提交阶段', () => {
     await run(state, 'saveConfig')
     expect(write).toHaveBeenCalledTimes(1)
     expect(value<OpenCodeConfig>(state, 'config').revision).toBe('r2')
-    expect(toasts.value[toasts.value.length - 1]).toMatchObject({ type: 'warning', message: expect.stringContaining('配置已保存，但刷新失败') })
+    expect(toasts.value[toasts.value.length - 1]).toMatchObject({
+      type: 'warning',
+      message: expect.stringContaining('配置已保存，但刷新失败')
+    })
     expect(value<boolean>(state, 'reloadRequired')).toBe(true)
     await run(state, 'saveConfig')
     expect(write).toHaveBeenCalledTimes(1)

@@ -1,5 +1,8 @@
 <template>
-  <nav class="ui-pagination flex max-w-full flex-wrap items-center justify-center gap-2 py-1" :aria-label="($attrs['aria-label'] as string) || '分页'">
+  <nav
+    class="ui-pagination flex max-w-full flex-wrap items-center justify-center gap-2 py-1"
+    :aria-label="($attrs['aria-label'] as string) || '分页'"
+  >
     <button
       type="button"
       :disabled="disabled || current <= 1"
@@ -8,7 +11,8 @@
       @click="emit('update:modelValue', current - 1)"
     >
       上一页</button
-    ><span aria-live="polite" class="min-w-12 text-center text-xs tabular-nums text-muted-foreground">{{ current }} / {{ Math.max(1, Number(length)) }}</span
+    ><span aria-live="polite" class="min-w-12 text-center text-xs tabular-nums text-muted-foreground"
+      >{{ current }} / {{ Math.max(1, Number(length)) }}</span
     ><button
       type="button"
       :disabled="disabled || current >= Number(length)"

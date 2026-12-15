@@ -35,12 +35,18 @@ export function useModelSuggestions(saving: Ref<boolean>) {
   }
 
   function addModels() {
-    const names = newNames.value.split(/\r?\n/).map(name => name.trim()).filter(Boolean)
+    const names = newNames.value
+      .split(/\r?\n/)
+      .map(name => name.trim())
+      .filter(Boolean)
     const known = new Set(entries.value.map(entry => entry.name))
     const additions: ModelSuggestion[] = []
     for (const name of names) {
       if (name === '*' || known.has(name)) {
-        notice.value = { type: 'error', message: name === '*' ? '* 由模型映射提供，无需加入建议' : `模型「${name}」已在列表中` }
+        notice.value = {
+          type: 'error',
+          message: name === '*' ? '* 由模型映射提供，无需加入建议' : `模型「${name}」已在列表中`
+        }
         return
       }
       known.add(name)

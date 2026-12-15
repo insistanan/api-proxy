@@ -13,7 +13,8 @@
             :aria-labelledby="`${id}-${index}-name`"
             aria-label="参数名"
             placeholder="选择或输入参数名"
-            searchable editable
+            searchable
+            editable
             @update:model-value="updateRow(index, 'key', $event)"
           >
             <template #item="{ item }">
@@ -37,7 +38,8 @@
             :aria-labelledby="`${id}-${index}-value`"
             aria-label="参数值"
             placeholder="选择推荐值或直接输入"
-            searchable editable
+            searchable
+            editable
             @update:model-value="updateRow(index, 'value', $event)"
           >
             <template #no-data>直接输入参数值</template>
@@ -53,12 +55,26 @@
           />
         </div>
       </div>
-      <JsonPreviewTrigger v-if="row.value && /^[\[{]/.test(row.value.trim())" class="mt-8" :data="row.value" :title="row.key || '参数值'" />
-      <Button icon variant="text" color="error" class="mt-8 shrink-0" :aria-label="`删除参数 ${row.key || index + 1}`" @click="emit('remove', index)">
+      <JsonPreviewTrigger
+        v-if="row.value && /^[\[{]/.test(row.value.trim())"
+        class="mt-8"
+        :data="row.value"
+        :title="row.key || '参数值'"
+      />
+      <Button
+        icon
+        variant="text"
+        color="error"
+        class="mt-8 shrink-0"
+        :aria-label="`删除参数 ${row.key || index + 1}`"
+        @click="emit('remove', index)"
+      >
         <Icon icon="mdi-delete" size="small" />
       </Button>
     </div>
-    <div v-if="error" class="text-xs text-destructive" data-form-error="true" tabindex="-1" role="alert">{{ error }}</div>
+    <div v-if="error" class="text-xs text-destructive" data-form-error="true" tabindex="-1" role="alert">
+      {{ error }}
+    </div>
   </div>
 </template>
 
@@ -92,7 +108,9 @@ function availablePresets(currentKey: string) {
     .map(preset => ({ title: preset.key, value: preset.key, subtitle: preset.title }))
 }
 function updateRow(index: number, field: keyof ParameterRow, value: unknown) {
-  const rows = props.modelValue.map((row, position) => position === index ? { ...row, [field]: String(value ?? '') } : row)
+  const rows = props.modelValue.map((row, position) =>
+    position === index ? { ...row, [field]: String(value ?? '') } : row
+  )
   emit('update:modelValue', rows)
   emit('change')
 }

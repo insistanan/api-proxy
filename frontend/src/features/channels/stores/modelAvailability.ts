@@ -11,6 +11,8 @@ export const useModelAvailabilityStore = defineStore('modelAvailability', () => 
     snapshots.value = { ...snapshots.value, [type]: snapshot }
   }
 
-  function reset() { snapshots.value = {} }
+  function reset() {
+    snapshots.value = {}
+  }
   return { snapshots, replace, reset }
 })

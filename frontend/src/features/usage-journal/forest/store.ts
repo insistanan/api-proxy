@@ -72,7 +72,8 @@ export const useForest = defineStore('usage-forest', () => {
   async function loadScene(force = false) {
     const targetRevision = world.value?.revision
     if (!force && scene.value && targetRevision === scene.value.revision) return scene.value
-    if (!force && scenePromise && targetRevision !== undefined && scenePromiseTarget === targetRevision) return scenePromise
+    if (!force && scenePromise && targetRevision !== undefined && scenePromiseTarget === targetRevision)
+      return scenePromise
     const generation = lifetime
     const current = ++sceneRequest
     const run = (async () => {
@@ -91,7 +92,12 @@ export const useForest = defineStore('usage-forest', () => {
     scenePromiseTarget = targetRevision
     return run
   }
-  function clearScene() { sceneRequest++; scenePromise = undefined; scenePromiseTarget = undefined; scene.value = undefined }
+  function clearScene() {
+    sceneRequest++
+    scenePromise = undefined
+    scenePromiseTarget = undefined
+    scene.value = undefined
+  }
   const timer = shallowRef<ForestTimer>()
   const receivedAt = ref(0)
   const syncError = ref('')
@@ -157,7 +163,21 @@ export const useForest = defineStore('usage-forest', () => {
     syncError.value = ''
     newsError.value = ''
   }
-  return { world, scene, timer, receivedAt, syncError, newsError, load, loadScene, clearScene, command, autoBreak, refreshTimer, reset }
+  return {
+    world,
+    scene,
+    timer,
+    receivedAt,
+    syncError,
+    newsError,
+    load,
+    loadScene,
+    clearScene,
+    command,
+    autoBreak,
+    refreshTimer,
+    reset
+  }
 })
 
 export const forestApi = {
@@ -170,7 +190,8 @@ export const forestApi = {
   events: (after = 0) => apiRequest<ForestEventFeed>(`/forest/events?after=${after}`),
   event: (id: string) => apiRequest<ForestEvent>(`/forest/events/${encodeURIComponent(id)}`),
   tree: (id: number) => apiRequest<ForestTree>(`/forest/trees/${id}`),
-  scene: (since?: number) => apiRequest<ForestScene | null>(`/forest/scene${since === undefined ? '' : `?since=${since}`}`),
+  scene: (since?: number) =>
+    apiRequest<ForestScene | null>(`/forest/scene${since === undefined ? '' : `?since=${since}`}`),
   autoBreak: (action: 'snooze' | 'enable' | 'disable', revision: number) =>
     apiRequest<ForestTimer>('/forest/auto-break', { method: 'POST', body: JSON.stringify({ action, revision }) }),
   day: (date: string, after = 0) => apiRequest<ForestDay>(`/forest/days/${encodeURIComponent(date)}?after=${after}`),

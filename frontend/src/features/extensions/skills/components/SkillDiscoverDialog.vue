@@ -7,14 +7,21 @@
     :busy="remoteSearching"
   >
     <UiInput
-      :model-value="discoverQuery" label="搜索 Skill，例如 ui、testing、react"
+      :model-value="discoverQuery"
+      label="搜索 Skill，例如 ui、testing、react"
       hide-details="auto"
       clearable
       @update:model-value="discoverQuery = $event ?? ''"
       @keyup.enter="searchRemote"
     >
       <template #append-inner
-        ><UiButton icon="mdi-magnify" aria-label="搜索远程 Skill" variant="text" size="small" :loading="remoteSearching" @click="searchRemote"
+        ><UiButton
+          icon="mdi-magnify"
+          aria-label="搜索远程 Skill"
+          variant="text"
+          size="small"
+          :loading="remoteSearching"
+          @click="searchRemote"
       /></template>
     </UiInput>
     <UiAlert v-if="discoverError" type="error" class="mt-4">{{ discoverError }}</UiAlert>
@@ -26,7 +33,9 @@
       title="没有找到匹配的 Skill"
       description="换个关键词再搜一次，例如 ui、testing、react。"
     />
-    <p v-if="remoteSearched && !remoteSearching" role="status" class="mt-2 text-sm text-muted-foreground">检索到 {{ remoteResults.length }} 项</p>
+    <p v-if="remoteSearched && !remoteSearching" role="status" class="mt-2 text-sm text-muted-foreground">
+      检索到 {{ remoteResults.length }} 项
+    </p>
     <UiTable v-if="remoteResults.length" class="mt-4 remote-results-table">
       <thead>
         <tr>

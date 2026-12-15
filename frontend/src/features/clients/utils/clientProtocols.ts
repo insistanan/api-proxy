@@ -12,9 +12,11 @@ function createAgentProtocols(gemini: { title: string; value: string }) {
     responses: { title: 'OpenAI Responses', value: 'openai-responses', color: 'primary' },
     gemini: { ...gemini, color: 'deep-purple' }
   }
-  const byAPI = new Map(Object.entries(protocols).map(([protocol, option]) => [
-    option.value, { ...option, protocol: protocol as ConversationProtocol }
-  ] as const))
+  const byAPI = new Map(
+    Object.entries(protocols).map(
+      ([protocol, option]) => [option.value, { ...option, protocol: protocol as ConversationProtocol }] as const
+    )
+  )
   return {
     options: Object.values(protocols),
     apiFor: (type: ApiTab) => protocols[conversationProtocolFor(type)].value,

@@ -7,8 +7,15 @@ import FreeChannelPool from '@/features/channels/components/dashboard/FreeChanne
 
 const cleanups: Array<() => void> = []
 const initialConfig = { kilo: { enabled: true, models: ['vendor/model'], maxBranchConcurrency: 3 } }
-beforeEach(() => { setActivePinia(createPinia()); localStorage.clear() })
-afterEach(() => { cleanups.splice(0).forEach(fn => fn()); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  localStorage.clear()
+})
+afterEach(() => {
+  cleanups.splice(0).forEach(fn => fn())
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 function mountPool() {
   const root = document.createElement('div')
@@ -26,7 +33,10 @@ function button(root: HTMLElement, text: string) {
 
 describe('免费池首次使用引导', () => {
   it('首次自动展开，手动关闭后同浏览器后续进入不再提示', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(initialConfig)))))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(initialConfig))))
+    )
     const root = mountPool()
     await vi.waitFor(() => expect(root.textContent).toContain('free/vendor/model'))
     expect(root.querySelector('[aria-label="首次使用免费池指引"]')).not.toBeNull()
@@ -41,7 +51,8 @@ describe('免费池首次使用引导', () => {
   })
 
   it('刷新失败保留模型清单与引导，显示可重试错误', async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(initialConfig)))
       .mockResolvedValueOnce(new Response('{"error":"上游不可用"}', { status: 502 }))
     vi.stubGlobal('fetch', fetch)

@@ -56,7 +56,7 @@ export const useGroupchatStore = defineStore('groupchat', () => {
       if (full) pendingFullRefresh = true
       return
     }
-    const current = controller = new AbortController()
+    const current = (controller = new AbortController())
     const { signal } = current
     loading.value = true
     try {
@@ -76,7 +76,9 @@ export const useGroupchatStore = defineStore('groupchat', () => {
       signal.throwIfAborted()
       // 入群通知和新成员发言不能领先于侧栏；在发布这一批消息前补取成员。
       const memberKeys = new Set((people?.members ?? members.value).map(member => member.key))
-      const membershipChanged = page.messages.some(message => message.kind === 'system' || (message.memberKey && !memberKeys.has(message.memberKey)))
+      const membershipChanged = page.messages.some(
+        message => message.kind === 'system' || (message.memberKey && !memberKeys.has(message.memberKey))
+      )
       const nextPeople = membershipChanged ? await groupchat.members(signal) : people
       signal.throwIfAborted()
       if (nextPeople) members.value = nextPeople.members
@@ -117,10 +119,16 @@ export const useGroupchatStore = defineStore('groupchat', () => {
 
   async function earlier() {
     if (moreLoading.value || !hasMore.value) return
-    return historyReads.run(signal => groupchat.messages({ before: String(messages.value[0]?.id || 0) }, signal), page => {
-      messages.value = mergeChatMessages(messages.value, page.messages)
-      hasMore.value = page.messages.length === PAGE_SIZE
-    }, err => { error.value = apiErrorText(err) })
+    return historyReads.run(
+      signal => groupchat.messages({ before: String(messages.value[0]?.id || 0) }, signal),
+      page => {
+        messages.value = mergeChatMessages(messages.value, page.messages)
+        hasMore.value = page.messages.length === PAGE_SIZE
+      },
+      err => {
+        error.value = apiErrorText(err)
+      }
+    )
   }
 
   function pause() {
@@ -130,5 +138,20 @@ export const useGroupchatStore = defineStore('groupchat', () => {
     loading.value = false
   }
 
-  return { messages, members, jobs, settings, status, loading, moreLoading, hasMore, error, refresh, poll, earlier, reset, pause }
+  return {
+    messages,
+    members,
+    jobs,
+    settings,
+    status,
+    loading,
+    moreLoading,
+    hasMore,
+    error,
+    refresh,
+    poll,
+    earlier,
+    reset,
+    pause
+  }
 })

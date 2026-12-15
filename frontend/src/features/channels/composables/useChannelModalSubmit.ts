@@ -28,11 +28,29 @@ interface UseChannelModalSubmitDeps {
   imagesOutputError: Ref<string>
   imagesExtraParamsError: Ref<string>
   extraParamsError: Ref<string>
-  buildPayload: (isEditing: boolean, imagesExtraParams?: Record<string, string>, extraParams?: Record<string, string>) => Omit<Channel, 'id' | 'index' | 'latency'>
+  buildPayload: (
+    isEditing: boolean,
+    imagesExtraParams?: Record<string, string>,
+    extraParams?: Record<string, string>
+  ) => Omit<Channel, 'id' | 'index' | 'latency'>
 }
 
 export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
-  const { props, formRef, form, emit, isEditing, isFormValid, apiKeyError, submitError, detailedSections, imagesOutputError, imagesExtraParamsError, extraParamsError, buildPayload } = deps
+  const {
+    props,
+    formRef,
+    form,
+    emit,
+    isEditing,
+    isFormValid,
+    apiKeyError,
+    submitError,
+    detailedSections,
+    imagesOutputError,
+    imagesExtraParamsError,
+    extraParamsError,
+    buildPayload
+  } = deps
 
   // 字段校验和自定义参数校验共用展开和定位流程。
   const revealFormError = async (message: string) => {
@@ -48,9 +66,12 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     }
     await nextTick()
     const invalidField = formElement.querySelector<HTMLElement>(errorSelector)
-    const target = invalidField?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), button:not(:disabled)')
-      ?? invalidField
-      ?? formElement.querySelector<HTMLElement>('[data-submit-error]')
+    const target =
+      invalidField?.querySelector<HTMLElement>(
+        'input:not(:disabled), textarea:not(:disabled), button:not(:disabled)'
+      ) ??
+      invalidField ??
+      formElement.querySelector<HTMLElement>('[data-submit-error]')
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
@@ -111,5 +132,10 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     return saveDraft()
   }
 
-  return { handleSubmit, saveQuickDraft: () => { void saveDraft(true) } }
+  return {
+    handleSubmit,
+    saveQuickDraft: () => {
+      void saveDraft(true)
+    }
+  }
 }

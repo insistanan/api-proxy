@@ -36,8 +36,13 @@ describe('Gemini 客户端伪装快捷入口', () => {
 
 describe('熔断机制开关', () => {
   const allProtocols = (value: boolean) => ({
-    messages: value, responses: value, gemini: value, chat: value,
-    images: value, embeddings: value, decisions: value
+    messages: value,
+    responses: value,
+    gemini: value,
+    chat: value,
+    images: value,
+    embeddings: value,
+    decisions: value
   })
 
   it('按协议加载并在切换后回写偏好', async () => {

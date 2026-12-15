@@ -33,8 +33,9 @@ export interface JsonTreeRow {
 }
 
 const childPath = (parent: string, key: string) => `${parent}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`
-const isContainer = (value: unknown): value is Record<string, unknown> | unknown[] => value !== null && typeof value === 'object'
-const preview = (value: unknown) => typeof value === 'string' ? value : String(value)
+const isContainer = (value: unknown): value is Record<string, unknown> | unknown[] =>
+  value !== null && typeof value === 'object'
+const preview = (value: unknown) => (typeof value === 'string' ? value : String(value))
 
 // 迭代遍历避免深层 JSON 递归爆栈；树与搜索均设预算，超限明确提示。
 export function jsonTreeRows(value: unknown, opened: ReadonlySet<string>, expandAll: boolean, query: string) {
@@ -45,21 +46,38 @@ export function jsonTreeRows(value: unknown, opened: ReadonlySet<string>, expand
     const stack = [{ value, path: '$', key: '$', depth: 0 }]
     let visited = 0
     while (stack.length) {
-      if (++visited > MAX_SEARCH_NODES) { searchLimited = true; break }
+      if (++visited > MAX_SEARCH_NODES) {
+        searchLimited = true
+        break
+      }
       const node = stack.pop()!
-      if (node.key.toLocaleLowerCase().includes(needle) || (!isContainer(node.value) && preview(node.value).toLocaleLowerCase().includes(needle))) {
+      if (
+        node.key.toLocaleLowerCase().includes(needle) ||
+        (!isContainer(node.value) && preview(node.value).toLocaleLowerCase().includes(needle))
+      ) {
         let path = node.path
         matches.add(path)
-        while (path.includes('/')) { path = path.slice(0, path.lastIndexOf('/')); matches.add(path) }
+        while (path.includes('/')) {
+          path = path.slice(0, path.lastIndexOf('/'))
+          matches.add(path)
+        }
       }
       if (isContainer(node.value)) {
-        if (node.depth >= JSON_MAX_DEPTH) { searchLimited = true; continue }
+        if (node.depth >= JSON_MAX_DEPTH) {
+          searchLimited = true
+          continue
+        }
         const keys = Object.keys(node.value)
         const count = Math.min(keys.length, MAX_SEARCH_NODES - visited - stack.length)
         if (keys.length > count) searchLimited = true
         for (let i = count - 1; i >= 0; i--) {
           const key = keys[i]!
-          stack.push({ value: (node.value as Record<string, unknown>)[key], path: childPath(node.path, key), key, depth: node.depth + 1 })
+          stack.push({
+            value: (node.value as Record<string, unknown>)[key],
+            path: childPath(node.path, key),
+            key,
+            depth: node.depth + 1
+          })
         }
       }
     }
@@ -70,7 +88,10 @@ export function jsonTreeRows(value: unknown, opened: ReadonlySet<string>, expand
   while (stack.length) {
     const node = stack.pop()!
     if (needle && !matches.has(node.path)) continue
-    if (rows.length >= JSON_MAX_ROWS) { limited = true; break }
+    if (rows.length >= JSON_MAX_ROWS) {
+      limited = true
+      break
+    }
     const container = isContainer(node.value)
     const depthLimited = container && node.depth >= JSON_MAX_DEPTH
     if (depthLimited) limited = true
@@ -85,7 +106,12 @@ export function jsonTreeRows(value: unknown, opened: ReadonlySet<string>, expand
       const visibleKeys = matchedKeys.slice(0, Math.max(0, remaining))
       for (let i = visibleKeys.length - 1; i >= 0; i--) {
         const key = visibleKeys[i]!
-        stack.push({ value: (node.value as Record<string, unknown>)[key], path: childPath(node.path, key), key, depth: node.depth + 1 })
+        stack.push({
+          value: (node.value as Record<string, unknown>)[key],
+          path: childPath(node.path, key),
+          key,
+          depth: node.depth + 1
+        })
       }
     }
   }

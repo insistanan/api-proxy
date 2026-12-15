@@ -5,12 +5,19 @@
         跨会话提问画像
         <span class="ml-2 text-xs font-normal text-muted-foreground">{{ progress }}</span>
       </span>
-      <UiButton size="small" variant="outlined" :disabled="disabled || !available || generating" @click.stop.prevent="emit('generate')">
+      <UiButton
+        size="small"
+        variant="outlined"
+        :disabled="disabled || !available || generating"
+        @click.stop.prevent="emit('generate')"
+      >
         {{ generating ? '正在整理画像…' : profile?.content ? '重新生成画像' : '立即生成画像' }}
       </UiButton>
     </summary>
     <div class="mt-4 space-y-3">
-      <p v-if="profile?.status === 'failed' && profile?.error" role="alert" class="text-sm text-destructive">{{ profile.error }}</p>
+      <p v-if="profile?.status === 'failed' && profile?.error" role="alert" class="text-sm text-destructive">
+        {{ profile.error }}
+      </p>
       <HistoryMarkdown v-if="profile?.content" :text="profile.content" />
       <p v-else class="text-sm text-muted-foreground">根据复盘报告整理你的提问习惯。</p>
     </div>

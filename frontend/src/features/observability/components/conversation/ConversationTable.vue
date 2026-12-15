@@ -21,7 +21,10 @@
             <button type="button" class="conversation-title" title="查看对话详情" @click="emit('open-detail', item)">
               {{ displayConversationName(item) }}
             </button>
-            <span v-if="conversationPrompts(item).length > 1" class="shrink-0 rounded-badge bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <span
+              v-if="conversationPrompts(item).length > 1"
+              class="shrink-0 rounded-badge bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+            >
               {{ conversationPrompts(item).length }} 轮
             </span>
           </div>
@@ -56,13 +59,7 @@
 
       <template #[`item.activity`]="{ item }">
         <div v-if="item.isSending" class="activity-active">
-          <UiBadge
-            size="small"
-            color="success"
-            variant="tonal"
-            prepend-icon="mdi-loading"
-            class="sending-chip"
-          >
+          <UiBadge size="small" color="success" variant="tonal" prepend-icon="mdi-loading" class="sending-chip">
             <template v-if="(item.activeRequests || 0) > 1">{{ item.activeRequests }} 个请求进行中</template>
             <template v-else>请求进行中</template>
           </UiBadge>
@@ -77,7 +74,9 @@
 
       <template #[`item.requests`]="{ item }">
         <div class="request-stats">
-          <span><strong>{{ item.requestCount }}</strong> 请求</span>
+          <span
+            ><strong>{{ item.requestCount }}</strong> 请求</span
+          >
           <span :class="item.errorCount > 0 ? 'text-destructive' : 'text-muted-foreground'">
             <strong>{{ item.errorCount }}</strong> 错误
           </span>
@@ -88,12 +87,17 @@
         <div class="routing-summary">
           <div v-if="item.lastResolved" class="routing-line">
             <span class="routing-label">最近</span>
-            <span>#{{ item.lastResolved.channelIndex }} {{ item.lastResolved.channelName || item.lastResolved.kind }}</span>
+            <span
+              >#{{ item.lastResolved.channelIndex }} {{ item.lastResolved.channelName || item.lastResolved.kind }}</span
+            >
           </div>
           <div v-else class="text-muted-foreground">尚未解析</div>
           <div v-if="item.routeOverride" class="routing-line text-primary">
             <span class="routing-label">固定</span>
-            <span>#{{ item.routeOverride.channelIndex }} {{ item.routeOverride.channelName || item.routeOverride.kind }}</span>
+            <span
+              >#{{ item.routeOverride.channelIndex }}
+              {{ item.routeOverride.channelName || item.routeOverride.kind }}</span
+            >
           </div>
           <div v-else class="text-xs text-muted-foreground">默认调度</div>
         </div>
@@ -108,9 +112,30 @@
 
       <template #[`item.actions`]="{ item }">
         <div class="conversation-actions">
-          <UiButton icon="mdi-history" size="small" variant="text" title="查看上下文与轨迹" aria-label="查看上下文与轨迹" @click="emit('open-trace', item)" />
-          <UiButton icon="mdi-pencil" size="small" variant="text" title="命名" aria-label="命名对话" @click="emit('open-name', item)" />
-          <UiButton icon="mdi-swap-horizontal" size="small" variant="text" title="固定渠道" aria-label="固定渠道" @click="emit('open-route', item)" />
+          <UiButton
+            icon="mdi-history"
+            size="small"
+            variant="text"
+            title="查看上下文与轨迹"
+            aria-label="查看上下文与轨迹"
+            @click="emit('open-trace', item)"
+          />
+          <UiButton
+            icon="mdi-pencil"
+            size="small"
+            variant="text"
+            title="命名"
+            aria-label="命名对话"
+            @click="emit('open-name', item)"
+          />
+          <UiButton
+            icon="mdi-swap-horizontal"
+            size="small"
+            variant="text"
+            title="固定渠道"
+            aria-label="固定渠道"
+            @click="emit('open-route', item)"
+          />
           <UiButton
             v-if="item.routeOverride"
             icon="mdi-close"
@@ -122,7 +147,15 @@
             @click="emit('clear-route', item)"
           />
           <span class="mx-0.5 h-4 w-px bg-border/80" aria-hidden="true"></span>
-          <UiButton icon="mdi-delete" size="small" variant="text" color="error" title="删除" aria-label="删除对话" @click="emit('open-delete', item)" />
+          <UiButton
+            icon="mdi-delete"
+            size="small"
+            variant="text"
+            color="error"
+            title="删除"
+            aria-label="删除对话"
+            @click="emit('open-delete', item)"
+          />
         </div>
       </template>
     </UiDataTable>

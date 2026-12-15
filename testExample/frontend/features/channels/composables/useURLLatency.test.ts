@@ -8,7 +8,10 @@ import type { URLProbeResult } from '@/features/channels/services/url-latency'
 vi.mock('@/shared/services/http', () => ({ apiRequest: vi.fn() }))
 const request = vi.mocked(apiRequest)
 const scopes: ReturnType<typeof effectScope>[] = []
-afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.resetAllMocks() })
+afterEach(() => {
+  scopes.splice(0).forEach(scope => scope.stop())
+  vi.resetAllMocks()
+})
 
 function setup(values = ['slow', 'disabled', 'fast', 'failed']) {
   const scope = effectScope()
@@ -17,7 +20,9 @@ function setup(values = ['slow', 'disabled', 'fast', 'failed']) {
   form.disabledBaseUrls = ['disabled']
   form.apiKeys = ['private-key']
   const urls = ref(values)
-  const write = vi.fn((values: string[]) => { urls.value = values })
+  const write = vi.fn((values: string[]) => {
+    urls.value = values
+  })
   const probe = scope.run(() => useURLLatency(form, urls, write))!
   return { form, urls, write, probe, scope }
 }
@@ -65,7 +70,9 @@ describe('URL 测速草稿', () => {
     let signal!: AbortSignal
     request.mockImplementation((_path, options) => {
       signal = options!.signal!
-      return new Promise<URLProbeResult>(done => { resolve = done })
+      return new Promise<URLProbeResult>(done => {
+        resolve = done
+      })
     })
     const measuring = probe.measure()
     if (change === 'address') urls.value = ['new']

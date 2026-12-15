@@ -1,7 +1,12 @@
 <template>
   <teleport to="body">
     <transition-group name="gate-notif" tag="div" class="gate-notif-stack" aria-live="assertive">
-      <div v-if="pollError || decisionError || notifications.desktopError" key="gate-error" class="gate-notif" role="status">
+      <div
+        v-if="pollError || decisionError || notifications.desktopError"
+        key="gate-error"
+        class="gate-notif"
+        role="status"
+      >
         {{ decisionError || pollError || notifications.desktopError }}
         <UiButton v-if="decisionError" size="small" variant="text" @click="decisionError = ''">关闭提示</UiButton>
       </div>
@@ -177,9 +182,10 @@ const poll = async () => {
     const verifying = verifyingId.value
     if (verifying !== null) {
       const item = fresh.find(row => row.id === verifying)
-      decisionError.value = item && isPendingActionAvailable(item, Date.now(), null)
-        ? '命令仍待处理，请核对后再决定'
-        : '此命令已不在有效待办中，请查看审批历史'
+      decisionError.value =
+        item && isPendingActionAvailable(item, Date.now(), null)
+          ? '命令仍待处理，请核对后再决定'
+          : '此命令已不在有效待办中，请查看审批历史'
       verifyingId.value = null
     }
     if (pendingItems.value.some(previous => !fresh.some(item => item.id === previous.id))) {
@@ -195,7 +201,11 @@ const poll = async () => {
     }
     const arrivals = fresh.filter(item => !knownIds.has(item.id))
     for (const item of arrivals) {
-      notifications.addMessage(`${item.aiVerdict === 'allow' ? 'AI 已放行命令，已交付内容无法撤回' : '危险命令待确认'}，请查看待办详情`, item.aiVerdict === 'allow' ? 'warning' : 'error', { level: 'warning', source: '命令审核', key: `gate:${item.id}` })
+      notifications.addMessage(
+        `${item.aiVerdict === 'allow' ? 'AI 已放行命令，已交付内容无法撤回' : '危险命令待确认'}，请查看待办详情`,
+        item.aiVerdict === 'allow' ? 'warning' : 'error',
+        { level: 'warning', source: '命令审核', key: `gate:${item.id}` }
+      )
     }
     knownIds.clear()
     for (const item of fresh) knownIds.add(item.id)
@@ -234,7 +244,8 @@ function canDecide(item: GatePending, time: number) {
 }
 
 const decide = async (item: GatePending, decision: 'allow' | 'block') => {
-  if (decidingId.value !== null || verifyingId.value !== null || !canDecide(item, Date.now()) || !knownIds.has(item.id)) return
+  if (decidingId.value !== null || verifyingId.value !== null || !canDecide(item, Date.now()) || !knownIds.has(item.id))
+    return
   decidingId.value = item.id
   decisionError.value = ''
   pendingRevision++
@@ -244,8 +255,13 @@ const decide = async (item: GatePending, decision: 'allow' | 'block') => {
   try {
     await securityGateApi.decideGatePending(item.id, decision, controller.signal)
     if (stopped) return
-    const outcome = decision === 'allow' ? '已放行' : item.aiVerdict === 'allow' ? '已禁止后续同命令，已交付内容无法撤回' : '已拦截'
-    notifications.addMessage(`命令审核 · ${outcome}`, 'success', { level: 'notice', source: '命令审核', key: `gate-decision:${item.id}:${decision}` })
+    const outcome =
+      decision === 'allow' ? '已放行' : item.aiVerdict === 'allow' ? '已禁止后续同命令，已交付内容无法撤回' : '已拦截'
+    notifications.addMessage(`命令审核 · ${outcome}`, 'success', {
+      level: 'notice',
+      source: '命令审核',
+      key: `gate-decision:${item.id}:${decision}`
+    })
     pendingItems.value = pendingItems.value.filter(pending => pending.id !== item.id)
     knownIds.delete(item.id)
     window.dispatchEvent(new Event('gate-decided'))

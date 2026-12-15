@@ -16,12 +16,24 @@ async function render(value: Telemetry) {
 
 describe('性能指标展示', () => {
   it('四项指标齐全并格式化', async () => {
-    const values = await render({ ttftMs: 1234, totalMs: 5678, outputTokens: 42, tokensPerSecond: 12.34, reasoningTokens: 0 })
+    const values = await render({
+      ttftMs: 1234,
+      totalMs: 5678,
+      outputTokens: 42,
+      tokensPerSecond: 12.34,
+      reasoningTokens: 0
+    })
     expect(values).toEqual(['1.23s', '12.3 tok/s', '5.68s', '42 tokens'])
   })
 
   it('缺少首字与用量时仍显示四项并标注占位', async () => {
-    const values = await render({ ttftMs: null, totalMs: 900, outputTokens: null, tokensPerSecond: null, reasoningTokens: null })
+    const values = await render({
+      ttftMs: null,
+      totalMs: 900,
+      outputTokens: null,
+      tokensPerSecond: null,
+      reasoningTokens: null
+    })
     expect(values).toEqual(['—', '不可用', '0.90s', '不可用'])
   })
 

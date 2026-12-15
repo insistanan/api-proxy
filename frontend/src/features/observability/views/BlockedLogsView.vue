@@ -1,18 +1,18 @@
 <template>
   <div class="blocked-logs-view">
     <PageHeader title="拦截记录" description="查看内容安全命中、危险命令与审批结果，可按入口、规则和时间筛选。">
-        <UiBadge size="small" variant="tonal">{{ total }}</UiBadge>
-        <UiButton variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
-        <span class="mx-1 h-5 w-px bg-border/80" aria-hidden="true"></span>
-        <UiButton
-          color="error"
-          variant="tonal"
-          prepend-icon="mdi-delete"
-          :disabled="total === 0"
-          @click="clearDialog = true"
-        >
-          清空全部
-        </UiButton>
+      <UiBadge size="small" variant="tonal">{{ total }}</UiBadge>
+      <UiButton variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
+      <span class="mx-1 h-5 w-px bg-border/80" aria-hidden="true"></span>
+      <UiButton
+        color="error"
+        variant="tonal"
+        prepend-icon="mdi-delete"
+        :disabled="total === 0"
+        @click="clearDialog = true"
+      >
+        清空全部
+      </UiButton>
     </PageHeader>
 
     <BlockedLogsFilters
@@ -53,17 +53,8 @@
             {{ totalGroups }} 个会话 · 共 {{ total }} 条记录 · 第 {{ page }} / {{ pageCount }} 页
           </div>
           <div class="pagination-bar__controls">
-            <UiSelect
-              v-model="pageSize"
-              :items="pageSizeItems"
-              label="每页会话数"
-              class="page-size-select"
-            />
-            <UiPagination
-              v-model="page"
-              :length="pageCount"
-              aria-label="拦截记录会话分页"
-            />
+            <UiSelect v-model="pageSize" :items="pageSizeItems" label="每页会话数" class="page-size-select" />
+            <UiPagination v-model="page" :length="pageCount" aria-label="拦截记录会话分页" />
           </div>
         </footer>
       </template>
@@ -79,7 +70,9 @@
           <span v-else class="text-sm text-muted-foreground">映射已过期或不存在</span>
         </li>
       </ul>
-      <p v-if="!secretLoading && !secretError && !secretItems.length" class="text-sm text-muted-foreground">这条记录没有可还原的脱敏占位符。</p>
+      <p v-if="!secretLoading && !secretError && !secretItems.length" class="text-sm text-muted-foreground">
+        这条记录没有可还原的脱敏占位符。
+      </p>
       <template #actions>
         <UiButton variant="text" @click="secretDialog = false">关闭</UiButton>
       </template>
@@ -88,7 +81,11 @@
     <ConfirmDialog
       v-model="deleteDialog"
       title="删除拦截记录"
-      :message="deletingLog && deletingLog.hitCount > 1 ? `确定删除这条记录及其累计的 ${deletingLog.hitCount} 次命中吗？` : '确定删除这条拦截记录吗？'"
+      :message="
+        deletingLog && deletingLog.hitCount > 1
+          ? `确定删除这条记录及其累计的 ${deletingLog.hitCount} 次命中吗？`
+          : '确定删除这条拦截记录吗？'
+      "
       confirm-text="删除"
       :loading="deleting"
       @confirm="confirmDelete"
@@ -153,7 +150,10 @@ const groupDetails = reactive(new Map<string, BlockedLogGroupDetailState>())
 const displayedEntries = computed(() => {
   const result = new Map<string, DisplayedBlockedLogEntry[]>()
   for (const [key, detail] of groupDetails) {
-    result.set(key, detail.logs.map(entry => ({ entry, snippet: parseBlockedLogSnippet(entry.promptSnippet) })))
+    result.set(
+      key,
+      detail.logs.map(entry => ({ entry, snippet: parseBlockedLogSnippet(entry.promptSnippet) }))
+    )
   }
   return result
 })
@@ -169,7 +169,13 @@ const deletingLog = ref<BlockedLogEntry | null>(null)
 const clearDialog = ref(false)
 const listReads = useLatestLoad(loading)
 const detailReads = useLatestLoad(detailLoading)
-watch(detailDialog, open => { if (!open) detailReads.invalidate() }, { flush: 'sync' })
+watch(
+  detailDialog,
+  open => {
+    if (!open) detailReads.invalidate()
+  },
+  { flush: 'sync' }
+)
 
 const pageCount = computed(() => Math.max(1, Math.ceil(totalGroups.value / pageSize.value)))
 const hasFilters = computed(() =>
@@ -180,33 +186,41 @@ const asRFC3339 = (value: string) => (value ? new Date(value).toISOString() : ''
 
 const loadLogs = async () => {
   error.value = ''
-  return listReads.run(signal => observabilityApi.getBlockedLogs({
-    apiType: apiType.value,
-    blockType: blockType.value,
-    category: category.value,
-    activeOnly: activeOnly.value,
-    from: asRFC3339(fromTime.value),
-    to: asRFC3339(toTime.value),
-    page: page.value,
-    pageSize: pageSize.value,
-    groupBy: 'conversation'
-  }, signal), response => {
-    groups.value = response.groups || []
-    total.value = response.total || 0
-    totalGroups.value = response.totalGroups || 0
-    const visibleKeys = new Set(groups.value.map(group => group.key))
-    expandedGroups.value = new Set([...expandedGroups.value].filter(key => visibleKeys.has(key)))
-    groupDetails.clear()
-    for (const key of expandedGroups.value) void loadEntriesPage(key)
-    if (page.value > pageCount.value) {
-      page.value = pageCount.value
+  return listReads.run(
+    signal =>
+      observabilityApi.getBlockedLogs(
+        {
+          apiType: apiType.value,
+          blockType: blockType.value,
+          category: category.value,
+          activeOnly: activeOnly.value,
+          from: asRFC3339(fromTime.value),
+          to: asRFC3339(toTime.value),
+          page: page.value,
+          pageSize: pageSize.value,
+          groupBy: 'conversation'
+        },
+        signal
+      ),
+    response => {
+      groups.value = response.groups || []
+      total.value = response.total || 0
+      totalGroups.value = response.totalGroups || 0
+      const visibleKeys = new Set(groups.value.map(group => group.key))
+      expandedGroups.value = new Set([...expandedGroups.value].filter(key => visibleKeys.has(key)))
+      groupDetails.clear()
+      for (const key of expandedGroups.value) void loadEntriesPage(key)
+      if (page.value > pageCount.value) {
+        page.value = pageCount.value
+      }
+    },
+    cause => {
+      error.value = cause instanceof Error ? cause.message : '加载拦截记录失败'
+      groups.value = []
+      total.value = 0
+      totalGroups.value = 0
     }
-  }, cause => {
-    error.value = cause instanceof Error ? cause.message : '加载拦截记录失败'
-    groups.value = []
-    total.value = 0
-    totalGroups.value = 0
-  })
+  )
 }
 
 const applyFilters = () => {
@@ -233,34 +247,46 @@ const secretLoading = ref(false)
 const secretError = ref('')
 const secretItems = ref<BlockedLogSecret[]>([])
 const secretReads = useLatestLoad(secretLoading)
-watch(secretDialog, open => {
-  if (!open) {
-    secretReads.invalidate()
-    secretItems.value = []
-  }
-}, { flush: 'sync' })
+watch(
+  secretDialog,
+  open => {
+    if (!open) {
+      secretReads.invalidate()
+      secretItems.value = []
+    }
+  },
+  { flush: 'sync' }
+)
 
 const openSecret = (entry: BlockedLogEntry) => {
   secretDialog.value = true
   secretItems.value = []
   secretError.value = ''
-  return secretReads.run(signal => observabilityApi.revealBlockedLogSecrets(entry.id, signal), response => {
-    secretItems.value = response.secrets || []
-    if (!secretItems.value.length) secretError.value = '这条记录没有可还原的脱敏占位符'
-  }, cause => {
-    secretError.value = cause instanceof Error ? cause.message : '查看脱敏原文失败'
-  })
+  return secretReads.run(
+    signal => observabilityApi.revealBlockedLogSecrets(entry.id, signal),
+    response => {
+      secretItems.value = response.secrets || []
+      if (!secretItems.value.length) secretError.value = '这条记录没有可还原的脱敏占位符'
+    },
+    cause => {
+      secretError.value = cause instanceof Error ? cause.message : '查看脱敏原文失败'
+    }
+  )
 }
 
 const openDetail = async (id: number) => {
   detailDialog.value = true
   selectedLog.value = null
-  return detailReads.run(signal => observabilityApi.getBlockedLog(id, signal), detail => {
-    selectedLog.value = detail
-  }, cause => {
-    detailDialog.value = false
-    error.value = cause instanceof Error ? cause.message : '加载拦截详情失败'
-  })
+  return detailReads.run(
+    signal => observabilityApi.getBlockedLog(id, signal),
+    detail => {
+      selectedLog.value = detail
+    },
+    cause => {
+      detailDialog.value = false
+      error.value = cause instanceof Error ? cause.message : '加载拦截详情失败'
+    }
+  )
 }
 
 const openDelete = (entry: BlockedLogEntry) => {
@@ -272,32 +298,40 @@ const confirmDelete = async () => {
   const target = deletingLog.value
   if (!target) return
   error.value = ''
-  return runWithBusy(deleting, async () => {
-    await observabilityApi.deleteBlockedLog(target.id)
-    listReads.invalidate(false)
-    detailReads.invalidate(false)
-    detailDialog.value = false
-    deleteDialog.value = false
-    deletingLog.value = null
-    await loadLogs()
-  }, err => {
-    error.value = err instanceof Error ? err.message : '删除拦截记录失败'
-  })
+  return runWithBusy(
+    deleting,
+    async () => {
+      await observabilityApi.deleteBlockedLog(target.id)
+      listReads.invalidate(false)
+      detailReads.invalidate(false)
+      detailDialog.value = false
+      deleteDialog.value = false
+      deletingLog.value = null
+      await loadLogs()
+    },
+    err => {
+      error.value = err instanceof Error ? err.message : '删除拦截记录失败'
+    }
+  )
 }
 
 const confirmClear = async () => {
   error.value = ''
-  return runWithBusy(deleting, async () => {
-    await observabilityApi.clearBlockedLogs()
-    listReads.invalidate(false)
-    detailReads.invalidate(false)
-    detailDialog.value = false
-    clearDialog.value = false
-    if (page.value === 1) await loadLogs()
-    else page.value = 1
-  }, err => {
-    error.value = err instanceof Error ? err.message : '清空拦截记录失败'
-  })
+  return runWithBusy(
+    deleting,
+    async () => {
+      await observabilityApi.clearBlockedLogs()
+      listReads.invalidate(false)
+      detailReads.invalidate(false)
+      detailDialog.value = false
+      clearDialog.value = false
+      if (page.value === 1) await loadLogs()
+      else page.value = 1
+    },
+    err => {
+      error.value = err instanceof Error ? err.message : '清空拦截记录失败'
+    }
+  )
 }
 
 const isExpanded = (key: string) => expandedGroups.value.has(key)
@@ -381,30 +415,38 @@ const applyGateDecision = async (entry: BlockedLogEntry, decision: 'allow' | 'bl
   const { conversationId, commandHash } = entry
   if (updatingDecision.value || !conversationId || !commandHash) return
   error.value = ''
-  return runWithBusy(updatingDecision, async () => {
-    await securityGateApi.addGateDecision({
-      conversationId,
-      decision,
-      rule: entry.ruleName,
-      command: entry.command,
-      commandHash
-    })
-    await loadDecisions()
-  }, err => {
-    error.value = err instanceof Error ? err.message : '写入会话名单失败'
-  })
+  return runWithBusy(
+    updatingDecision,
+    async () => {
+      await securityGateApi.addGateDecision({
+        conversationId,
+        decision,
+        rule: entry.ruleName,
+        command: entry.command,
+        commandHash
+      })
+      await loadDecisions()
+    },
+    err => {
+      error.value = err instanceof Error ? err.message : '写入会话名单失败'
+    }
+  )
 }
 
 const removeGateDecision = async (entry: BlockedLogEntry) => {
   const { conversationId, commandHash } = entry
   if (updatingDecision.value || !conversationId || !commandHash) return
   error.value = ''
-  return runWithBusy(updatingDecision, async () => {
-    await securityGateApi.removeGateDecisions(conversationId, commandHash)
-    await loadDecisions()
-  }, err => {
-    error.value = err instanceof Error ? err.message : '解除会话名单失败'
-  })
+  return runWithBusy(
+    updatingDecision,
+    async () => {
+      await securityGateApi.removeGateDecisions(conversationId, commandHash)
+      await loadDecisions()
+    },
+    err => {
+      error.value = err instanceof Error ? err.message : '解除会话名单失败'
+    }
+  )
 }
 
 const { schedule: scheduleApplyFilters } = useDebouncedAction(applyFilters, 160)

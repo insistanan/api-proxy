@@ -15,19 +15,25 @@ import type { useConfirm } from '@/shared/composables/useConfirm'
 
 vi.mock('vue3-apexcharts', () => ({ default: {} }))
 const { push } = vi.hoisted(() => ({ push: vi.fn() }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push, currentRoute: { value: { params: { type: 'messages' } } } }) }))
-vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn(), setAuthError: vi.fn() }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push, currentRoute: { value: { params: { type: 'messages' } } } })
+}))
+vi.mock('@/shared/stores/auth', () => ({
+  useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn(), setAuthError: vi.fn() })
+}))
 
 type State = Record<string, unknown>
 const setupComponent = async (component: typeof ChannelsView | typeof ChannelEditorDialog) => {
   let state!: State
   const setup = (component as unknown as { setup: (props: object, context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({
-    setup(_props, context) {
-      state = setup({}, { ...context, expose: vi.fn() })
-      return () => null
-    }
-  }))
+  await renderToString(
+    createSSRApp({
+      setup(_props, context) {
+        state = setup({}, { ...context, expose: vi.fn() })
+        return () => null
+      }
+    })
+  )
   return state
 }
 
@@ -39,7 +45,10 @@ const setupView = async () => {
   vi.spyOn(store, 'refreshVisionChannels').mockResolvedValue(undefined)
   const dialog = state.confirmDialog as ReturnType<typeof useConfirm>['dialog']
   return {
-    state, store, remove, dialog,
+    state,
+    store,
+    remove,
+    dialog,
     requestDelete: state.handleDeleteChannel as (id: number, kind?: 'chat') => Promise<void>,
     accept: () => dialog.value.onConfirm(),
     cancel: () => dialog.value['onUpdate:modelValue'](false)
@@ -51,15 +60,32 @@ const saveFromDialog = async (channel: Omit<Channel, 'id' | 'index' | 'latency'>
   await (state.handleSaveChannel as (payload: typeof channel) => Promise<void>)(channel)
 }
 
-beforeEach(() => { setActivePinia(createPinia()); push.mockReset().mockResolvedValue(undefined) })
-afterEach(() => { vi.restoreAllMocks() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  push.mockReset().mockResolvedValue(undefined)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('复制渠道保存', () => {
   const source: Channel = {
-    id: 'source-id', index: 2, name: '供应商A', kind: 'responses', poolId: 'source-pool',
-    serviceType: 'openai', baseUrl: 'https://api.example.com/v1', apiKeys: ['sk-fixture-key']
+    id: 'source-id',
+    index: 2,
+    name: '供应商A',
+    kind: 'responses',
+    poolId: 'source-pool',
+    serviceType: 'openai',
+    baseUrl: 'https://api.example.com/v1',
+    apiKeys: ['sk-fixture-key']
   }
-  const payload = { name: '供应商A (副本)', serviceType: 'openai' as const, baseUrl: source.baseUrl, apiKeys: source.apiKeys, poolId: 'target-pool' }
+  const payload = {
+    name: '供应商A (副本)',
+    serviceType: 'openai' as const,
+    baseUrl: source.baseUrl,
+    apiKeys: source.apiKeys,
+    poolId: 'target-pool'
+  }
 
   it('按渠道自身协议打开草稿，保存为目标协议的新渠道后跳转', async () => {
     const { state, store } = await setupView()
@@ -109,7 +135,9 @@ describe('复制渠道保存', () => {
     const { state, store } = await setupView()
     ;(state.copyChannel as (channel: Channel) => void)(source)
     useDialogStore().channelType = 'chat'
-    const save = vi.spyOn(store, 'saveChannel').mockRejectedValue(new ApiError('收尾失败', 500, undefined, undefined, true))
+    const save = vi
+      .spyOn(store, 'saveChannel')
+      .mockRejectedValue(new ApiError('收尾失败', 500, undefined, undefined, true))
     await saveFromDialog(payload)
     expect(save).toHaveBeenCalledOnce()
     expect(useDialogStore().showAddChannelModal).toBe(false)
@@ -122,7 +150,12 @@ it('全局添加保存到选定协议后留在当前页面', async () => {
   const dialog = useDialogStore()
   dialog.openAddChannelModal('messages', 'default', true)
   dialog.channelType = 'embeddings'
-  const payload = { name: '向量渠道', serviceType: 'openai' as const, baseUrl: 'https://api.example.com/v1', apiKeys: ['fixture-key'] }
+  const payload = {
+    name: '向量渠道',
+    serviceType: 'openai' as const,
+    baseUrl: 'https://api.example.com/v1',
+    apiKeys: ['fixture-key']
+  }
   const save = vi.spyOn(store, 'saveChannel').mockResolvedValue({ message: '渠道添加成功' })
   await saveFromDialog(payload)
   expect(save).toHaveBeenCalledExactlyOnceWith(payload, null, { expectedChannelId: undefined }, 'embeddings')
@@ -132,7 +165,12 @@ it('全局添加保存到选定协议后留在当前页面', async () => {
 
 describe('渠道删除组件确认', () => {
   it('列出跨协议图片理解引用，确认后才向目标协议发出一次删除', async () => {
-    vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockResolvedValue({ channelId: 'target-id', name: '待删除渠道', channelCount: 1, dependents: [{ kind: 'messages', index: 4, name: '引用方' }] })
+    vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockResolvedValue({
+      channelId: 'target-id',
+      name: '待删除渠道',
+      channelCount: 1,
+      dependents: [{ kind: 'messages', index: 4, name: '引用方' }]
+    })
     const env = await setupView()
     await env.requestDelete(2, 'chat')
     expect(channelsApi.getChannelDeletionImpact).toHaveBeenCalledWith('chat', 2)
@@ -146,7 +184,12 @@ describe('渠道删除组件确认', () => {
   })
 
   it('取消确认不执行删除', async () => {
-    vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockResolvedValue({ channelId: 'target-id', name: '待删除渠道', channelCount: 1, dependents: [] })
+    vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockResolvedValue({
+      channelId: 'target-id',
+      name: '待删除渠道',
+      channelCount: 1,
+      dependents: []
+    })
     const env = await setupView()
     await env.requestDelete(0)
     env.cancel()

@@ -55,7 +55,15 @@ export interface ChannelMetrics {
   activeKeepaliveSessions?: number
   /** 按会话与稳定线程、分支、Agent 标识去重；无标识的请求逐个计数。 */
   activeBranches?: number
-  sharedConcurrency?: { baseUrl: string; protocol: string; keyIndex: number; running: number; limit: number; queued: number; cooldownUntil?: number }[]
+  sharedConcurrency?: {
+    baseUrl: string
+    protocol: string
+    keyIndex: number
+    running: number
+    limit: number
+    queued: number
+    cooldownUntil?: number
+  }[]
   /** 有请求缺少稳定分支标识的活跃会话数，此时分支统计可能不完整。 */
   unidentifiedBranchConversations?: number
   // 渠道级三态熔断运行时状态（dashboard API 注入）

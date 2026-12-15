@@ -15,11 +15,7 @@ import { onUnmounted, type Ref } from 'vue'
  * @param interval 刷新间隔（毫秒）
  * @returns { start, stop } 控制句柄
  */
-export function useAutoRefresh(
-  refresh: () => Promise<void> | void,
-  isBusy: Ref<boolean>,
-  interval = 2000,
-) {
+export function useAutoRefresh(refresh: () => Promise<void> | void, isBusy: Ref<boolean>, interval = 2000) {
   let timer: ReturnType<typeof setInterval> | null = null
 
   const stop = () => {

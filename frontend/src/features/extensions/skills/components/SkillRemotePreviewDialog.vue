@@ -6,7 +6,8 @@
     size="lg"
     cancel-text="返回检索结果"
     :busy="remoteInstalling"
-    :confirm="{ text: '安装', disabled: !remotePreview }" @confirm="installRemote"
+    :confirm="{ text: '安装', disabled: !remotePreview }"
+    @confirm="installRemote"
   >
     <UiAlert v-if="remoteError" type="error" class="mb-4">{{ remoteError }}</UiAlert>
     <div v-if="remotePreview" class="text-sm mb-4">{{ remotePreview.description }}</div>
@@ -16,9 +17,7 @@
       <UiBadge v-if="remotePreview.commit" size="small" label :title="remotePreview.commit"
         >提交 {{ remotePreview.commit.slice(0, 7) }}</UiBadge
       >
-      <UiBadge v-if="remotePreview.containsScripts" size="small" color="warning" label
-        >包含 scripts/，请先审阅</UiBadge
-      >
+      <UiBadge v-if="remotePreview.containsScripts" size="small" color="warning" label>包含 scripts/，请先审阅</UiBadge>
       <UiButton
         v-if="remotePreview.repositoryUrl"
         :href="remotePreview.repositoryUrl"
@@ -55,7 +54,8 @@
       检测到同名副本 · {{ existing.map(item => item.agent).join('、') }}
     </p>
     <UiAlert type="warning" class="mb-4"
-      >安装到项目 Skills 目录，并更新已勾选的客户端副本。安装会整目录替换同名 Skill；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
+      >安装到项目 Skills 目录，并更新已勾选的客户端副本。安装会整目录替换同名
+      Skill；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
     >
     <div v-if="remotePreview" class="file-list">
       <div class="text-xs text-muted-foreground mb-2">将安装的文件</div>

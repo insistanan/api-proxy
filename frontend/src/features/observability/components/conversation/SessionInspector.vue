@@ -3,12 +3,8 @@
     <div v-if="!compact" class="inspector-toolbar mb-2">
       <div class="flex items-center gap-2">
         <UiToggleGroup v-model="viewMode">
-          <UiButton value="structured" size="small">
-            对话内容
-          </UiButton>
-          <UiButton value="raw" size="small" prepend-icon="mdi-code-json">
-            原始 JSON
-          </UiButton>
+          <UiButton value="structured" size="small"> 对话内容 </UiButton>
+          <UiButton value="raw" size="small" prepend-icon="mdi-code-json"> 原始 JSON </UiButton>
         </UiToggleGroup>
       </div>
       <div class="flex items-center gap-2">
@@ -23,12 +19,7 @@
         >
           {{ curlCopied ? '已复制 cURL' : '复制为 cURL' }}
         </UiButton>
-        <UiButton
-          size="small"
-          variant="tonal"
-          prepend-icon="mdi-content-copy"
-          @click="copyRawBody"
-        >
+        <UiButton size="small" variant="tonal" prepend-icon="mdi-content-copy" @click="copyRawBody">
           {{ rawCopied ? '已复制' : '复制正文' }}
         </UiButton>
       </div>
@@ -50,14 +41,21 @@
       >
         <details v-if="block.muted" class="trace-history">
           <summary>{{ block.label }}（客户端携带的历史回复）</summary>
-          <JsonPreviewTrigger :data="block.text" :title="block.label" :disabled="!isJsonBlock(block.text)"><ClampText :text="block.text" :max-height="220" /></JsonPreviewTrigger>
+          <JsonPreviewTrigger :data="block.text" :title="block.label" :disabled="!isJsonBlock(block.text)"
+            ><ClampText :text="block.text" :max-height="220"
+          /></JsonPreviewTrigger>
         </details>
         <template v-else>
           <div class="trace-block-head">
             <span class="trace-label">{{ block.label }}</span>
             <span v-if="block.meta" class="trace-meta">{{ block.meta }}</span>
           </div>
-          <JsonPreviewTrigger :data="block.text" :title="block.label" :disabled="block.kind !== 'tool_call' && !isJsonBlock(block.text)"><ClampText :text="block.text" :max-height="block.kind === 'tool_call' ? 200 : 260" /></JsonPreviewTrigger>
+          <JsonPreviewTrigger
+            :data="block.text"
+            :title="block.label"
+            :disabled="block.kind !== 'tool_call' && !isJsonBlock(block.text)"
+            ><ClampText :text="block.text" :max-height="block.kind === 'tool_call' ? 200 : 260"
+          /></JsonPreviewTrigger>
         </template>
       </div>
     </div>
@@ -65,7 +63,14 @@
     <!-- 无法解析或无结构化消息时退回 JSON -->
     <div v-else-if="viewMode === 'structured'" class="rounded border">
       <EmptyState variant="inline" icon="mdi-file-cog-outline" :title="parsed.notice || '没有可展示的结构化内容'" />
-      <JsonBodyPane v-if="body" :body="body" :wrap="wrap" title="请求与响应正文" :meta="url" class="px-4 pb-4 text-left" />
+      <JsonBodyPane
+        v-if="body"
+        :body="body"
+        :wrap="wrap"
+        title="请求与响应正文"
+        :meta="url"
+        class="px-4 pb-4 text-left"
+      />
     </div>
 
     <!-- 原始 JSON 视图 -->
@@ -123,21 +128,26 @@ const parsed = computed(() => {
 })
 const blocks = computed(() => buildTraceBlocks(parsed.value.items, { foldAssistantHistory: props.historyInput }))
 
-watch(() => props.body, () => {
-  structuredExpanded.value = false
-  copyError.value = ''
-})
+watch(
+  () => props.body,
+  () => {
+    structuredExpanded.value = false
+    copyError.value = ''
+  }
+)
 const canReplay = computed(() => Boolean(props.body && props.body.trim()))
 
 async function copyRawBody() {
   if (!props.body) return
   copyError.value = ''
-  if (!await copyText(props.body)) {
+  if (!(await copyText(props.body))) {
     copyError.value = '复制正文失败'
     return
   }
   rawCopied.value = true
-  setTimeout(() => { rawCopied.value = false }, 2000)
+  setTimeout(() => {
+    rawCopied.value = false
+  }, 2000)
 }
 
 async function copyCurlCommand() {
@@ -145,12 +155,14 @@ async function copyCurlCommand() {
   copyError.value = ''
   const url = new URL(props.url || '/v1/messages', window.location.origin).href
   const curl = `curl -X ${props.method || 'POST'} "${url}" \\\n  -H "Content-Type: application/json" \\\n  -d '${props.body.replace(/'/g, "'\\''")}'`
-  if (!await copyText(curl)) {
+  if (!(await copyText(curl))) {
     copyError.value = '复制 cURL 失败'
     return
   }
   curlCopied.value = true
-  setTimeout(() => { curlCopied.value = false }, 2000)
+  setTimeout(() => {
+    curlCopied.value = false
+  }, 2000)
 }
 </script>
 

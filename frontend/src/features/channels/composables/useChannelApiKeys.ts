@@ -73,7 +73,7 @@ export function useChannelApiKeys(form: ChannelFormState) {
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined
   // 复制失败保留明确反馈，不把未成功的复制显示为成功。
   const copyApiKey = async (key: string, index: number) => {
-    if (!await copyText(key)) {
+    if (!(await copyText(key))) {
       apiKeyError.value = '复制密钥失败，请检查浏览器剪贴板权限'
       return
     }

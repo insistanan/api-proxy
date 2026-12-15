@@ -28,7 +28,10 @@ describe('小蛇用量寻路', () => {
 
   it('分散且不规则的用量分布不会遗漏食物或形成局部循环', () => {
     let seed = 1927
-    const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+    const random = () => {
+      seed = (seed * 16807) % 2147483647
+      return seed / 2147483647
+    }
     for (let round = 0; round < 30; round++) {
       const foods = Array.from({ length: 365 }, (_, i) => i).filter(() => random() < 0.25)
       const path = planCalendarSnake(365, round % 7, foods, random)

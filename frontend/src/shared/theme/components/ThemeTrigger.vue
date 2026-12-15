@@ -45,13 +45,23 @@ const theme = useTheme()
 const now = ref(Date.now())
 const clockText = computed(() => formatClockTime(now.value, undefined, true))
 const clockDateTime = computed(() => new Date(now.value).toISOString())
-const themeName = computed(() => THEME_PRESETS.find(preset => preset.id === theme.preset)?.name ?? THEME_OPTIONS.palette[theme.settings.palette])
-const modeName = computed(() => theme.settings.mode === 'system' ? `跟随系统 · 当前${theme.isDark ? '暗色' : '亮色'}` : theme.isDark ? '暗色模式' : '亮色模式')
+const themeName = computed(
+  () => THEME_PRESETS.find(preset => preset.id === theme.preset)?.name ?? THEME_OPTIONS.palette[theme.settings.palette]
+)
+const modeName = computed(() =>
+  theme.settings.mode === 'system'
+    ? `跟随系统 · 当前${theme.isDark ? '暗色' : '亮色'}`
+    : theme.isDark
+      ? '暗色模式'
+      : '亮色模式'
+)
 
 let clockTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
-  clockTimer = setInterval(() => { now.value = Date.now() }, 1000)
+  clockTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
 })
 
 onUnmounted(() => {
@@ -60,8 +70,16 @@ onUnmounted(() => {
 </script>
 
 <style>
-.theme-trigger { gap: 7px !important; padding-inline: 9px !important; }
-.theme-clock { font-variant-numeric: tabular-nums; font-size: 12px; letter-spacing: .025em; white-space: nowrap; }
+.theme-trigger {
+  gap: 7px !important;
+  padding-inline: 9px !important;
+}
+.theme-clock {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+}
 .theme-popover {
   width: 540px;
   max-height: min(760px, var(--reka-popover-content-available-height));
@@ -77,9 +95,18 @@ onUnmounted(() => {
   padding: 1px 1px 13px;
   margin-bottom: 15px;
 }
-.theme-popover__heading > div { display: grid; gap: 2px; }
-.theme-popover__eyebrow { color: var(--muted-foreground); font-size: 11px; }
-.theme-popover__heading strong { font-size: 15px; font-weight: 700; }
+.theme-popover__heading > div {
+  display: grid;
+  gap: 2px;
+}
+.theme-popover__eyebrow {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.theme-popover__heading strong {
+  font-size: 15px;
+  font-weight: 700;
+}
 .theme-popover__mode {
   border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
   border-radius: var(--radius-badge);

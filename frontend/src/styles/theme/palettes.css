@@ -1,6 +1,23 @@
-:root, [data-palette='ink'] { --primary: #3e4da8; --primary-foreground: #fff; --palette-tint: 0%; }
-[data-palette='ocean'] { --primary: #126591; --primary-foreground: #fff; --palette-tint: 5%; --chart-1: #227ca6; --chart-10: #388ba3; }
-[data-palette='forest'] { --primary: #236e4e; --primary-foreground: #fff; --palette-tint: 5%; --chart-1: #388167; --chart-10: #5b8654; }
+:root,
+[data-palette='ink'] {
+  --primary: #3e4da8;
+  --primary-foreground: #fff;
+  --palette-tint: 0%;
+}
+[data-palette='ocean'] {
+  --primary: #126591;
+  --primary-foreground: #fff;
+  --palette-tint: 5%;
+  --chart-1: #227ca6;
+  --chart-10: #388ba3;
+}
+[data-palette='forest'] {
+  --primary: #236e4e;
+  --primary-foreground: #fff;
+  --palette-tint: 5%;
+  --chart-1: #388167;
+  --chart-10: #5b8654;
+}
 [data-palette='sunset'] {
   /* 落日亮色主色偏向赤陶暖红橙，与熔断琥珀黄拉开区分 */
   --primary: #b83f2a;
@@ -19,15 +36,21 @@
   --chart-1: #a94784;
   --chart-10: #8c62a6;
 }
-[data-theme-mode='dark'], [data-theme-mode='dark'] [data-palette='ink'] { --primary: #8c99e6; --primary-foreground: #0c0f15; }
-[data-theme-mode='dark'][data-palette='ocean'], [data-theme-mode='dark'] [data-palette='ocean'] {
+[data-theme-mode='dark'],
+[data-theme-mode='dark'] [data-palette='ink'] {
+  --primary: #8c99e6;
+  --primary-foreground: #0c0f15;
+}
+[data-theme-mode='dark'][data-palette='ocean'],
+[data-theme-mode='dark'] [data-palette='ocean'] {
   --primary: #74c4ec;
   --primary-foreground: #08202d;
   --group-surface: #111c26;
   --panel-neutral: #192634;
   --popover: #203042;
 }
-[data-theme-mode='dark'][data-palette='forest'], [data-theme-mode='dark'] [data-palette='forest'] {
+[data-theme-mode='dark'][data-palette='forest'],
+[data-theme-mode='dark'] [data-palette='forest'] {
   /* 森林暗色主色取松青碧色，活跃/成功用明快叶绿，避免撞色 */
   --primary: #52b7a5;
   --primary-foreground: #09211d;
@@ -37,7 +60,8 @@
   --panel-neutral: #192723;
   --popover: #20322c;
 }
-[data-theme-mode='dark'][data-palette='sunset'], [data-theme-mode='dark'] [data-palette='sunset'] {
+[data-theme-mode='dark'][data-palette='sunset'],
+[data-theme-mode='dark'] [data-palette='sunset'] {
   --primary: #f09e72;
   --primary-foreground: #2e170a;
   --warning: #e4ba5a;
@@ -45,7 +69,8 @@
   --panel-neutral: #271f1c;
   --popover: #322723;
 }
-[data-theme-mode='dark'][data-palette='rose'], [data-theme-mode='dark'] [data-palette='rose'] {
+[data-theme-mode='dark'][data-palette='rose'],
+[data-theme-mode='dark'] [data-palette='rose'] {
   --primary: #e48fc2;
   --primary-foreground: #301123;
   --destructive: #f06e6e;
@@ -89,7 +114,8 @@
   --chart-failure: #c34567;
   --chart-info: #387c9c;
 }
-[data-theme-mode='dark'][data-palette='pop'], [data-theme-mode='dark'] [data-palette='pop'] {
+[data-theme-mode='dark'][data-palette='pop'],
+[data-theme-mode='dark'] [data-palette='pop'] {
   /* 柔和莓粉降低暗底刺眼度，并拉开 3 级紫调表面阶梯 */
   --primary: #e282cd;
   --primary-foreground: #2e0f29;
@@ -159,7 +185,8 @@
   --chart-failure: #b06f79;
   --chart-info: #528399;
 }
-[data-theme-mode='dark'][data-palette='breeze'], [data-theme-mode='dark'] [data-palette='breeze'] {
+[data-theme-mode='dark'][data-palette='breeze'],
+[data-theme-mode='dark'] [data-palette='breeze'] {
   /* 清岚暗色主按钮采用深青蓝底配亮白字，同时保持清晰 3 级层次 */
   --primary: #258496;
   --primary-foreground: #f4fbfc;

@@ -56,21 +56,25 @@ export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>)
   const maxRequestsHistory = ref(new Map<number, number>())
 
   // 更新历史最大值（只在当前最大值更大时更新，保持历史峰值）
-  watch(activityMap, newMap => {
-    for (const channelIndex of maxRequestsHistory.value.keys()) {
-      if (!newMap.has(channelIndex)) maxRequestsHistory.value.delete(channelIndex)
-    }
-    for (const [channelIndex, activity] of newMap.entries()) {
-      if (!activity.segments || activity.segments.length === 0) continue
-
-      const currentMax = peakRequests(activity.segments, 0)
-      const historicalMax = maxRequestsHistory.value.get(channelIndex) ?? 0
-
-      if (currentMax > historicalMax) {
-        maxRequestsHistory.value.set(channelIndex, currentMax)
+  watch(
+    activityMap,
+    newMap => {
+      for (const channelIndex of maxRequestsHistory.value.keys()) {
+        if (!newMap.has(channelIndex)) maxRequestsHistory.value.delete(channelIndex)
       }
-    }
-  }, { immediate: true })
+      for (const [channelIndex, activity] of newMap.entries()) {
+        if (!activity.segments || activity.segments.length === 0) continue
+
+        const currentMax = peakRequests(activity.segments, 0)
+        const historicalMax = maxRequestsHistory.value.get(channelIndex) ?? 0
+
+        if (currentMax > historicalMax) {
+          maxRequestsHistory.value.set(channelIndex, currentMax)
+        }
+      }
+    },
+    { immediate: true }
+  )
 
   // 获取渠道的活跃度数据
   const getChannelActivity = (channelIndex: number): ChannelRecentActivity | undefined => {
@@ -82,12 +86,23 @@ export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>)
     const cache = new Map<number, ActivityBar[]>()
     const storeBars = (channelIndex: number, bars: ActivityBar[]) => {
       const oldBars = previous?.get(channelIndex)
-      const unchanged = oldBars && oldBars.length === bars.length && bars.every((bar, index) => {
-        const old = oldBars[index]
-        return bar.x === old.x && bar.y === old.y && bar.width === old.width && bar.height === old.height &&
-          bar.radius === old.radius && bar.color === old.color && bar.level === old.level &&
-          bar.gradientKey === old.gradientKey && bar.latest === old.latest
-      })
+      const unchanged =
+        oldBars &&
+        oldBars.length === bars.length &&
+        bars.every((bar, index) => {
+          const old = oldBars[index]
+          return (
+            bar.x === old.x &&
+            bar.y === old.y &&
+            bar.width === old.width &&
+            bar.height === old.height &&
+            bar.radius === old.radius &&
+            bar.color === old.color &&
+            bar.level === old.level &&
+            bar.gradientKey === old.gradientKey &&
+            bar.latest === old.latest
+          )
+        })
       // 保留未变化的派生数组，让波形组件跳过与自身无关的指标刷新。
       cache.set(channelIndex, oldBars && unchanged ? oldBars : bars)
     }

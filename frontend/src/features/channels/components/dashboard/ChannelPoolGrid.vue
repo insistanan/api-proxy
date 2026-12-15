@@ -12,7 +12,8 @@
         <UiInput
           ref="searchInput"
           v-model="channelQuery"
-          aria-label="搜索分组内渠道" placeholder="名称、地址或模型（/）"
+          aria-label="搜索分组内渠道"
+          placeholder="名称、地址或模型（/）"
           prepend-inner-icon="mdi-magnify"
           density="compact"
           hide-details
@@ -59,108 +60,153 @@
     </EmptyState>
     <div v-else class="pool-grid" :class="{ 'is-single': comparing || visiblePoolViews.length <= 1 }">
       <div v-for="(column, columnIndex) in poolColumns" :key="columnIndex" class="pool-column">
-      <section
-        v-for="{ pool, order } in column"
-        :id="pool.id === FREE_POOL_ID ? freeChannelAnchor : undefined"
-        :key="pool.id"
-        :tabindex="pool.id === FREE_POOL_ID ? -1 : undefined"
-        class="pool-card panel-surface"
-        :class="{ 'is-default': pool.id === 'default', 'is-collapsed': collapsedPools.has(pool.id) }"
-        :style="{ order }"
-      >
-        <FreeChannelPool v-if="pool.id === FREE_POOL_ID">
-          <template #summary>
-            <slot v-for="channel in pool.channels" :key="channel.id || channel.index" name="free-summary" :channel="channel"></slot>
-          </template>
-          <template #activity>
-            <slot v-for="channel in pool.channels" :key="channel.id || channel.index" name="free-activity" :channel="channel"></slot>
-          </template>
-        </FreeChannelPool>
-        <template v-else>
-        <header class="pool-card-header">
-          <button type="button" class="pool-card-toggle" :aria-expanded="!collapsedPools.has(pool.id)" :aria-controls="`pool-${channelType}-${pool.id}`" @click="togglePool(pool.id)">
-            <UiIcon size="18">{{ collapsedPools.has(pool.id) ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</UiIcon>
-            <span class="pool-identity">
-            <span class="pool-name" :title="pool.name">{{ pool.name }}</span>
-            <span class="pool-rule" :title="pool.id === 'default' ? undefined : pool.modelMatcher">
-              <template v-if="pool.id === 'default'">未匹配或命中分组不可用时使用</template>
-              <template v-else>匹配：{{ pool.modelMatcher }}</template>
-            </span>
-            </span>
-          </button>
-          <div class="flex items-center gap-1">
-            <span class="pool-channel-count">{{ pool.channels.length }} 个渠道</span>
-            <UiButton icon="mdi-plus" size="x-small" variant="text" :title="`添加渠道到 ${pool.name}`" :aria-label="`添加渠道到 ${pool.name}`" @click="emit('addChannel', pool.id)" />
-            <UiButton v-if="pool.id !== 'default'" icon size="x-small" variant="text" title="编辑分组" :aria-label="`编辑分组 ${pool.name}`" @click="openEditDialog(pool)">
-              <UiIcon size="small">mdi-pencil</UiIcon>
-            </UiButton>
-            <UiButton
-              v-if="pool.id !== 'default'"
-              icon
-              size="x-small"
-              color="error"
-              variant="text"
-              title="删除分组"
-              :aria-label="`删除分组 ${pool.name}`"
-              @click="openDeletePoolDialog(pool)"
-            >
-              <UiIcon size="small">mdi-delete</UiIcon>
-            </UiButton>
-          </div>
-        </header>
-        <div :id="`pool-${channelType}-${pool.id}`">
-        <draggable
-          v-if="!collapsedPools.has(pool.id)"
-          :list="pool.channels"
-          item-key="id"
-          handle=".drag-handle"
-          :disabled="!canArrange"
-          :group="{ name: `channel-pools-${channelType}`, pull: true, put: true }"
-          :animation="dragDuration"
-          :scroll="true"
-          :scroll-sensitivity="90"
-          :scroll-speed="18"
-          :empty-insert-threshold="48"
-          ghost-class="pool-ghost"
-          chosen-class="pool-chosen"
-          drag-class="pool-dragging"
-          class="pool-channel-list"
-          :force-fallback="true"
-          :fallback-on-body="true"
-          @change="scheduleLayoutSave"
+        <section
+          v-for="{ pool, order } in column"
+          :id="pool.id === FREE_POOL_ID ? freeChannelAnchor : undefined"
+          :key="pool.id"
+          :tabindex="pool.id === FREE_POOL_ID ? -1 : undefined"
+          class="pool-card panel-surface"
+          :class="{ 'is-default': pool.id === 'default', 'is-collapsed': collapsedPools.has(pool.id) }"
+          :style="{ order }"
         >
-          <template #item="{ element, index }">
-            <div :id="element.id ? channelAnchorId(channelType, element.id) : undefined" class="pool-drag-item" tabindex="-1">
+          <FreeChannelPool v-if="pool.id === FREE_POOL_ID">
+            <template #summary>
               <slot
-                name="channel"
-                :channel="element"
-                :index="isFiltering ? priorities.get(element.id) : index"
-                :comparing="comparing"
-                :can-arrange="canArrange && !!element.id"
-                :open-move="() => openMove(pool, element)"
-                :pool="pool"
-                :move_to_top="() => moveWithinPool(pool, index, 0)"
-                :move_to_bottom="() => moveWithinPool(pool, index, pool.channels.length - 1)"
+                v-for="channel in pool.channels"
+                :key="channel.id || channel.index"
+                name="free-summary"
+                :channel="channel"
+              ></slot>
+            </template>
+            <template #activity>
+              <slot
+                v-for="channel in pool.channels"
+                :key="channel.id || channel.index"
+                name="free-activity"
+                :channel="channel"
+              ></slot>
+            </template>
+          </FreeChannelPool>
+          <template v-else>
+            <header class="pool-card-header">
+              <button
+                type="button"
+                class="pool-card-toggle"
+                :aria-expanded="!collapsedPools.has(pool.id)"
+                :aria-controls="`pool-${channelType}-${pool.id}`"
+                @click="togglePool(pool.id)"
               >
-                <div class="pool-channel-row" @click="emit('edit', element)">
-                  <span class="drag-handle"><UiIcon size="small">mdi-drag-vertical</UiIcon></span>
-                  <span class="pool-index">{{ index + 1 }}</span>
-                  <ChannelStatusBadge :status="element.status || 'active'" />
-                  <div class="pool-channel-main">
-                    <span class="font-medium">{{ element.name }}</span>
-                    <span class="text-xs text-muted-foreground">{{ channelServiceLabel(props.channelType, element.serviceType) }}</span>
+                <UiIcon size="18">{{ collapsedPools.has(pool.id) ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</UiIcon>
+                <span class="pool-identity">
+                  <span class="pool-name" :title="pool.name">{{ pool.name }}</span>
+                  <span class="pool-rule" :title="pool.id === 'default' ? undefined : pool.modelMatcher">
+                    <template v-if="pool.id === 'default'">未匹配或命中分组不可用时使用</template>
+                    <template v-else>匹配：{{ pool.modelMatcher }}</template>
+                  </span>
+                </span>
+              </button>
+              <div class="flex items-center gap-1">
+                <span class="pool-channel-count">{{ pool.channels.length }} 个渠道</span>
+                <UiButton
+                  icon="mdi-plus"
+                  size="x-small"
+                  variant="text"
+                  :title="`添加渠道到 ${pool.name}`"
+                  :aria-label="`添加渠道到 ${pool.name}`"
+                  @click="emit('addChannel', pool.id)"
+                />
+                <UiButton
+                  v-if="pool.id !== 'default'"
+                  icon
+                  size="x-small"
+                  variant="text"
+                  title="编辑分组"
+                  :aria-label="`编辑分组 ${pool.name}`"
+                  @click="openEditDialog(pool)"
+                >
+                  <UiIcon size="small">mdi-pencil</UiIcon>
+                </UiButton>
+                <UiButton
+                  v-if="pool.id !== 'default'"
+                  icon
+                  size="x-small"
+                  color="error"
+                  variant="text"
+                  title="删除分组"
+                  :aria-label="`删除分组 ${pool.name}`"
+                  @click="openDeletePoolDialog(pool)"
+                >
+                  <UiIcon size="small">mdi-delete</UiIcon>
+                </UiButton>
+              </div>
+            </header>
+            <div :id="`pool-${channelType}-${pool.id}`">
+              <draggable
+                v-if="!collapsedPools.has(pool.id)"
+                :list="pool.channels"
+                item-key="id"
+                handle=".drag-handle"
+                :disabled="!canArrange"
+                :group="{ name: `channel-pools-${channelType}`, pull: true, put: true }"
+                :animation="dragDuration"
+                :scroll="true"
+                :scroll-sensitivity="90"
+                :scroll-speed="18"
+                :empty-insert-threshold="48"
+                ghost-class="pool-ghost"
+                chosen-class="pool-chosen"
+                drag-class="pool-dragging"
+                class="pool-channel-list"
+                :force-fallback="true"
+                :fallback-on-body="true"
+                @change="scheduleLayoutSave"
+              >
+                <template #item="{ element, index }">
+                  <div
+                    :id="element.id ? channelAnchorId(channelType, element.id) : undefined"
+                    class="pool-drag-item"
+                    tabindex="-1"
+                  >
+                    <slot
+                      name="channel"
+                      :channel="element"
+                      :index="isFiltering ? priorities.get(element.id) : index"
+                      :comparing="comparing"
+                      :can-arrange="canArrange && !!element.id"
+                      :open-move="() => openMove(pool, element)"
+                      :pool="pool"
+                      :move_to_top="() => moveWithinPool(pool, index, 0)"
+                      :move_to_bottom="() => moveWithinPool(pool, index, pool.channels.length - 1)"
+                    >
+                      <div class="pool-channel-row" @click="emit('edit', element)">
+                        <span class="drag-handle"><UiIcon size="small">mdi-drag-vertical</UiIcon></span>
+                        <span class="pool-index">{{ index + 1 }}</span>
+                        <ChannelStatusBadge :status="element.status || 'active'" />
+                        <div class="pool-channel-main">
+                          <span class="font-medium">{{ element.name }}</span>
+                          <span class="text-xs text-muted-foreground">{{
+                            channelServiceLabel(props.channelType, element.serviceType)
+                          }}</span>
+                        </div>
+                      </div>
+                    </slot>
                   </div>
-                </div>
-              </slot>
+                </template>
+              </draggable>
+              <EmptyState
+                v-if="!collapsedPools.has(pool.id) && pool.channels.length === 0"
+                variant="inline"
+                icon="mdi-tray-arrow-down"
+                title="分组内暂无渠道"
+                description="可从其他分组移入"
+              >
+                <UiButton size="small" variant="tonal" @click="emit('addChannel', pool.id)"
+                  >添加到 {{ pool.name }}</UiButton
+                >
+              </EmptyState>
             </div>
           </template>
-        </draggable>
-        <EmptyState v-if="!collapsedPools.has(pool.id) && pool.channels.length === 0" variant="inline" icon="mdi-tray-arrow-down" title="分组内暂无渠道" description="可从其他分组移入">
-          <UiButton size="small" variant="tonal" @click="emit('addChannel', pool.id)">添加到 {{ pool.name }}</UiButton>
-        </EmptyState>
-        </div>
-        </template>
-      </section>
+        </section>
       </div>
     </div>
   </section>
@@ -186,7 +232,14 @@
       </div>
     </header>
     <div class="vision-channel-list">
-      <div v-for="channel in visionChannels" :id="channel.id ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined" :key="`${channel.kind ?? channelType}-${channel.id ?? channel.index}`" class="vision-channel-row" tabindex="-1" @click="emit('edit', channel)">
+      <div
+        v-for="channel in visionChannels"
+        :id="channel.id ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined"
+        :key="`${channel.kind ?? channelType}-${channel.id ?? channel.index}`"
+        class="vision-channel-row"
+        tabindex="-1"
+        @click="emit('edit', channel)"
+      >
         <UiIcon size="small" color="primary">mdi-image-search-outline</UiIcon>
         <ChannelStatusBadge :status="channel.status || 'active'" />
         <UiButton
@@ -201,46 +254,79 @@
         >
           恢复
         </UiButton>
-        <button type="button" class="font-medium truncate" :title="channel.name" @click.stop="emit('edit', channel)">{{ channel.name }}</button>
+        <button type="button" class="font-medium truncate" :title="channel.name" @click.stop="emit('edit', channel)">
+          {{ channel.name }}
+        </button>
         <ChannelWebsiteLink :channel="channel" />
         <UiBadge v-if="channel.kind && channel.kind !== props.channelType" size="x-small" variant="text">
           {{ protocolLabel(channel.kind) }}
         </UiBadge>
-        <span class="text-xs text-muted-foreground">{{ channelServiceLabel(channel.kind ?? props.channelType, channel.serviceType) }}</span>
+        <span class="text-xs text-muted-foreground">{{
+          channelServiceLabel(channel.kind ?? props.channelType, channel.serviceType)
+        }}</span>
         <PoolChannelActivity :activity="channel.id ? channelStore.poolActivityByID.get(channel.id) : undefined" />
         <UiBadge size="x-small" variant="outlined">
           <UiIcon start size="x-small">mdi-key</UiIcon>{{ channel.apiKeys?.length || 0 }}
         </UiBadge>
         <div class="vision-channel-actions" @click.stop>
-          <slot name="vision-actions" :channel="channel" ></slot>
-          <UiButton icon size="x-small" color="error" variant="text" title="删除渠道" @click="emit('delete', channel.index, channel.kind)">
+          <slot name="vision-actions" :channel="channel"></slot>
+          <UiButton
+            icon
+            size="x-small"
+            color="error"
+            variant="text"
+            title="删除渠道"
+            @click="emit('delete', channel.index, channel.kind)"
+          >
             <UiIcon size="small">mdi-delete</UiIcon>
           </UiButton>
         </div>
       </div>
-      <EmptyState v-if="visionChannels.length === 0" variant="inline" icon="mdi-image-multiple-outline" title="暂无公用图片理解渠道" description="点击右上角 + 新建，或在渠道的编排设置中把它加入公用池。" />
+      <EmptyState
+        v-if="visionChannels.length === 0"
+        variant="inline"
+        icon="mdi-image-multiple-outline"
+        title="暂无公用图片理解渠道"
+        description="点击右上角 + 新建，或在渠道的编排设置中把它加入公用池。"
+      />
     </div>
   </section>
 
   <section v-if="excludedChannels.length" class="vision-pool-section">
     <header class="vision-pool-header"><span class="text-sm font-medium">未参与调度的渠道</span></header>
     <div class="vision-channel-list">
-      <div v-for="channel in excludedChannels" :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined" :key="channel.index" class="vision-channel-row" tabindex="-1">
+      <div
+        v-for="channel in excludedChannels"
+        :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined"
+        :key="channel.index"
+        class="vision-channel-row"
+        tabindex="-1"
+      >
         <ChannelStatusBadge :status="channel.status || 'active'" />
-        <button type="button" class="font-medium truncate" :title="channel.name" @click.stop="emit('edit', channel)">{{ channel.name }}</button>
+        <button type="button" class="font-medium truncate" :title="channel.name" @click.stop="emit('edit', channel)">
+          {{ channel.name }}
+        </button>
         <UiButton size="x-small" variant="text" @click="emit('edit', channel)">配置</UiButton>
-        <UiButton size="x-small" color="error" variant="text" @click="emit('delete', channel.index, channelType)">删除</UiButton>
+        <UiButton size="x-small" color="error" variant="text" @click="emit('delete', channel.index, channelType)"
+          >删除</UiButton
+        >
       </div>
     </div>
   </section>
 
   <AppDialog
-    v-model="poolDialog" :busy="saving" :title="editingPool ? '编辑分组' : '新建分组'" size="sm" :cancel-action="requestClosePool"
-    :confirm="{ text: '保存', loading: saving, disabled: !poolName.trim() || !normalizedPoolMatcher }" @confirm="savePool"
+    v-model="poolDialog"
+    :busy="saving"
+    :title="editingPool ? '编辑分组' : '新建分组'"
+    size="sm"
+    :cancel-action="requestClosePool"
+    :confirm="{ text: '保存', loading: saving, disabled: !poolName.trim() || !normalizedPoolMatcher }"
+    @confirm="savePool"
   >
     <UiInput v-model="poolName" label="名称" density="compact" autofocus />
     <UiSelect
-      v-model="poolMatcher" searchable
+      v-model="poolMatcher"
+      searchable
       creatable
       label="模型名称包含"
       :items="matcherOptions"
@@ -249,8 +335,12 @@
   </AppDialog>
 
   <AppDialog
-    v-model="moveOpen" size="sm" :title="`移动 ${moving?.name ?? '渠道'}`"
-    :busy="layoutSaving" :confirm="{ text: '保存调度顺序', disabled: !moveAllowed }" @confirm="confirmMove"
+    v-model="moveOpen"
+    size="sm"
+    :title="`移动 ${moving?.name ?? '渠道'}`"
+    :busy="layoutSaving"
+    :confirm="{ text: '保存调度顺序', disabled: !moveAllowed }"
+    @confirm="confirmMove"
   >
     <div class="grid gap-4">
       <UiSelect v-model="destination" label="目标分组" :items="destinations" @update:model-value="beforeId = ''" />
@@ -329,7 +419,8 @@ const freeChannelAnchor = computed(() => {
   const id = props.channels.find(channel => channel.builtinProvider)?.id
   return id ? channelAnchorId(props.channelType, id) : undefined
 })
-const dragDuration = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 150
+const dragDuration =
+  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 150
 const loading = ref(false)
 const saving = ref(false)
 const layoutSaving = ref(false)
@@ -343,8 +434,11 @@ const preparingDelete = ref(false)
 const poolName = ref('')
 const poolMatcher = ref<string | null>('')
 const { askConfirm, dialog: discardDialog } = useConfirm()
-const poolDirty = computed(() => poolName.value !== (editingPool.value?.name ?? '') ||
-  (poolMatcher.value ?? '') !== (editingPool.value?.modelMatcher ?? ''))
+const poolDirty = computed(
+  () =>
+    poolName.value !== (editingPool.value?.name ?? '') ||
+    (poolMatcher.value ?? '') !== (editingPool.value?.modelMatcher ?? '')
+)
 
 function requestClosePool() {
   if (!poolDirty.value) {
@@ -354,7 +448,9 @@ function requestClosePool() {
   askConfirm({
     message: '分组修改尚未保存，放弃修改并关闭吗？',
     confirmText: '放弃修改',
-    action: () => { poolDialog.value = false }
+    action: () => {
+      poolDialog.value = false
+    }
   })
 }
 
@@ -366,13 +462,17 @@ const searchInput = ref<{ $el?: HTMLElement }>()
 const isFiltering = computed(() => Boolean((channelQuery.value ?? '').trim()) || statusFilter.value !== 'all')
 const viewMode = ref<'layout' | 'compare'>('layout')
 const comparing = computed(() => viewMode.value === 'compare')
-const canArrange = computed(() => !isFiltering.value && !comparing.value && !layoutSaving.value && !loading.value && !poolError.value)
-const priorities = computed(() => new Map(poolViews.value.flatMap(pool =>
-  pool.channels.map((item, index) => [item.id, index] as const)
-)))
+const canArrange = computed(
+  () => !isFiltering.value && !comparing.value && !layoutSaving.value && !loading.value && !poolError.value
+)
+const priorities = computed(
+  () => new Map(poolViews.value.flatMap(pool => pool.channels.map((item, index) => [item.id, index] as const)))
+)
 const collapsedPools = ref(new Set<string>())
 const collapsiblePools = computed(() => poolViews.value.filter(pool => pool.id !== FREE_POOL_ID))
-const allPoolsCollapsed = computed(() => collapsiblePools.value.length > 0 && collapsiblePools.value.every(pool => collapsedPools.value.has(pool.id)))
+const allPoolsCollapsed = computed(
+  () => collapsiblePools.value.length > 0 && collapsiblePools.value.every(pool => collapsedPools.value.has(pool.id))
+)
 const toggleAllPools = () => {
   collapsedPools.value = allPoolsCollapsed.value ? new Set() : new Set(collapsiblePools.value.map(pool => pool.id))
 }
@@ -392,9 +492,12 @@ const destination = ref('')
 const beforeId = ref('')
 const destinations = computed(() => collapsiblePools.value.map(pool => ({ title: pool.name, value: pool.id })))
 const targetPool = computed(() => collapsiblePools.value.find(pool => pool.id === destination.value))
-const sourcePool = computed(() => collapsiblePools.value.find(pool => pool.channels.some(item => item.id === moving.value?.id)))
+const sourcePool = computed(() =>
+  collapsiblePools.value.find(pool => pool.channels.some(item => item.id === moving.value?.id))
+)
 const positions = computed(() => [
-  ...(targetPool.value?.channels ?? []).filter(item => item.id && item.id !== moving.value?.id)
+  ...(targetPool.value?.channels ?? [])
+    .filter(item => item.id && item.id !== moving.value?.id)
     .map(item => ({ title: `在 ${item.name} 之前`, value: item.id! })),
   { title: '分组末尾', value: '' }
 ])
@@ -417,14 +520,19 @@ async function confirmMove() {
   const target = targetPool.value
   if (!moveAllowed.value || !source || !target) return
   const kind = props.channelType
-  moveChannel(source, source.channels.findIndex(item => item.id === moving.value?.id), target, beforeId.value)
-  if (await saveLayout() && kind === props.channelType) {
+  moveChannel(
+    source,
+    source.channels.findIndex(item => item.id === moving.value?.id),
+    target,
+    beforeId.value
+  )
+  if ((await saveLayout()) && kind === props.channelType) {
     moveOpen.value = false
     collapsedPools.value.delete(target.id)
   }
 }
 
-const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const normalizedPoolMatcher = computed(() => String(poolMatcher.value ?? '').trim())
 
 function resetFilters() {
@@ -436,19 +544,22 @@ const poolError = ref('')
 const refreshOrder = ref(false)
 const poolReads = useLatestLoad(loading)
 let poolLoad: Promise<void> | undefined
-const loadPools = () => (poolLoad = poolReads.run(
-  async () => {
-    const kind = props.channelType
-    if (refreshOrder.value) await channelStore.refreshChannels(kind)
-    await channelStore.refreshChannelPools(kind)
-  },
-  () => {
-    poolError.value = ''
-    refreshOrder.value = false
-    if (layoutRevision !== submittedLayoutRevision) scheduleLayoutSave()
-  },
-  error => { poolError.value = `加载渠道分组失败：${errorMessage(error)}` }
-))
+const loadPools = () =>
+  (poolLoad = poolReads.run(
+    async () => {
+      const kind = props.channelType
+      if (refreshOrder.value) await channelStore.refreshChannels(kind)
+      await channelStore.refreshChannelPools(kind)
+    },
+    () => {
+      poolError.value = ''
+      refreshOrder.value = false
+      if (layoutRevision !== submittedLayoutRevision) scheduleLayoutSave()
+    },
+    error => {
+      poolError.value = `加载渠道分组失败：${errorMessage(error)}`
+    }
+  ))
 
 async function revealChannel(channel: Channel) {
   resetFilters()
@@ -477,17 +588,20 @@ onBeforeUnmount(() => {
   if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
   window.removeEventListener('keydown', focusSearchOnSlash)
 })
-watch(() => props.channelType, () => {
-  if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
-  layoutSaveTimer = null
-  submittedLayoutRevision = ++layoutRevision
-  poolError.value = ''
-  refreshOrder.value = false
-  deletePoolDialog.value = false
-  channelQuery.value = ''
-  statusFilter.value = 'all'
-  void loadPools()
-})
+watch(
+  () => props.channelType,
+  () => {
+    if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
+    layoutSaveTimer = null
+    submittedLayoutRevision = ++layoutRevision
+    poolError.value = ''
+    refreshOrder.value = false
+    deletePoolDialog.value = false
+    channelQuery.value = ''
+    statusFilter.value = 'all'
+    void loadPools()
+  }
+)
 
 const isActiveOrSuspended = (channel: Channel) => ['active', 'suspended'].includes(channel.status || 'active')
 
@@ -503,15 +617,29 @@ const syncPoolViews = () => {
   }
   poolViews.value = pools.value.map(pool => ({
     ...pool,
-    channels: (members.get(pool.id) ?? []).slice()
+    channels: (members.get(pool.id) ?? [])
+      .slice()
       .sort((left, right) => (left.priority || left.index + 1) - (right.priority || right.index + 1))
   }))
 }
 // 分组只依赖成员、状态和顺序，延迟、密钥、映射等变化不需要重建整个拖拽列表。
-watch([pools, () => props.channels.map(channel => [
-  channel, channel.id, channel.index, channel.poolId,
-  channel.status, channel.excludeFromConversation, channel.priority
-])], syncPoolViews, { immediate: true })
+watch(
+  [
+    pools,
+    () =>
+      props.channels.map(channel => [
+        channel,
+        channel.id,
+        channel.index,
+        channel.poolId,
+        channel.status,
+        channel.excludeFromConversation,
+        channel.priority
+      ])
+  ],
+  syncPoolViews,
+  { immediate: true }
+)
 
 const matchesChannelFilter = (channel: Channel) => {
   const status = channel.status || 'active'
@@ -526,7 +654,10 @@ const matchesChannelFilter = (channel: Channel) => {
     channel.description,
     ...Object.keys(channel.modelMapping ?? {}),
     ...Object.values(channel.modelMapping ?? {})
-  ].filter(Boolean).join(' ').toLowerCase()
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
   return haystack.includes(keyword)
 }
 
@@ -557,11 +688,8 @@ const poolColumns = computed(() => {
   let leftWeight = 0
   let rightWeight = 0
   items.forEach((pool, order) => {
-    const weight = pool.id === FREE_POOL_ID
-      ? 2.2
-      : collapsedPools.value.has(pool.id)
-        ? 1.4
-        : 2 + Math.max(1, pool.channels.length)
+    const weight =
+      pool.id === FREE_POOL_ID ? 2.2 : collapsedPools.value.has(pool.id) ? 1.4 : 2 + Math.max(1, pool.channels.length)
     if (leftWeight <= rightWeight) {
       left.push({ pool, order })
       leftWeight += weight
@@ -573,12 +701,16 @@ const poolColumns = computed(() => {
   return [left, right]
 })
 const visionChannels = computed(() => {
-  const source = props.sharedVisionChannels ?? props.channels.filter(channel => channel.excludeFromConversation && channel.visionCapable)
+  const source =
+    props.sharedVisionChannels ??
+    props.channels.filter(channel => channel.excludeFromConversation && channel.visionCapable)
   return source.filter(channel => channel.status !== 'deleted')
 })
-const excludedChannels = computed(() => props.channels.filter(channel =>
-  channel.excludeFromConversation && !channel.visionCapable && channel.status !== 'deleted'
-))
+const excludedChannels = computed(() =>
+  props.channels.filter(
+    channel => channel.excludeFromConversation && !channel.visionCapable && channel.status !== 'deleted'
+  )
+)
 const protocolLabel = (kind?: ApiTab) => (kind ? API_TAB_LABELS[kind] : '')
 const deletePoolMessage = computed(() => {
   const impact = deletingPoolImpact.value
@@ -615,9 +747,12 @@ const saveLayout = async () => {
     emit('success', '分组故障转移顺序已保存')
   } catch (error) {
     committed = error instanceof ApiError && !!error.committed
-    emit('error', committed
-      ? `${errorMessage(error)}（布局已写入，请刷新核对，请勿重复提交）`
-      : `保存分组布局失败：${errorMessage(error)}`)
+    emit(
+      'error',
+      committed
+        ? `${errorMessage(error)}（布局已写入，请刷新核对，请勿重复提交）`
+        : `保存分组布局失败：${errorMessage(error)}`
+    )
   }
   try {
     if (committed) await channelStore.refreshChannels(kind)
@@ -678,95 +813,129 @@ const savePool = async () => {
   const name = poolName.value.trim()
   const modelMatcher = normalizedPoolMatcher.value
   if (!name || !modelMatcher) return
-  return runWithBusy(saving, async () => {
-    if (editingPool.value) {
-      await channelsApi.updateChannelPool(props.channelType, editingPool.value.id, { name, modelMatcher })
-      emit('success', '分组配置已更新')
-    } else {
-      await channelsApi.createChannelPool(props.channelType, { name, modelMatcher })
-      emit('success', '分组已创建')
-    }
-    poolDialog.value = false
-    await loadPools()
-  }, async (error) => {
-    if (error instanceof ApiError && error.committed) {
+  return runWithBusy(
+    saving,
+    async () => {
+      if (editingPool.value) {
+        await channelsApi.updateChannelPool(props.channelType, editingPool.value.id, { name, modelMatcher })
+        emit('success', '分组配置已更新')
+      } else {
+        await channelsApi.createChannelPool(props.channelType, { name, modelMatcher })
+        emit('success', '分组已创建')
+      }
       poolDialog.value = false
-      emit('error', `${errorMessage(error)}（分组已写入，请刷新核对，请勿重复创建）`)
       await loadPools()
-      return
+    },
+    async error => {
+      if (error instanceof ApiError && error.committed) {
+        poolDialog.value = false
+        emit('error', `${errorMessage(error)}（分组已写入，请刷新核对，请勿重复创建）`)
+        await loadPools()
+        return
+      }
+      emit('error', `保存分组失败：${errorMessage(error)}`)
     }
-    emit('error', `保存分组失败：${errorMessage(error)}`)
-  })
+  )
 }
 
 const openDeletePoolDialog = async (pool: ChannelPool) => {
   if (preparingDelete.value || saving.value || deletePoolDialog.value) return
   const kind = props.channelType
-  return runWithBusy(preparingDelete, async () => {
-    const impact = await channelsApi.getChannelPoolDeletionImpact(kind, pool.id)
-    if (kind !== props.channelType) return
-    deletingPool.value = pool
-    deletingPoolKind.value = kind
-    deletingPoolImpact.value = impact
-    deletePoolDialog.value = true
-  }, (error) => {
-    emit('error', `读取分组删除影响失败：${errorMessage(error)}`)
-  })
+  return runWithBusy(
+    preparingDelete,
+    async () => {
+      const impact = await channelsApi.getChannelPoolDeletionImpact(kind, pool.id)
+      if (kind !== props.channelType) return
+      deletingPool.value = pool
+      deletingPoolKind.value = kind
+      deletingPoolImpact.value = impact
+      deletePoolDialog.value = true
+    },
+    error => {
+      emit('error', `读取分组删除影响失败：${errorMessage(error)}`)
+    }
+  )
 }
 
 const deletePool = async () => {
   const pool = deletingPool.value
   if (!pool || saving.value) return
-  return runWithBusy(saving, async () => {
-    await channelsApi.deleteChannelPool(deletingPoolKind.value, pool.id)
-    deletePoolDialog.value = false
-    emit('success', '分组及其渠道已删除')
-    emit('refresh')
-    await loadPools()
-  }, async (error) => {
-    if (error instanceof ApiError && error.committed) {
+  return runWithBusy(
+    saving,
+    async () => {
+      await channelsApi.deleteChannelPool(deletingPoolKind.value, pool.id)
       deletePoolDialog.value = false
+      emit('success', '分组及其渠道已删除')
       emit('refresh')
       await loadPools()
-      emit('error', `${errorMessage(error)}（分组及渠道删除已写入，请刷新核对，请勿重复提交）`)
-      return
+    },
+    async error => {
+      if (error instanceof ApiError && error.committed) {
+        deletePoolDialog.value = false
+        emit('refresh')
+        await loadPools()
+        emit('error', `${errorMessage(error)}（分组及渠道删除已写入，请刷新核对，请勿重复提交）`)
+        return
+      }
+      emit('error', `删除分组失败：${errorMessage(error)}`)
     }
-    emit('error', `删除分组失败：${errorMessage(error)}`)
-  })
+  )
 }
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
-.pool-section { @apply [container-type:inline-size] [container-name:channel-pools]; }
-.pool-filter-bar { @apply flex flex-1 flex-wrap items-center gap-2 min-w-60; }
-.pool-search-input { @apply flex-1 min-w-48 max-w-88; }
-.pool-status-filter { @apply shrink-0; }
-.pool-card-toggle { @apply flex items-center gap-2 [flex:1] min-w-0 min-h-9 text-start; }
-.section-header, .vision-pool-header {
+.pool-section {
+  @apply [container-type:inline-size] [container-name:channel-pools];
+}
+.pool-filter-bar {
+  @apply flex flex-1 flex-wrap items-center gap-2 min-w-60;
+}
+.pool-search-input {
+  @apply flex-1 min-w-48 max-w-88;
+}
+.pool-status-filter {
+  @apply shrink-0;
+}
+.pool-card-toggle {
+  @apply flex items-center gap-2 [flex:1] min-w-0 min-h-9 text-start;
+}
+.section-header,
+.vision-pool-header {
   @apply flex items-center justify-between gap-3 mb-3;
 }
-.section-heading-mark { @apply flex items-center gap-2 shrink-0; }
-.pool-header-actions { @apply flex flex-wrap items-center gap-2; }
+.section-heading-mark {
+  @apply flex items-center gap-2 shrink-0;
+}
+.pool-header-actions {
+  @apply flex flex-wrap items-center gap-2;
+}
 .section-inline-label {
   @apply [color:color-mix(in_srgb,_var(--foreground)_48%,_transparent)] [font-size:11px] [letter-spacing:0.04em] [text-transform:uppercase];
 }
-.section-header { @apply flex-wrap; }
+.section-header {
+  @apply flex-wrap;
+}
 .pool-grid {
   @apply grid [grid-template-columns:repeat(2,_minmax(0,_1fr))] gap-4.5 items-start;
 }
 .pool-grid.is-single {
   @apply [grid-template-columns:minmax(0,_1fr)];
 }
-.pool-column { @apply flex flex-col gap-4.5 min-w-0; }
+.pool-column {
+  @apply flex flex-col gap-4.5 min-w-0;
+}
 .pool-card {
   @apply min-w-0 overflow-hidden [container-type:inline-size] [transition:border-color_0.2s_ease];
   /* 分组只留轻染色，防止外壳与渠道卡片叠成近乎不透明，并允许卡片采样页面背景。 */
   background-color: var(--group-card);
   backdrop-filter: none;
 }
-.pool-card :deep(.channel-row) { background-color: var(--card); backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturation)); }
+.pool-card :deep(.channel-row) {
+  background-color: var(--card);
+  backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturation));
+}
 .pool-card:hover {
   @apply [border-color:color-mix(in_srgb,_var(--primary)_40%,_transparent)];
 }
@@ -775,8 +944,12 @@ const deletePool = async () => {
   @apply min-h-10.5 flex flex-wrap items-center justify-between gap-2.5 [padding:4px_9px_4px_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_22%,_transparent)];
   background: color-mix(in srgb, var(--primary) 5.5%, var(--surface-variant));
 }
-.pool-card.is-collapsed .pool-card-header { @apply [border-bottom-color:transparent]; }
-.pool-channel-count { @apply shrink-0 px-1 text-muted-foreground [font-size:0.75rem] whitespace-nowrap tabular-nums; }
+.pool-card.is-collapsed .pool-card-header {
+  @apply [border-bottom-color:transparent];
+}
+.pool-channel-count {
+  @apply shrink-0 px-1 text-muted-foreground [font-size:0.75rem] whitespace-nowrap tabular-nums;
+}
 .pool-card.is-default .pool-card-header {
   background: color-mix(in srgb, var(--primary) 10%, var(--surface));
 }
@@ -786,31 +959,45 @@ const deletePool = async () => {
 [data-theme-mode='dark'] .pool-card.is-default .pool-card-header {
   background: color-mix(in srgb, var(--primary) 14%, var(--surface));
 }
-.pool-card-toggle { min-width: min(12rem, 100%); }
-.pool-identity { @apply flex items-baseline gap-2 min-w-0; }
+.pool-card-toggle {
+  min-width: min(12rem, 100%);
+}
+.pool-identity {
+  @apply flex items-baseline gap-2 min-w-0;
+}
 .pool-name {
   @apply shrink-0 [max-width:65%] [font-size:0.875rem] [font-weight:650] [line-height:1.4] [letter-spacing:-0.01em] overflow-hidden text-ellipsis whitespace-nowrap;
 }
 .pool-rule {
   @apply block [font-size:0.6875rem] font-mono text-muted-foreground overflow-hidden text-ellipsis whitespace-nowrap;
 }
-.pool-card.is-default .pool-rule::before { @apply [content:'兜底_/_'] text-primary font-bold; }
+.pool-card.is-default .pool-rule::before {
+  @apply [content:'兜底_/_'] text-primary font-bold;
+}
 .pool-channel-list {
   @apply p-1 flex flex-col gap-1 min-h-10;
 }
-.pool-drag-item { @apply min-w-0; }
+.pool-drag-item {
+  @apply min-w-0;
+}
 
 /* 分组是凹下去的卡槽，酒红标题压在卡槽上沿。 */
 [data-surface='antique'] .pool-card {
   border-color: color-mix(in srgb, var(--border) 74%, var(--group-card));
   border-radius: 15px 15px 8px 8px;
   corner-shape: scoop scoop bevel bevel;
-  box-shadow: inset 0 2px 8px #17110d50, 0 5px 12px #15100e35;
+  box-shadow:
+    inset 0 2px 8px #17110d50,
+    0 5px 12px #15100e35;
 }
 [data-theme-mode='dark'][data-surface='antique'] .pool-card {
-  box-shadow: inset 0 3px 12px #040706b8, 0 6px 14px #06090866;
+  box-shadow:
+    inset 0 3px 12px #040706b8,
+    0 6px 14px #06090866;
 }
-[data-surface='antique'] .pool-card:hover { border-color: var(--border); }
+[data-surface='antique'] .pool-card:hover {
+  border-color: var(--border);
+}
 [data-surface='antique'] .pool-card .pool-card-header {
   --foreground: #f3e7d2;
   --muted-foreground: #dfcbb0;
@@ -827,11 +1014,23 @@ const deletePool = async () => {
   background-color: var(--antique-band, #49373a);
   background-image: var(--paper-grain);
 }
-[data-surface='antique'] .pool-name { color: var(--primary); letter-spacing: .035em; }
-[data-surface='antique'] .pool-card-toggle:focus-visible { outline-offset: -2px; }
-[data-surface='antique'] .pool-channel-list { padding: 12px; gap: 10px; }
-[data-surface='antique'] .vision-channel-list { background-color: var(--group-card); }
-[data-surface='antique'] .pool-card :deep(.channel-row) { backdrop-filter: none; }
+[data-surface='antique'] .pool-name {
+  color: var(--primary);
+  letter-spacing: 0.035em;
+}
+[data-surface='antique'] .pool-card-toggle:focus-visible {
+  outline-offset: -2px;
+}
+[data-surface='antique'] .pool-channel-list {
+  padding: 12px;
+  gap: 10px;
+}
+[data-surface='antique'] .vision-channel-list {
+  background-color: var(--group-card);
+}
+[data-surface='antique'] .pool-card :deep(.channel-row) {
+  backdrop-filter: none;
+}
 [data-surface='antique'] :is(.pool-channel-row, .vision-channel-row) {
   background-color: var(--card);
   border-radius: 6px;
@@ -847,30 +1046,44 @@ const deletePool = async () => {
   color: #f3dfbc;
 }
 /* 拖拽三态：拖起 / 落位占位 / 跟随指针。只改颜色与透明度，避免拖拽过程触发重排。 */
-.pool-drag-item.pool-chosen { @apply cursor-grabbing; }
+.pool-drag-item.pool-chosen {
+  @apply cursor-grabbing;
+}
 .pool-drag-item.pool-chosen :deep(.channel-row),
 .pool-drag-item.pool-chosen .pool-channel-row {
   @apply [border-color:color-mix(in_srgb,_var(--primary)_55%,_transparent)] [background:color-mix(in_srgb,_var(--primary)_6%,_transparent)];
 }
-.pool-drag-item.pool-ghost { @apply opacity-45; }
+.pool-drag-item.pool-ghost {
+  @apply opacity-45;
+}
 .pool-drag-item.pool-ghost :deep(.channel-row),
 .pool-drag-item.pool-ghost .pool-channel-row {
   @apply [border:1px_dashed_var(--primary)] [background:color-mix(in_srgb,_var(--primary)_4%,_transparent)];
 }
-.pool-drag-item.pool-dragging { @apply cursor-grabbing; }
+.pool-drag-item.pool-dragging {
+  @apply cursor-grabbing;
+}
 .pool-drag-item.pool-dragging :deep(.channel-row),
 .pool-drag-item.pool-dragging .pool-channel-row {
   @apply border-primary shadow-popover;
 }
-.drag-handle { @apply cursor-grab; }
-.drag-handle:active { @apply cursor-grabbing; }
-.pool-channel-row, .vision-channel-row {
+.drag-handle {
+  @apply cursor-grab;
+}
+.drag-handle:active {
+  @apply cursor-grabbing;
+}
+.pool-channel-row,
+.vision-channel-row {
   @apply flex items-center gap-2 min-w-0 [padding:8px_10px] [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control cursor-pointer [transition:background_0.16s_ease,_border-color_0.16s_ease];
 }
-.pool-channel-row:hover, .vision-channel-row:hover {
+.pool-channel-row:hover,
+.vision-channel-row:hover {
   @apply [background:color-mix(in_srgb,_var(--primary)_7%,_transparent)] [border-color:color-mix(in_srgb,_var(--primary)_40%,_transparent)];
 }
-.vision-channel-actions { @apply flex items-center gap-0.5 [flex:0_0_auto]; }
+.vision-channel-actions {
+  @apply flex items-center gap-0.5 [flex:0_0_auto];
+}
 .pool-index {
   @apply inline-grid [place-items:center] w-5.5 h-5.5 [flex:0_0_auto] bg-primary text-primary-foreground [font-size:11px] font-extrabold font-mono [border:none] rounded-badge;
 }
@@ -888,18 +1101,32 @@ const deletePool = async () => {
 }
 @container channel-pools (max-width: 1120px) {
   /* inline-size 容器不提供内容宽度，单列必须拉伸，避免缩放后卡片收缩到零宽。 */
-  .pool-grid { @apply flex flex-col items-stretch; }
-  .pool-column { @apply [display:contents]; }
-  .pool-card { @apply w-full; }
+  .pool-grid {
+    @apply flex flex-col items-stretch;
+  }
+  .pool-column {
+    @apply [display:contents];
+  }
+  .pool-card {
+    @apply w-full;
+  }
 }
 @media (max-width: 900px) {
-  .section-header, .vision-pool-header { @apply items-start flex-col; }
-  .pool-channel-row, .vision-channel-row { @apply flex-wrap; }
+  .section-header,
+  .vision-pool-header {
+    @apply items-start flex-col;
+  }
+  .pool-channel-row,
+  .vision-channel-row {
+    @apply flex-wrap;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pool-card,
   .pool-channel-row,
-  .vision-channel-row { @apply [transition:none]!; }
+  .vision-channel-row {
+    @apply [transition:none]!;
+  }
 }
 </style>

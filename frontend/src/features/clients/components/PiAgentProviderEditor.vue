@@ -1,8 +1,31 @@
 <template>
-  <AgentProviderCard v-if="provider" :title="provider.name || '新供应商'" :remove-disabled="savingProvider || deletingProvider" @remove="emit('remove', provider.localId)">
+  <AgentProviderCard
+    v-if="provider"
+    :title="provider.name || '新供应商'"
+    :remove-disabled="savingProvider || deletingProvider"
+    @remove="emit('remove', provider.localId)"
+  >
     <template #actions>
-        <TooltipButton text="连通性测试" icon="mdi-test-tube" aria-label="测试供应商连通性" :disabled="!isExistingProvider || discovering" :loading="testing" @click="emit('test')" />
-        <TooltipButton text="发现 OpenAI 兼容模型" icon="mdi-magnify" aria-label="发现 OpenAI 兼容模型" :disabled="!isExistingProvider || testing || (Boolean(provider.api) && !['openai-completions', 'openai-responses'].includes(provider.api))" :loading="discovering" @click="emit('discover')" />
+      <TooltipButton
+        text="连通性测试"
+        icon="mdi-test-tube"
+        aria-label="测试供应商连通性"
+        :disabled="!isExistingProvider || discovering"
+        :loading="testing"
+        @click="emit('test')"
+      />
+      <TooltipButton
+        text="发现 OpenAI 兼容模型"
+        icon="mdi-magnify"
+        aria-label="发现 OpenAI 兼容模型"
+        :disabled="
+          !isExistingProvider ||
+          testing ||
+          (Boolean(provider.api) && !['openai-completions', 'openai-responses'].includes(provider.api))
+        "
+        :loading="discovering"
+        @click="emit('discover')"
+      />
     </template>
     <ProxyProtocolPicker
       v-model="quickPickType"
@@ -14,13 +37,42 @@
     </ProxyProtocolPicker>
 
     <div class="grid grid-cols-12 gap-4">
-      <UiInput v-model="provider.id" class="min-w-0 col-span-12 sm:col-span-6" label="供应商标识" density="comfortable" :disabled="isExistingProvider" />
-      <UiInput v-model="provider.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 Anthropic" />
-      <UiSelect v-model="provider.api" class="min-w-0 col-span-12 sm:col-span-6" label="API 协议" :items="piProtocols.options" item-title="title" item-value="value" clearable placeholder="不设置时使用默认协议" />
-      <UiInput v-model="provider.baseUrl" class="min-w-0 col-span-12 sm:col-span-6" label="Base URL" density="comfortable" placeholder="例如 https://api.anthropic.com" />
+      <UiInput
+        v-model="provider.id"
+        class="min-w-0 col-span-12 sm:col-span-6"
+        label="供应商标识"
+        density="comfortable"
+        :disabled="isExistingProvider"
+      />
+      <UiInput
+        v-model="provider.name"
+        class="min-w-0 col-span-12 sm:col-span-6"
+        label="显示名称"
+        density="comfortable"
+        placeholder="例如 Anthropic"
+      />
+      <UiSelect
+        v-model="provider.api"
+        class="min-w-0 col-span-12 sm:col-span-6"
+        label="API 协议"
+        :items="piProtocols.options"
+        item-title="title"
+        item-value="value"
+        clearable
+        placeholder="不设置时使用默认协议"
+      />
+      <UiInput
+        v-model="provider.baseUrl"
+        class="min-w-0 col-span-12 sm:col-span-6"
+        label="Base URL"
+        density="comfortable"
+        placeholder="例如 https://api.anthropic.com"
+      />
       <AgentCredentialInput
-v-model="provider.apiKey"
-        class="min-w-0 col-span-12 sm:col-span-6" :present="provider.apiKeyPresent" :masked="provider.apiKeyMasked"
+        v-model="provider.apiKey"
+        class="min-w-0 col-span-12 sm:col-span-6"
+        :present="provider.apiKeyPresent"
+        :masked="provider.apiKeyMasked"
       />
     </div>
     <UiAccordion class="mt-2">
@@ -28,13 +80,19 @@ v-model="provider.apiKey"
         <div class="px-4 pb-4">
           <div class="grid grid-cols-12 gap-4">
             <div class="min-w-0 col-span-12 md:col-span-4">
-              <JsonPreviewTrigger :data="provider.headersText" title="pi-agent 请求头"><UiTextarea v-model="provider.headersText" label="请求头 JSON" rows="4" auto-grow /></JsonPreviewTrigger>
+              <JsonPreviewTrigger :data="provider.headersText" title="pi-agent 请求头"
+                ><UiTextarea v-model="provider.headersText" label="请求头 JSON" rows="4" auto-grow
+              /></JsonPreviewTrigger>
             </div>
             <div class="min-w-0 col-span-12 md:col-span-4">
-              <JsonPreviewTrigger :data="provider.compatText" title="pi-agent 兼容配置"><UiTextarea v-model="provider.compatText" label="compat 兼容配置 JSON" rows="4" auto-grow /></JsonPreviewTrigger>
+              <JsonPreviewTrigger :data="provider.compatText" title="pi-agent 兼容配置"
+                ><UiTextarea v-model="provider.compatText" label="compat 兼容配置 JSON" rows="4" auto-grow
+              /></JsonPreviewTrigger>
             </div>
             <div class="min-w-0 col-span-12 md:col-span-4">
-              <JsonPreviewTrigger :data="provider.modelOverridesText" title="pi-agent 模型覆盖"><UiTextarea v-model="provider.modelOverridesText" label="模型覆盖 JSON" rows="4" auto-grow /></JsonPreviewTrigger>
+              <JsonPreviewTrigger :data="provider.modelOverridesText" title="pi-agent 模型覆盖"
+                ><UiTextarea v-model="provider.modelOverridesText" label="模型覆盖 JSON" rows="4" auto-grow
+              /></JsonPreviewTrigger>
             </div>
           </div>
         </div>
@@ -58,9 +116,28 @@ v-model="provider.apiKey"
       <template #default="{ model }">
         <!-- 主界面：精简字段 -->
         <div class="grid grid-cols-12 gap-4">
-          <UiInput v-model="model.id" class="min-w-0 col-span-12 sm:col-span-6" label="模型 ID" density="comfortable" placeholder="例如 claude-opus-4-8" />
-          <UiInput v-model="model.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 Claude Opus 4.8" />
-          <UiSelect v-model="model.reasoning" class="min-w-0 col-span-12 sm:col-span-6" label="思考能力" :items="reasoningOptions" item-title="title" item-value="value" />
+          <UiInput
+            v-model="model.id"
+            class="min-w-0 col-span-12 sm:col-span-6"
+            label="模型 ID"
+            density="comfortable"
+            placeholder="例如 claude-opus-4-8"
+          />
+          <UiInput
+            v-model="model.name"
+            class="min-w-0 col-span-12 sm:col-span-6"
+            label="显示名称"
+            density="comfortable"
+            placeholder="例如 Claude Opus 4.8"
+          />
+          <UiSelect
+            v-model="model.reasoning"
+            class="min-w-0 col-span-12 sm:col-span-6"
+            label="思考能力"
+            :items="reasoningOptions"
+            item-title="title"
+            item-value="value"
+          />
           <div class="min-w-0 col-span-12 sm:col-span-6 flex items-center">
             <span class="text-sm font-medium font-bold mr-3">输入能力</span>
             <UiCheckbox v-model="model.input" value="text" label="文本" density="compact" hide-details />
@@ -76,34 +153,103 @@ v-model="provider.apiKey"
         <div v-if="model.reasoning === true" class="grid grid-cols-12 gap-4">
           <div v-for="tl in thinkingLevelsList" :key="tl.key" class="min-w-0 col-span-6 sm:col-span-4 md:col-span-3">
             <div class="flex items-center gap-1">
-              <UiCheckbox v-model="model.thinkingLevels[tl.key].enabled" :label="tl.label" density="compact" hide-details class="tl-checkbox" />
-              <UiInput v-model="model.thinkingLevels[tl.key].value" :disabled="!model.thinkingLevels[tl.key].enabled" density="compact" :placeholder="tl.key" hide-details style="max-width: 100px;" />
+              <UiCheckbox
+                v-model="model.thinkingLevels[tl.key].enabled"
+                :label="tl.label"
+                density="compact"
+                hide-details
+                class="tl-checkbox"
+              />
+              <UiInput
+                v-model="model.thinkingLevels[tl.key].value"
+                :disabled="!model.thinkingLevels[tl.key].enabled"
+                density="compact"
+                :placeholder="tl.key"
+                hide-details
+                style="max-width: 100px"
+              />
             </div>
           </div>
         </div>
 
         <!-- 高级：上下文窗口 / 费用 / JSON -->
         <UiAccordion class="mt-2">
-          <UiAccordionItem :title="advancedModelChanged(model) ? '高级（上下文窗口 / 费用 / JSON）· 未保存' : '高级（上下文窗口 / 费用 / JSON）'">
+          <UiAccordionItem
+            :title="
+              advancedModelChanged(model)
+                ? '高级（上下文窗口 / 费用 / JSON）· 未保存'
+                : '高级（上下文窗口 / 费用 / JSON）'
+            "
+          >
             <div class="px-4 pb-4">
               <div class="grid grid-cols-12 gap-4">
-                <UiInput v-model.number="model.contextWindow" class="min-w-0 col-span-12 sm:col-span-6" label="上下文窗口" type="number" min="0" density="comfortable" />
-                <UiInput v-model.number="model.maxTokens" class="min-w-0 col-span-12 sm:col-span-6" label="最大输出 Token" type="number" min="0" density="comfortable" />
+                <UiInput
+                  v-model.number="model.contextWindow"
+                  class="min-w-0 col-span-12 sm:col-span-6"
+                  label="上下文窗口"
+                  type="number"
+                  min="0"
+                  density="comfortable"
+                />
+                <UiInput
+                  v-model.number="model.maxTokens"
+                  class="min-w-0 col-span-12 sm:col-span-6"
+                  label="最大输出 Token"
+                  type="number"
+                  min="0"
+                  density="comfortable"
+                />
               </div>
 
               <div class="grid grid-cols-12 gap-4 mt-2">
-                <UiInput v-model.number="model.cost.input" class="min-w-0 col-span-6 sm:col-span-3" label="费用-输入" type="number" min="0" step="0.01" density="comfortable" />
-                <UiInput v-model.number="model.cost.output" class="min-w-0 col-span-6 sm:col-span-3" label="费用-输出" type="number" min="0" step="0.01" density="comfortable" />
-                <UiInput v-model.number="model.cost.cacheRead" class="min-w-0 col-span-6 sm:col-span-3" label="费用-缓存读取" type="number" min="0" step="0.01" density="comfortable" />
-                <UiInput v-model.number="model.cost.cacheWrite" class="min-w-0 col-span-6 sm:col-span-3" label="费用-缓存写入" type="number" min="0" step="0.01" density="comfortable" />
+                <UiInput
+                  v-model.number="model.cost.input"
+                  class="min-w-0 col-span-6 sm:col-span-3"
+                  label="费用-输入"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  density="comfortable"
+                />
+                <UiInput
+                  v-model.number="model.cost.output"
+                  class="min-w-0 col-span-6 sm:col-span-3"
+                  label="费用-输出"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  density="comfortable"
+                />
+                <UiInput
+                  v-model.number="model.cost.cacheRead"
+                  class="min-w-0 col-span-6 sm:col-span-3"
+                  label="费用-缓存读取"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  density="comfortable"
+                />
+                <UiInput
+                  v-model.number="model.cost.cacheWrite"
+                  class="min-w-0 col-span-6 sm:col-span-3"
+                  label="费用-缓存写入"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  density="comfortable"
+                />
               </div>
 
               <div class="grid grid-cols-12 gap-4 mt-2">
                 <div class="min-w-0 col-span-12 md:col-span-6">
-                  <JsonPreviewTrigger :data="model.headersText" title="pi-agent 模型请求头"><UiTextarea v-model="model.headersText" label="请求头 JSON" rows="3" auto-grow /></JsonPreviewTrigger>
+                  <JsonPreviewTrigger :data="model.headersText" title="pi-agent 模型请求头"
+                    ><UiTextarea v-model="model.headersText" label="请求头 JSON" rows="3" auto-grow
+                  /></JsonPreviewTrigger>
                 </div>
                 <div class="min-w-0 col-span-12 md:col-span-6">
-                  <JsonPreviewTrigger :data="model.compatText" title="pi-agent 模型兼容配置"><UiTextarea v-model="model.compatText" label="compat JSON" rows="3" auto-grow /></JsonPreviewTrigger>
+                  <JsonPreviewTrigger :data="model.compatText" title="pi-agent 模型兼容配置"
+                    ><UiTextarea v-model="model.compatText" label="compat JSON" rows="3" auto-grow
+                  /></JsonPreviewTrigger>
                 </div>
               </div>
             </div>
@@ -114,7 +260,9 @@ v-model="provider.apiKey"
 
     <template #footer>
       <div class="provider-save-bar">
-        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingProvider" @click="emit('save')">保存当前供应商</UiButton>
+        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingProvider" @click="emit('save')"
+          >保存当前供应商</UiButton
+        >
       </div>
     </template>
   </AgentProviderCard>
@@ -164,22 +312,27 @@ const emit = defineEmits<{
   'select-channel': [selection: DirectChannelSelection]
 }>()
 
-const currentProtocol = computed<ConversationProtocol | null>(() =>
-  piProtocols.conversationFor(provider.value?.api)
-)
+const currentProtocol = computed<ConversationProtocol | null>(() => piProtocols.conversationFor(provider.value?.api))
 
 const reasoningOptions = [
   { title: '未设置', value: null },
   { title: '启用思考', value: true },
   { title: '禁用思考', value: false }
 ]
-const advancedChanged = computed(() => (['headersText', 'compatText', 'modelOverridesText'] as const)
-  .some(key => provider.value?.[key] !== (props.baseline?.[key] ?? '')))
+const advancedChanged = computed(() =>
+  (['headersText', 'compatText', 'modelOverridesText'] as const).some(
+    key => provider.value?.[key] !== (props.baseline?.[key] ?? '')
+  )
+)
 
 function advancedModelChanged(model: EditableProvider['models'][number]) {
   const original = props.baseline?.models.find(item => item.localId === model.localId)
-  return !original || (['contextWindow', 'maxTokens', 'cost', 'headersText', 'compatText'] as const)
-    .some(key => JSON.stringify(model[key]) !== JSON.stringify(original[key]))
+  return (
+    !original ||
+    (['contextWindow', 'maxTokens', 'cost', 'headersText', 'compatText'] as const).some(
+      key => JSON.stringify(model[key]) !== JSON.stringify(original[key])
+    )
+  )
 }
 </script>
 

@@ -1,6 +1,12 @@
 <template>
   <div class="panel-surface relative min-w-0 overflow-hidden" :aria-busy="loading || undefined">
-    <p v-if="loading && rows.length" role="status" class="pointer-events-none absolute right-2 top-1 rounded-control bg-popover px-2 py-1 text-xs">正在刷新，当前显示上次结果</p>
+    <p
+      v-if="loading && rows.length"
+      role="status"
+      class="pointer-events-none absolute right-2 top-1 rounded-control bg-popover px-2 py-1 text-xs"
+    >
+      正在刷新，当前显示上次结果
+    </p>
     <div v-if="showSelect && modelValue?.length" class="flex items-center gap-2 px-3 py-2 text-sm">
       <span role="status">本页已选 {{ pageSelected }} 条 · 总计已选 {{ modelValue.length }} 条</span>
       <button type="button" class="text-primary" @click="emit('update:modelValue', [])">清空全部选择</button>
@@ -13,14 +19,16 @@
               <input
                 type="checkbox"
                 aria-label="选择本页全部"
-                :checked="allSelected" :indeterminate="pageSelected > 0 && !allSelected"
+                :checked="allSelected"
+                :indeterminate="pageSelected > 0 && !allSelected"
                 class="accent-primary"
                 @change="selectPage(($event.target as HTMLInputElement).checked)"
               />
             </th>
             <th
               v-for="header in headers"
-              :key="header.key" :style="{ textAlign: alignment(header) }"
+              :key="header.key"
+              :style="{ textAlign: alignment(header) }"
               class="px-3 py-3 font-medium whitespace-nowrap"
               :aria-sort="sortKey === header.key ? (descending ? 'descending' : 'ascending') : undefined"
             >
@@ -41,7 +49,8 @@
             :key="String(keyFor(item) ?? index)"
             class="border-t border-border/70 transition-colors hover:bg-muted/30"
             :class="[showSelect && isSelected(item) ? 'bg-primary/5' : '', rowClickable ? 'cursor-pointer' : '']"
-            :tabindex="rowClickable ? 0 : undefined" @keydown.enter.self="rowClickable && emit('rowClick', item)"
+            :tabindex="rowClickable ? 0 : undefined"
+            @keydown.enter.self="rowClickable && emit('rowClick', item)"
             @click="onRowClick(item, $event)"
           >
             <td v-if="showSelect" class="p-3">
@@ -55,7 +64,8 @@
             </td>
             <td
               v-for="header in headers"
-              :key="header.key" :style="{ textAlign: alignment(header) }"
+              :key="header.key"
+              :style="{ textAlign: alignment(header) }"
               class="px-3 [overflow-wrap:anywhere] align-top leading-6 tabular-nums"
               :class="density === 'compact' ? 'py-2' : 'py-3'"
             >
@@ -168,7 +178,7 @@ const filtered = computed(() => {
   return result
 })
 const total = computed(() => (props.server ? (props.itemsLength ?? props.items.length) : filtered.value.length))
-const pageCount = computed(() => size.value === -1 ? 1 : Math.max(1, Math.ceil(total.value / size.value)))
+const pageCount = computed(() => (size.value === -1 ? 1 : Math.max(1, Math.ceil(total.value / size.value))))
 const rows = computed(() =>
   props.server || size.value === -1
     ? filtered.value
@@ -224,8 +234,7 @@ watch(
 watch(
   () => [total.value, size.value],
   () => {
-    if (!props.server && currentPage.value > pageCount.value)
-      changePage(1)
+    if (!props.server && currentPage.value > pageCount.value) changePage(1)
   }
 )
 </script>

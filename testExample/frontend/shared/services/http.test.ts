@@ -12,7 +12,10 @@ beforeEach(() => {
     removeItem: (key: string) => entries.delete(key)
   })
 })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe('认证生命周期', () => {
   it('凭据恢复与输入均不会提前发布已认证状态', () => {
@@ -43,7 +46,15 @@ describe('认证生命周期', () => {
 
   it('旧请求的 401 不能注销新登录', async () => {
     let finish!: (value: Response) => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>(resolve => {
+            finish = resolve
+          })
+      )
+    )
     const auth = useAuthStore()
     auth.setApiKey('old')
     auth.confirmAuthentication(auth.generation)
@@ -60,7 +71,12 @@ describe('认证生命周期', () => {
   it('注销后，即使正文忽略取消并晚到，也不能返回业务结果', async () => {
     let finish!: (value: string) => void
     const response = new Response('{}')
-    vi.spyOn(response, 'text').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    vi.spyOn(response, 'text').mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
     const auth = useAuthStore()
     const pending = apiRequest('/data')
@@ -74,11 +90,15 @@ describe('认证生命周期', () => {
   it('认证切换后丢弃忽略取消的下载正文', async () => {
     let finish!: (value: Blob) => void
     let started!: () => void
-    const reading = new Promise<void>(resolve => { started = resolve })
+    const reading = new Promise<void>(resolve => {
+      started = resolve
+    })
     const response = new Response('{}')
     vi.spyOn(response, 'blob').mockImplementation(() => {
       started()
-      return new Promise(resolve => { finish = resolve })
+      return new Promise(resolve => {
+        finish = resolve
+      })
     })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
     const auth = useAuthStore()
@@ -111,11 +131,15 @@ describe('管理 HTTP 响应契约', () => {
   it.each([200, 401])('正文读取期间切换认证，丢弃迟到的 %s 正文', async status => {
     let finish!: (value: string) => void
     let started!: () => void
-    const reading = new Promise<void>(resolve => { started = resolve })
+    const reading = new Promise<void>(resolve => {
+      started = resolve
+    })
     const response = new Response(null, { status })
     vi.spyOn(response, 'text').mockImplementation(() => {
       started()
-      return new Promise<string>(resolve => { finish = resolve })
+      return new Promise<string>(resolve => {
+        finish = resolve
+      })
     })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
     const auth = useAuthStore()
@@ -182,10 +206,15 @@ describe('proxyStreamRequest', () => {
   })
 
   it('已通过管理鉴权的上游 401 不清理认证', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"upstream key rejected"}', {
-      status: 401,
-      headers: { 'X-Admin-Auth-Verified': 'true' }
-    })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('{"error":"upstream key rejected"}', {
+          status: 401,
+          headers: { 'X-Admin-Auth-Verified': 'true' }
+        })
+      )
+    )
     const auth = useAuthStore()
     auth.setApiKey('console-key')
     auth.confirmAuthentication(auth.generation)
@@ -211,7 +240,15 @@ describe('proxyStreamRequest', () => {
 
   it('请求途中认证代次变更时拒绝旧响应且不影响新会话', async () => {
     let finish!: (value: Response) => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>(resolve => {
+            finish = resolve
+          })
+      )
+    )
     const auth = useAuthStore()
     auth.setApiKey('old-key')
     auth.confirmAuthentication(auth.generation)
@@ -229,7 +266,13 @@ describe('proxyStreamRequest', () => {
   })
 
   it.each([
-    [JSON.stringify({ error: '上游限流', code: 'RATE_LIMITED', committed: false }), 429, '上游限流', 'RATE_LIMITED', false],
+    [
+      JSON.stringify({ error: '上游限流', code: 'RATE_LIMITED', committed: false }),
+      429,
+      '上游限流',
+      'RATE_LIMITED',
+      false
+    ],
     [JSON.stringify({ error: { message: '模型不可用' } }), 503, '模型不可用', undefined, undefined],
     [JSON.stringify({ message: '参数无效' }), 400, '参数无效', undefined, undefined],
     ['plain gateway error', 502, 'plain gateway error', undefined, undefined],

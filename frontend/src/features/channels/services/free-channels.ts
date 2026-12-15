@@ -13,7 +13,8 @@ export interface FreeChannelsConfig {
 
 export const freeChannelsApi = {
   get: () => apiRequest<FreeChannelsConfig>('/free-channels'),
-  setBranchConcurrency: (maxBranchConcurrency: number) => apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', { maxBranchConcurrency }),
+  setBranchConcurrency: (maxBranchConcurrency: number) =>
+    apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', { maxBranchConcurrency }),
   setEnabled: (enabled: boolean) => apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', { enabled }),
   syncModels: () => apiRequest<FreeChannelsConfig>('/free-channels/kilo/models/sync', { method: 'POST' })
 }

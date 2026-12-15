@@ -10,24 +10,59 @@ import type { RequestStatsResponse } from '@/types/metrics'
 type State = Record<string, unknown>
 const apps: App[] = []
 const response = (from = '2026-11-30T00:00:00Z'): RequestStatsResponse => ({
-  from, to: '2026-11-30T01:00:00Z', interval: '1m0s', retentionDays: 30,
+  from,
+  to: '2026-11-30T01:00:00Z',
+  interval: '1m0s',
+  retentionDays: 30,
   summary: {
-    totalRequests: 0, totalCalls: 0, totalSuccess: 0, totalFailure: 0, totalRetried: 0, retryRate: 0,
-    totalInputTokens: 0, totalOutputTokens: 0, totalCacheCreationTokens: 0, totalCacheReadTokens: 0,
-    avgSuccessRate: 0, cacheHitRate: 0, avgDurationMs: 0, p50DurationMs: 0, p95DurationMs: 0, maxDurationMs: 0,
-    avgFirstTokenMs: 0, p50FirstTokenMs: 0, p95FirstTokenMs: 0, avgTps: 0, durationSamples: 0, firstTokenSamples: 0, duration: '24h'
+    totalRequests: 0,
+    totalCalls: 0,
+    totalSuccess: 0,
+    totalFailure: 0,
+    totalRetried: 0,
+    retryRate: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalCacheCreationTokens: 0,
+    totalCacheReadTokens: 0,
+    avgSuccessRate: 0,
+    cacheHitRate: 0,
+    avgDurationMs: 0,
+    p50DurationMs: 0,
+    p95DurationMs: 0,
+    maxDurationMs: 0,
+    avgFirstTokenMs: 0,
+    p50FirstTokenMs: 0,
+    p95FirstTokenMs: 0,
+    avgTps: 0,
+    durationSamples: 0,
+    firstTokenSamples: 0,
+    duration: '24h'
   },
-  dataPoints: [], channels: [], models: [], errors: [], protocols: [], statuses: [], upstreams: [], keys: [], facets: { channels: [], models: [] }
+  dataPoints: [],
+  channels: [],
+  models: [],
+  errors: [],
+  protocols: [],
+  statuses: [],
+  upstreams: [],
+  keys: [],
+  facets: { channels: [], models: [] }
 })
 
 function setupPanel() {
   let state!: State
   const setup = (RequestStatsPanel as unknown as { setup: (props: object, context: SetupContext) => State }).setup
   // 保留真实挂载与 watch 生命周期，只跳过模板和图表的 DOM 实现。
-  const app = createApp({ setup(_props, context) {
-    state = setup({ apiType: '', compact: false, showTitle: true, showProtocol: true, defaultDuration: '24h' }, { ...context, expose: vi.fn() })
-    return () => null
-  } })
+  const app = createApp({
+    setup(_props, context) {
+      state = setup(
+        { apiType: '', compact: false, showTitle: true, showProtocol: true, defaultDuration: '24h' },
+        { ...context, expose: vi.fn() }
+      )
+      return () => null
+    }
+  })
   const pinia = createPinia()
   app.use(pinia)
   app.mount(document.createElement('div'))
@@ -35,8 +70,16 @@ function setupPanel() {
   return { state, auth: useAuthStore(pinia) }
 }
 
-beforeEach(() => { vi.useFakeTimers(); localStorage.clear() })
-afterEach(() => { apps.splice(0).forEach(app => app.unmount()); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks() })
+beforeEach(() => {
+  vi.useFakeTimers()
+  localStorage.clear()
+})
+afterEach(() => {
+  apps.splice(0).forEach(app => app.unmount())
+  vi.clearAllTimers()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe('统计查询调度', () => {
   it('只加载一次初始结果，排序不请求，连动筛选合并为一次查询', async () => {
@@ -55,13 +98,22 @@ describe('统计查询调度', () => {
     await nextTick()
     await vi.advanceTimersByTimeAsync(200)
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ channel: '渠道 A', model: '模型 B' }), expect.any(AbortSignal))
+    expect(fetch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ channel: '渠道 A', model: '模型 B' }),
+      expect.any(AbortSignal)
+    )
   })
 
   it('筛选改变立即取消旧请求，旧结果不能覆盖新结果', async () => {
     let finishOld!: (value: RequestStatsResponse) => void
-    const fetch = vi.spyOn(observabilityApi, 'getRequestStats')
-      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+    const fetch = vi
+      .spyOn(observabilityApi, 'getRequestStats')
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finishOld = resolve
+          })
+      )
       .mockResolvedValue(response('2026-11-29T00:00:00Z'))
     const { state } = setupPanel()
     const signal = fetch.mock.calls[0]![1]!
@@ -97,7 +149,12 @@ describe('统计查询调度', () => {
 
   it('认证代次变化后清除统计并拒绝迟到回填', async () => {
     let finish!: (value: RequestStatsResponse) => void
-    vi.spyOn(observabilityApi, 'getRequestStats').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    vi.spyOn(observabilityApi, 'getRequestStats').mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
     const { state, auth } = setupPanel()
     auth.setApiKey('new-session')
     finish(response())

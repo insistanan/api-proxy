@@ -25,7 +25,12 @@ afterEach(() => {
 async function mount() {
   const pinia = createPinia()
   let state!: ReturnType<typeof usePromptChains>
-  const app = createApp({ setup() { state = usePromptChains(); return () => null } })
+  const app = createApp({
+    setup() {
+      state = usePromptChains()
+      return () => null
+    }
+  })
   app.use(pinia)
   app.mount(document.createElement('div'))
   cleanups.push(() => app.unmount())
@@ -42,12 +47,21 @@ function refresh() {
 
 describe('提示词链记录与模板', () => {
   const record = {
-    id: 'record', name: '需求整理', updatedAt: 10,
-    nodes: [{ id: 'a', title: '', content: '原文', x: 0, y: 0 }], edges: []
+    id: 'record',
+    name: '需求整理',
+    updatedAt: 10,
+    nodes: [{ id: 'a', title: '', content: '原文', x: 0, y: 0 }],
+    edges: []
   }
   const template = {
-    ...record, id: 'template', name: '复盘', isTemplate: true,
-    nodes: [{ ...record.nodes[0], width: 480, height: 320 }, { ...record.nodes[0], id: 'b', x: 600 }],
+    ...record,
+    id: 'template',
+    name: '复盘',
+    isTemplate: true,
+    nodes: [
+      { ...record.nodes[0], width: 480, height: 320 },
+      { ...record.nodes[0], id: 'b', x: 600 }
+    ],
     edges: [{ source: 'a', target: 'b' }]
   }
 
@@ -71,9 +85,16 @@ describe('提示词链记录与模板', () => {
     expect(state.name.value).toBe('我的模板')
     expect(state.edges.value).toEqual([])
     await state.save()
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({
-      id: template.id, updatedAt: template.updatedAt, isTemplate: true, name: '我的模板', edges: []
-    }), { id: draft.id, updatedAt: 11 })
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: template.id,
+        updatedAt: template.updatedAt,
+        isTemplate: true,
+        name: '我的模板',
+        edges: []
+      }),
+      { id: draft.id, updatedAt: 11 }
+    )
     expect(state.drafts.value).toEqual([])
     expect(state.store.templates).toHaveLength(1)
     expect(state.store.records).toEqual([record])
@@ -87,7 +108,9 @@ describe('提示词链记录与模板', () => {
   it('旧链按记录打开，存为模板只复制画布，不提交或清理记录草稿', async () => {
     vi.mocked(promptChainsApi.list).mockResolvedValue([record])
     vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: 11 }))
-    const create = vi.spyOn(promptChainsApi, 'create').mockImplementation(async input => ({ ...input, id: 'new', updatedAt: 12 }))
+    const create = vi
+      .spyOn(promptChainsApi, 'create')
+      .mockImplementation(async input => ({ ...input, id: 'new', updatedAt: 12 }))
     const { state } = await mount()
     expect(state.dirty.value).toBe(false)
     state.nodes.value = state.nodes.value.map(node => ({ ...node, width: 450, height: 300 }))
@@ -109,8 +132,12 @@ describe('提示词链记录与模板', () => {
 
   it('套用模板先保留原草稿，带入尺寸和连线，另建记录且不修改模板', async () => {
     vi.mocked(promptChainsApi.list).mockResolvedValue([template, record])
-    const sync = vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: 11 }))
-    const create = vi.spyOn(promptChainsApi, 'create').mockImplementation(async input => ({ ...input, id: 'new', updatedAt: 12 }))
+    const sync = vi
+      .spyOn(promptChainsApi, 'saveDraft')
+      .mockImplementation(async input => ({ id: input.id, updatedAt: 11 }))
+    const create = vi
+      .spyOn(promptChainsApi, 'create')
+      .mockImplementation(async input => ({ ...input, id: 'new', updatedAt: 12 }))
     const { state } = await mount()
     expect(state.current.value).toEqual(record)
     state.nodes.value[0].data.content = '编辑中'
@@ -154,7 +181,10 @@ describe('提示词链记录与模板', () => {
   it('删除已保存记录时一并提交草稿修订，失败后保留画布和记录', async () => {
     vi.mocked(promptChainsApi.list).mockResolvedValue([record])
     vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: 11 }))
-    const remove = vi.spyOn(promptChainsApi, 'remove').mockRejectedValueOnce(new ApiError('记录已更改', 409)).mockResolvedValue(null)
+    const remove = vi
+      .spyOn(promptChainsApi, 'remove')
+      .mockRejectedValueOnce(new ApiError('记录已更改', 409))
+      .mockResolvedValue(null)
     const { state } = await mount()
     state.name.value = '修改中'
     await state.sync()
@@ -187,7 +217,9 @@ describe('提示词链记录与模板', () => {
 
 describe('提示词链草稿', () => {
   it('仅修改正文也会定时保存，不重复上传未变化的草稿，不更新正式记录', async () => {
-    const save = vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: 1 }))
+    const save = vi
+      .spyOn(promptChainsApi, 'saveDraft')
+      .mockImplementation(async input => ({ id: input.id, updatedAt: 1 }))
     const { state } = await mount()
     state.nodes.value = state.nodes.value.map(node => markRaw(toRaw(node)))
     await vi.advanceTimersByTimeAsync(3000)
@@ -202,7 +234,9 @@ describe('提示词链草稿', () => {
   })
 
   it('刷新优先恢复未同步的节点和连线，再从原草稿修订续写', async () => {
-    const save = vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: input.updatedAt + 1 }))
+    const save = vi
+      .spyOn(promptChainsApi, 'saveDraft')
+      .mockImplementation(async input => ({ id: input.id, updatedAt: input.updatedAt + 1 }))
     const { state } = await mount()
     state.name.value = '编辑中'
     await vi.advanceTimersByTimeAsync(3000)
@@ -212,7 +246,11 @@ describe('提示词链草稿', () => {
     state.nodes.value.push(target)
     state.edges.value.push(link({ source: state.nodes.value[0].id, target: target.id }))
     const { state: restored } = await refresh()
-    expect(restored.nodes.value[1]).toMatchObject({ position: { x: 412, y: 97 }, width: target.width, height: target.height })
+    expect(restored.nodes.value[1]).toMatchObject({
+      position: { x: 412, y: 97 },
+      width: target.width,
+      height: target.height
+    })
     expect(restored.edges.value[0].target).toBe(target.id)
     expect(restored.pending.value).toBe(true)
     await vi.advanceTimersByTimeAsync(3000)
@@ -222,8 +260,15 @@ describe('提示词链草稿', () => {
 
   it('提交前等旧写入完成，用最新内容和已确认的草稿修订一次提交', async () => {
     let resolve!: (ref: ChainDraftRef) => void
-    const save = vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(() => new Promise(done => { resolve = done }))
-    const create = vi.spyOn(promptChainsApi, 'create').mockImplementation(async input => ({ ...input, id: 'saved', updatedAt: 10 }))
+    const save = vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(
+      () =>
+        new Promise(done => {
+          resolve = done
+        })
+    )
+    const create = vi
+      .spyOn(promptChainsApi, 'create')
+      .mockImplementation(async input => ({ ...input, id: 'saved', updatedAt: 10 }))
     const { state } = await mount()
     state.name.value = '记录'
     await vi.advanceTimersByTimeAsync(3000)
@@ -240,7 +285,9 @@ describe('提示词链草稿', () => {
   })
 
   it('切换记录前同步空白草稿，离开编辑器后注销也会清理本地副本', async () => {
-    const save = vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: 1 }))
+    const save = vi
+      .spyOn(promptChainsApi, 'saveDraft')
+      .mockImplementation(async input => ({ id: input.id, updatedAt: 1 }))
     const { state, auth } = await mount()
     state.nodes.value.push(emptyCard(40, 50))
     await state.switchTo()
@@ -258,7 +305,8 @@ describe('提示词链草稿', () => {
   })
 
   it('网络恢复后续存，校验失败时等内容修改后再试', async () => {
-    const save = vi.spyOn(promptChainsApi, 'saveDraft')
+    const save = vi
+      .spyOn(promptChainsApi, 'saveDraft')
       .mockRejectedValueOnce(new TypeError('网络中断'))
       .mockRejectedValueOnce(new ApiError('内容超限', 400))
       .mockImplementation(async input => ({ id: input.id, updatedAt: 3 }))
@@ -276,7 +324,9 @@ describe('提示词链草稿', () => {
   })
 
   it('草稿冲突后独立保存，注销时清理当前页副本', async () => {
-    const save = vi.spyOn(promptChainsApi, 'saveDraft').mockRejectedValueOnce(new ApiError('修订冲突', 409))
+    const save = vi
+      .spyOn(promptChainsApi, 'saveDraft')
+      .mockRejectedValueOnce(new ApiError('修订冲突', 409))
       .mockImplementation(async input => ({ id: input.id, updatedAt: 2 }))
     const { state, auth } = await mount()
     state.name.value = '本页修改'

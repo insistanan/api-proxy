@@ -13,7 +13,12 @@ export interface MetricComparison {
 }
 
 /** 只比较真实上一周期；零基线不计算伪无限增幅。 */
-export function compareMetric(summary: RequestStatsSummary | undefined, previous: RequestStatsSummary | undefined, key: keyof RequestStatsSummary, points = false): MetricComparison {
+export function compareMetric(
+  summary: RequestStatsSummary | undefined,
+  previous: RequestStatsSummary | undefined,
+  key: keyof RequestStatsSummary,
+  points = false
+): MetricComparison {
   if (!summary || !previous) return { text: '暂无上一周期数据', direction: 'unknown' }
   const current = Number(summary[key] || 0)
   const prior = Number(previous[key] || 0)
@@ -28,7 +33,7 @@ export function compareMetric(summary: RequestStatsSummary | undefined, previous
     if (current === 0) return { text: '与上一周期持平', direction: 'flat' }
     return { text: '上一周期为 0', direction: 'up' }
   }
-  const percent = difference / Math.abs(prior) * 100
+  const percent = (difference / Math.abs(prior)) * 100
   return {
     text: `较上一周期 ${percent >= 0 ? '+' : ''}${percent.toFixed(1)}%`,
     direction: percent > 0 ? 'up' : percent < 0 ? 'down' : 'flat'

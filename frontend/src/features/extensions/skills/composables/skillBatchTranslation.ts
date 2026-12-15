@@ -61,11 +61,22 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
       batchStartError.value = '所选渠道缺少稳定标识，请刷新渠道后重试'
       return
     }
-    if (batchStarting.value || batchRunning.value || translationInProgress.value || !model || !batchTargets.value.length)
+    if (
+      batchStarting.value ||
+      batchRunning.value ||
+      translationInProgress.value ||
+      !model ||
+      !batchTargets.value.length
+    )
       return
     batchStartError.value = ''
     try {
-      await startSkillTranslation(selected.channel.id, selected.protocol, model, batchTargets.value.map(item => item.name))
+      await startSkillTranslation(
+        selected.channel.id,
+        selected.protocol,
+        model,
+        batchTargets.value.map(item => item.name)
+      )
       batchDialog.value = false
     } catch (error) {
       batchStartError.value = error instanceof Error ? error.message : String(error)

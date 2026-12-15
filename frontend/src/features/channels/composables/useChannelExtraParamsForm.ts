@@ -18,12 +18,15 @@ export function useChannelExtraParamsForm(form: ChannelFormState) {
   const extra = useParameterRows(form, 'extraParams')
   const images = useParameterRows(form, 'imagesExtraParams')
   const imagesOutputError = ref('')
-  const isNativeSpecialOutput = computed(() => form.serviceType === 'openai' && (
-    form.imagesOutputFormat === 'gif' || form.imagesOutputFormat === 'svg'
-  ))
-  watch(() => [form.imagesOutputFormat, form.imagesFrameCount, form.imagesFrameDurationMs, form.serviceType], () => {
-    imagesOutputError.value = ''
-  })
+  const isNativeSpecialOutput = computed(
+    () => form.serviceType === 'openai' && (form.imagesOutputFormat === 'gif' || form.imagesOutputFormat === 'svg')
+  )
+  watch(
+    () => [form.imagesOutputFormat, form.imagesFrameCount, form.imagesFrameDurationMs, form.serviceType],
+    () => {
+      imagesOutputError.value = ''
+    }
+  )
   return {
     extraParamsError: extra.error,
     addExtraParam: extra.add,

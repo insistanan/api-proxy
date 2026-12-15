@@ -1,8 +1,13 @@
 <template>
   <Teleport to="#header-return">
     <button
-v-if="canScrollToTop" type="button" class="header-tool grid size-9 place-items-center"
-      title="返回顶部" aria-label="返回顶部" @click="scrollToTop">
+      v-if="canScrollToTop"
+      type="button"
+      class="header-tool grid size-9 place-items-center"
+      title="返回顶部"
+      aria-label="返回顶部"
+      @click="scrollToTop"
+    >
       <UiIcon icon="mdi-arrow-collapse-up" :size="18" />
     </button>
   </Teleport>
@@ -18,8 +23,12 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { acceptsPageShortcut } from '@/shared/ui/overlay/context'
 import { scrollKeyForRoute, scrollToTopSmooth } from '@/router/scrollMemory'
 
-const ChannelEditorDialog = defineAsyncComponent(() => import('@/features/channels/components/form/ChannelEditorDialog.vue'))
-const ChannelSearchDialog = defineAsyncComponent(() => import('@/features/channels/components/dashboard/ChannelSearchDialog.vue'))
+const ChannelEditorDialog = defineAsyncComponent(
+  () => import('@/features/channels/components/form/ChannelEditorDialog.vue')
+)
+const ChannelSearchDialog = defineAsyncComponent(
+  () => import('@/features/channels/components/dashboard/ChannelSearchDialog.vue')
+)
 const route = useRoute()
 const dialogStore = useDialogStore()
 
@@ -36,7 +45,13 @@ function scrollToTop() {
 }
 
 function handleGlobalShortcut(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && acceptsPageShortcut(event)) {
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === 'k' &&
+    acceptsPageShortcut(event)
+  ) {
     event.preventDefault()
     searchOpen.value = true
   }

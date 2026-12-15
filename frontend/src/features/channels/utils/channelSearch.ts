@@ -22,21 +22,41 @@ function channelLocation(channel: Channel) {
   return channel.status === 'deprecated' ? '弃用渠道' : ''
 }
 
-export function channelSearchResults(protocol: ApiTab, channels: Channel[], pools: ChannelPool[]): ChannelSearchResult[] {
+export function channelSearchResults(
+  protocol: ApiTab,
+  channels: Channel[],
+  pools: ChannelPool[]
+): ChannelSearchResult[] {
   const poolNames = new Map<string, string>()
   for (const pool of pools) {
     if (!poolNames.has(pool.id)) poolNames.set(pool.id, pool.name)
   }
-  return channels.filter(channel => channel.status !== 'deleted').map(channel => {
-    if (!channel.id) throw new Error(`渠道“${channel.name}”缺少稳定 ID，无法定位`)
-    const poolId = channel.poolId || 'default'
-    const poolName = poolNames.get(poolId) ?? `未登记分组（${poolId}）`
-    const models = [...new Set([
-      channel.defaultModel, channel.responsesModel,
-      ...Object.keys(channel.modelMapping ?? {}), ...Object.values(channel.modelMapping ?? {}).flat()
-    ].filter((value): value is string => !!value))]
-    return { id: channel.id, protocol, protocolLabel: API_TAB_LABELS[protocol], poolName, name: channel.name, models, location: channelLocation(channel) }
-  })
+  return channels
+    .filter(channel => channel.status !== 'deleted')
+    .map(channel => {
+      if (!channel.id) throw new Error(`渠道“${channel.name}”缺少稳定 ID，无法定位`)
+      const poolId = channel.poolId || 'default'
+      const poolName = poolNames.get(poolId) ?? `未登记分组（${poolId}）`
+      const models = [
+        ...new Set(
+          [
+            channel.defaultModel,
+            channel.responsesModel,
+            ...Object.keys(channel.modelMapping ?? {}),
+            ...Object.values(channel.modelMapping ?? {}).flat()
+          ].filter((value): value is string => !!value)
+        )
+      ]
+      return {
+        id: channel.id,
+        protocol,
+        protocolLabel: API_TAB_LABELS[protocol],
+        poolName,
+        name: channel.name,
+        models,
+        location: channelLocation(channel)
+      }
+    })
 }
 
 export function filterChannelSearch(results: ChannelSearchResult[], query: string) {
@@ -47,7 +67,9 @@ export function filterChannelSearch(results: ChannelSearchResult[], query: strin
   const matches = (text: string) => tokens.every(token => text.includes(token))
 
   for (const result of results) {
-    const searchable = [result.name, result.protocolLabel, result.poolName, result.location, ...result.models].join(' ').toLocaleLowerCase()
+    const searchable = [result.name, result.protocolLabel, result.poolName, result.location, ...result.models]
+      .join(' ')
+      .toLocaleLowerCase()
     if (!matches(searchable)) continue
     if (matches(result.name.toLocaleLowerCase())) nameMatches.push(result)
     else otherMatches.push(result)

@@ -13,20 +13,42 @@ describe('树木替代入口', () => {
       { id: 3, kind: 'usage', style: 0, name: '林边橡树', accessory: '', condition: 'destroyed' }
     ] as ForestTree[]
     let selected: ForestTree | undefined
-    const host = document.createElement('div'); document.body.append(host)
-    const app = createApp({ render: () => h(TreeList, { trees, accessories: [{ id: 'ribbon', name: '丝带' }] as never, onSelect: tree => { selected = tree } }) })
-    app.mount(host); cleanups.push(() => { app.unmount(); host.remove() })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const app = createApp({
+      render: () =>
+        h(TreeList, {
+          trees,
+          accessories: [{ id: 'ribbon', name: '丝带' }] as never,
+          onSelect: tree => {
+            selected = tree
+          }
+        })
+    })
+    app.mount(host)
+    cleanups.push(() => {
+      app.unmount()
+      host.remove()
+    })
     const search = host.querySelector('input')!
-    search.value = '橡树'; search.dispatchEvent(new Event('input')); await nextTick()
+    search.value = '橡树'
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
     expect(host.textContent).toContain('找到 2 棵树')
     const selects = host.querySelectorAll('select')
-    selects[0].value = 'usage'; selects[0].dispatchEvent(new Event('change'))
-    selects[1].value = 'ribbon'; selects[1].dispatchEvent(new Event('change'))
-    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); await nextTick()
+    selects[0].value = 'usage'
+    selects[0].dispatchEvent(new Event('change'))
+    selects[1].value = 'ribbon'
+    selects[1].dispatchEvent(new Event('change'))
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    await nextTick()
     expect(host.textContent).toContain('找到 1 棵树')
     host.querySelector<HTMLButtonElement>('button')!.click()
     expect(selected?.id).toBe(1)
-    selects[1].value = 'none'; selects[1].dispatchEvent(new Event('change')); await nextTick()
-    expect(host.textContent).toContain('林边橡树'); expect(host.textContent).not.toContain('门前橡树')
+    selects[1].value = 'none'
+    selects[1].dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(host.textContent).toContain('林边橡树')
+    expect(host.textContent).not.toContain('门前橡树')
   })
 })

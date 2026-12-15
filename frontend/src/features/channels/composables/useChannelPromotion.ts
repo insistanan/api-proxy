@@ -50,8 +50,13 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
     promotionError.value = ''
     try {
       if (!channel.id) throw new Error('操作目标缺少稳定渠道 ID，请刷新后重试')
-      if (!Number.isSafeInteger(durationMinutes) || durationMinutes < 0 ||
-          !Number.isSafeInteger(durationMinutes * 60) || !Number.isSafeInteger(count) || count < 0) {
+      if (
+        !Number.isSafeInteger(durationMinutes) ||
+        durationMinutes < 0 ||
+        !Number.isSafeInteger(durationMinutes * 60) ||
+        !Number.isSafeInteger(count) ||
+        count < 0
+      ) {
         throw new Error('促销时长和次数必须是有效的非负整数')
       }
       if (channel.status === 'suspended' && (durationMinutes > 0 || count > 0)) {
@@ -67,7 +72,12 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
       const durationText = durationMinutes > 0 ? `${durationMinutes}分钟` : ''
       const countText = count > 0 ? `${count}次成功请求` : ''
       const combined = [durationText, countText].filter(Boolean).join(' / ')
-      emit('success', combined ? `渠道 ${channel.name} 已设置促销（${combined}，任一限制达到即结束）` : `渠道 ${channel.name} 已清除促销`)
+      emit(
+        'success',
+        combined
+          ? `渠道 ${channel.name} 已设置促销（${combined}，任一限制达到即结束）`
+          : `渠道 ${channel.name} 已清除促销`
+      )
       showPromotionDialog.value = false
       promotionChannel.value = null
     } catch (error) {
@@ -90,7 +100,10 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
         try {
           await channelStore.refreshChannels(tab)
         } catch (error) {
-          emit('error', `变更已写入，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态`)
+          emit(
+            'error',
+            `变更已写入，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态`
+          )
         }
       }
       isSavingPromotion.value = false
@@ -98,7 +111,14 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
   }
 
   return {
-    showPromotionDialog, promotionChannel, isSavingPromotion, promotionError,
-    promotionDuration, promotionCount, openPromotionDialog, closePromotionDialog, confirmPromotion
+    showPromotionDialog,
+    promotionChannel,
+    isSavingPromotion,
+    promotionError,
+    promotionDuration,
+    promotionCount,
+    openPromotionDialog,
+    closePromotionDialog,
+    confirmPromotion
   }
 }

@@ -38,7 +38,8 @@ export function validateImagesOutputSettings(settings: {
   imagesFrameDurationMs: unknown
   serviceType: string
 }): string {
-  if (!imagesOutputFormatOptions.some(option => option.value === settings.imagesOutputFormat)) return '请选择支持的输出格式'
+  if (!imagesOutputFormatOptions.some(option => option.value === settings.imagesOutputFormat))
+    return '请选择支持的输出格式'
   if (settings.imagesOutputFormat !== 'gif') return ''
   const count = validateImagesFrameCount(settings.imagesFrameCount)
   if (count !== true) return count
@@ -51,7 +52,9 @@ export function isImagesServiceType(value: string): value is 'openai' | 'respons
 }
 
 export function imagesProtocolLabel(value: string): string {
-  return imagesProtocolOptions.find(option => option.value === value)?.title || `不支持的图片协议（${value || '未选择'}）`
+  return (
+    imagesProtocolOptions.find(option => option.value === value)?.title || `不支持的图片协议（${value || '未选择'}）`
+  )
 }
 
 export function channelServiceLabel(channelType: string, serviceType: Channel['serviceType']): string {

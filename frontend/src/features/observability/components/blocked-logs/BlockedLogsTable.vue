@@ -21,7 +21,12 @@
         </tr>
         <tr v-else-if="groups.length === 0">
           <td colspan="8">
-            <EmptyState variant="table" icon="mdi-filter-remove-outline" title="暂无拦截记录" description="调整筛选条件，或等待新的内容安全命中产生记录。" />
+            <EmptyState
+              variant="table"
+              icon="mdi-filter-remove-outline"
+              title="暂无拦截记录"
+              description="调整筛选条件，或等待新的内容安全命中产生记录。"
+            />
           </td>
         </tr>
         <template v-else>
@@ -94,11 +99,7 @@
               <td class="detail-marker"><span aria-hidden="true"></span></td>
               <td colspan="7" class="detail-state-cell">
                 <UiSpinner v-if="groupDetail(group.key)?.loading" size="18" width="2" />
-                <UiAlert
-                  v-else-if="groupDetail(group.key)?.error"
-                  type="error"
-                  class="mb-0"
-                >
+                <UiAlert v-else-if="groupDetail(group.key)?.error" type="error" class="mb-0">
                   {{ groupDetail(group.key)?.error }}
                 </UiAlert>
               </td>
@@ -126,20 +127,17 @@
                   <UiBadge size="x-small" :color="blockTypeColor(entry.blockType)" variant="tonal">
                     {{ blockTypeLabel(entry.blockType) }}
                   </UiBadge>
-                  <UiBadge
-                    v-if="snippet.mode === 'mask'"
-                    size="x-small"
-                    color="info"
-                    variant="tonal"
-                    class="ml-1"
-                  >已脱敏</UiBadge>
+                  <UiBadge v-if="snippet.mode === 'mask'" size="x-small" color="info" variant="tonal" class="ml-1"
+                    >已脱敏</UiBadge
+                  >
                   <UiBadge
                     v-else-if="entry.blockType === 'credential' && snippet.mode === 'block'"
                     size="x-small"
                     color="error"
                     variant="tonal"
                     class="ml-1"
-                  >已阻断</UiBadge>
+                    >已阻断</UiBadge
+                  >
                   <div class="text-xs text-muted-foreground mt-1">{{ ruleLabel(entry.ruleName) }}</div>
                 </td>
                 <td class="metadata-cell">
@@ -198,7 +196,8 @@
                     color="primary"
                     :aria-label="`查看脱敏原文 ${entry.id}`"
                     @click.stop="emit('reveal-secret', entry)"
-                  >查看脱敏原文</UiButton>
+                    >查看脱敏原文</UiButton
+                  >
                   <span v-else-if="snippet.mode === 'mask'" class="text-xs text-muted-foreground">原文不可用</span>
                   <UiButton
                     v-if="entry.blockType === 'credential' && snippet.path"
@@ -206,7 +205,8 @@
                     size="x-small"
                     :aria-label="`查看命中位置 ${entry.id}`"
                     @click.stop="emit('open-detail', entry.id)"
-                  >查看命中位置</UiButton>
+                    >查看命中位置</UiButton
+                  >
                   <TooltipButton
                     v-else
                     text="查看详情"

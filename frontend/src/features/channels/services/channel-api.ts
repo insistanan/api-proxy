@@ -19,8 +19,13 @@ export { API_TABS, type ApiTab } from '@/types/channel'
 
 /** 各渠道协议的展示名，供跨协议渠道列表标注来源。 */
 export const API_TAB_LABELS: Record<ApiTab, string> = {
-  messages: 'Messages', responses: 'Responses', gemini: 'Gemini', chat: 'Chat',
-  images: 'Images', embeddings: 'Embeddings', decisions: 'Decisions'
+  messages: 'Messages',
+  responses: 'Responses',
+  gemini: 'Gemini',
+  chat: 'Chat',
+  images: 'Images',
+  embeddings: 'Embeddings',
+  decisions: 'Decisions'
 }
 
 /**

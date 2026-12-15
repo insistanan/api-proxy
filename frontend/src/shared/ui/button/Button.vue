@@ -14,7 +14,7 @@
       )
     "
     :aria-disabled="blocked || undefined"
-    :data-loading-text="loading && !icon && !prependIcon || undefined"
+    :data-loading-text="(loading && !icon && !prependIcon) || undefined"
     :style="heightStyle"
     :data-color="color"
     :data-variant="variant || 'solid'"
@@ -62,12 +62,23 @@ const emit = defineEmits<{ click: [event: MouseEvent] }>()
 const group = inject(toggleKey, null)
 const selected = computed(() => props.active || (group && group.value.value === props.value))
 const blocked = computed(() => props.disabled || props.loading || group?.disabled.value)
-const rounding = computed(() => props.rounded === true || props.rounded === 'pill' || props.rounded === 'full' ? 'rounded-full'
-  : props.rounded === false || props.rounded === '0' || props.rounded === 'none' ? 'rounded-none'
-  : props.rounded === 'lg' ? 'rounded-lg' : props.rounded === 'md' ? 'rounded-md' : props.rounded === 'sm' ? 'rounded-sm' : '')
+const rounding = computed(() =>
+  props.rounded === true || props.rounded === 'pill' || props.rounded === 'full'
+    ? 'rounded-full'
+    : props.rounded === false || props.rounded === '0' || props.rounded === 'none'
+      ? 'rounded-none'
+      : props.rounded === 'lg'
+        ? 'rounded-lg'
+        : props.rounded === 'md'
+          ? 'rounded-md'
+          : props.rounded === 'sm'
+            ? 'rounded-sm'
+            : ''
+)
 const heightStyle = computed(() => {
   if (props.height === undefined) return undefined
-  const height = typeof props.height === 'number' || /^\d+(\.\d+)?$/.test(props.height) ? `${props.height}px` : props.height
+  const height =
+    typeof props.height === 'number' || /^\d+(\.\d+)?$/.test(props.height) ? `${props.height}px` : props.height
   return { height, minHeight: height }
 })
 const normalizedSize = computed(() =>
@@ -92,10 +103,14 @@ const appearance = computed(() => {
     if (group) return 'bg-primary text-primary-foreground border-primary font-semibold shadow-sm'
     return 'bg-primary/15 text-primary border-primary/35 font-semibold'
   }
-  if (props.variant === 'text') return `${colorClass(props.color) || 'text-foreground/85'} hover:bg-muted/80 hover:text-foreground`
-  if (props.variant === 'outlined') return `border-border/95 bg-(--control-surface) ${colorClass(props.color) || 'text-foreground'} hover:border-input hover:bg-muted/60`
+  if (props.variant === 'text')
+    return `${colorClass(props.color) || 'text-foreground/85'} hover:bg-muted/80 hover:text-foreground`
+  if (props.variant === 'outlined')
+    return `border-border/95 bg-(--control-surface) ${colorClass(props.color) || 'text-foreground'} hover:border-input hover:bg-muted/60`
   if (props.variant === 'tonal') return toneClass(props.color ?? 'secondary')
-  return props.color ? `${toneClass(props.color, true)} hover:brightness-95 active:brightness-90` : 'bg-(--control-muted-surface) text-foreground border-border/80 hover:bg-muted'
+  return props.color
+    ? `${toneClass(props.color, true)} hover:brightness-95 active:brightness-90`
+    : 'bg-(--control-muted-surface) text-foreground border-border/80 hover:bg-muted'
 })
 function click(event: MouseEvent) {
   if (blocked.value) {

@@ -7,18 +7,29 @@ const isChartDuration = (value: string): value is ChartDuration =>
   (CHART_DURATIONS as readonly string[]).includes(value)
 
 const storageAvailable = (): boolean => {
-  try { return typeof window !== 'undefined' && window.localStorage !== undefined }
-  catch { return false }
+  try {
+    return typeof window !== 'undefined' && window.localStorage !== undefined
+  } catch {
+    return false
+  }
 }
 
 const readPreference = (key: string): string | null => {
   if (!storageAvailable()) return null
-  try { return window.localStorage.getItem(key) } catch { return null }
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
 }
 
 const writePreference = (key: string, value: string): void => {
   if (!storageAvailable()) return
-  try { window.localStorage.setItem(key, value) } catch { /* 存储不可用时偏好退化为默认值 */ }
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    /* 存储不可用时偏好退化为默认值 */
+  }
 }
 
 /**
@@ -37,7 +48,7 @@ export function useChartPreference<V extends string>(
   namespace: string,
   scope: () => string,
   views: readonly V[],
-  defaults: { view: V; duration: ChartDuration },
+  defaults: { view: V; duration: ChartDuration }
 ) {
   const keys = () => {
     const prefix = `${namespace}:${scope()}`
@@ -49,7 +60,7 @@ export function useChartPreference<V extends string>(
     const savedDuration = readPreference(keys().duration)
     return {
       view: savedView && views.includes(savedView) ? savedView : defaults.view,
-      duration: savedDuration && isChartDuration(savedDuration) ? savedDuration : defaults.duration,
+      duration: savedDuration && isChartDuration(savedDuration) ? savedDuration : defaults.duration
     }
   }
 
@@ -57,8 +68,8 @@ export function useChartPreference<V extends string>(
   const selectedView = shallowRef<V>(initial.view)
   const selectedDuration = shallowRef<ChartDuration>(initial.duration)
 
-  watch(selectedView, (value) => writePreference(keys().view, value))
-  watch(selectedDuration, (value) => writePreference(keys().duration, value))
+  watch(selectedView, value => writePreference(keys().view, value))
+  watch(selectedDuration, value => writePreference(keys().duration, value))
 
   /** 作用域变化时重新读取偏好；返回结果供调用方判断是否需要刷新数据。 */
   const loadPreferences = () => {

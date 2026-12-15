@@ -29,23 +29,38 @@ import type {
 export const clientConfigApi = {
   getAntigravitySettings: apiEndpoint<AntigravitySettings>('/settings/antigravity'),
 
-  saveAntigravitySettings: apiJSONEndpoint<Pick<AntigravitySettings, 'revision' | 'settings'>, { success: boolean; path: string; }>('/settings/antigravity', 'PUT'),
+  saveAntigravitySettings: apiJSONEndpoint<
+    Pick<AntigravitySettings, 'revision' | 'settings'>,
+    { success: boolean; path: string }
+  >('/settings/antigravity', 'PUT'),
   // ============== OpenCode 配置 API ==============
   getOpenCodeConfig: apiEndpoint<OpenCodeConfig>('/settings/opencode'),
 
-  saveOpenCodeConfig: apiJSONEndpoint<{ providers: SaveOpenCodeProvider[]; revision: string; }, { success: boolean; path: string; revision: string; }>('/settings/opencode', 'PUT'),
+  saveOpenCodeConfig: apiJSONEndpoint<
+    { providers: SaveOpenCodeProvider[]; revision: string },
+    { success: boolean; path: string; revision: string }
+  >('/settings/opencode', 'PUT'),
 
   // ============== Claude Code 配置 API ==============
   getClaudeCodeSettings: apiEndpoint<ClaudeCodeSettings>('/settings/claude-code'),
 
-  saveClaudeCodeSettings: apiJSONEndpoint<SaveClaudeCodeSettings, { success: boolean; path: string; }>('/settings/claude-code', 'PUT'),
+  saveClaudeCodeSettings: apiJSONEndpoint<SaveClaudeCodeSettings, { success: boolean; path: string }>(
+    '/settings/claude-code',
+    'PUT'
+  ),
 
   // ============== GPT / Codex 配置 API ==============
   getCodexSettings: apiEndpoint<CodexSettings>('/settings/codex'),
 
-  saveCodexSettings: apiJSONEndpoint<SaveCodexSettings, { success: boolean; configPath: string; authPath: string; }>('/settings/codex', 'PUT'),
+  saveCodexSettings: apiJSONEndpoint<SaveCodexSettings, { success: boolean; configPath: string; authPath: string }>(
+    '/settings/codex',
+    'PUT'
+  ),
 
-  saveCodexModelCatalog: apiJSONEndpoint<SaveCodexModelCatalog, { success: boolean; modelsPath: string; configPath: string; }>('/settings/codex/model-catalog', 'PUT'),
+  saveCodexModelCatalog: apiJSONEndpoint<
+    SaveCodexModelCatalog,
+    { success: boolean; modelsPath: string; configPath: string }
+  >('/settings/codex/model-catalog', 'PUT'),
 
   // ============== 本代理模型列表（客户端配置页用） ==============
 
@@ -72,7 +87,10 @@ export const clientConfigApi = {
   // ============== DSH 配置 API ==============
   getDSHSettings: apiEndpoint<DSHSettings>('/settings/dsh'),
 
-  saveDSHSettings: apiJSONEndpoint<SaveDSHSettings, { success: boolean; path: string; credentialsPath: string; }>('/settings/dsh', 'PUT'),
+  saveDSHSettings: apiJSONEndpoint<SaveDSHSettings, { success: boolean; path: string; credentialsPath: string }>(
+    '/settings/dsh',
+    'PUT'
+  ),
 
   // ============== 智能体全局提示词 API（客户端配置页"全局提示词"卡片） ==============
 
@@ -82,7 +100,11 @@ export const clientConfigApi = {
   },
 
   /** 整体替换指定智能体的全局提示词文件；后端会先备份原文件再原子写入 */
-  async saveAgentPrompt(agent: AgentPromptAgent, content: string, revision: string): Promise<{ success: boolean; path: string; sizeBytes: number }> {
+  async saveAgentPrompt(
+    agent: AgentPromptAgent,
+    content: string,
+    revision: string
+  ): Promise<{ success: boolean; path: string; sizeBytes: number }> {
     return apiJSON(`/settings/agent-prompt/${encodeURIComponent(agent)}`, 'PUT', { content, revision })
   },
 
@@ -91,7 +113,10 @@ export const clientConfigApi = {
 
   getPiAgentProviders: apiEndpoint<PiAgentProvidersResponse>('/settings/pi-agent/providers'),
 
-  createPiAgentProvider: apiJSONEndpoint<Record<string, unknown>, { success: boolean; revision: string; }>('/settings/pi-agent/providers', 'POST'),
+  createPiAgentProvider: apiJSONEndpoint<Record<string, unknown>, { success: boolean; revision: string }>(
+    '/settings/pi-agent/providers',
+    'POST'
+  ),
 
   async updatePiAgentProvider(
     id: string,
@@ -104,7 +129,10 @@ export const clientConfigApi = {
     return apiJSON(`/settings/pi-agent/providers/${encodeURIComponent(id)}`, 'DELETE', { revision })
   },
 
-  validatePiAgentProvider: apiJSONEndpoint<{ id: string; provider: Partial<PiAgentProvider>; }, { valid: boolean; errors: string[]; }>('/settings/pi-agent/validate', 'POST'),
+  validatePiAgentProvider: apiJSONEndpoint<
+    { id: string; provider: Partial<PiAgentProvider> },
+    { valid: boolean; errors: string[] }
+  >('/settings/pi-agent/validate', 'POST'),
 
   async testPiAgentProvider(
     id: string,
@@ -122,7 +150,10 @@ export const clientConfigApi = {
 
   getPiAgentModelSettings: apiEndpoint<PiAgentModelSettingsResponse>('/settings/pi-agent/model-settings'),
 
-  updatePiAgentModelSettings: apiJSONEndpoint<{ revision: string; settings: Partial<PiAgentModelSettings>; }, { success: boolean; revision: string; }>('/settings/pi-agent/model-settings', 'PATCH'),
+  updatePiAgentModelSettings: apiJSONEndpoint<
+    { revision: string; settings: Partial<PiAgentModelSettings> },
+    { success: boolean; revision: string }
+  >('/settings/pi-agent/model-settings', 'PATCH')
 }
 
 export async function fetchProxyModelIds(kind: ApiTab): Promise<string[]> {

@@ -9,8 +9,12 @@ import type { SearchConfig } from '@/types/search'
 function fixture(): SearchConfig {
   const base = newSearchChannel()
   return {
-    revision: '123', defaultReadId: 'read', defaultSearchId: 'web',
-    maxResults: 20, maxChars: 50000, timeoutSeconds: 45,
+    revision: '123',
+    defaultReadId: 'read',
+    defaultSearchId: 'web',
+    maxResults: 20,
+    maxChars: 50000,
+    timeoutSeconds: 45,
     channels: [
       { ...base, id: 'read', name: 'A' },
       { ...base, ...providerFields('brave'), id: 'web', name: 'B' },
@@ -20,7 +24,9 @@ function fixture(): SearchConfig {
 }
 
 describe('联网搜索设置', () => {
-  afterEach(() => { vi.restoreAllMocks() })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
 
   it('搜索与读取分别过滤停用和不支持的渠道', async () => {
     vi.spyOn(searchApi, 'getConfig').mockResolvedValue(fixture())

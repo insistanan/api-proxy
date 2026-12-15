@@ -44,9 +44,12 @@ export function resolveUpstreamEndpoint(
   if (upstream === 'responses') return { versionPrefix: '/v1', endpoint: '/responses' }
   if (upstream === 'gemini') {
     const trimmed = (model || '').trim()
-    const modelPath = trimmed.startsWith('models/') || trimmed.startsWith('tunedModels/')
-      ? trimmed
-      : trimmed ? `models/${trimmed}` : 'models/{模型}'
+    const modelPath =
+      trimmed.startsWith('models/') || trimmed.startsWith('tunedModels/')
+        ? trimmed
+        : trimmed
+          ? `models/${trimmed}`
+          : 'models/{模型}'
     return { versionPrefix: '/v1beta', endpoint: `/${modelPath}:generateContent` }
   }
   return { versionPrefix: '/v1', endpoint: '/chat/completions' }

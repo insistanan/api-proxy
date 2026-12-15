@@ -7,14 +7,14 @@
           <UiButton variant="tonal" prepend-icon="mdi-format-list-bulleted">模型列表</UiButton>
         </template>
       </ChannelTableDrawer>
-      <TooltipButton
-        text="刷新"
-        location="bottom"
-        icon="mdi-refresh"
-        aria-label="刷新"
-        @click="refreshChannels"
-      />
-      <UiButton color="info" variant="tonal" prepend-icon="mdi-speedometer" :loading="channelStore.isPingingAll" @click="pingAllChannels">
+      <TooltipButton text="刷新" location="bottom" icon="mdi-refresh" aria-label="刷新" @click="refreshChannels" />
+      <UiButton
+        color="info"
+        variant="tonal"
+        prepend-icon="mdi-speedometer"
+        :loading="channelStore.isPingingAll"
+        @click="pingAllChannels"
+      >
         测试延迟
       </UiButton>
       <UiButton color="primary" prepend-icon="mdi-plus" @click="openAddChannel()">添加渠道</UiButton>
@@ -27,9 +27,14 @@
           <dt>总渠道</dt>
           <dd>{{ totalChannelsDisplay }}</dd>
         </div>
-        <div class="overview-stat" :title="`当前参与故障转移调度的活跃渠道 ${activeChannelsDisplay} / ${channelStore.failoverChannelCount}（不含备用、弃用与图片理解专用渠道）`">
+        <div
+          class="overview-stat"
+          :title="`当前参与故障转移调度的活跃渠道 ${activeChannelsDisplay} / ${channelStore.failoverChannelCount}（不含备用、弃用与图片理解专用渠道）`"
+        >
           <dt>调度活跃</dt>
-          <dd>{{ activeChannelsDisplay }}<small v-if="loaded">/{{ channelStore.failoverChannelCount }}</small></dd>
+          <dd>
+            {{ activeChannelsDisplay }}<small v-if="loaded">/{{ channelStore.failoverChannelCount }}</small>
+          </dd>
         </div>
         <div class="overview-stat">
           <dt>服务</dt>
@@ -52,7 +57,8 @@
                 :disabled="mode.unknown"
                 :aria-pressed="mode.enabled"
                 :title="mode.tooltip"
-                size="small" class="mode-control"
+                size="small"
+                class="mode-control"
                 :class="mode.enabled ? 'is-on' : 'is-off'"
               >
                 <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
@@ -61,7 +67,7 @@
               </UiButton>
             </template>
             <UiList>
-              <UiListItem v-for="option in (mode.options ?? [])" :key="option.value" @click="mode.select?.(option.value)">
+              <UiListItem v-for="option in mode.options ?? []" :key="option.value" @click="mode.select?.(option.value)">
                 <template #prepend>
                   <UiIcon size="small" :color="option.active ? 'success' : undefined">
                     {{ option.active ? 'mdi-check' : 'mdi-circle-small' }}
@@ -79,7 +85,8 @@
                 :loading="mode.loading"
                 :disabled="mode.unknown"
                 :aria-pressed="mode.enabled"
-                size="small" class="mode-control"
+                size="small"
+                class="mode-control"
                 :class="mode.enabled ? 'is-on' : 'is-off'"
                 @click="mode.toggle?.()"
               >
@@ -104,7 +111,11 @@
       <GlobalStatsChart :api-type="channelType" />
     </DisclosureSection>
 
-    <div v-if="channelStore.currentRefresh.error" role="alert" class="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive">
+    <div
+      v-if="channelStore.currentRefresh.error"
+      role="alert"
+      class="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive"
+    >
       {{ loaded ? '渠道刷新失败，显示上次数据' : '渠道读取失败' }} · {{ channelStore.currentRefresh.error }}
       <UiButton size="small" variant="outlined" @click="refreshChannels">重新读取</UiButton>
     </div>
@@ -194,11 +205,13 @@ const channelType = computed(() => channelStore.activeTab)
 const navigation = computed(() => findNavigation(`/channels/${channelType.value}`))
 const channels = computed(() => channelStore.currentChannelsData.channels)
 // 公用图片理解池跨四个会话协议共享，透传协议页不展示。
-const sharedVisionChannels = computed(() => isConversationProtocol(channelType.value) ? channelStore.visionChannels : [])
+const sharedVisionChannels = computed(() =>
+  isConversationProtocol(channelType.value) ? channelStore.visionChannels : []
+)
 
 const loaded = computed(() => channelStore.currentRefresh.loaded)
-const totalChannelsDisplay = computed(() => loaded.value ? channels.value.length : '—')
-const activeChannelsDisplay = computed(() => loaded.value ? channelStore.activeChannelCount : '—')
+const totalChannelsDisplay = computed(() => (loaded.value ? channels.value.length : '—'))
+const activeChannelsDisplay = computed(() => (loaded.value ? channelStore.activeChannelCount : '—'))
 
 const serviceStatus = computed(() => {
   if (channelStore.lastRefreshSuccess === null) return { text: '连接中', tone: 'pending' }
@@ -207,8 +220,12 @@ const serviceStatus = computed(() => {
 
 // 渠道写操作由 useChannelActions 编排（R5，方案 8.1）；已提交但收尾失败时由它提示刷新（R3）。
 const {
-  refreshChannels: refreshAction, refreshVisionChannelPool, handleAuthError,
-  deleteChannel, pingChannel, pingAllChannels
+  refreshChannels: refreshAction,
+  refreshVisionChannelPool,
+  handleAuthError,
+  deleteChannel,
+  pingChannel,
+  pingAllChannels
 } = useChannelActions(showToast)
 
 const refreshChannels = async () => {
@@ -221,7 +238,11 @@ async function locateChannel(request: NonNullable<typeof channelStore.locateRequ
     if (!isCurrent()) return
     const channel = channels.value.find(item => item.id === request.id && item.status !== 'deleted')
     if (!channel) throw new Error('目标渠道已移除或不再可用')
-    if (channel.excludeFromConversation && channel.visionCapable && !sharedVisionChannels.value.some(item => item.id === channel.id && item.kind === request.protocol)) {
+    if (
+      channel.excludeFromConversation &&
+      channel.visionCapable &&
+      !sharedVisionChannels.value.some(item => item.id === channel.id && item.kind === request.protocol)
+    ) {
       await channelStore.refreshVisionChannels()
     }
     await nextTick()
@@ -260,26 +281,31 @@ const openAddChannelPreset = (preset: ChannelDraftPreset) =>
 const editChannel = (channel: Channel) => dialogStore.openEditChannelModal(channel, channel.kind ?? channelType.value)
 const copyChannel = (channel: Channel) => dialogStore.openCopyChannelModal(channel, channel.kind ?? channelType.value)
 const handleDeleteChannel = async (channelId: number, kind?: ApiTab) => {
-  if (preparingDelete.value || pendingConfirm.value || channelStore.isDeletingChannel || channelStore.isSavingChannel) return
+  if (preparingDelete.value || pendingConfirm.value || channelStore.isDeletingChannel || channelStore.isSavingChannel)
+    return
   const targetKind = kind ?? channelType.value
   const sourceKind = channelType.value
-  return runWithBusy(preparingDelete, async () => {
-    const impact = await channelsApi.getChannelDeletionImpact(targetKind, channelId)
-    if (sourceKind !== channelType.value) return
-    const expectedId = impact.channelId
-    if (!expectedId) throw new Error('删除目标缺少稳定渠道 ID，请刷新后重试')
-    askConfirm({
-      title: '删除渠道',
-      confirmText: '确认删除',
-      message: `确定删除渠道“${impact.name}”吗？此操作不可撤销。${deletionImpactWarning(impact)}`,
-      action: async () => {
-        await deleteChannel(channelId, expectedId, handleAuthError, targetKind)
-        await refreshChannels()
-      }
-    })
-  }, (error) => {
-    handleAuthError(error)
-  })
+  return runWithBusy(
+    preparingDelete,
+    async () => {
+      const impact = await channelsApi.getChannelDeletionImpact(targetKind, channelId)
+      if (sourceKind !== channelType.value) return
+      const expectedId = impact.channelId
+      if (!expectedId) throw new Error('删除目标缺少稳定渠道 ID，请刷新后重试')
+      askConfirm({
+        title: '删除渠道',
+        confirmText: '确认删除',
+        message: `确定删除渠道“${impact.name}”吗？此操作不可撤销。${deletionImpactWarning(impact)}`,
+        action: async () => {
+          await deleteChannel(channelId, expectedId, handleAuthError, targetKind)
+          await refreshChannels()
+        }
+      })
+    },
+    error => {
+      handleAuthError(error)
+    }
+  )
 }
 
 const routing = useRoutingModes(showToast)
@@ -298,19 +324,23 @@ interface ModeControl {
   toggle?: () => void
 }
 const modes = computed<ModeControl[]>(() => [
-  ...(routing.disguiseProtocol.value ? [{
-    key: 'disguise',
-    label: '客户端伪装',
-    enabled: routing.disguiseEnabled.value,
-    stateText: routing.disguiseEnabled.value ? clientIdentityLabel(routing.disguiseIdentity.value) : '关',
-    unknown: routing.disguiseUnknown.value,
-    loading: routing.disguiseLoading.value,
-    color: 'success',
-    icon: routing.disguiseEnabled.value ? 'mdi-robot' : 'mdi-robot-outline',
-    tooltip: routing.disguiseTooltip.value,
-    options: routing.disguiseOptions.value,
-    select: routing.setClientDisguiseIdentity
-  }] : []),
+  ...(routing.disguiseProtocol.value
+    ? [
+        {
+          key: 'disguise',
+          label: '客户端伪装',
+          enabled: routing.disguiseEnabled.value,
+          stateText: routing.disguiseEnabled.value ? clientIdentityLabel(routing.disguiseIdentity.value) : '关',
+          unknown: routing.disguiseUnknown.value,
+          loading: routing.disguiseLoading.value,
+          color: 'success',
+          icon: routing.disguiseEnabled.value ? 'mdi-robot' : 'mdi-robot-outline',
+          tooltip: routing.disguiseTooltip.value,
+          options: routing.disguiseOptions.value,
+          select: routing.setClientDisguiseIdentity
+        }
+      ]
+    : []),
   {
     key: 'fuzzy',
     label: '自动故障转移',
@@ -338,19 +368,31 @@ const modes = computed<ModeControl[]>(() => [
 ])
 
 // 切换协议时本页不重新挂载，只刷新对应协议的数据；各协议缓存独立，切换不闪烁。
-watch(channelType, () => { cancelConfirm(); void refreshChannels() })
+watch(channelType, () => {
+  cancelConfirm()
+  void refreshChannels()
+})
 
 onMounted(() => {
-  watch([() => channelStore.locateRequest, channelType], ([request, protocol], _oldValue, onCleanup) => {
-    if (!request) return
-    if (request.protocol !== protocol) {
-      channelStore.locateRequest = null
-      return
-    }
-    let current = true
-    onCleanup(() => { current = false })
-    void locateChannel(request, () => current && channelStore.locateRequest === request && channelType.value === protocol)
-  }, { flush: 'post', immediate: true })
+  watch(
+    [() => channelStore.locateRequest, channelType],
+    ([request, protocol], _oldValue, onCleanup) => {
+      if (!request) return
+      if (request.protocol !== protocol) {
+        channelStore.locateRequest = null
+        return
+      }
+      let current = true
+      onCleanup(() => {
+        current = false
+      })
+      void locateChannel(
+        request,
+        () => current && channelStore.locateRequest === request && channelType.value === protocol
+      )
+    },
+    { flush: 'post', immediate: true }
+  )
   void refreshChannels()
   void routing.loadModes()
   channelStore.startAutoRefresh()
@@ -364,28 +406,79 @@ onUnmounted(() => {
 <style scoped>
 @reference "@/styles/index.css";
 
-.channel-overview { @apply flex items-center justify-between flex-wrap gap-3 mb-3 py-2 ; }
-.overview-stats { @apply flex items-center flex-wrap [gap:8px_32px] m-0; }
-.overview-stat { @apply flex items-baseline gap-2; }
-.overview-stat dt { @apply text-muted-foreground [font-size:0.8125rem]; }
-.overview-stat dd { @apply m-0 [font-size:1.25rem] [font-weight:650] [line-height:1.4] tabular-nums [letter-spacing:-0.02em]; }
-.overview-stat small { @apply ml-0.5 [font-size:0.8125rem] font-normal text-muted-foreground; }
-.overview-status { @apply flex items-center gap-2 [font-size:0.9375rem]!; --status: var(--muted-foreground); }
-.overview-status.is-ok { --status: var(--success); }
-.overview-status.is-error { --status: var(--destructive); }
-.overview-status__dot { @apply w-2 h-2 rounded-full [background:var(--status)] [box-shadow:0_0_0_3px_color-mix(in_srgb,_var(--status)_18%,_transparent)]; }
-.overview-modes { @apply flex items-center flex-wrap gap-2; }
-.channels-view :deep([id^='channel-'][tabindex='-1']) { scroll-margin-block: calc(var(--app-header-height) + 1.5rem); }
-.channels-view :deep([id^='channel-'][tabindex='-1']:focus) { @apply rounded-control outline-2 outline-offset-2 outline-primary/70; animation: channel-locate 1800ms ease-out; }
-@keyframes channel-locate { from { background-color: color-mix(in srgb, var(--primary) 18%, transparent); } to { background-color: transparent; } }
-.mode-control.is-off { @apply text-muted-foreground; }
-.mode-control.is-on { @apply font-semibold; }
-.mode-state { @apply ml-1.5 [padding:1px_7px] [font-size:0.75rem] font-semibold rounded-badge [background:color-mix(in_srgb,_var(--foreground)_10%,_transparent)]; }
-.mode-control.is-on .mode-state { @apply bg-current/18; }
-.channels-empty { @apply flex flex-col items-center [padding:56px_24px] text-center; }
+.channel-overview {
+  @apply flex items-center justify-between flex-wrap gap-3 mb-3 py-2;
+}
+.overview-stats {
+  @apply flex items-center flex-wrap [gap:8px_32px] m-0;
+}
+.overview-stat {
+  @apply flex items-baseline gap-2;
+}
+.overview-stat dt {
+  @apply text-muted-foreground [font-size:0.8125rem];
+}
+.overview-stat dd {
+  @apply m-0 [font-size:1.25rem] [font-weight:650] [line-height:1.4] tabular-nums [letter-spacing:-0.02em];
+}
+.overview-stat small {
+  @apply ml-0.5 [font-size:0.8125rem] font-normal text-muted-foreground;
+}
+.overview-status {
+  @apply flex items-center gap-2 [font-size:0.9375rem]!;
+  --status: var(--muted-foreground);
+}
+.overview-status.is-ok {
+  --status: var(--success);
+}
+.overview-status.is-error {
+  --status: var(--destructive);
+}
+.overview-status__dot {
+  @apply w-2 h-2 rounded-full [background:var(--status)] [box-shadow:0_0_0_3px_color-mix(in_srgb,_var(--status)_18%,_transparent)];
+}
+.overview-modes {
+  @apply flex items-center flex-wrap gap-2;
+}
+.channels-view :deep([id^='channel-'][tabindex='-1']) {
+  scroll-margin-block: calc(var(--app-header-height) + 1.5rem);
+}
+.channels-view :deep([id^='channel-'][tabindex='-1']:focus) {
+  @apply rounded-control outline-2 outline-offset-2 outline-primary/70;
+  animation: channel-locate 1800ms ease-out;
+}
+@keyframes channel-locate {
+  from {
+    background-color: color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.mode-control.is-off {
+  @apply text-muted-foreground;
+}
+.mode-control.is-on {
+  @apply font-semibold;
+}
+.mode-state {
+  @apply ml-1.5 [padding:1px_7px] [font-size:0.75rem] font-semibold rounded-badge [background:color-mix(in_srgb,_var(--foreground)_10%,_transparent)];
+}
+.mode-control.is-on .mode-state {
+  @apply bg-current/18;
+}
+.channels-empty {
+  @apply flex flex-col items-center [padding:56px_24px] text-center;
+}
 @media (max-width: 600px) {
-  .channel-overview { @apply gap-2; }
-  .overview-stats { @apply [gap:8px_20px]; }
-  .overview-modes > span:first-child { @apply w-full; }
+  .channel-overview {
+    @apply gap-2;
+  }
+  .overview-stats {
+    @apply [gap:8px_20px];
+  }
+  .overview-modes > span:first-child {
+    @apply w-full;
+  }
 }
 </style>

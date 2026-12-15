@@ -48,13 +48,16 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 
-withDefaults(defineProps<{
-  protocol: ConversationProtocol | null
-  defaultBaseUrl?: string
-  connecting?: boolean
-  disabled?: boolean
-  spacing?: string
-}>(), { spacing: 'mb-4' })
+withDefaults(
+  defineProps<{
+    protocol: ConversationProtocol | null
+    defaultBaseUrl?: string
+    connecting?: boolean
+    disabled?: boolean
+    spacing?: string
+  }>(),
+  { spacing: 'mb-4' }
+)
 
 const emit = defineEmits<{
   'connect-proxy': []

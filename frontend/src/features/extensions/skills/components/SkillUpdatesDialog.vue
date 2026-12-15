@@ -27,10 +27,19 @@
             />
             {{ row.name }}
           </label>
-          <UiBadge size="small" :color="row.status === 'available' ? 'info' : row.localModified || row.error ? 'warning' : undefined">
+          <UiBadge
+            size="small"
+            :color="row.status === 'available' ? 'info' : row.localModified || row.error ? 'warning' : undefined"
+          >
             {{ statusLabels[row.status] }}
           </UiBadge>
-          <a v-if="row.upstreamUrl" :href="row.upstreamUrl" target="_blank" rel="noopener noreferrer" class="text-sm text-primary underline">
+          <a
+            v-if="row.upstreamUrl"
+            :href="row.upstreamUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-sm text-primary underline"
+          >
             {{ row.repository }}
           </a>
           <span v-else class="text-sm text-muted-foreground">{{ row.repository }}</span>
@@ -40,7 +49,9 @@
           <template v-if="row.latest && row.changes?.length"> → 上游版本 {{ row.latest.slice(0, 8) }}</template>
           <template v-if="agentsFor(row.name)"> · {{ agentsFor(row.name) }}</template>
         </div>
-        <p v-if="row.localModified" class="mt-2 text-sm">项目副本与安装时不同，已保留。可对照上游目录和本地 Skill 后再处理。</p>
+        <p v-if="row.localModified" class="mt-2 text-sm">
+          项目副本与安装时不同，已保留。可对照上游目录和本地 Skill 后再处理。
+        </p>
         <p v-if="row.error" class="mt-2 break-all text-sm">{{ row.error }}</p>
         <details v-if="row.localChanges?.length" class="mt-2 text-sm">
           <summary>本地文件变更（{{ row.localChanges.length }}）</summary>
@@ -54,7 +65,9 @@
             <li v-for="file in row.changes" :key="file.path">{{ changeLabels[file.kind] }} · {{ file.path }}</li>
           </ul>
         </details>
-        <p v-if="outcomes.has(row.name)" class="mt-2 whitespace-pre-line break-words text-sm" role="status">{{ outcomes.get(row.name) }}</p>
+        <p v-if="outcomes.has(row.name)" class="mt-2 whitespace-pre-line break-words text-sm" role="status">
+          {{ outcomes.get(row.name) }}
+        </p>
       </div>
     </div>
     <template #actions>
@@ -83,7 +96,9 @@ const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ updated: [] }>()
 const { catalog } = useSkillsPage()
 const auth = useAuthStore()
-const unlinked = computed(() => catalog.skills.value.filter(skill => skill.locationKey === 'project' && !skill.repository).length)
+const unlinked = computed(
+  () => catalog.skills.value.filter(skill => skill.locationKey === 'project' && !skill.repository).length
+)
 const rows = ref<SkillUpdate[]>([])
 const selected = ref<string[]>([])
 const outcomes = ref(new Map<string, string>())
@@ -101,10 +116,11 @@ const statusLabels: Record<SkillUpdate['status'], string> = {
   error: '检查失败'
 }
 const changeLabels = { added: '新增', modified: '修改', deleted: '删除' }
-const agentsFor = (name: string) => catalog.managedAgentItems.value
-  .filter(agent => catalog.isAgentEnabled(name, agent.key))
-  .map(agent => agent.label)
-  .join('、')
+const agentsFor = (name: string) =>
+  catalog.managedAgentItems.value
+    .filter(agent => catalog.isAgentEnabled(name, agent.key))
+    .map(agent => agent.label)
+    .join('、')
 
 async function check() {
   if (checking.value || applying.value) return
@@ -115,9 +131,13 @@ async function check() {
   await reads.run(
     signal => skillsApi.checkSkillUpdates(signal),
     response => {
-      rows.value = response.updates.sort((left, right) => Number(left.status === 'current') - Number(right.status === 'current'))
+      rows.value = response.updates.sort(
+        (left, right) => Number(left.status === 'current') - Number(right.status === 'current')
+      )
     },
-    err => { error.value = apiErrorText(err) }
+    err => {
+      error.value = apiErrorText(err)
+    }
   )
 }
 
@@ -143,14 +163,19 @@ async function applySelected() {
         row.installed = row.latest
         row.status = 'current'
         row.changes = undefined
-        outcomes.value.set(row.name, [
-          `项目 Skill 已更新；Agent 更新 ${report.synced}，跳过 ${report.skipped}`,
-          ...(report.errors ?? [])
-        ].join('\n'))
+        outcomes.value.set(
+          row.name,
+          [`项目 Skill 已更新；Agent 更新 ${report.synced}，跳过 ${report.skipped}`, ...(report.errors ?? [])].join(
+            '\n'
+          )
+        )
       } catch (err) {
         if (request.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) break
         if (err instanceof ApiError && err.committed) changed = true
-        outcomes.value.set(row.name, `${err instanceof ApiError && err.committed ? '已写入，请核对' : '更新失败'} · ${apiErrorText(err)}`)
+        outcomes.value.set(
+          row.name,
+          `${err instanceof ApiError && err.committed ? '已写入，请核对' : '更新失败'} · ${apiErrorText(err)}`
+        )
       }
       selected.value = selected.value.filter(name => name !== row.name)
     }
@@ -167,16 +192,19 @@ watch(open, value => {
   if (value) void check()
   else if (checking.value) reads.invalidate()
 })
-watch(() => auth.generation, () => {
-  reads.invalidate()
-  active?.abort()
-  active = undefined
-  applying.value = false
-  rows.value = []
-  selected.value = []
-  outcomes.value.clear()
-  error.value = ''
-  open.value = false
-})
+watch(
+  () => auth.generation,
+  () => {
+    reads.invalidate()
+    active?.abort()
+    active = undefined
+    applying.value = false
+    rows.value = []
+    selected.value = []
+    outcomes.value.clear()
+    error.value = ''
+    open.value = false
+  }
+)
 onUnmounted(() => active?.abort())
 </script>

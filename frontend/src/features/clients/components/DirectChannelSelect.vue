@@ -35,11 +35,12 @@
       />
     </div>
 
-    <p v-if="loadError" role="alert" class="text-xs text-destructive">
-      加载渠道失败：{{ loadError }}
-    </p>
+    <p v-if="loadError" role="alert" class="text-xs text-destructive">加载渠道失败：{{ loadError }}</p>
 
-    <div v-if="selectedChannel && (selectedChannel.baseUrls.length > 1 || selectedChannel.apiKeys.length > 1)" class="grid grid-cols-12 gap-3">
+    <div
+      v-if="selectedChannel && (selectedChannel.baseUrls.length > 1 || selectedChannel.apiKeys.length > 1)"
+      class="grid grid-cols-12 gap-3"
+    >
       <UiSelect
         v-if="selectedChannel.baseUrls.length > 1"
         :model-value="selectedBaseUrl"
@@ -72,12 +73,15 @@ import { maskApiKey, type DirectChannelSelection } from '@/features/clients/util
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 
-const props = withDefaults(defineProps<{
-  protocol: ConversationProtocol | null
-  active?: boolean
-  resetKey?: string
-  disabled?: boolean
-}>(), { active: true })
+const props = withDefaults(
+  defineProps<{
+    protocol: ConversationProtocol | null
+    active?: boolean
+    resetKey?: string
+    disabled?: boolean
+  }>(),
+  { active: true }
+)
 
 const emit = defineEmits<{
   select: [selection: DirectChannelSelection]
@@ -95,11 +99,8 @@ const {
   selectChannel,
   selectBaseUrl,
   selectApiKey
-} = useDirectChannelPick(
-  toRef(props, 'protocol'),
-  toRef(props, 'active'),
-  toRef(props, 'resetKey'),
-  selection => emit('select', selection)
+} = useDirectChannelPick(toRef(props, 'protocol'), toRef(props, 'active'), toRef(props, 'resetKey'), selection =>
+  emit('select', selection)
 )
 
 const protocolName = computed(() => (props.protocol ? API_TAB_LABELS[props.protocol] : ''))
@@ -109,9 +110,7 @@ const channelPlaceholder = computed(() => {
   if (loading.value) return '正在加载可用渠道...'
   return `选择可用的 ${protocolName.value} 渠道`
 })
-const noDataText = computed(() =>
-  props.protocol ? `暂无可用的 ${protocolName.value} 直连渠道` : '请先选择模型协议'
-)
+const noDataText = computed(() => (props.protocol ? `暂无可用的 ${protocolName.value} 直连渠道` : '请先选择模型协议'))
 
 const channelItems = computed(() =>
   channels.value.map(channel => ({

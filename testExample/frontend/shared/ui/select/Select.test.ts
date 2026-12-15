@@ -8,10 +8,16 @@ function mountSelect(items: unknown[], initial: unknown, props: Record<string, b
   HTMLElement.prototype.scrollIntoView = vi.fn()
   const model = shallowRef(initial)
   const host = document.body.appendChild(document.createElement('div'))
-  const app = createApp(() => h(Select as Component, {
-    items, ...props, modelValue: model.value,
-    'onUpdate:modelValue': (value: unknown) => { model.value = value }
-  }))
+  const app = createApp(() =>
+    h(Select as Component, {
+      items,
+      ...props,
+      modelValue: model.value,
+      'onUpdate:modelValue': (value: unknown) => {
+        model.value = value
+      }
+    })
+  )
   app.mount(host)
   const input = host.querySelector('input')!
   const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
@@ -35,7 +41,13 @@ afterEach(() => {
 
 describe('选择器的选中值与回写', () => {
   it('区分 null 选项、布尔值和未选择', async () => {
-    view = mountSelect([{ title: '全部', value: null }, { title: '否', value: false }], null)
+    view = mountSelect(
+      [
+        { title: '全部', value: null },
+        { title: '否', value: false }
+      ],
+      null
+    )
     expect(view.input.value).toBe('全部')
     await view.open()
     view.options()[1]!.click()
@@ -85,7 +97,11 @@ describe('选择器的选中值与回写', () => {
   })
 
   it('创建时忽略首尾空格，并按标题、选项值和已选自定义值判重', async () => {
-    view = mountSelect([{ title: '模型', value: 'model' }], ['已有'], { searchable: true, creatable: true, multiple: true })
+    view = mountSelect([{ title: '模型', value: 'model' }], ['已有'], {
+      searchable: true,
+      creatable: true,
+      multiple: true
+    })
     await view.open()
     for (const text of [' 模型 ', 'model', '已有']) {
       await view.type(text)

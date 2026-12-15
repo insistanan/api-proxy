@@ -1,15 +1,15 @@
 <template>
-  <AppDialog v-model="detailDialog" :title="selectedDisplayName" :description="selectedSkill ? sourceName(selectedSkill.agent) : undefined" size="xl">
+  <AppDialog
+    v-model="detailDialog"
+    :title="selectedDisplayName"
+    :description="selectedSkill ? sourceName(selectedSkill.agent) : undefined"
+    size="xl"
+  >
     <p v-if="selectedSkill" class="mb-3 break-all font-mono text-xs text-muted-foreground">{{ selectedSkill.path }}</p>
     <UiAlert v-if="detailError" type="error" class="mb-4">{{ detailError }}</UiAlert>
     <UiAlert v-else type="info" class="mb-4">{{ translationRecommendation }}</UiAlert>
     <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-      <UiInput
-        v-model="skillNote"
-        label="全局备注"
-        clearable
-        hide-details="auto"
-        @keyup.enter="saveSkillNote"
+      <UiInput v-model="skillNote" label="全局备注" clearable hide-details="auto" @keyup.enter="saveSkillNote"
         ><template #append-inner
           ><UiButton
             icon="mdi-content-save"
@@ -115,7 +115,11 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
-import { batchRunning, batchStarting, translationInProgress } from '@/features/extensions/skills/composables/translationBatch'
+import {
+  batchRunning,
+  batchStarting,
+  translationInProgress
+} from '@/features/extensions/skills/composables/translationBatch'
 import { sourceName } from '@/features/extensions/skills/composables/skillsCatalog'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 

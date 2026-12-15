@@ -45,13 +45,15 @@
   @apply overflow-hidden border-border!;
 }
 
-.agent-config-page .provider-list-card { @apply min-h-0; }
+.agent-config-page .provider-list-card {
+  @apply min-h-0;
+}
 
 .agent-config-page .provider-list-card .ui-list-item {
   @apply min-h-13 mx-2 my-1 w-auto;
 }
 
-.agent-config-page .provider-list-card [data-active=true] {
+.agent-config-page .provider-list-card [data-active='true'] {
   @apply bg-primary/10 text-primary;
 }
 
@@ -83,14 +85,16 @@
   @apply mb-0;
 }
 
-.agent-config-page .empty-editor { @apply min-h-48; }
+.agent-config-page .empty-editor {
+  @apply min-h-48;
+}
 
 .agent-config-page .model-panels .ui-accordion-item {
   @apply mb-2 [border-color:color-mix(in_srgb,_var(--outline)_24%,_transparent)]!;
 }
 
-.agent-config-page details:has([aria-invalid=true]) > summary::after {
-  content: "请检查";
+.agent-config-page details:has([aria-invalid='true']) > summary::after {
+  content: '请检查';
   @apply shrink-0 text-sm text-destructive;
 }
 
@@ -98,13 +102,15 @@
   @apply mb-5;
 }
 
-.agent-config-tabs [role=tab] {
+.agent-config-tabs [role='tab'] {
   @apply min-h-10 font-medium;
 }
 
 /* 侧栏占用的宽度也计入断点，避免窗口较宽但编辑区仍然拥挤。 */
 @container client-config (max-width: 1000px) {
-  .provider-list-card .ui-list { @apply max-h-70 overflow-y-auto; }
+  .provider-list-card .ui-list {
+    @apply max-h-70 overflow-y-auto;
+  }
 }
 
 @container client-config (min-width: 52rem) {
@@ -114,10 +120,18 @@
     column-gap: 1rem;
     align-items: center;
   }
-  .agent-connection .ui-field-root > label { @apply mb-0 break-all text-sm; }
-  .agent-connection .ui-field-root > p { grid-column: 2; }
-  .agent-config-page .agent-connection .agent-config-callout .ui-field-root:has(> label) { display: block; }
-  .agent-connection .agent-config-callout .ui-field-root > label { @apply mb-1.5 text-xs; }
+  .agent-connection .ui-field-root > label {
+    @apply mb-0 break-all text-sm;
+  }
+  .agent-connection .ui-field-root > p {
+    grid-column: 2;
+  }
+  .agent-config-page .agent-connection .agent-config-callout .ui-field-root:has(> label) {
+    display: block;
+  }
+  .agent-connection .agent-config-callout .ui-field-root > label {
+    @apply mb-1.5 text-xs;
+  }
 }
 
 @media (max-width: 600px) {

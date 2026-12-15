@@ -56,7 +56,6 @@ const formattedBody = computed(() => {
   if (isLarge.value && !loaded.value) return ''
   return formatJsonOrText(props.body || '')
 })
-
 </script>
 
 <style scoped>

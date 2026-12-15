@@ -2,11 +2,17 @@
   <section aria-label="命令安全记录" class="mt-4">
     <div class="flex items-center gap-2 mb-2">
       <span class="text-sm font-medium font-bold">命令安全记录（{{ total }}）</span>
-      <span class="flex-1" ></span>
+      <span class="flex-1"></span>
       <UiButton size="small" variant="text" :loading="loading" @click="loadPage(page)">刷新</UiButton>
     </div>
     <UiAlert v-if="error" type="error" class="mb-2">{{ error }}</UiAlert>
-    <EmptyState v-if="!loading && !error && entries.length === 0" variant="inline" icon="mdi-shield-check" title="该对话暂无危险命令检测记录" description="出现危险命令时，检测与判定结果会记录在这里。" />
+    <EmptyState
+      v-if="!loading && !error && entries.length === 0"
+      variant="inline"
+      icon="mdi-shield-check"
+      title="该对话暂无危险命令检测记录"
+      description="出现危险命令时，检测与判定结果会记录在这里。"
+    />
     <UiAccordion>
       <UiAccordionItem v-for="entry in entries" :key="entry.id">
         <summary class="cursor-pointer px-4 py-3 font-medium">
@@ -23,10 +29,8 @@
         <div class="px-4 pb-4">
           <template v-if="entry.aiReview">
             <div class="text-sm mb-2">
-              {{ reviewVerdictLabel(entry.aiReview.verdict) }} ·
-              {{ entry.aiReview.model || '未取得模型信息' }} ·
-              {{ entry.aiReview.channelName || '未取得渠道信息' }} ·
-              {{ entry.aiReview.durationMs }} ms
+              {{ reviewVerdictLabel(entry.aiReview.verdict) }} · {{ entry.aiReview.model || '未取得模型信息' }} ·
+              {{ entry.aiReview.channelName || '未取得渠道信息' }} · {{ entry.aiReview.durationMs }} ms
             </div>
             <p class="record-text mb-2">{{ entry.aiReview.reason }}</p>
           </template>
@@ -35,20 +39,24 @@
             <pre class="record-text">{{ entry.command }}</pre>
           </div>
           <div class="text-xs text-muted-foreground">最终处理</div>
-          <JsonPreviewTrigger :data="entry.promptSnippet || ''" title="命令处理详情" :disabled="!entry.promptSnippet"><pre class="record-text mb-2">{{ entry.promptSnippet || '旧记录未保存处理详情' }}</pre></JsonPreviewTrigger>
+          <JsonPreviewTrigger :data="entry.promptSnippet || ''" title="命令处理详情" :disabled="!entry.promptSnippet">
+            <pre class="record-text mb-2">{{ entry.promptSnippet || '旧记录未保存处理详情' }}</pre>
+          </JsonPreviewTrigger>
           <div class="flex flex-wrap gap-2">
             <UiButton
               v-if="entry.aiReview?.requestId"
               size="small"
               variant="tonal"
               :to="{ path: '/logs', query: { tab: 'system', id: entry.aiReview.requestId } }"
-            >查看 AI 复核日志</UiButton>
+              >查看 AI 复核日志</UiButton
+            >
             <UiButton
               v-if="entry.requestId"
               size="small"
               variant="text"
               :to="{ path: '/logs', query: { tab: 'system', id: entry.requestId } }"
-            >查看原请求</UiButton>
+              >查看原请求</UiButton
+            >
           </div>
         </div>
       </UiAccordionItem>
@@ -89,39 +97,52 @@ const loading = ref(false)
 const error = ref('')
 const reads = useLatestLoad(loading)
 
-const reviewVerdictLabel = (verdict: CommandAIReview['verdict']) => ({
-  allow: 'AI 判定安全',
-  block: 'AI 判定危险',
-  error: 'AI 复核失败'
-})[verdict]
+const reviewVerdictLabel = (verdict: CommandAIReview['verdict']) =>
+  ({
+    allow: 'AI 判定安全',
+    block: 'AI 判定危险',
+    error: 'AI 复核失败'
+  })[verdict]
 
 const loadPage = async (nextPage: number) => {
   error.value = ''
-  return reads.run(signal => observabilityApi.getBlockedLogGroupEntries({
-      groupKey: `conversation:${props.conversationId}`,
-      category: 'dangerous_cmd',
-      page: nextPage,
-      pageSize
-    }, signal), async response => {
-    const lastPage = Math.max(1, Math.ceil(response.total / pageSize))
-    if (nextPage > lastPage) {
-      await loadPage(lastPage)
-      return
+  return reads.run(
+    signal =>
+      observabilityApi.getBlockedLogGroupEntries(
+        {
+          groupKey: `conversation:${props.conversationId}`,
+          category: 'dangerous_cmd',
+          page: nextPage,
+          pageSize
+        },
+        signal
+      ),
+    async response => {
+      const lastPage = Math.max(1, Math.ceil(response.total / pageSize))
+      if (nextPage > lastPage) {
+        await loadPage(lastPage)
+        return
+      }
+      entries.value = response.logs
+      total.value = response.total
+      page.value = response.page
+    },
+    cause => {
+      error.value = cause instanceof Error ? cause.message : '读取命令安全记录失败'
     }
-    entries.value = response.logs
-    total.value = response.total
-    page.value = response.page
-  }, cause => {
-    error.value = cause instanceof Error ? cause.message : '读取命令安全记录失败'
-  })
+  )
 }
 
-watch(() => props.conversationId, () => {
-  entries.value = []
-  total.value = 0
-  page.value = 1
-  void loadPage(1)
-}, { immediate: true })
+watch(
+  () => props.conversationId,
+  () => {
+    entries.value = []
+    total.value = 0
+    page.value = 1
+    void loadPage(1)
+  },
+  { immediate: true }
+)
 
 const refresh = useAutoRefresh(() => loadPage(page.value), loading, 5000)
 onMounted(refresh.start)

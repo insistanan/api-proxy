@@ -26,7 +26,9 @@
               type="button"
               class="skill-lang-header"
               :title="displayLanguage === 'zh' ? '当前显示中文，点击切换为英文' : '当前显示英文，点击切换为中文'"
-              :aria-label="displayLanguage === 'zh' ? 'Skill，当前中文，点击切换为英文显示' : 'Skill，当前英文，点击切换为中文显示'"
+              :aria-label="
+                displayLanguage === 'zh' ? 'Skill，当前中文，点击切换为英文显示' : 'Skill，当前英文，点击切换为中文显示'
+              "
               @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'"
             >
               <span>Skill</span>
@@ -65,11 +67,7 @@
                     {{ displaySkillName(skill)
                     }}<UiTooltip v-if="skill.hasTranslation" text="已翻译" location="top"
                       ><template #activator
-                        ><UiIcon
-                          icon="mdi-translate"
-                          size="x-small"
-                          color="primary"
-                          class="ml-1" /></template
+                        ><UiIcon icon="mdi-translate" size="x-small" color="primary" class="ml-1" /></template
                     ></UiTooltip></button></template
               ></UiTooltip>
               <UiBadge
@@ -98,8 +96,11 @@
               >{{ sourceName(skill.agent) }}</UiBadge
             >
             <button
-v-if="mergeCopies && (grouped.get(skill.name)?.length ?? 0) > 1" type="button"
-              class="mt-1 block text-xs text-primary hover:underline" @click="mergeCopies = false">
+              v-if="mergeCopies && (grouped.get(skill.name)?.length ?? 0) > 1"
+              type="button"
+              class="mt-1 block text-xs text-primary hover:underline"
+              @click="mergeCopies = false"
+            >
               查看全部 {{ grouped.get(skill.name)?.length }} 份
             </button>
             <div v-if="skill.readOnly" class="text-xs text-muted-foreground mt-1">只读来源</div>
@@ -115,9 +116,13 @@ v-if="mergeCopies && (grouped.get(skill.name)?.length ?? 0) > 1" type="button"
           <td class="agent-toggles-cell">
             <div v-if="canManageAgents(skill)">
               <button
-                type="button" class="toggle-targets text-left text-sm text-primary"
-                :aria-expanded="expanded.has(skill.name)" @click="toggleTargets(skill.name)">
-                {{ expanded.has(skill.name) ? '收起' : '展开' }}客户端 · 已启用 {{ managedAgentItems.filter(agent => isAgentEnabled(skill.name, agent.key)).length }}
+                type="button"
+                class="toggle-targets text-left text-sm text-primary"
+                :aria-expanded="expanded.has(skill.name)"
+                @click="toggleTargets(skill.name)"
+              >
+                {{ expanded.has(skill.name) ? '收起' : '展开' }}客户端 · 已启用
+                {{ managedAgentItems.filter(agent => isAgentEnabled(skill.name, agent.key)).length }}
               </button>
               <div class="agent-targets flex-wrap gap-1" :class="{ expanded: expanded.has(skill.name) }">
                 <button
@@ -127,20 +132,35 @@ v-if="mergeCopies && (grouped.get(skill.name)?.length ?? 0) > 1" type="button"
                   :disabled="!!togglingKey || loading || !!catalog.error.value"
                   :aria-pressed="isAgentEnabled(skill.name, agent.key)"
                   class="agent-toggle-chip rounded-control border border-input px-2 text-xs disabled:opacity-60"
-                  :class="isAgentCopyMissing(skill.name, agent.key)
-                    ? 'text-warning'
-                    : isAgentEnabled(skill.name, agent.key)
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : hasUnmanagedAgentCopy(skill.name, agent.key)
-                        ? 'border-dashed border-primary/55 text-foreground'
-                        : 'text-muted-foreground'"
+                  :class="
+                    isAgentCopyMissing(skill.name, agent.key)
+                      ? 'text-warning'
+                      : isAgentEnabled(skill.name, agent.key)
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : hasUnmanagedAgentCopy(skill.name, agent.key)
+                          ? 'border-dashed border-primary/55 text-foreground'
+                          : 'text-muted-foreground'
+                  "
                   :title="agentToggleTitle(skill, agent)"
                   @click="toggleSkillAgent(skill, agent.key)"
                 >
-                  {{ agent.label }}{{ isAgentCopyMissing(skill.name, agent.key) ? ' · 待补齐' : isAgentEnabled(skill.name, agent.key) ? ' ✓' : '' }}
+                  {{ agent.label
+                  }}{{
+                    isAgentCopyMissing(skill.name, agent.key)
+                      ? ' · 待补齐'
+                      : isAgentEnabled(skill.name, agent.key)
+                        ? ' ✓'
+                        : ''
+                  }}
                 </button>
               </div>
-              <p v-if="toggleFailure?.name === skill.name" role="alert" class="mt-1 break-words text-xs text-destructive">{{ toggleFailure.message }}</p>
+              <p
+                v-if="toggleFailure?.name === skill.name"
+                role="alert"
+                class="mt-1 break-words text-xs text-destructive"
+              >
+                {{ toggleFailure.message }}
+              </p>
             </div>
             <span v-else class="text-xs text-muted-foreground">只读</span>
           </td>
@@ -165,13 +185,13 @@ v-if="mergeCopies && (grouped.get(skill.name)?.length ?? 0) > 1" type="button"
               color="primary"
               :loading="translationStates[skillStateKey(skill)]?.translating"
               :disabled="
-                    loading ||
-                    !skill.valid ||
-                    skill.hasTranslation ||
-                    translationInProgress ||
-                    batchStarting ||
-                    batchRunning
-                  "
+                loading ||
+                !skill.valid ||
+                skill.hasTranslation ||
+                translationInProgress ||
+                batchStarting ||
+                batchRunning
+              "
               :aria-label="`一键翻译 ${skill.name} 的名称和内容`"
               @click="translateSkillFromList(skill)"
             />
@@ -217,7 +237,11 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
-import { batchRunning, batchStarting, translationInProgress } from '@/features/extensions/skills/composables/translationBatch'
+import {
+  batchRunning,
+  batchStarting,
+  translationInProgress
+} from '@/features/extensions/skills/composables/translationBatch'
 import { sourceName } from '@/features/extensions/skills/composables/skillsCatalog'
 import { skillStateKey } from '@/features/extensions/skills/composables/skillTranslation'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
@@ -232,7 +256,9 @@ const { catalog, translation } = useSkillsPage()
 const {
   loading,
   displayLanguage,
-  filteredSkills, grouped, mergeCopies,
+  filteredSkills,
+  grouped,
+  mergeCopies,
   visibleSkills,
   skillsPage,
   skillsPageSize,
@@ -362,25 +388,59 @@ function agentToggleTitle(skill: ManagedSkill, agent: { key: string; label: stri
 .source-chip--active {
   @apply [outline:2px_solid_var(--primary)] [outline-offset:1px];
 }
-.agent-targets { display: flex; }
-.toggle-targets { display: none; }
+.agent-targets {
+  display: flex;
+}
+.toggle-targets {
+  display: none;
+}
 @media (max-width: 960px) {
-  .skills-table :deep(table), .skills-table :deep(tbody) { display: block; min-width: 0; }
-  .skills-table :deep(colgroup) { display: none; }
-  .skills-table :deep(thead tr) { display: flex; align-items: center; }
-  .skills-table :deep(thead th:nth-child(n+3)) { display: none; }
+  .skills-table :deep(table),
+  .skills-table :deep(tbody) {
+    display: block;
+    min-width: 0;
+  }
+  .skills-table :deep(colgroup) {
+    display: none;
+  }
+  .skills-table :deep(thead tr) {
+    display: flex;
+    align-items: center;
+  }
+  .skills-table :deep(thead th:nth-child(n + 3)) {
+    display: none;
+  }
   .skills-table :deep(tbody tr) {
     display: grid;
     grid-template-columns: 2.75rem minmax(0, 1fr) auto;
     border-block-start: 1px solid var(--border);
   }
-  .skills-table :deep(tbody tr td) { min-width: 0; border: 0; padding: .375rem .5rem; }
-  .skills-table :deep(tbody td:nth-child(1)) { grid-row: 1 / span 3; }
-  .skills-table :deep(tbody td:nth-child(2)), .skills-table :deep(td[colspan]) { grid-column: 2 / -1; }
-  .skills-table :deep(tbody td:nth-child(5)) { grid-column: 2 / -1; }
-  .skills-table :deep(tbody td:nth-child(7)) { grid-column: 2 / -1; white-space: normal; }
-  .toggle-targets { display: block; min-height: 2.5rem; }
-  .agent-targets:not(.expanded) { display: none; }
+  .skills-table :deep(tbody tr td) {
+    min-width: 0;
+    border: 0;
+    padding: 0.375rem 0.5rem;
+  }
+  .skills-table :deep(tbody td:nth-child(1)) {
+    grid-row: 1 / span 3;
+  }
+  .skills-table :deep(tbody td:nth-child(2)),
+  .skills-table :deep(td[colspan]) {
+    grid-column: 2 / -1;
+  }
+  .skills-table :deep(tbody td:nth-child(5)) {
+    grid-column: 2 / -1;
+  }
+  .skills-table :deep(tbody td:nth-child(7)) {
+    grid-column: 2 / -1;
+    white-space: normal;
+  }
+  .toggle-targets {
+    display: block;
+    min-height: 2.5rem;
+  }
+  .agent-targets:not(.expanded) {
+    display: none;
+  }
 }
 @media (max-width: 600px) {
   .skill-description {

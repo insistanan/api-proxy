@@ -11,14 +11,37 @@ const replace = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace }) }))
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
 type State = Record<string, unknown>
-const attempt: RequestLogEntry = { requestId: 'request', attemptId: 'try-1', timestamp: '', status: 'completed', apiType: 'responses', channelIndex: 0, success: true, durationMs: 1, baseUrl: '', keyMask: '', retried: false, stream: false }
+const attempt: RequestLogEntry = {
+  requestId: 'request',
+  attemptId: 'try-1',
+  timestamp: '',
+  status: 'completed',
+  apiType: 'responses',
+  channelIndex: 0,
+  success: true,
+  durationMs: 1,
+  baseUrl: '',
+  keyMask: '',
+  retried: false,
+  stream: false
+}
 async function setupView() {
   let state!: State
   const setup = (RequestLogsView as unknown as { setup: (props: object, context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({ setup(props, context) { state = setup(props, { ...context, expose: vi.fn() }); return () => null } }))
+  await renderToString(
+    createSSRApp({
+      setup(props, context) {
+        state = setup(props, { ...context, expose: vi.fn() })
+        return () => null
+      }
+    })
+  )
   return state
 }
-beforeEach(() => { setActivePinia(createPinia()); replace.mockClear() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  replace.mockClear()
+})
 afterEach(() => vi.restoreAllMocks())
 
 describe('模型调用逐次尝试', () => {
@@ -26,27 +49,43 @@ describe('模型调用逐次尝试', () => {
     {
       name: '优先采用后端输入总量，即使缓存读取少于未缓存输入',
       usage: { inputTokens: 35000, inputTotalTokens: 64000, cacheReadTokens: 29000, outputTokens: 209 },
-      pair: '6.4万 / 209', percent: 'I 99.7% / O 0.3%', hit: '45.3%'
+      pair: '6.4万 / 209',
+      percent: 'I 99.7% / O 0.3%',
+      hit: '45.3%'
     },
     {
       name: '含缓存创建时仍以完整输入总量为分母',
-      usage: { inputTokens: 6000, inputTotalTokens: 49000, cacheReadTokens: 29000, cacheCreationTokens: 14000, outputTokens: 209 },
-      pair: '4.9万 / 209', percent: 'I 99.6% / O 0.4%', hit: '59.2%'
+      usage: {
+        inputTokens: 6000,
+        inputTotalTokens: 49000,
+        cacheReadTokens: 29000,
+        cacheCreationTokens: 14000,
+        outputTokens: 209
+      },
+      pair: '4.9万 / 209',
+      percent: 'I 99.6% / O 0.4%',
+      hit: '59.2%'
     },
     {
       name: '旧记录的未缓存式输入逐条补回缓存',
       usage: { inputTokens: 6000, cacheReadTokens: 29000, outputTokens: 209 },
-      pair: '3.5万 / 209', percent: 'I 99.4% / O 0.6%', hit: '82.9%'
+      pair: '3.5万 / 209',
+      percent: 'I 99.4% / O 0.6%',
+      hit: '82.9%'
     },
     {
       name: '旧记录的总量式输入不会重复加缓存',
       usage: { inputTokens: 35000, cacheReadTokens: 29000, outputTokens: 209 },
-      pair: '3.5万 / 209', percent: 'I 99.4% / O 0.6%', hit: '82.9%'
+      pair: '3.5万 / 209',
+      percent: 'I 99.4% / O 0.6%',
+      hit: '82.9%'
     },
     {
       name: '明确的零输入总量不能回落到原始字段',
       usage: { inputTokens: 6000, inputTotalTokens: 0, cacheReadTokens: 29000, outputTokens: 209 },
-      pair: '0 / 209', percent: 'I 0.0% / O 100.0%', hit: '--'
+      pair: '0 / 209',
+      percent: 'I 0.0% / O 100.0%',
+      hit: '--'
     }
   ])('Token I/O 与命中率口径一致：$name', async scenario => {
     const state = await setupView()
@@ -82,8 +121,15 @@ describe('模型调用逐次尝试', () => {
     const state = await setupView()
     const load = state.loadLogs as () => Promise<void>
     const drill: RequestStatsDrill = {
-      type: 'llmgate', channel: '复核', model: 'review', status: 'failed', errorType: 'network',
-      upstream: 'review-upstream', keyMask: '***', from: '2026-11-01T01:02:03.456Z', to: '2026-11-01T02:03:04.567Z'
+      type: 'llmgate',
+      channel: '复核',
+      model: 'review',
+      status: 'failed',
+      errorType: 'network',
+      upstream: 'review-upstream',
+      keyMask: '***',
+      from: '2026-11-01T01:02:03.456Z',
+      to: '2026-11-01T02:03:04.567Z'
     }
     vi.useFakeTimers()
     try {
@@ -92,9 +138,20 @@ describe('模型调用逐次尝试', () => {
       expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining(drill), expect.any(AbortSignal))
       ;(state.clearFilters as () => void)()
       await load()
-      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({
-        type: '', channel: '', model: '', status: '', errorType: '', upstream: '', keyMask: '', from: '', to: ''
-      }), expect.any(AbortSignal))
+      expect(fetch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: '',
+          channel: '',
+          model: '',
+          status: '',
+          errorType: '',
+          upstream: '',
+          keyMask: '',
+          from: '',
+          to: ''
+        }),
+        expect.any(AbortSignal)
+      )
     } finally {
       vi.clearAllTimers()
       vi.useRealTimers()

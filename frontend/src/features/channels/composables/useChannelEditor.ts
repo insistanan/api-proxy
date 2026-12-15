@@ -6,7 +6,11 @@ import { rowsFromImagesExtraParams, type ImagesExtraParamRow } from '@/features/
 import type { ApiTab, ImagesOutputFormat } from '@/types/channel'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { imagesGIFDefaults } from '@/features/channels/utils/imagesChannelProtocol'
-import { buildCacheKeepalive, defaultCacheKeepalive, supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
+import {
+  buildCacheKeepalive,
+  defaultCacheKeepalive,
+  supportsCacheKeepalive
+} from '@/features/channels/utils/cacheKeepalive'
 
 function normalizeUpstreamProtocol(value: string): Channel['serviceType'] {
   if (value === 'chat') return 'openai'
@@ -41,8 +45,12 @@ export function validateEmbeddingsDimensions(value: unknown): string {
 export const supportsChannelClientIdentity = isConversationProtocol
 
 /** 把接口返回的身份模式规整为表单值：旧版 compatibility 按上游协议映射为等价的新值。 */
-function normalizeClientIdentityMode(mode: string | undefined, serviceType: string): ChannelFormState['clientIdentityMode'] {
-  if (mode === 'api' || mode === 'claude-code' || mode === 'codex' || mode === 'antigravity' || mode === 'opencode') return mode
+function normalizeClientIdentityMode(
+  mode: string | undefined,
+  serviceType: string
+): ChannelFormState['clientIdentityMode'] {
+  if (mode === 'api' || mode === 'claude-code' || mode === 'codex' || mode === 'antigravity' || mode === 'opencode')
+    return mode
   if (mode === 'compatibility') return serviceType === 'claude' ? 'claude-code' : 'codex'
   return 'inherit'
 }
@@ -86,7 +94,9 @@ export function defaultChannelForm(channelType: ApiTab) {
     maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY as number | string | null,
     clientIdentityMode: 'inherit' as 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode',
     name: '',
-    serviceType: (channelType === 'images' || channelType === 'embeddings' || channelType === 'decisions' ? 'openai' : '') as Channel['serviceType'] | '',
+    serviceType: (channelType === 'images' || channelType === 'embeddings' || channelType === 'decisions'
+      ? 'openai'
+      : '') as Channel['serviceType'] | '',
     status: 'active' as ChannelStatus,
     baseUrl: '',
     baseUrls: [] as string[],
@@ -184,8 +194,12 @@ export function buildImagesOutputSettings(form: ChannelFormState) {
   const isGIF = form.imagesOutputFormat === 'gif'
   return {
     imagesOutputFormat: form.imagesOutputFormat,
-    imagesFrameCount: isGIF && form.imagesFrameCount !== null && form.imagesFrameCount !== '' ? Number(form.imagesFrameCount) : 0,
-    imagesFrameDurationMs: isGIF && form.imagesFrameDurationMs !== null && form.imagesFrameDurationMs !== '' ? Number(form.imagesFrameDurationMs) : 0
+    imagesFrameCount:
+      isGIF && form.imagesFrameCount !== null && form.imagesFrameCount !== '' ? Number(form.imagesFrameCount) : 0,
+    imagesFrameDurationMs:
+      isGIF && form.imagesFrameDurationMs !== null && form.imagesFrameDurationMs !== ''
+        ? Number(form.imagesFrameDurationMs)
+        : 0
   }
 }
 
@@ -211,7 +225,9 @@ export function buildChannelPayload(
     serviceType: form.serviceType as Channel['serviceType'],
     responsesModel: isImages && form.serviceType === 'responses' ? form.responsesModel.trim() : '',
     baseUrl: urls[0] || '',
-    disabledBaseUrls: deduplicateBaseUrls({ ...form, baseUrls: form.disabledBaseUrls, baseUrl: '' }).filter(url => urls.includes(url)),
+    disabledBaseUrls: deduplicateBaseUrls({ ...form, baseUrls: form.disabledBaseUrls, baseUrl: '' }).filter(url =>
+      urls.includes(url)
+    ),
     disabledApiKeys: form.disabledApiKeys.filter(key => form.apiKeys.includes(key)),
     useFullUrl: form.useFullUrl,
     website: form.website.trim(), // 空字符串用于清除已有值。
@@ -233,12 +249,15 @@ export function buildChannelPayload(
     reasoningEffort: supportsConversationFeatures ? form.reasoningEffort : 'inherit',
     ...(supportsConversationFeatures ? { streamMode: form.streamMode } : {}),
     ...(supportsConversationFeatures && form.serviceType === 'responses'
-      ? { gptFastMode: form.gptFastMode, persistentMode: form.persistentMode } : {}),
+      ? { gptFastMode: form.gptFastMode, persistentMode: form.persistentMode }
+      : {}),
     ...(supportsConversationFeatures && form.serviceType === 'claude' ? { claudeFastMode: form.claudeFastMode } : {}),
     parseEmbeddedReasoning: form.parseEmbeddedReasoning,
     description: form.description.trim(),
     apiKeys: form.apiKeys.filter(key => key.trim()),
-    apiKeyNames: Object.fromEntries(form.apiKeys.filter(key => form.apiKeyNames[key]?.trim()).map(key => [key, form.apiKeyNames[key].trim()])),
+    apiKeyNames: Object.fromEntries(
+      form.apiKeys.filter(key => form.apiKeyNames[key]?.trim()).map(key => [key, form.apiKeyNames[key].trim()])
+    ),
     modelMapping: mapping,
     modelMappingOrder: isChat ? [] : syncModelMappingOrder(form.modelMappingOrder, mapping),
     modelMappingChannels: isChat ? {} : cloneModelMappingChannels(mapping, form.modelMappingChannels),
@@ -277,7 +296,8 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     const currentChannelType = toValue(channelType)
     const supportsConversationFeatures = isConversationProtocol(currentChannelType)
     form.cacheKeepalive = channel.cacheKeepalive?.intervalSeconds
-      ? { ...channel.cacheKeepalive } : defaultCacheKeepalive()
+      ? { ...channel.cacheKeepalive }
+      : defaultCacheKeepalive()
     form.maxConcurrency = channel.maxConcurrency ?? 5
     form.maxBranchConcurrency = channel.maxBranchConcurrency ?? DEFAULT_BRANCH_CONCURRENCY
     form.name = channel.name
@@ -331,16 +351,23 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     form.extraParams = supportsConversationFeatures ? rowsFromImagesExtraParams(channel.extraParams) : []
     form.imagesForceNonStream = currentChannelType === 'images' && !!channel.imagesForceNonStream
     form.imagesOutputFormat = currentChannelType === 'images' ? channel.imagesOutputFormat || '' : ''
-    form.imagesFrameCount = channel.imagesFrameCount === undefined || channel.imagesFrameCount === 0
-      ? imagesGIFDefaults.frameCount : channel.imagesFrameCount
-    form.imagesFrameDurationMs = channel.imagesFrameDurationMs === undefined || channel.imagesFrameDurationMs === 0
-      ? imagesGIFDefaults.frameDurationMs : channel.imagesFrameDurationMs
+    form.imagesFrameCount =
+      channel.imagesFrameCount === undefined || channel.imagesFrameCount === 0
+        ? imagesGIFDefaults.frameCount
+        : channel.imagesFrameCount
+    form.imagesFrameDurationMs =
+      channel.imagesFrameDurationMs === undefined || channel.imagesFrameDurationMs === 0
+        ? imagesGIFDefaults.frameDurationMs
+        : channel.imagesFrameDurationMs
     // 旧渠道没有该字段时按 0 回填（不覆盖），避免编辑时悄悄改成默认维度。
     form.embeddingsDimensions = channel.embeddingsDimensions ?? 0
   }
 
-  const buildPayload = (isEditing: boolean, imagesExtraParams?: Record<string, string>, extraParams?: Record<string, string>) =>
-    buildChannelPayload(form, toValue(channelType), isEditing, imagesExtraParams, extraParams)
+  const buildPayload = (
+    isEditing: boolean,
+    imagesExtraParams?: Record<string, string>,
+    extraParams?: Record<string, string>
+  ) => buildChannelPayload(form, toValue(channelType), isEditing, imagesExtraParams, extraParams)
 
   /** 同协议复制配置；跨协议沿用连接信息，并按目标入口初始化专属配置。 */
   const loadChannelCopy = (channel: Channel, sourceType: ApiTab): void => {
@@ -352,9 +379,14 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     if (sourceType === toValue(channelType)) return
 
     // 跨协议不能把原先转给其他渠道的模型悄悄改成由当前供应商处理。
-    form.modelMapping = Object.fromEntries(Object.entries(form.modelMapping)
-      .map(([source, targets]) => [source, targets.filter(target => !channel.modelMappingChannels?.[source]?.[target])] as const)
-      .filter(([, targets]) => targets.length > 0))
+    form.modelMapping = Object.fromEntries(
+      Object.entries(form.modelMapping)
+        .map(
+          ([source, targets]) =>
+            [source, targets.filter(target => !channel.modelMappingChannels?.[source]?.[target])] as const
+        )
+        .filter(([, targets]) => targets.length > 0)
+    )
     Object.assign(form, defaultProtocolForm(toValue(channelType)), { modelMappingChannels: {} })
     // 对话入口之间保留模型名；其他入口使用不同类型的模型，必须重新配置。
     if (!isConversationProtocol(sourceType) || !isConversationProtocol(toValue(channelType))) {

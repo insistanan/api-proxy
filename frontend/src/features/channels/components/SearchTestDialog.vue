@@ -1,48 +1,114 @@
 <template>
-  <AppDialog :model-value="!!channel" title="搜索快捷测试" size="lg" @update:model-value="value => { if (!value) close() }">
+  <AppDialog
+    :model-value="!!channel"
+    title="搜索快捷测试"
+    size="lg"
+    @update:model-value="
+      value => {
+        if (!value) close()
+      }
+    "
+  >
     <template #header-actions>
-      <span v-if="channel" class="max-w-36 truncate rounded-badge bg-muted px-2.5 py-1 text-xs text-muted-foreground sm:max-w-72" :title="channel.name">
+      <span
+        v-if="channel"
+        class="max-w-36 truncate rounded-badge bg-muted px-2.5 py-1 text-xs text-muted-foreground sm:max-w-72"
+        :title="channel.name"
+      >
         {{ channel.name }} · {{ searchProviders[channel.provider].title }}
       </span>
     </template>
     <form v-if="channel" id="search-test-form" class="space-y-4" @submit.prevent="run">
-      <UiToggleGroup v-if="channel.capabilities.length > 1" v-model="operation" :disabled="running" aria-label="测试操作">
-        <UiButton v-for="op in channel.capabilities" :key="op" size="small" :value="op">{{ operationTitles[op] }}</UiButton>
+      <UiToggleGroup
+        v-if="channel.capabilities.length > 1"
+        v-model="operation"
+        :disabled="running"
+        aria-label="测试操作"
+      >
+        <UiButton v-for="op in channel.capabilities" :key="op" size="small" :value="op">{{
+          operationTitles[op]
+        }}</UiButton>
       </UiToggleGroup>
-      <UiInput v-if="operation === 'search'" v-model="query" label="搜索内容" placeholder="输入要搜索的内容" :disabled="running" />
+      <UiInput
+        v-if="operation === 'search'"
+        v-model="query"
+        label="搜索内容"
+        placeholder="输入要搜索的内容"
+        :disabled="running"
+      />
       <UiInput v-else v-model="url" label="网页地址" type="url" placeholder="https://" :disabled="running" />
       <UiAlert v-if="error" type="error">
         <span class="min-w-0 whitespace-pre-wrap break-words">{{ error }}</span>
         <div v-if="failedId" class="flex items-center gap-1 text-xs">
           <code class="break-all">{{ failedId }}</code>
-          <UiButton icon="mdi-content-copy" variant="text" size="x-small" aria-label="复制请求 ID" title="复制请求 ID" @click="copyText(failedId, '已复制请求 ID')" />
+          <UiButton
+            icon="mdi-content-copy"
+            variant="text"
+            size="x-small"
+            aria-label="复制请求 ID"
+            title="复制请求 ID"
+            @click="copyText(failedId, '已复制请求 ID')"
+          />
         </div>
       </UiAlert>
       <section v-if="result" class="overflow-hidden rounded-card border border-border" aria-label="测试结果">
-        <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-3 text-xs">
+        <header
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-3 text-xs"
+        >
           <span class="font-medium text-success">{{ summary }}</span>
           <span class="flex items-center gap-1 text-muted-foreground">
             <code class="break-all">{{ result.requestId }}</code>
-            <UiButton icon="mdi-content-copy" variant="text" size="x-small" aria-label="复制请求 ID" title="复制请求 ID" @click="copyText(result.requestId, '已复制请求 ID')" />
+            <UiButton
+              icon="mdi-content-copy"
+              variant="text"
+              size="x-small"
+              aria-label="复制请求 ID"
+              title="复制请求 ID"
+              @click="copyText(result.requestId, '已复制请求 ID')"
+            />
           </span>
         </header>
         <ol v-if="result.results" class="max-h-96 divide-y divide-border overflow-y-auto">
           <li v-for="(hit, index) in result.results" :key="index" class="space-y-1 px-4 py-3 text-sm">
-            <a :href="hit.url" target="_blank" rel="noopener noreferrer" class="break-words font-medium text-primary hover:underline">{{ hit.title }}</a>
-            <p class="break-all text-xs text-muted-foreground">{{ hit.url }}<template v-if="hit.publishedAt"> · {{ hit.publishedAt }}</template></p>
+            <a
+              :href="hit.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="break-words font-medium text-primary hover:underline"
+              >{{ hit.title }}</a
+            >
+            <p class="break-all text-xs text-muted-foreground">
+              {{ hit.url }}<template v-if="hit.publishedAt"> · {{ hit.publishedAt }}</template>
+            </p>
             <p v-if="hit.snippet" class="line-clamp-4 whitespace-pre-wrap break-words leading-6">{{ hit.snippet }}</p>
           </li>
         </ol>
         <div v-else-if="result.document" class="space-y-2 px-4 py-3 text-sm">
           <p v-if="result.document.title" class="break-words font-medium">{{ result.document.title }}</p>
-          <pre class="max-h-96 overflow-y-auto whitespace-pre-wrap break-words font-sans leading-6">{{ result.document.content }}</pre>
+          <pre class="max-h-96 overflow-y-auto whitespace-pre-wrap break-words font-sans leading-6">{{
+            result.document.content
+          }}</pre>
         </div>
-        <JsonPreviewTrigger v-else-if="result.mode === 'raw'" class="px-4 py-3" :data="result.raw" title="原始结果" label="查看原始结果" />
+        <JsonPreviewTrigger
+          v-else-if="result.mode === 'raw'"
+          class="px-4 py-3"
+          :data="result.raw"
+          title="原始结果"
+          label="查看原始结果"
+        />
       </section>
     </form>
     <template #actions>
       <UiButton v-if="running" variant="outlined" @click="stop">停止</UiButton>
-      <UiButton type="submit" form="search-test-form" color="primary" prepend-icon="mdi-send" :disabled="!input.trim()" :loading="running">发送测试</UiButton>
+      <UiButton
+        type="submit"
+        form="search-test-form"
+        color="primary"
+        prepend-icon="mdi-send"
+        :disabled="!input.trim()"
+        :loading="running"
+        >发送测试</UiButton
+      >
     </template>
   </AppDialog>
 </template>
@@ -129,13 +195,17 @@ async function run() {
   }
 }
 
-watch(() => props.channel?.id, () => {
-  stop()
-  operation.value = props.channel?.capabilities[0] ?? 'search'
-  query.value = '今日科技新闻'
-  url.value = 'https://example.com'
-  clearResult()
-}, { immediate: true })
+watch(
+  () => props.channel?.id,
+  () => {
+    stop()
+    operation.value = props.channel?.capabilities[0] ?? 'search'
+    query.value = '今日科技新闻'
+    url.value = 'https://example.com'
+    clearResult()
+  },
+  { immediate: true }
+)
 
 watch(operation, clearResult)
 

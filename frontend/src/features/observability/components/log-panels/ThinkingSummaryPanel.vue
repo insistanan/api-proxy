@@ -3,7 +3,9 @@
     <div class="flex flex-wrap items-center gap-x-3">
       <strong class="text-sm">思考与历史</strong>
       <span v-if="repair" class="text-primary">{{ repair }}重试</span>
-      <span v-if="input?.model || sent?.model" class="[overflow-wrap:anywhere]">{{ input?.model || '未知' }} → {{ sent?.model || '未知' }}</span>
+      <span v-if="input?.model || sent?.model" class="[overflow-wrap:anywhere]"
+        >{{ input?.model || '未知' }} → {{ sent?.model || '未知' }}</span
+      >
       <span v-if="output?.model && output.model !== sent?.model">响应模型 {{ output.model }}</span>
     </div>
     <dl class="grid grid-cols-[auto_1fr] gap-x-4">
@@ -12,7 +14,9 @@
         <dd class="min-w-0 [overflow-wrap:anywhere]">{{ row.value }}</dd>
       </template>
     </dl>
-    <p v-if="input?.missingHistory" class="mt-1 text-muted-foreground">前序响应包含思考块。本次入口带回了对应工具调用和结果，关联的助手消息中未见思考块。</p>
+    <p v-if="input?.missingHistory" class="mt-1 text-muted-foreground">
+      前序响应包含思考块。本次入口带回了对应工具调用和结果，关联的助手消息中未见思考块。
+    </p>
   </section>
 </template>
 
@@ -20,7 +24,12 @@
 import { computed } from 'vue'
 import type { ThinkingSummary } from '@/types/logs'
 
-const props = defineProps<{ input?: ThinkingSummary; sent?: ThinkingSummary; output?: ThinkingSummary; repair?: string }>()
+const props = defineProps<{
+  input?: ThinkingSummary
+  sent?: ThinkingSummary
+  output?: ThinkingSummary
+  repair?: string
+}>()
 
 function summarize(stats?: ThinkingSummary) {
   if (!stats) return '无完整的 Messages 记录'

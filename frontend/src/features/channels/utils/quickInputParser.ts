@@ -106,7 +106,10 @@ const extractChannelName = (input: string): string => {
     const match = line.match(/^(?:name|channel|名称|渠道|渠道名称)\s*[:：=]\s*(.+)$/i)
     if (match?.[1]) {
       // 清理旧版本复制后累积的名称前缀，避免再次复制时继续叠加。
-      return match[1].trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/^(?:名称\s*[:：]\s*)+/, '')
+      return match[1]
+        .trim()
+        .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+        .replace(/^(?:名称\s*[:：]\s*)+/, '')
     }
   }
 
@@ -122,9 +125,7 @@ const extractChannelName = (input: string): string => {
 }
 
 // 去除匹配的端点路径，保留版本前缀和用户添加的 # 标记。
-const detectServiceTypeAndCleanUrl = (
-  url: string
-): { serviceType: DetectedServiceType; cleanedUrl: string } => {
+const detectServiceTypeAndCleanUrl = (url: string): { serviceType: DetectedServiceType; cleanedUrl: string } => {
   const unchanged = { serviceType: null, cleanedUrl: url }
   let parsed: URL
   try {

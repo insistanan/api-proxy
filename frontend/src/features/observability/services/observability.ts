@@ -1,7 +1,8 @@
 // 日志与对话 API：复用统一 HTTP 基础层，保留端点与返回契约。
 import { apiRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import type {
-  BlockedLogEntry, BlockedLogSecrets,
+  BlockedLogEntry,
+  BlockedLogSecrets,
   BlockedLogFilters,
   BlockedLogGroupEntriesResponse,
   BlockedLogsResponse,
@@ -28,7 +29,11 @@ import type {
   SystemLogsResponse
 } from '@/types'
 
-function logSearch<T extends object>(params: T, fields: readonly (keyof T & string)[], initial?: Record<string, string>): URLSearchParams {
+function logSearch<T extends object>(
+  params: T,
+  fields: readonly (keyof T & string)[],
+  initial?: Record<string, string>
+): URLSearchParams {
   const search = new URLSearchParams(initial)
   for (const field of fields) {
     const value = params[field]
@@ -57,8 +62,22 @@ export const observabilityApi = {
 
   async getRequestLogs(params: RequestLogQueryParams = {}, signal?: AbortSignal): Promise<RequestLogsResponse> {
     const search = logSearch(params, [
-      'type', 'from', 'to', 'q', 'channel', 'model', 'status', 'errorType', 'upstream', 'keyMask', 'requestId',
-      'sort', 'order', 'limit', 'page', 'pageSize'
+      'type',
+      'from',
+      'to',
+      'q',
+      'channel',
+      'model',
+      'status',
+      'errorType',
+      'upstream',
+      'keyMask',
+      'requestId',
+      'sort',
+      'order',
+      'limit',
+      'page',
+      'pageSize'
     ])
     if (params.retried !== undefined) search.set('retried', String(params.retried))
     if (params.stream !== undefined) search.set('stream', String(params.stream))
@@ -67,7 +86,19 @@ export const observabilityApi = {
 
   async getRequestStats(params: RequestStatsParams = {}, signal?: AbortSignal): Promise<RequestStatsResponse> {
     const search = logSearch(params, [
-      'duration', 'from', 'to', 'interval', 'type', 'channel', 'model', 'status', 'errorType', 'upstream', 'keyMask', 'dimensionSort', 'q'
+      'duration',
+      'from',
+      'to',
+      'interval',
+      'type',
+      'channel',
+      'model',
+      'status',
+      'errorType',
+      'upstream',
+      'keyMask',
+      'dimensionSort',
+      'q'
     ])
     if (params.compare !== undefined) search.set('compare', String(params.compare))
     return apiRequest(`/request-stats${querySuffix(search)}`, { signal })
@@ -82,12 +113,26 @@ export const observabilityApi = {
     return apiRequest(`/system-logs/${encodeURIComponent(requestId)}`, { signal })
   },
 
-  async getLogConversations(params: { type?: LogAPIType | ''; cursor?: string; limit?: number; q?: string; status?: string; from?: string; to?: string } = {}, signal?: AbortSignal): Promise<LogConversationsResponse> {
+  async getLogConversations(
+    params: {
+      type?: LogAPIType | ''
+      cursor?: string
+      limit?: number
+      q?: string
+      status?: string
+      from?: string
+      to?: string
+    } = {},
+    signal?: AbortSignal
+  ): Promise<LogConversationsResponse> {
     const search = logSearch(params, ['type', 'cursor', 'q', 'status', 'from', 'to', 'limit'])
     return apiRequest(`/log-conversations?${search}`, { signal })
   },
 
-  async getLogConversationRequests(params: { key: string; before?: string; anchor?: string; limit?: number }, signal?: AbortSignal): Promise<LogConversationRequestsResponse> {
+  async getLogConversationRequests(
+    params: { key: string; before?: string; anchor?: string; limit?: number },
+    signal?: AbortSignal
+  ): Promise<LogConversationRequestsResponse> {
     const search = logSearch(params, ['before', 'anchor', 'limit'], { key: params.key })
     return apiRequest(`/log-conversation-requests?${search}`, { signal })
   },
@@ -96,7 +141,10 @@ export const observabilityApi = {
     return apiRequest(`/log-context-overview?${new URLSearchParams({ key })}`, { signal })
   },
 
-  async getRuntimeLogs(params: { q?: string; before?: string } = {}, signal?: AbortSignal): Promise<RuntimeLogsResponse> {
+  async getRuntimeLogs(
+    params: { q?: string; before?: string } = {},
+    signal?: AbortSignal
+  ): Promise<RuntimeLogsResponse> {
     const search = logSearch(params, ['q', 'before'])
     return apiRequest(`/runtime-logs?${search}`, { signal })
   },
@@ -106,7 +154,10 @@ export const observabilityApi = {
     return apiRequest(`/blocked-logs${querySuffix(search)}`, { signal })
   },
 
-  async getBlockedLogGroupEntries(params: BlockedLogFilters, signal?: AbortSignal): Promise<BlockedLogGroupEntriesResponse> {
+  async getBlockedLogGroupEntries(
+    params: BlockedLogFilters,
+    signal?: AbortSignal
+  ): Promise<BlockedLogGroupEntriesResponse> {
     const search = logSearch(params, blockedLogFields)
     search.set('pageSize', String(params.pageSize ?? 50))
     search.set('groupKey', params.groupKey ?? '')
@@ -129,9 +180,22 @@ export const observabilityApi = {
 
   getLogDates: apiEndpoint<LogDatesResponse>('/logs/dates'),
 
-  purgeLogs: apiJSONEndpoint<{ scope: 'all' | 'day' | 'compact'; date?: string; }, { success: boolean; purged: PurgeLogsResult; }>('/logs/purge', 'POST'),
+  purgeLogs: apiJSONEndpoint<
+    { scope: 'all' | 'day' | 'compact'; date?: string },
+    { success: boolean; purged: PurgeLogsResult }
+  >('/logs/purge', 'POST'),
 
-  async getConversations(params?: { q?: string; kind?: ConversationKind; page?: number; pageSize?: number; status?: 'all' | 'active' | 'idle'; order?: 'created' | 'status' }, signal?: AbortSignal): Promise<ConversationsResponse> {
+  async getConversations(
+    params?: {
+      q?: string
+      kind?: ConversationKind
+      page?: number
+      pageSize?: number
+      status?: 'all' | 'active' | 'idle'
+      order?: 'created' | 'status'
+    },
+    signal?: AbortSignal
+  ): Promise<ConversationsResponse> {
     if (!params) return apiRequest('/conversations', { signal })
     const search = logSearch(params, ['q', 'kind', 'page', 'pageSize', 'status', 'order'])
     return apiRequest(`/conversations${querySuffix(search)}`, { signal })
@@ -159,7 +223,12 @@ export const observabilityApi = {
 
   getConversationRouteOptions: apiEndpoint<ConversationRouteOptionsResponse>('/conversations/route-options'),
 
-  async setConversationRoute(id: string, kind: ConversationKind, channelIndex: number, channelId: string): Promise<ConversationEntry> {
+  async setConversationRoute(
+    id: string,
+    kind: ConversationKind,
+    channelIndex: number,
+    channelId: string
+  ): Promise<ConversationEntry> {
     return apiJSON(`/conversations/${encodeURIComponent(id)}/route`, 'PUT', { kind, channelIndex, channelId })
   },
 
@@ -167,5 +236,5 @@ export const observabilityApi = {
     return apiRequest(`/conversations/${encodeURIComponent(id)}/route`, {
       method: 'DELETE'
     })
-  },
+  }
 }

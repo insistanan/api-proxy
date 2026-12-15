@@ -1,6 +1,11 @@
 import { computed, ref } from 'vue'
 
-export function clearProviderAPIKey(provider: { apiKey?: string; apiKeyMasked?: string; apiKeyPresent?: boolean; apiKeyAction?: 'keep' | 'replace' | 'remove' }) {
+export function clearProviderAPIKey(provider: {
+  apiKey?: string
+  apiKeyMasked?: string
+  apiKeyPresent?: boolean
+  apiKeyAction?: 'keep' | 'replace' | 'remove'
+}) {
   Object.assign(provider, {
     apiKey: '',
     apiKeyMasked: '',
@@ -14,7 +19,7 @@ export function useCredentialDraft(showReplacement = false) {
   const masked = ref('')
   const present = ref(false)
   const removed = ref(false)
-  const action = computed(() => value.value ? 'replace' : removed.value ? 'remove' : 'keep')
+  const action = computed(() => (value.value ? 'replace' : removed.value ? 'remove' : 'keep'))
   let originallyPresent = false
 
   function load(saved: boolean, preview: string) {

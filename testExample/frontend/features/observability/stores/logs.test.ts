@@ -5,8 +5,22 @@ import { useLogsStore } from '@/features/observability/stores/logs'
 import type { LogStorageStatus, SystemLogDetail, SystemLogSummary } from '@/types/logs'
 
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
-const summary = (id: string, version = 1, conversationId = 'one'): SystemLogSummary => ({ requestId: id, conversationId, timestamp: '', unixMilli: version, apiType: 'responses', phases: [], stream: false, truncated: false, status: 'completed' })
-const detail = (id: string, version = 1, conversationId = 'one'): SystemLogDetail => ({ requestId: id, summary: summary(id, version, conversationId), trafficLogs: [] })
+const summary = (id: string, version = 1, conversationId = 'one'): SystemLogSummary => ({
+  requestId: id,
+  conversationId,
+  timestamp: '',
+  unixMilli: version,
+  apiType: 'responses',
+  phases: [],
+  stream: false,
+  truncated: false,
+  status: 'completed'
+})
+const detail = (id: string, version = 1, conversationId = 'one'): SystemLogDetail => ({
+  requestId: id,
+  summary: summary(id, version, conversationId),
+  trafficLogs: []
+})
 const freshStore = () => {
   vi.clearAllMocks()
   setActivePinia(createPinia())
@@ -18,7 +32,16 @@ afterEach(() => vi.restoreAllMocks())
 describe('日志状态与会话缓存', () => {
   it('合并验证详情缓存失效、并发竞态、预算保护和可重试状态', async () => {
     {
-      const status: LogStorageStatus = { policy: { runtimeDays: 2, callDays: 7, bodyDays: 1, budgetMB: 0 }, usedBytes: 4096, freeBytes: 0, databaseBytes: 4096, walBytes: 0, bodyCapturePaused: false, maintenance: { deletedRows: 0, expiredBodies: 0 }, budgetEvents: [] }
+      const status: LogStorageStatus = {
+        policy: { runtimeDays: 2, callDays: 7, bodyDays: 1, budgetMB: 0 },
+        usedBytes: 4096,
+        freeBytes: 0,
+        databaseBytes: 4096,
+        walBytes: 0,
+        bodyCapturePaused: false,
+        maintenance: { deletedRows: 0, expiredBodies: 0 },
+        budgetEvents: []
+      }
       const storage = vi.spyOn(observabilityApi, 'getLogStorageStatus').mockResolvedValue(status)
       const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockResolvedValue(detail('one'))
       const store = freshStore()
@@ -32,8 +55,13 @@ describe('日志状态与会话缓存', () => {
 
     {
       let resolve!: (_detail: SystemLogDetail) => void
-      const old = new Promise<SystemLogDetail>(done => { resolve = done })
-      const expired: SystemLogDetail = { ...detail('one'), trafficLogs: [{ requestId: 'one', timestamp: '', phase: 'client_request', bodyState: 'expired' }] }
+      const old = new Promise<SystemLogDetail>(done => {
+        resolve = done
+      })
+      const expired: SystemLogDetail = {
+        ...detail('one'),
+        trafficLogs: [{ requestId: 'one', timestamp: '', phase: 'client_request', bodyState: 'expired' }]
+      }
       vi.spyOn(observabilityApi, 'getSystemLog').mockReturnValueOnce(old).mockResolvedValueOnce(expired)
       const store = freshStore()
       const pending = store.loadDetail('one')
@@ -65,7 +93,9 @@ describe('日志状态与会话缓存', () => {
 
     {
       let resolve!: (_detail: SystemLogDetail) => void
-      const old = new Promise<SystemLogDetail>(done => { resolve = done })
+      const old = new Promise<SystemLogDetail>(done => {
+        resolve = done
+      })
       vi.spyOn(observabilityApi, 'getSystemLog').mockReturnValueOnce(old).mockResolvedValueOnce(detail('one', 2))
       const store = freshStore()
       const pending = store.loadDetail('one', summary('one'))
@@ -77,7 +107,9 @@ describe('日志状态与会话缓存', () => {
 
     {
       let resolve!: (_detail: SystemLogDetail) => void
-      const old = new Promise<SystemLogDetail>(done => { resolve = done })
+      const old = new Promise<SystemLogDetail>(done => {
+        resolve = done
+      })
       const updated = { ...detail('one'), toolLinks: { observations: [], limited: false, notice: '已包含后续结果' } }
       const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockReturnValueOnce(old).mockResolvedValueOnce(updated)
       const store = freshStore()
@@ -95,7 +127,12 @@ describe('日志状态与会话缓存', () => {
 
     {
       let resolve!: (_detail: SystemLogDetail) => void
-      vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(() => new Promise(done => { resolve = done }))
+      vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(
+        () =>
+          new Promise(done => {
+            resolve = done
+          })
+      )
       const store = freshStore()
       const pending = store.loadDetail('one')
       store.reset()
@@ -116,7 +153,26 @@ describe('日志状态与会话缓存', () => {
     }
 
     {
-      const oversized: SystemLogDetail = { ...detail('one'), requestLogs: [{ requestId: 'one', attemptId: 'a', timestamp: '', apiType: 'messages', status: 'failed', success: false, durationMs: 1, channelIndex: 0, baseUrl: '', keyMask: '', retried: false, stream: false, errorMessage: 'x'.repeat(8 * 1024 * 1024) }] }
+      const oversized: SystemLogDetail = {
+        ...detail('one'),
+        requestLogs: [
+          {
+            requestId: 'one',
+            attemptId: 'a',
+            timestamp: '',
+            apiType: 'messages',
+            status: 'failed',
+            success: false,
+            durationMs: 1,
+            channelIndex: 0,
+            baseUrl: '',
+            keyMask: '',
+            retried: false,
+            stream: false,
+            errorMessage: 'x'.repeat(8 * 1024 * 1024)
+          }
+        ]
+      }
       vi.spyOn(observabilityApi, 'getSystemLog').mockResolvedValue(oversized)
       const store = freshStore()
       await expect(store.loadDetail('one')).rejects.toThrow('16 MiB')
@@ -124,7 +180,10 @@ describe('日志状态与会话缓存', () => {
     }
 
     {
-      const oversized = { ...detail('one'), trafficLogs: [{ requestId: 'one', timestamp: '', phase: 'client_request', body: 'x'.repeat(8 * 1024 * 1024) }] }
+      const oversized = {
+        ...detail('one'),
+        trafficLogs: [{ requestId: 'one', timestamp: '', phase: 'client_request', body: 'x'.repeat(8 * 1024 * 1024) }]
+      }
       const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockResolvedValue(oversized)
       const store = freshStore()
       await expect(store.loadDetail('one')).rejects.toThrow('16 MiB')
@@ -140,7 +199,8 @@ describe('日志状态与会话缓存', () => {
     const store = freshStore()
     const body = 'x'.repeat(3 * 1024 * 1024)
     const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(async id => ({
-      ...detail(id), trafficLogs: [{ requestId: id, timestamp: '', phase: 'client_request', body }]
+      ...detail(id),
+      trafficLogs: [{ requestId: id, timestamp: '', phase: 'client_request', body }]
     }))
     await store.loadDetail('one')
     await store.loadDetail('two')
@@ -156,8 +216,16 @@ describe('日志状态与会话缓存', () => {
   it('合并验证筛选竞态、删除清理、会话更新和旧请求定位', async () => {
     {
       let resolve!: (_page: { conversations: []; total: number }) => void
-      const old = new Promise<{ conversations: []; total: number }>(done => { resolve = done })
-      const fetch = vi.spyOn(observabilityApi, 'getLogConversations').mockReturnValueOnce(old).mockResolvedValueOnce({ conversations: [{ key: 'responses:one', latest: summary('new'), requestCount: 3 }], total: 1 })
+      const old = new Promise<{ conversations: []; total: number }>(done => {
+        resolve = done
+      })
+      const fetch = vi
+        .spyOn(observabilityApi, 'getLogConversations')
+        .mockReturnValueOnce(old)
+        .mockResolvedValueOnce({
+          conversations: [{ key: 'responses:one', latest: summary('new'), requestCount: 3 }],
+          total: 1
+        })
       const store = freshStore()
       store.searchFilter = '旧任务'
       const pending = store.loadConversations()
@@ -168,7 +236,10 @@ describe('日志状态与会话缓存', () => {
       await store.loadConversations()
       resolve({ conversations: [], total: 0 })
       await pending
-      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ q: '搜索_100%', status: 'failed', from: store.fromFilter, to: store.toFilter }), expect.any(AbortSignal))
+      expect(fetch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: '搜索_100%', status: 'failed', from: store.fromFilter, to: store.toFilter }),
+        expect.any(AbortSignal)
+      )
       expect(store.conversations[0]?.latest.requestId).toBe('new')
       expect(store.totalConversations).toBe(1)
     }
@@ -187,8 +258,12 @@ describe('日志状态与会话缓存', () => {
 
     {
       vi.spyOn(observabilityApi, 'getSystemLog').mockResolvedValue(detail('old'))
-      const rounds = vi.spyOn(observabilityApi, 'getLogConversationRequests').mockResolvedValue({ logs: [summary('old')] })
-      vi.spyOn(observabilityApi, 'getLogConversations').mockResolvedValue({ conversations: [{ key: 'responses:two', latest: summary('other', 2, 'two'), requestCount: 1 }] })
+      const rounds = vi
+        .spyOn(observabilityApi, 'getLogConversationRequests')
+        .mockResolvedValue({ logs: [summary('old')] })
+      vi.spyOn(observabilityApi, 'getLogConversations').mockResolvedValue({
+        conversations: [{ key: 'responses:two', latest: summary('other', 2, 'two'), requestCount: 1 }]
+      })
       const store = freshStore()
       await store.locateRequest('old')
       rounds.mockResolvedValue({ logs: [] })
@@ -199,12 +274,16 @@ describe('日志状态与会话缓存', () => {
     }
 
     {
-      const fetch = vi.spyOn(observabilityApi, 'getLogConversations').mockResolvedValue({ conversations: [{ key: 'responses:one', latest: summary('first'), requestCount: 1 }] })
+      const fetch = vi
+        .spyOn(observabilityApi, 'getLogConversations')
+        .mockResolvedValue({ conversations: [{ key: 'responses:one', latest: summary('first'), requestCount: 1 }] })
       vi.spyOn(observabilityApi, 'getLogConversationRequests').mockResolvedValue({ logs: [summary('first')] })
       const store = freshStore()
       await store.loadConversations()
       await store.selectConversation(store.conversations[0]!)
-      fetch.mockResolvedValue({ conversations: [{ key: 'responses:one', latest: summary('second', 2), requestCount: 2 }] })
+      fetch.mockResolvedValue({
+        conversations: [{ key: 'responses:one', latest: summary('second', 2), requestCount: 2 }]
+      })
       vi.spyOn(observabilityApi, 'getLogConversationRequests').mockResolvedValue({ logs: [summary('second', 2)] })
       await store.refresh()
       expect(store.conversations).toHaveLength(1)
@@ -214,18 +293,29 @@ describe('日志状态与会话缓存', () => {
 
     {
       vi.spyOn(observabilityApi, 'getSystemLog').mockResolvedValue(detail('old'))
-      const fetch = vi.spyOn(observabilityApi, 'getLogConversationRequests').mockImplementation(params => Promise.resolve({ logs: [summary(params.anchor || 'latest', params.anchor ? 1 : 300)] }))
+      const fetch = vi
+        .spyOn(observabilityApi, 'getLogConversationRequests')
+        .mockImplementation(params =>
+          Promise.resolve({ logs: [summary(params.anchor || 'latest', params.anchor ? 1 : 300)] })
+        )
       const store = freshStore()
       await store.locateRequest('old')
-      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'responses:one', anchor: 'old' }), expect.any(AbortSignal))
+      expect(fetch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ key: 'responses:one', anchor: 'old' }),
+        expect.any(AbortSignal)
+      )
       expect(store.requests[0]!.requestId).toBe('old')
       expect(store.anchored).toBe(true)
     }
 
     {
       let resolve!: (_detail: SystemLogDetail) => void
-      const old = new Promise<SystemLogDetail>(done => { resolve = done })
-      vi.spyOn(observabilityApi, 'getSystemLog').mockReturnValueOnce(old).mockResolvedValueOnce(detail('new', 2, 'two'))
+      const old = new Promise<SystemLogDetail>(done => {
+        resolve = done
+      })
+      vi.spyOn(observabilityApi, 'getSystemLog')
+        .mockReturnValueOnce(old)
+        .mockResolvedValueOnce(detail('new', 2, 'two'))
       vi.spyOn(observabilityApi, 'getLogConversationRequests').mockResolvedValue({ logs: [summary('new', 2, 'two')] })
       const store = freshStore()
       const pending = store.locateRequest('old')

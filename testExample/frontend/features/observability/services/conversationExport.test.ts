@@ -5,28 +5,39 @@ import type { SystemLogDetail, SystemLogSummary } from '@/types/logs'
 
 const key = 'messages:example'
 const summary = (round: number): SystemLogSummary => ({
-  requestId: String(round), conversationRound: round, conversationId: 'example', apiType: 'messages',
-  phases: [], stream: false, truncated: false, unixMilli: round, timestamp: ''
+  requestId: String(round),
+  conversationRound: round,
+  conversationId: 'example',
+  apiType: 'messages',
+  phases: [],
+  stream: false,
+  truncated: false,
+  unixMilli: round,
+  timestamp: ''
 })
 
 afterEach(() => vi.restoreAllMocks())
 
 describe('导出会话轨迹', () => {
   it('跨页按轮次导出增量输入、流式回复和正文状态，排除请求头', async () => {
-    vi.spyOn(observabilityApi, 'getLogConversationRequests').mockImplementation(async ({ before }) => before === 'older'
-      ? { logs: [summary(1), summary(2)] }
-      : { logs: [summary(3), summary(4)], nextCursor: 'older' })
+    vi.spyOn(observabilityApi, 'getLogConversationRequests').mockImplementation(async ({ before }) =>
+      before === 'older' ? { logs: [summary(1), summary(2)] } : { logs: [summary(3), summary(4)], nextCursor: 'older' }
+    )
     vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(async (requestId): Promise<SystemLogDetail> => {
       const round = Number(requestId)
       const entry = { requestId, timestamp: '', headers: '不应导出的请求头' }
       const messages = Array.from({ length: round }, (_, i) => ({ role: 'user', content: String(i + 1) }))
       return {
-        requestId, summary: summary(round),
-        trafficLogs: round === 4 ? [{ ...entry, phase: 'client_request', bodyState: 'expired' }] : [
-          { ...entry, phase: 'client_request', body: JSON.stringify({ messages }) },
-          { ...entry, phase: 'upstream_response', body: '原始响应' },
-          { ...entry, phase: 'stream_synth', body: JSON.stringify({ text: '回复' }) }
-        ]
+        requestId,
+        summary: summary(round),
+        trafficLogs:
+          round === 4
+            ? [{ ...entry, phase: 'client_request', bodyState: 'expired' }]
+            : [
+                { ...entry, phase: 'client_request', body: JSON.stringify({ messages }) },
+                { ...entry, phase: 'upstream_response', body: '原始响应' },
+                { ...entry, phase: 'stream_synth', body: JSON.stringify({ text: '回复' }) }
+              ]
       }
     })
     const { blob } = await exportConversation(key, new AbortController().signal, vi.fn())

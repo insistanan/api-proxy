@@ -7,7 +7,10 @@
     </div>
 
     <!-- 全局伪装：每个入口协议单选一个客户端身份 -->
-    <SettingRow title="全局伪装身份" description="选择后立即生效，与渠道页顶部快捷菜单同步。渠道显式选择身份时优先使用渠道设置。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。">
+    <SettingRow
+      title="全局伪装身份"
+      description="选择后立即生效，与渠道页顶部快捷菜单同步。渠道显式选择身份时优先使用渠道设置。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。"
+    >
       <div class="grid w-full max-w-xl grid-cols-1 sm:grid-cols-2 gap-3">
         <UiSelect
           v-for="protocol in disguiseProtocols"
@@ -28,7 +31,12 @@
 
     <UiForm ref="disguiseFormRef" @submit.prevent="saveDisguiseSettings">
       <h3 class="text-base font-semibold">版本与规则 · 保存后生效</h3>
-      <SettingRow v-model="disguiseAutoUpdate" title="自动跟随官方最新版本" description="开启后，版本号留空的 Claude Code / Codex / OpenCode 定时跟随 npm，Antigravity 跟随官方 GitHub Releases；填写版本号后固定使用该版本" switch-label="自动跟随官方最新版本" />
+      <SettingRow
+        v-model="disguiseAutoUpdate"
+        title="自动跟随官方最新版本"
+        description="开启后，版本号留空的 Claude Code / Codex / OpenCode 定时跟随 npm，Antigravity 跟随官方 GitHub Releases；填写版本号后固定使用该版本"
+        switch-label="自动跟随官方最新版本"
+      />
 
       <template v-for="field in versionFields" :key="field.version">
         <hr class="border-0 border-t border-border my-4" />
@@ -37,7 +45,8 @@
           <div class="text-sm text-muted-foreground mb-4">
             当前生效版本：<code>{{ disguiseInfo?.[field.effective] ?? '尚未读取' }}</code>
             <span v-if="field.latest && disguiseInfo?.[field.latest]" class="ml-3">
-              ({{ field.latestLabel }}: <code>{{ disguiseInfo[field.latest] }}</code>)
+              ({{ field.latestLabel }}: <code>{{ disguiseInfo[field.latest] }}</code
+              >)
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-3">
@@ -62,12 +71,23 @@
           </div>
           <div v-if="field.version === 'antigravityVersion'" class="text-sm text-muted-foreground mt-3 space-y-2">
             <p>Antigravity 伪装会清洗其它客户端的系统提示词指纹，再注入身份段；用户消息和工具定义保持原样。</p>
-            <p v-if="disguiseInfo?.antigravityPrompt.source === 'builtin'">身份提示词：内置内容（尚未取得与生效版本匹配的归档）。</p>
+            <p v-if="disguiseInfo?.antigravityPrompt.source === 'builtin'">
+              身份提示词：内置内容（尚未取得与生效版本匹配的归档）。
+            </p>
             <p v-else-if="disguiseInfo?.antigravityPrompt.version">
               身份提示词版本：<code>{{ disguiseInfo.antigravityPrompt.version }}</code> ·
-              <a :href="disguiseInfo.antigravityPrompt.source" target="_blank" rel="noopener noreferrer" class="text-primary underline">phistory 来源</a>
+              <a
+                :href="disguiseInfo.antigravityPrompt.source"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-primary underline"
+                >phistory 来源</a
+              >
             </p>
-            <p>开启自动跟随后，每 6 小时按生效版本同步 phistory 身份段；关闭后可点击「检查最新版本」手动同步。归档未收录或查询失败时显示错误，不混用其它版本。</p>
+            <p>
+              开启自动跟随后，每 6 小时按生效版本同步 phistory
+              身份段；关闭后可点击「检查最新版本」手动同步。归档未收录或查询失败时显示错误，不混用其它版本。
+            </p>
           </div>
         </div>
       </template>
@@ -116,7 +136,11 @@
       </div>
 
       <div class="mt-4">
-        <UiButton variant="tonal" :loading="disguiseChecking || disguiseInfo?.sync.syncing" @click="refreshDisguiseVersions">
+        <UiButton
+          variant="tonal"
+          :loading="disguiseChecking || disguiseInfo?.sync.syncing"
+          @click="refreshDisguiseVersions"
+        >
           检查最新版本
         </UiButton>
         <div class="text-sm text-muted-foreground mt-2">
@@ -135,7 +159,16 @@
       <UiAlert v-if="disguiseInfo?.sync.antigravityPromptError" type="warning" class="mt-4">
         {{ disguiseInfo.sync.antigravityPromptError }}
       </UiAlert>
-      <UiAlert v-if="disguiseInfo?.sync.claudeError || disguiseInfo?.sync.codexError || disguiseInfo?.sync.antigravityError || disguiseInfo?.sync.opencodeError" type="warning" class="mt-4">
+      <UiAlert
+        v-if="
+          disguiseInfo?.sync.claudeError ||
+          disguiseInfo?.sync.codexError ||
+          disguiseInfo?.sync.antigravityError ||
+          disguiseInfo?.sync.opencodeError
+        "
+        type="warning"
+        class="mt-4"
+      >
         <div v-if="disguiseInfo?.sync.claudeError">Claude Code：{{ disguiseInfo.sync.claudeError }}</div>
         <div v-if="disguiseInfo?.sync.codexError">Codex：{{ disguiseInfo.sync.codexError }}</div>
         <div v-if="disguiseInfo?.sync.antigravityError">Antigravity：{{ disguiseInfo.sync.antigravityError }}</div>
@@ -206,13 +239,48 @@ function handleIdentityChange(protocol: ClientDisguiseProtocol, identity: unknow
 }
 
 const versionFields = [
-  { version: 'claudeCodeVersion', effective: 'effectiveClaudeVersion', latest: 'latestClaudeVersion', latestLabel: 'npm 最新', title: 'Claude Code 伪装', label: 'Claude Code 伪装版本号', placeholder: '留空则自动跟随最新版本' },
-  { version: 'codexVersion', effective: 'effectiveCodexVersion', latest: 'latestCodexVersion', latestLabel: 'npm 最新', title: 'Codex / GPT 伪装', label: 'Codex 伪装版本号', placeholder: '留空则自动跟随最新版本' },
-  { version: 'antigravityVersion', effective: 'effectiveAntigravityVersion', latest: 'latestAntigravityVersion', latestLabel: '官方 Releases 最新', title: 'Antigravity 伪装', label: 'Antigravity 伪装版本号', placeholder: '留空则跟随内置默认或官方最新版本' },
-  { version: 'opencodeVersion', effective: 'effectiveOpenCodeVersion', latest: 'latestOpenCodeVersion', latestLabel: 'npm 最新', title: 'OpenCode 伪装', label: 'OpenCode 伪装版本号', placeholder: '留空则自动跟随最新版本' }
+  {
+    version: 'claudeCodeVersion',
+    effective: 'effectiveClaudeVersion',
+    latest: 'latestClaudeVersion',
+    latestLabel: 'npm 最新',
+    title: 'Claude Code 伪装',
+    label: 'Claude Code 伪装版本号',
+    placeholder: '留空则自动跟随最新版本'
+  },
+  {
+    version: 'codexVersion',
+    effective: 'effectiveCodexVersion',
+    latest: 'latestCodexVersion',
+    latestLabel: 'npm 最新',
+    title: 'Codex / GPT 伪装',
+    label: 'Codex 伪装版本号',
+    placeholder: '留空则自动跟随最新版本'
+  },
+  {
+    version: 'antigravityVersion',
+    effective: 'effectiveAntigravityVersion',
+    latest: 'latestAntigravityVersion',
+    latestLabel: '官方 Releases 最新',
+    title: 'Antigravity 伪装',
+    label: 'Antigravity 伪装版本号',
+    placeholder: '留空则跟随内置默认或官方最新版本'
+  },
+  {
+    version: 'opencodeVersion',
+    effective: 'effectiveOpenCodeVersion',
+    latest: 'latestOpenCodeVersion',
+    latestLabel: 'npm 最新',
+    title: 'OpenCode 伪装',
+    label: 'OpenCode 伪装版本号',
+    placeholder: '留空则自动跟随最新版本'
+  }
 ] as const
 
-function fillLatestVersion(version: typeof versionFields[number]['version'], latest: typeof versionFields[number]['latest']) {
+function fillLatestVersion(
+  version: (typeof versionFields)[number]['version'],
+  latest: (typeof versionFields)[number]['latest']
+) {
   const value = disguiseInfo.value?.[latest]
   if (value) versions[version] = value
 }

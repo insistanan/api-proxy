@@ -4,7 +4,15 @@
       <h2 class="agent-config-panel-title min-w-0 break-all">{{ title }}</h2>
       <div class="agent-config-panel-actions">
         <slot name="actions"></slot>
-        <UiButton color="error" variant="text" size="small" prepend-icon="mdi-delete" :disabled="removeDisabled" @click="emit('remove')">删除提供商</UiButton>
+        <UiButton
+          color="error"
+          variant="text"
+          size="small"
+          prepend-icon="mdi-delete"
+          :disabled="removeDisabled"
+          @click="emit('remove')"
+          >删除提供商</UiButton
+        >
       </div>
     </div>
     <hr class="border-0 border-t border-border" />

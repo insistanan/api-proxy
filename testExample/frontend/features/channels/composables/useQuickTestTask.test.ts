@@ -7,10 +7,24 @@ import { useQuickTestTask } from '@/features/channels/composables/useQuickTestTa
 import { latestQuickTest, startQuickTest, stopQuickTest } from '@/features/channels/services/quick-tests'
 import type { QuickTestTask } from '@/types/quick-test'
 
-vi.mock('@/features/channels/services/quick-tests', () => ({ latestQuickTest: vi.fn(), startQuickTest: vi.fn(), stopQuickTest: vi.fn() }))
+vi.mock('@/features/channels/services/quick-tests', () => ({
+  latestQuickTest: vi.fn(),
+  startQuickTest: vi.fn(),
+  stopQuickTest: vi.fn()
+}))
 const running: QuickTestTask = {
-  id: 'task-id', status: 'running', createdAt: 1, updatedAt: 1,
-  plan: { protocol: 'chat', channelId: 'channel-a', model: 'model-a', mode: 'message', inputs: [{ kind: 'message', effort: '', body: {} }] }, results: []
+  id: 'task-id',
+  status: 'running',
+  createdAt: 1,
+  updatedAt: 1,
+  plan: {
+    protocol: 'chat',
+    channelId: 'channel-a',
+    model: 'model-a',
+    mode: 'message',
+    inputs: [{ kind: 'message', effort: '', body: {} }]
+  },
+  results: []
 }
 const cleanups: Array<() => void> = []
 beforeEach(() => {
@@ -21,15 +35,36 @@ beforeEach(() => {
   auth.setApiKey('test-key')
   auth.confirmAuthentication(auth.generation)
 })
-afterEach(() => { cleanups.splice(0).forEach(fn => fn()); vi.useRealTimers() })
-async function flush() { await Promise.resolve(); await Promise.resolve(); await nextTick() }
+afterEach(() => {
+  cleanups.splice(0).forEach(fn => fn())
+  vi.useRealTimers()
+})
+async function flush() {
+  await Promise.resolve()
+  await Promise.resolve()
+  await nextTick()
+}
 function mount() {
   let jobs!: ReturnType<typeof useQuickTestTask>
   const host = document.createElement('div')
-  const app = createApp({ setup() { jobs = useQuickTestTask(() => 'channel-a', () => 'chat', 'message'); return () => h('div') } })
+  const app = createApp({
+    setup() {
+      jobs = useQuickTestTask(
+        () => 'channel-a',
+        () => 'chat',
+        'message'
+      )
+      return () => h('div')
+    }
+  })
   app.mount(host)
   let mounted = true
-  const unmount = () => { if (mounted) { app.unmount(); mounted = false } }
+  const unmount = () => {
+    if (mounted) {
+      app.unmount()
+      mounted = false
+    }
+  }
   cleanups.push(unmount)
   return { jobs, unmount }
 }
@@ -46,7 +81,11 @@ describe('后台快捷测试查看器', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(latestQuickTest).toHaveBeenCalledTimes(1)
     expect(stopQuickTest).not.toHaveBeenCalled()
-    const completed = { ...running, status: 'completed' as const, results: [{ kind: 'message' as const, status: 'passed' as const, detail: '完成', text: '后台完成的回答' }] }
+    const completed = {
+      ...running,
+      status: 'completed' as const,
+      results: [{ kind: 'message' as const, status: 'passed' as const, detail: '完成', text: '后台完成的回答' }]
+    }
     vi.mocked(latestQuickTest).mockResolvedValueOnce({ task: completed })
     const reopened = mount()
     await flush()
@@ -68,7 +107,13 @@ describe('后台快捷测试查看器', () => {
 
   it('认证改变后丢弃迟到的旧查看结果', async () => {
     let resolve!: (value: { task: QuickTestTask | null }) => void
-    vi.mocked(latestQuickTest).mockReturnValueOnce(new Promise(done => { resolve = done })).mockResolvedValue({ task: null })
+    vi.mocked(latestQuickTest)
+      .mockReturnValueOnce(
+        new Promise(done => {
+          resolve = done
+        })
+      )
+      .mockResolvedValue({ task: null })
     const { jobs } = mount()
     useAuthStore().clearAuth()
     await flush()

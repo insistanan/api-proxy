@@ -148,8 +148,13 @@ async function poll() {
       if (t.mode === 'focus' || t.mode === 'focus-due') await notify(`forest-timer:focus:${t.due}`, '这一轮专注已到期')
       if (t.mode === 'rest') await notify(`forest-timer:rest:${t.due}`, '休息时间已到，可以确认完成')
     }
-    if (t.waitDue && t.waitDue <= t.serverNow) await notify(`forest-timer:wait:${t.waitDue}`, '到回看 Agent 任务的时间了')
-    if (t.auto.pending) await notify(`forest-timer:auto-rest:${t.auto.windowStart}:${t.auto.seq}`, '连续活动已满 50 分钟，给自己一点休息时间吧')
+    if (t.waitDue && t.waitDue <= t.serverNow)
+      await notify(`forest-timer:wait:${t.waitDue}`, '到回看 Agent 任务的时间了')
+    if (t.auto.pending)
+      await notify(
+        `forest-timer:auto-rest:${t.auto.windowStart}:${t.auto.seq}`,
+        '连续活动已满 50 分钟，给自己一点休息时间吧'
+      )
   } catch (cause) {
     if (active && !store.syncError)
       store.newsError = `森林提醒暂未送达。${cause instanceof Error ? cause.message : String(cause)}`

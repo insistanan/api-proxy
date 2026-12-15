@@ -4,14 +4,25 @@ import { api, channelApiByType } from '@/api'
 
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
 
-beforeEach(() => { setActivePinia(createPinia()) })
-afterEach(() => { vi.unstubAllGlobals() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('调用聚合 API', () => {
   it('传递服务端筛选和游标，尝试接口只携带调用标识', async () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{"calls":[]}', { status: 200 })))
     vi.stubGlobal('fetch', fetch)
-    await api.getLogCalls({ type: 'responses', q: '日志_100%', status: 'failed', from: '2026-11-01T00:00:00Z', cursor: 'cursor+value', limit: 50 })
+    await api.getLogCalls({
+      type: 'responses',
+      q: '日志_100%',
+      status: 'failed',
+      from: '2026-11-01T00:00:00Z',
+      cursor: 'cursor+value',
+      limit: 50
+    })
     const params = new URL(String(fetch.mock.calls[0][0]), 'http://localhost').searchParams
     expect(params.get('q')).toBe('日志_100%')
     expect(params.get('status')).toBe('failed')
@@ -24,7 +35,9 @@ describe('调用聚合 API', () => {
 
 describe('本代理模型目录', () => {
   it('向后端传递入口协议，省略时保留全量目录', async () => {
-    const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{"object":"list","data":[]}', { status: 200 })))
+    const fetch = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(new Response('{"object":"list","data":[]}', { status: 200 })))
     vi.stubGlobal('fetch', fetch)
     await api.getProxyModels('messages')
     expect(fetch.mock.calls[0][0]).toBe('/api/proxy-models?type=messages')
@@ -78,6 +91,5 @@ describe('扩展与 Skill 同步 API', () => {
     await api.syncSkills()
     expect(fetch.mock.calls[1][0]).toBe('/api/skills/sync')
     expect(fetch.mock.calls[1][1].method).toBe('POST')
-
   })
 })

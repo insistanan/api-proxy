@@ -15,7 +15,15 @@ function mount(records: ModelTestRecord[], detailed = false) {
   return host
 }
 
-const base: ModelTestRecord = { protocol: 'messages', channelId: 'a', model: 'm', effort: '', kind: 'vision', status: 'passed', testedAt: 100 }
+const base: ModelTestRecord = {
+  protocol: 'messages',
+  channelId: 'a',
+  model: 'm',
+  effort: '',
+  kind: 'vision',
+  status: 'passed',
+  testedAt: 100
+}
 const telemetry = { ttftMs: 1000, totalMs: 3000, tokensPerSecond: 12.5, outputTokens: 25, reasoningTokens: null }
 
 describe('模型列表的快捷测试记录', () => {
@@ -37,7 +45,12 @@ describe('模型列表的快捷测试记录', () => {
   })
 
   it('无有效专门测速时使用最近的实测速度，缺用量不估算', () => {
-    const empty: ModelTestRecord = { ...base, kind: 'speed', testedAt: 300, telemetry: { ...telemetry, tokensPerSecond: null, outputTokens: null } }
+    const empty: ModelTestRecord = {
+      ...base,
+      kind: 'speed',
+      testedAt: 300,
+      telemetry: { ...telemetry, tokensPerSecond: null, outputTokens: null }
+    }
     expect(mount([empty, { ...base, kind: 'message', telemetry }]).textContent).toContain('12.5/s')
     const summary = mount([empty])
     expect(summary.textContent).toContain('—')
@@ -46,10 +59,25 @@ describe('模型列表的快捷测试记录', () => {
   })
 
   it('指纹摘要只显示第一候选，明细保留全部排名和分数', () => {
-    const results = ['alpha', 'beta', 'gamma', 'delta'].map((model, index) => ({ model, display_name: model, family_name: 'series', score: 4 - index, probability: null }))
-    const fingerprint: ModelTestRecord = { ...base, kind: 'fingerprint', analysis: {
-      results, decision: 'scored', used_outputs: 3, prediction_name: 'alpha', probability_status: '', evidence: { reason: '' }
-    } }
+    const results = ['alpha', 'beta', 'gamma', 'delta'].map((model, index) => ({
+      model,
+      display_name: model,
+      family_name: 'series',
+      score: 4 - index,
+      probability: null
+    }))
+    const fingerprint: ModelTestRecord = {
+      ...base,
+      kind: 'fingerprint',
+      analysis: {
+        results,
+        decision: 'scored',
+        used_outputs: 3,
+        prediction_name: 'alpha',
+        probability_status: '',
+        evidence: { reason: '' }
+      }
+    }
     const summary = mount([fingerprint])
     expect(summary.textContent).toContain('alpha')
     expect(summary.textContent).not.toContain('beta')

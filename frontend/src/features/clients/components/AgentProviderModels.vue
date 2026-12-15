@@ -2,8 +2,18 @@
   <div class="flex flex-wrap gap-2 items-center justify-between mb-3" :class="headerSpacing">
     <h3 class="text-base font-semibold break-all">{{ target }} · 模型（{{ models?.length ?? 0 }}）</h3>
     <div class="flex flex-wrap gap-2">
-      <UiButton size="small" color="secondary" variant="tonal" prepend-icon="mdi-download" :disabled="!canImport" @click="requestImport">导入本代理模型</UiButton>
-      <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="emit('add')">添加模型</UiButton>
+      <UiButton
+        size="small"
+        color="secondary"
+        variant="tonal"
+        prepend-icon="mdi-download"
+        :disabled="!canImport"
+        @click="requestImport"
+        >导入本代理模型</UiButton
+      >
+      <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="emit('add')"
+        >添加模型</UiButton
+      >
     </div>
   </div>
   <EmptyState v-if="!models?.length" variant="inline" icon="mdi-format-list-bulleted" :title="emptyTitle" />
@@ -20,7 +30,14 @@
       <div class="px-4 pb-4">
         <slot :model="model"></slot>
         <div class="flex justify-end" :class="removeSpacing">
-          <UiButton size="small" color="error" variant="text" prepend-icon="mdi-delete" @click="requestRemove(model, index)">删除模型</UiButton>
+          <UiButton
+            size="small"
+            color="error"
+            variant="text"
+            prepend-icon="mdi-delete"
+            @click="requestRemove(model, index)"
+            >删除模型</UiButton
+          >
         </div>
       </div>
     </UiAccordionItem>
@@ -37,21 +54,26 @@ import UiAccordionItem from '@/shared/ui/disclosure/AccordionItem.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 
-const props = withDefaults(defineProps<{
-  target: string
-  models?: Model[]
-  baseline?: Model[]
-  modelId: (model: Model) => string
-  modelKey?: (model: Model) => string
-  canImport: boolean
-  emptyTitle: string
-  headerSpacing?: string
-  removeSpacing?: string
-  multiple?: boolean
-}>(), { headerSpacing: 'mt-7', removeSpacing: 'mt-2' })
+const props = withDefaults(
+  defineProps<{
+    target: string
+    models?: Model[]
+    baseline?: Model[]
+    modelId: (model: Model) => string
+    modelKey?: (model: Model) => string
+    canImport: boolean
+    emptyTitle: string
+    headerSpacing?: string
+    removeSpacing?: string
+    multiple?: boolean
+  }>(),
+  { headerSpacing: 'mt-7', removeSpacing: 'mt-2' }
+)
 const emit = defineEmits<{ add: []; import: []; remove: [model: Model, index: number] }>()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
-const originals = computed(() => new Map(props.baseline?.map(item => [props.modelId(item), JSON.stringify(item)] as const)))
+const originals = computed(
+  () => new Map(props.baseline?.map(item => [props.modelId(item), JSON.stringify(item)] as const))
+)
 function changed(model: Model) {
   return originals.value.get(props.modelId(model)) !== JSON.stringify(model)
 }

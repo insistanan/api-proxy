@@ -28,7 +28,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
   const remoteInstalling = ref(false)
   const inspecting = ref(false)
   const inspectingId = ref('')
-  const remoteInspectingId = computed(() => inspecting.value ? inspectingId.value : '')
+  const remoteInspectingId = computed(() => (inspecting.value ? inspectingId.value : ''))
   const searchReads = useLatestLoad(remoteSearching)
   const previewReads = useLatestLoad(inspecting)
 
@@ -56,7 +56,9 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
         remoteResults.value = result.skills
         remoteSearched.value = true
       },
-      cause => { discoverError.value = cause instanceof Error ? cause.message : '搜索 Skill 失败' }
+      cause => {
+        discoverError.value = cause instanceof Error ? cause.message : '搜索 Skill 失败'
+      }
     )
   }
 
@@ -71,7 +73,9 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
         remoteTargets.value = []
         remotePreviewDialog.value = true
       },
-      cause => { discoverError.value = cause instanceof Error ? cause.message : '读取远程 Skill 失败' }
+      cause => {
+        discoverError.value = cause instanceof Error ? cause.message : '读取远程 Skill 失败'
+      }
     )
   }
 
@@ -82,7 +86,12 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     remoteInstalling.value = true
     remoteError.value = ''
     try {
-      const result = await skillsApi.installRemoteSkill(preview.id, targets, preview.commit, (remoteGroup.value || '').trim())
+      const result = await skillsApi.installRemoteSkill(
+        preview.id,
+        targets,
+        preview.commit,
+        (remoteGroup.value || '').trim()
+      )
       showToast(`已安装 ${result.name}`, 'success')
       remotePreviewDialog.value = false
       await catalog.loadSkills()
@@ -93,15 +102,23 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     }
   }
 
-  watch(remotePreviewDialog, open => {
-    if (!open) previewReads.invalidate()
-  }, { flush: 'sync' })
-  watch(discoverDialog, open => {
-    if (!open) {
-      searchReads.invalidate()
-      previewReads.invalidate()
-    }
-  }, { flush: 'sync' })
+  watch(
+    remotePreviewDialog,
+    open => {
+      if (!open) previewReads.invalidate()
+    },
+    { flush: 'sync' }
+  )
+  watch(
+    discoverDialog,
+    open => {
+      if (!open) {
+        searchReads.invalidate()
+        previewReads.invalidate()
+      }
+    },
+    { flush: 'sync' }
+  )
 
   return {
     discoverDialog,

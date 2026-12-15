@@ -30,9 +30,12 @@ describe('消息中心', () => {
   })
 
   it('普通气泡和旧页面提示不占未读数，显式警告可以归档', () => {
-    localStorage.setItem('api-proxy-notifications', JSON.stringify([
-      { id: 'old', message: '保存完成', type: 'success', source: '页面提示', createdAt: Date.now(), readAt: null }
-    ]))
+    localStorage.setItem(
+      'api-proxy-notifications',
+      JSON.stringify([
+        { id: 'old', message: '保存完成', type: 'success', source: '页面提示', createdAt: Date.now(), readAt: null }
+      ])
+    )
     const store = useNotificationStore()
     const { showToast } = useToast()
     vi.useFakeTimers()
@@ -72,7 +75,9 @@ describe('消息中心', () => {
 
   it('持久化失败明确报告，当前消息仍可阅读', () => {
     const store = useNotificationStore()
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('存储空间已满') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('存储空间已满')
+    })
     const id = store.addMessage('需要保留的提示', 'warning', { level: 'warning' })
     expect(store.messages[0].id).toBe(id)
     expect(store.unreadCount).toBe(1)
@@ -83,7 +88,9 @@ describe('消息中心', () => {
     const shown: Array<{ title: string; options: NotificationOptions }> = []
     class BrowserNotification {
       static permission = 'granted'
-      constructor(title: string, options: NotificationOptions) { shown.push({ title, options }) }
+      constructor(title: string, options: NotificationOptions) {
+        shown.push({ title, options })
+      }
     }
     vi.stubGlobal('Notification', BrowserNotification)
     vi.stubGlobal('isSecureContext', true)
@@ -103,7 +110,9 @@ describe('消息中心', () => {
   it('通知拒绝或浏览器发送失败时明确报错，消息仍可阅读', async () => {
     class BrowserNotification {
       static permission = 'denied'
-      constructor() { throw new Error('通知服务不可用') }
+      constructor() {
+        throw new Error('通知服务不可用')
+      }
     }
     vi.stubGlobal('Notification', BrowserNotification)
     vi.stubGlobal('isSecureContext', true)
@@ -119,7 +128,9 @@ describe('消息中心', () => {
   })
 
   it('旧命令通知偏好仅通知新的待审核事件', () => {
-    const notify = vi.fn(function () { return {} })
+    const notify = vi.fn(function () {
+      return {}
+    })
     Object.defineProperty(notify, 'permission', { value: 'granted' })
     vi.stubGlobal('Notification', notify)
     vi.stubGlobal('isSecureContext', true)
@@ -132,16 +143,26 @@ describe('消息中心', () => {
   })
 
   it('来自另一个标签页的消息不会被当前页的已读操作覆盖', () => {
-    const firstPinia = createPinia(), secondPinia = createPinia()
+    const firstPinia = createPinia(),
+      secondPinia = createPinia()
     try {
       const first = useNotificationStore(firstPinia)
       const id = first.addMessage('先到的来信', 'info', { level: 'notice', key: 'first' })
       const second = useNotificationStore(secondPinia)
-      second.addMessage('新树长大了', 'success', { level: 'notice', key: 'tree:1', route: '/usage-journal?tab=forest&event=island%3A1', createdAt: 1234567890 })
+      second.addMessage('新树长大了', 'success', {
+        level: 'notice',
+        key: 'tree:1',
+        route: '/usage-journal?tab=forest&event=island%3A1',
+        createdAt: 1234567890
+      })
       first.setRead(id, true)
       const saved = JSON.parse(localStorage.getItem('api-proxy-notifications')!)
       expect(saved).toHaveLength(2)
-      expect(saved.find((item: { key: string }) => item.key === 'tree:1')).toMatchObject({ route: '/usage-journal?tab=forest&event=island%3A1', createdAt: 1234567890, readAt: null })
+      expect(saved.find((item: { key: string }) => item.key === 'tree:1')).toMatchObject({
+        route: '/usage-journal?tab=forest&event=island%3A1',
+        createdAt: 1234567890,
+        readAt: null
+      })
       window.dispatchEvent(new StorageEvent('storage', { key: 'api-proxy-notifications' }))
       expect(second.unreadCount).toBe(1)
       expect(second.messages.find(item => item.id === id)?.readAt).not.toBeNull()
@@ -163,24 +184,34 @@ describe('消息中心', () => {
   })
 
   it('计时可独立禁止或开启桌面通知，重复消息不会再次投递', async () => {
-    const notify = vi.fn(function () { return {} })
+    const notify = vi.fn(function () {
+      return {}
+    })
     Object.defineProperty(notify, 'permission', { value: 'granted' })
-    vi.stubGlobal('Notification', notify); vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('Notification', notify)
+    vi.stubGlobal('isSecureContext', true)
     const store = useNotificationStore()
     await store.setDesktopMode('all')
     store.addMessage('专注结束', 'info', { level: 'notice', key: 'focus:1', desktop: false })
     expect(notify).not.toHaveBeenCalled()
     await store.setDesktopMode('off')
     const options = { level: 'notice' as const, key: 'auto-rest:1:1', desktop: true }
-    store.addMessage('休息提醒', 'info', options); store.addMessage('休息提醒', 'info', options)
+    store.addMessage('休息提醒', 'info', options)
+    store.addMessage('休息提醒', 'info', options)
     expect(notify).toHaveBeenCalledTimes(1)
     expect(store.messages).toHaveLength(2)
   })
 
   it('写入失败后重复投递会补存原消息，不重复创建', () => {
     const store = useNotificationStore()
-    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('暂时不可写') })
-    const options = { level: 'notice' as const, key: 'forest:achievement:first', route: '/usage-journal?tab=achievements&event=achievement%3Afirst' }
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('暂时不可写')
+    })
+    const options = {
+      level: 'notice' as const,
+      key: 'forest:achievement:first',
+      route: '/usage-journal?tab=achievements&event=achievement%3Afirst'
+    }
     const id = store.addMessage('一粒种子的远行', 'success', options)
     expect(store.storageError).not.toBe('')
     write.mockRestore()

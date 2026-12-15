@@ -20,7 +20,8 @@ export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     error.value = ''
     try {
       const [schedules, fingerprintStatus] = await Promise.all([
-        settingsApi.getSchedules(), settingsApi.getFingerprintScheduleStatus()
+        settingsApi.getSchedules(),
+        settingsApi.getFingerprintScheduleStatus()
       ])
       value.value = schedules
       status.value = fingerprintStatus
@@ -39,17 +40,34 @@ export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     error.value = ''
   }
 
-  const save = settingsSaver(saving, reloadRequired, notice, { committedType: 'error', unknownErrorText: '保存定时配置失败' })(async () => {
-    value.value = await settingsApi.updateSchedules(value.value!)
-    markSaved()
-    notice.value = { type: 'success', message: '定时配置已保存' }
-    try {
-      await refreshStatus()
-    } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : '读取检测状态失败'
-      notice.value = { type: 'warning', message: '定时配置已保存，但刷新检测状态失败。' }
-    }
-  }, () => !value.value || !dirty.value)
+  const save = settingsSaver(saving, reloadRequired, notice, {
+    committedType: 'error',
+    unknownErrorText: '保存定时配置失败'
+  })(
+    async () => {
+      value.value = await settingsApi.updateSchedules(value.value!)
+      markSaved()
+      notice.value = { type: 'success', message: '定时配置已保存' }
+      try {
+        await refreshStatus()
+      } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : '读取检测状态失败'
+        notice.value = { type: 'warning', message: '定时配置已保存，但刷新检测状态失败。' }
+      }
+    },
+    () => !value.value || !dirty.value
+  )
 
-  return { value, status, loading, loaded, notice, error, dirty: computed(() => dirty.value), load, refreshStatus, save }
+  return {
+    value,
+    status,
+    loading,
+    loaded,
+    notice,
+    error,
+    dirty: computed(() => dirty.value),
+    load,
+    refreshStatus,
+    save
+  }
 }

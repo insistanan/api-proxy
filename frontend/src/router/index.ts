@@ -13,7 +13,7 @@ function page(name: string, component: RouteRecordSingleView['component'], path 
 const routes = [
   {
     path: '/',
-    redirect: '/channels/messages'  // 默认跳转到 Messages
+    redirect: '/channels/messages' // 默认跳转到 Messages
   },
   page('conversations', () => import('@/app/pages/ConversationWorkspace.vue')),
   page('usage-journal', () => import('@/features/usage-journal/views/UsageJournalView.vue')),
@@ -37,7 +37,7 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(),  // 使用 HTML5 History 模式
+  history: createWebHistory(), // 使用 HTML5 History 模式
   routes,
   scrollBehavior(to, from, savedPosition) {
     if (to !== router.currentRoute.value) return false
@@ -52,7 +52,12 @@ const router = createRouter({
 
 router.beforeEach((to, from) => {
   const legacyTab = to.query.tab
-  const legacyTabRoutes: Record<string, string> = { skills: '/skills', mcp: '/mcp', plugins: '/plugins', prompts: '/prompts' }
+  const legacyTabRoutes: Record<string, string> = {
+    skills: '/skills',
+    mcp: '/mcp',
+    plugins: '/plugins',
+    prompts: '/prompts'
+  }
   if (to.path === '/skills' && typeof legacyTab === 'string' && legacyTabRoutes[legacyTab]) {
     const query = { ...to.query }
     delete query.tab

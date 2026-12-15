@@ -2,7 +2,13 @@
   <section aria-labelledby="official-skills-heading">
     <h2 id="official-skills-heading" class="mb-5 text-lg font-bold">官方 Skill 设置</h2>
     <div class="space-y-6 divide-y divide-border">
-      <OfficialSettingsSection v-for="skill in skills" :key="skill.id" :editor="skill.editor" :title="skill.title" :saving="saving" />
+      <OfficialSettingsSection
+        v-for="skill in skills"
+        :key="skill.id"
+        :editor="skill.editor"
+        :title="skill.title"
+        :saving="saving"
+      />
     </div>
   </section>
 </template>
@@ -32,6 +38,13 @@ function positionSkill() {
   positioned = route.hash
 }
 onMounted(positionSkill)
-watch(() => route.hash, () => { positioned = ''; positionSkill() }, { flush: 'post' })
+watch(
+  () => route.hash,
+  () => {
+    positioned = ''
+    positionSkill()
+  },
+  { flush: 'post' }
+)
 watch(() => props.skills.some(skill => skill.editor.loading.value), positionSkill, { flush: 'post' })
 </script>

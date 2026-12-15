@@ -1,9 +1,15 @@
 <template>
   <AppDialog
-    v-model="groupDialog" title="设置分组" size="sm" :busy="groupSaving"
-    :confirm="{ text: groupInput?.trim() ? '设置分组' : '清除分组' }" @confirm="applyBatchGroup"
+    v-model="groupDialog"
+    title="设置分组"
+    size="sm"
+    :busy="groupSaving"
+    :confirm="{ text: groupInput?.trim() ? '设置分组' : '清除分组' }"
+    @confirm="applyBatchGroup"
   >
-    <div class="text-sm text-muted-foreground mb-4">为选中的 {{ selectedCount }} 个 Skill 设置同一分组；留空表示清除分组。</div>
+    <div class="text-sm text-muted-foreground mb-4">
+      为选中的 {{ selectedCount }} 个 Skill 设置同一分组；留空表示清除分组。
+    </div>
     <p class="mb-3 max-h-32 overflow-auto break-all text-sm">{{ [...selectedNames].join('、') }}</p>
     <UiSelect
       v-model="groupInput"

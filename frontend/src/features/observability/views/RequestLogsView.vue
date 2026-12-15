@@ -3,9 +3,18 @@
     <div class="logs-page-header">
       <PageHeader title="请求与会话观测" description="查看上游尝试、会话轨迹，以及模型每次调用的上下文与变化。">
         <template v-if="activeTab === 'request'">
-          <UiButton variant="outlined" size="small" prepend-icon="mdi-download" :disabled="!requestLogs.length" @click="exportCurrentPage">导出本页</UiButton>
+          <UiButton
+            variant="outlined"
+            size="small"
+            prepend-icon="mdi-download"
+            :disabled="!requestLogs.length"
+            @click="exportCurrentPage"
+            >导出本页</UiButton
+          >
           <span class="mx-0.5 h-5 w-px bg-border/80" aria-hidden="true"></span>
-          <UiButton color="error" variant="tonal" size="small" prepend-icon="mdi-broom" @click="openPurgeDialog">清理日志</UiButton>
+          <UiButton color="error" variant="tonal" size="small" prepend-icon="mdi-broom" @click="openPurgeDialog"
+            >清理日志</UiButton
+          >
         </template>
       </PageHeader>
       <div class="logs-toolbar">
@@ -21,11 +30,14 @@
     </div>
 
     <div v-show="activeTab === 'request'" class="request-tab-panel">
-      <UiButton v-if="drilled" variant="text" size="small" class="self-start" @click="activeTab = 'stats'">返回统计概览</UiButton>
+      <UiButton v-if="drilled" variant="text" size="small" class="self-start" @click="activeTab = 'stats'"
+        >返回统计概览</UiButton
+      >
       <div class="logs-actions mb-2.5">
         <UiInput
           v-model="searchText"
-          aria-label="搜索请求日志" placeholder="搜索请求、会话、渠道、模型或错误"
+          aria-label="搜索请求日志"
+          placeholder="搜索请求、会话、渠道、模型或错误"
           prepend-inner-icon="mdi-magnify"
           density="compact"
           hide-details
@@ -37,15 +49,32 @@
         <UiSelect v-model="dimensions.type" :items="typeItems" label="入口类型" class="type-filter-select" />
         <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" class="type-filter-select" />
         <UiSelect v-model="sortField" :items="sortItems" label="排序字段" class="type-filter-select" />
-        <UiButton variant="outlined" size="small" class="sort-order-button" @click="sortOrder = sortOrder === 'desc' ? 'asc' : 'desc'">
+        <UiButton
+          variant="outlined"
+          size="small"
+          class="sort-order-button"
+          @click="sortOrder = sortOrder === 'desc' ? 'asc' : 'desc'"
+        >
           {{ sortOrder === 'desc' ? '降序' : '升序' }}
         </UiButton>
-        <span class="logs-count text-xs text-muted-foreground" role="status">共 {{ loading && !requestLogs.length ? '…' : totalLogs.toLocaleString() }} 次</span>
-        <UiButton color="primary" variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
+        <span class="logs-count text-xs text-muted-foreground" role="status"
+          >共 {{ loading && !requestLogs.length ? '…' : totalLogs.toLocaleString() }} 次</span
+        >
+        <UiButton
+          color="primary"
+          variant="tonal"
+          size="small"
+          prepend-icon="mdi-refresh"
+          :loading="loading"
+          @click="loadLogs"
+          >刷新</UiButton
+        >
       </div>
 
       <details class="advanced-filters mb-2.5">
-        <summary>更多筛选与自定义时间<span v-if="advancedSummary"> · {{ advancedSummary }}</span></summary>
+        <summary>
+          更多筛选与自定义时间<span v-if="advancedSummary"> · {{ advancedSummary }}</span>
+        </summary>
         <div class="advanced-filters__grid">
           <UiInput v-model="dimensions.channel" label="渠道名称（精确）" density="compact" hide-details clearable />
           <UiInput v-model="dimensions.model" label="实际模型（精确）" density="compact" hide-details clearable />
@@ -54,9 +83,25 @@
           <UiInput v-model="dimensions.keyMask" label="密钥掩码" density="compact" hide-details clearable />
           <UiSelect v-model="retriedFilter" :items="booleanFilterItems" label="是否重试" />
           <UiSelect v-model="streamFilter" :items="booleanFilterItems" label="是否流式" />
-          <UiInput v-if="datePreset === 'custom'" v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
-          <UiInput v-if="datePreset === 'custom'" v-model="toTime" type="datetime-local" label="结束时间" density="compact" hide-details />
-          <UiButton variant="text" color="primary" prepend-icon="mdi-filter-remove-outline" @click="clearFilters">清除全部筛选</UiButton>
+          <UiInput
+            v-if="datePreset === 'custom'"
+            v-model="fromTime"
+            type="datetime-local"
+            label="开始时间"
+            density="compact"
+            hide-details
+          />
+          <UiInput
+            v-if="datePreset === 'custom'"
+            v-model="toTime"
+            type="datetime-local"
+            label="结束时间"
+            density="compact"
+            hide-details
+          />
+          <UiButton variant="text" color="primary" prepend-icon="mdi-filter-remove-outline" @click="clearFilters"
+            >清除全部筛选</UiButton
+          >
         </div>
       </details>
 
@@ -98,7 +143,14 @@
               </td>
             </tr>
             <tr v-else-if="!loading && requestLogs.length === 0">
-              <td colspan="11"><EmptyState variant="inline" icon="mdi-text-box-search-outline" title="暂无请求日志" description="当前筛选条件下没有请求记录，可放宽时间范围或更换模型。" /></td>
+              <td colspan="11">
+                <EmptyState
+                  variant="inline"
+                  icon="mdi-text-box-search-outline"
+                  title="暂无请求日志"
+                  description="当前筛选条件下没有请求记录，可放宽时间范围或更换模型。"
+                />
+              </td>
             </tr>
             <tr v-for="log in requestLogs" :key="log.attemptId">
               <td class="whitespace-nowrap">{{ formatTime(log.timestamp) }}</td>
@@ -108,8 +160,12 @@
                 </UiBadge>
               </td>
               <td class="channel-cell">
-                <div class="font-medium truncate" :title="log.channelName || `#${log.channelIndex}`">{{ log.channelName || `#${log.channelIndex}` }}</div>
-                <div class="text-xs text-muted-foreground truncate" :title="log.baseUrl || '--'">{{ log.baseUrl || '--' }}</div>
+                <div class="font-medium truncate" :title="log.channelName || `#${log.channelIndex}`">
+                  {{ log.channelName || `#${log.channelIndex}` }}
+                </div>
+                <div class="text-xs text-muted-foreground truncate" :title="log.baseUrl || '--'">
+                  {{ log.baseUrl || '--' }}
+                </div>
               </td>
               <td class="whitespace-nowrap">
                 <UiBadge size="x-small" :color="statusColor(log.status)" variant="tonal" class="whitespace-nowrap">
@@ -118,20 +174,30 @@
                 <div class="text-xs text-muted-foreground">{{ formatStatusMeta(log) }}</div>
               </td>
               <td class="model-cell">
-                <div class="truncate" :title="log.transform || log.resolvedModel || log.model || '--'">{{ log.transform || log.resolvedModel || log.model || '--' }}</div>
-                <div v-if="log.keyMask" class="text-xs text-muted-foreground truncate" :title="log.keyMask">{{ log.keyMask }}</div>
+                <div class="truncate" :title="log.transform || log.resolvedModel || log.model || '--'">
+                  {{ log.transform || log.resolvedModel || log.model || '--' }}
+                </div>
+                <div v-if="log.keyMask" class="text-xs text-muted-foreground truncate" :title="log.keyMask">
+                  {{ log.keyMask }}
+                </div>
               </td>
               <td class="whitespace-nowrap">
                 <div>首 {{ formatDuration(log.firstTokenMs) }}</div>
                 <div class="text-xs text-muted-foreground">总 {{ formatDuration(log.durationMs) }}</div>
               </td>
-              <td class="whitespace-nowrap" :title="`输入总量（含缓存） ${logInputTotalTokens(log) ?? '--'} · 输出 ${log.outputTokens ?? '--'}`">
+              <td
+                class="whitespace-nowrap"
+                :title="`输入总量（含缓存） ${logInputTotalTokens(log) ?? '--'} · 输出 ${log.outputTokens ?? '--'}`"
+              >
                 {{ formatPair(logInputTotalTokens(log), log.outputTokens) }}
                 <div class="text-xs text-muted-foreground">
                   {{ formatPairPercent(logInputTotalTokens(log), log.outputTokens, 'I', 'O') }}
                 </div>
               </td>
-              <td class="whitespace-nowrap" :title="`缓存读取 ${log.cacheReadTokens ?? '--'} · 缓存创建 ${log.cacheCreationTokens ?? '--'}；命中率 = 缓存读取 / 输入总量（含缓存）`">
+              <td
+                class="whitespace-nowrap"
+                :title="`缓存读取 ${log.cacheReadTokens ?? '--'} · 缓存创建 ${log.cacheCreationTokens ?? '--'}；命中率 = 缓存读取 / 输入总量（含缓存）`"
+              >
                 <div>{{ formatTokenCount(log.cacheReadTokens) }}</div>
                 <div class="text-xs text-muted-foreground">命中 {{ formatCacheHitRate(log) }}</div>
               </td>
@@ -140,7 +206,13 @@
                 <div class="text-xs text-muted-foreground">TPM {{ formatTPM(log.tpm) }}</div>
               </td>
               <td class="error-cell">
-                <button v-if="log.errorType || log.errorMessage" type="button" class="error-summary" aria-label="查看完整终止或失败原因" @click="selectedFailure = log">
+                <button
+                  v-if="log.errorType || log.errorMessage"
+                  type="button"
+                  class="error-summary"
+                  aria-label="查看完整终止或失败原因"
+                  @click="selectedFailure = log"
+                >
                   <span class="error-summary__heading">
                     <span>{{ formatErrorType(log.errorType) }}</span>
                     <UiIcon size="16" aria-hidden="true">mdi-chevron-right</UiIcon>
@@ -169,7 +241,9 @@
           </tbody>
         </UiTable>
         <div class="logs-table-footer">
-          <span class="text-xs tabular-nums text-muted-foreground">共 {{ totalLogs.toLocaleString() }} 条 · 第 {{ page }} / {{ totalPages }} 页</span>
+          <span class="text-xs tabular-nums text-muted-foreground"
+            >共 {{ totalLogs.toLocaleString() }} 条 · 第 {{ page }} / {{ totalPages }} 页</span
+          >
           <div class="flex flex-wrap items-center gap-3">
             <UiSelect v-model="pageSize" :items="[25, 50, 100]" label="每页" class="page-size-select" />
             <UiPagination v-model="page" :length="totalPages" />
@@ -184,7 +258,12 @@
 
     <RequestFailureDialog v-model="selectedFailure" @locate="openSystemLog" />
     <AppDialog v-model="callDetailOpen" title="请求流量详情" size="xl">
-      <RequestLogDetail v-if="callDetailOpen" :request-id="callDetailId" :source-version="callDetailVersion" @locate="locateFromDetail" />
+      <RequestLogDetail
+        v-if="callDetailOpen"
+        :request-id="callDetailId"
+        :source-version="callDetailVersion"
+        @locate="locateFromDetail"
+      />
     </AppDialog>
 
     <SystemLogsPanel
@@ -197,7 +276,22 @@
     <RuntimeLogsPanel v-if="runtimeVisited" v-show="activeTab === 'runtime'" />
     <ReviewPanel v-if="activeTab === 'review'" class="min-h-0 flex-1 overflow-y-auto" />
 
-    <AppDialog v-model="purgeDialog" title="清理日志" :description="`永久删除${purgeScope === 'all' ? '全部日期' : purgeDate || '所选日期'}的运行日志、请求正文与请求记录。删除后不可恢复。`" size="sm" :busy="purging" :confirm="{ text: purgeScope === 'all' ? '确认清理全部' : '确认清理该日', color: 'error', variant: 'flat', icon: 'mdi-delete', loading: purging, disabled: purgeScope === 'day' && !purgeDate }" @confirm="confirmPurge">
+    <AppDialog
+      v-model="purgeDialog"
+      title="清理日志"
+      :description="`永久删除${purgeScope === 'all' ? '全部日期' : purgeDate || '所选日期'}的运行日志、请求正文与请求记录。删除后不可恢复。`"
+      size="sm"
+      :busy="purging"
+      :confirm="{
+        text: purgeScope === 'all' ? '确认清理全部' : '确认清理该日',
+        color: 'error',
+        variant: 'flat',
+        icon: 'mdi-delete',
+        loading: purging,
+        disabled: purgeScope === 'day' && !purgeDate
+      }"
+      @confirm="confirmPurge"
+    >
       <UiToggleGroup v-model="purgeScope" class="mb-3">
         <UiButton value="day" size="small">按天清理</UiButton>
         <UiButton value="all" size="small">清理全部</UiButton>
@@ -215,7 +309,6 @@
       <UiAlert v-if="purgeError" type="error" class="mt-3">
         {{ purgeError }}
       </UiAlert>
-
     </AppDialog>
   </div>
 </template>
@@ -251,7 +344,13 @@ import RuntimeLogsPanel from '@/features/observability/components/log-panels/Run
 import { ReviewPanel } from '@/features/insights'
 import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
 import RequestStatsPanel from '@/features/observability/components/stats/RequestStatsPanel.vue'
-import { dimensionQuery, logProtocol, logProtocolOptions, logStatusItems, requestDimensions } from '@/features/observability/utils/logFilters'
+import {
+  dimensionQuery,
+  logProtocol,
+  logProtocolOptions,
+  logStatusItems,
+  requestDimensions
+} from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
 import { useLogsStore } from '@/features/observability/stores/logs'
 import { formatDateTimeOr, toDateTimeLocal } from '@/shared/utils/datetime'
@@ -277,11 +376,17 @@ const route = useRoute()
 const router = useRouter()
 
 const routeValue = (key: string): string => String(route.query[key] || '')
-const dimensions = reactive(requestDimensions({
-  type: routeValue('type') as TypeFilter,
-  channel: routeValue('channel'), model: routeValue('model'), status: routeValue('status'),
-  errorType: routeValue('errorType'), upstream: routeValue('upstream'), keyMask: routeValue('keyMask')
-}))
+const dimensions = reactive(
+  requestDimensions({
+    type: routeValue('type') as TypeFilter,
+    channel: routeValue('channel'),
+    model: routeValue('model'),
+    status: routeValue('status'),
+    errorType: routeValue('errorType'),
+    upstream: routeValue('upstream'),
+    keyMask: routeValue('keyMask')
+  })
+)
 const logsStore = useLogsStore()
 const callDetailOpen = ref(false)
 const callDetailId = ref('')
@@ -302,23 +407,40 @@ function setCustomRange(range: DateRange) {
 const searchText = ref('')
 const retriedFilter = ref('')
 const streamFilter = ref('')
-const advancedSummary = computed(() => [
-  dimensions.channel && `渠道 ${dimensions.channel}`, dimensions.model && `模型 ${dimensions.model}`,
-  dimensions.upstream && `上游 ${dimensions.upstream}`, dimensions.errorType, dimensions.keyMask,
-  retriedFilter.value && (retriedFilter.value === 'true' ? '已重试' : '未重试'),
-  streamFilter.value && (streamFilter.value === 'true' ? '流式' : '非流式'),
-  datePreset.value === 'custom' && `${fromTime.value || '不限'} 至 ${toTime.value || '不限'}`
-].filter(Boolean).join(' · '))
-const sortField = ref<'timestamp' | 'durationMs' | 'firstTokenMs' | 'inputTokens' | 'outputTokens' | 'totalTokens'>('timestamp')
+const advancedSummary = computed(() =>
+  [
+    dimensions.channel && `渠道 ${dimensions.channel}`,
+    dimensions.model && `模型 ${dimensions.model}`,
+    dimensions.upstream && `上游 ${dimensions.upstream}`,
+    dimensions.errorType,
+    dimensions.keyMask,
+    retriedFilter.value && (retriedFilter.value === 'true' ? '已重试' : '未重试'),
+    streamFilter.value && (streamFilter.value === 'true' ? '流式' : '非流式'),
+    datePreset.value === 'custom' && `${fromTime.value || '不限'} 至 ${toTime.value || '不限'}`
+  ]
+    .filter(Boolean)
+    .join(' · ')
+)
+const sortField = ref<'timestamp' | 'durationMs' | 'firstTokenMs' | 'inputTokens' | 'outputTokens' | 'totalTokens'>(
+  'timestamp'
+)
 const sortOrder = ref<'asc' | 'desc'>('desc')
 const page = ref(1)
 const pageSize = ref(50)
 const totalLogs = ref(0)
 const totalPages = computed(() => Math.max(1, Math.ceil(totalLogs.value / pageSize.value)))
-const booleanFilterItems = [{ title: '全部', value: '' }, { title: '是', value: 'true' }, { title: '否', value: 'false' }]
+const booleanFilterItems = [
+  { title: '全部', value: '' },
+  { title: '是', value: 'true' },
+  { title: '否', value: 'false' }
+]
 const sortItems = [
-  { title: '按时间', value: 'timestamp' }, { title: '按总耗时', value: 'durationMs' }, { title: '按首字耗时', value: 'firstTokenMs' },
-  { title: '按输入 Token（未缓存）', value: 'inputTokens' }, { title: '按输出 Token', value: 'outputTokens' }, { title: '按总 Token', value: 'totalTokens' }
+  { title: '按时间', value: 'timestamp' },
+  { title: '按总耗时', value: 'durationMs' },
+  { title: '按首字耗时', value: 'firstTokenMs' },
+  { title: '按输入 Token（未缓存）', value: 'inputTokens' },
+  { title: '按输出 Token', value: 'outputTokens' },
+  { title: '按总 Token', value: 'totalTokens' }
 ]
 const loading = ref(false)
 const error = ref('')
@@ -378,7 +500,9 @@ const openSystemLog = (requestId: string) => {
   })
 }
 
-const backToRequestTab = () => { activeTab.value = 'request' }
+const backToRequestTab = () => {
+  activeTab.value = 'request'
+}
 watch(activeTab, (tab, previous) => {
   if (previous !== 'system') return
   if (tab === 'request') {
@@ -412,8 +536,12 @@ const dayRangeRFC = (offsetDays: number): DateRange => {
 const customRangeRFC = (): DateRange | null => {
   if (!fromTime.value && !toTime.value) return { from: '', to: '' }
   // 下钻传入的时间可能包含秒和毫秒。日期控件以分钟显示，手动编辑前保留查询边界。
-  const fromValue = exactCustomRange?.from && fromTime.value === toDateTimeLocal(exactCustomRange.from) ? exactCustomRange.from : fromTime.value
-  const toValue = exactCustomRange?.to && toTime.value === toDateTimeLocal(exactCustomRange.to) ? exactCustomRange.to : toTime.value
+  const fromValue =
+    exactCustomRange?.from && fromTime.value === toDateTimeLocal(exactCustomRange.from)
+      ? exactCustomRange.from
+      : fromTime.value
+  const toValue =
+    exactCustomRange?.to && toTime.value === toDateTimeLocal(exactCustomRange.to) ? exactCustomRange.to : toTime.value
   const from = fromValue ? new Date(fromValue) : null
   const to = toValue ? new Date(toValue) : null
   if (from && Number.isNaN(from.getTime())) {
@@ -446,22 +574,32 @@ const loadLogs = async () => {
     return
   }
   error.value = ''
-  return logReads.run(signal => observabilityApi.getRequestLogs({
-    ...dimensionQuery(dimensions),
-    limit: 50,
-    page: page.value,
-    pageSize: pageSize.value,
-    from: range.from,
-    to: range.to,
-    q: searchText.value.trim(),
-    retried: retriedFilter.value ? retriedFilter.value === 'true' : undefined,
-    stream: streamFilter.value ? streamFilter.value === 'true' : undefined,
-    sort: sortField.value,
-    order: sortOrder.value
-  }, signal), response => {
-    requestLogs.value = response.logs || []
-    totalLogs.value = response.total ?? response.logs?.length ?? 0
-  }, cause => { error.value = cause instanceof Error ? cause.message : '加载请求日志失败' })
+  return logReads.run(
+    signal =>
+      observabilityApi.getRequestLogs(
+        {
+          ...dimensionQuery(dimensions),
+          limit: 50,
+          page: page.value,
+          pageSize: pageSize.value,
+          from: range.from,
+          to: range.to,
+          q: searchText.value.trim(),
+          retried: retriedFilter.value ? retriedFilter.value === 'true' : undefined,
+          stream: streamFilter.value ? streamFilter.value === 'true' : undefined,
+          sort: sortField.value,
+          order: sortOrder.value
+        },
+        signal
+      ),
+    response => {
+      requestLogs.value = response.logs || []
+      totalLogs.value = response.total ?? response.logs?.length ?? 0
+    },
+    cause => {
+      error.value = cause instanceof Error ? cause.message : '加载请求日志失败'
+    }
+  )
 }
 
 function isBufferedSpeedSample(log: RequestLogEntry): boolean {
@@ -481,14 +619,49 @@ function tpsHint(log: RequestLogEntry): string | undefined {
 }
 
 function exportCurrentPage() {
-  downloadCsv(`模型调用-第${page.value}页.csv`,
-    ['时间', '请求 ID', '尝试 ID', '入口', '状态', '渠道', '请求模型', '实际模型', '总耗时(ms)', '首字(ms)', '输入 Token（未缓存）', '输出 Token', '缓存创建', '缓存读取', '重试', '流式', '错误类型', '错误原因'],
+  downloadCsv(
+    `模型调用-第${page.value}页.csv`,
+    [
+      '时间',
+      '请求 ID',
+      '尝试 ID',
+      '入口',
+      '状态',
+      '渠道',
+      '请求模型',
+      '实际模型',
+      '总耗时(ms)',
+      '首字(ms)',
+      '输入 Token（未缓存）',
+      '输出 Token',
+      '缓存创建',
+      '缓存读取',
+      '重试',
+      '流式',
+      '错误类型',
+      '错误原因'
+    ],
     requestLogs.value.map(log => [
-      log.timestamp, log.requestId || '', log.attemptId || '', log.entry || log.apiType, log.status,
-      log.channelName || '', log.model, log.resolvedModel || '', log.durationMs || '', log.firstTokenMs || '',
-      log.inputTokens || 0, log.outputTokens || 0, log.cacheCreationTokens || 0, log.cacheReadTokens || 0,
-      log.retried ? '是' : '否', log.stream ? '是' : '否', log.errorType || '', log.errorMessage || ''
-    ]))
+      log.timestamp,
+      log.requestId || '',
+      log.attemptId || '',
+      log.entry || log.apiType,
+      log.status,
+      log.channelName || '',
+      log.model,
+      log.resolvedModel || '',
+      log.durationMs || '',
+      log.firstTokenMs || '',
+      log.inputTokens || 0,
+      log.outputTokens || 0,
+      log.cacheCreationTokens || 0,
+      log.cacheReadTokens || 0,
+      log.retried ? '是' : '否',
+      log.stream ? '是' : '否',
+      log.errorType || '',
+      log.errorMessage || ''
+    ])
+  )
 }
 
 function resetCallFilters(filters: RequestStatsDrill = {}) {
@@ -510,10 +683,17 @@ function clearFilters() {
 const statsVisited = ref(false)
 const runtimeVisited = ref(false)
 const drilled = ref(false)
-watch(activeTab, tab => {
-  if (tab === 'stats') { statsVisited.value = true; drilled.value = false }
-  if (tab === 'runtime') runtimeVisited.value = true
-}, { immediate: true })
+watch(
+  activeTab,
+  tab => {
+    if (tab === 'stats') {
+      statsVisited.value = true
+      drilled.value = false
+    }
+    if (tab === 'runtime') runtimeVisited.value = true
+  },
+  { immediate: true }
+)
 
 function applyStatsDrill(filters: RequestStatsDrill) {
   drilled.value = true
@@ -539,15 +719,19 @@ const openPurgeDialog = async () => {
   purgeScope.value = 'day'
   purgeDialog.value = true
   purgeError.value = ''
-  return runWithBusy(purgeDatesLoading, async () => {
-    const response = await observabilityApi.getLogDates()
-    purgeDates.value = response.dates || []
-    if (!purgeDate.value && purgeDates.value.length > 0) {
-      purgeDate.value = purgeDates.value[0].date
+  return runWithBusy(
+    purgeDatesLoading,
+    async () => {
+      const response = await observabilityApi.getLogDates()
+      purgeDates.value = response.dates || []
+      if (!purgeDate.value && purgeDates.value.length > 0) {
+        purgeDate.value = purgeDates.value[0].date
+      }
+    },
+    err => {
+      purgeError.value = err instanceof Error ? err.message : '加载可清理日期失败'
     }
-  }, (err) => {
-    purgeError.value = err instanceof Error ? err.message : '加载可清理日期失败'
-  })
+  )
 }
 
 const confirmPurge = async () => {
@@ -596,11 +780,14 @@ const formatStatus = (log: RequestLogEntry) => {
 }
 
 const formatStatusMeta = (log: RequestLogEntry) => {
-  const parts = [log.statusCode && log.status === 'cancelled' ? `上游 ${log.statusCode}` : '', log.stream ? 'stream' : 'normal']
+  const parts = [
+    log.statusCode && log.status === 'cancelled' ? `上游 ${log.statusCode}` : '',
+    log.stream ? 'stream' : 'normal'
+  ]
   return parts.filter(Boolean).join(' · ')
 }
 
-const formatErrorType = (value?: string) => value === 'client_cancelled' ? '客户端已中止' : value || 'error'
+const formatErrorType = (value?: string) => (value === 'client_cancelled' ? '客户端已中止' : value || 'error')
 
 const formatTime = (value?: string) => formatDateTimeOr(value)
 
@@ -613,14 +800,15 @@ const formatPairPercent = (left?: number, right?: number, leftLabel = 'L', right
   const rightValue = right || 0
   const total = leftValue + rightValue
   if (total <= 0) return '--'
-  const leftPercent = (leftValue / total * 100).toFixed(1)
-  const rightPercent = (rightValue / total * 100).toFixed(1)
+  const leftPercent = ((leftValue / total) * 100).toFixed(1)
+  const rightPercent = ((rightValue / total) * 100).toFixed(1)
   return `${leftLabel} ${leftPercent}% / ${rightLabel} ${rightPercent}%`
 }
-const formatTPM = (value?: number) => value && value > 0 ? value.toFixed(1) : '--'
+const formatTPM = (value?: number) => (value && value > 0 ? value.toFixed(1) : '--')
 const logInputTotalTokens = (log: RequestLogEntry): number | undefined => {
   if (log.inputTotalTokens !== undefined) return log.inputTotalTokens
-  if (log.inputTokens === undefined && log.cacheReadTokens === undefined && log.cacheCreationTokens === undefined) return undefined
+  if (log.inputTokens === undefined && log.cacheReadTokens === undefined && log.cacheCreationTokens === undefined)
+    return undefined
   // 旧记录只能逐条按缓存明细估算，显示值与命中率必须共用同一个分母。
   return totalInputTokens(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens)
 }
@@ -644,11 +832,19 @@ function resetAndLoad() {
 
 watch([...Object.values(toRefs(dimensions)), retriedFilter, streamFilter, sortField, sortOrder], () => scheduleLoad())
 watch(searchText, () => scheduleLoad())
-watch(datePreset, () => { if (datePreset.value !== 'custom') scheduleLoad() })
-watch([fromTime, toTime], () => { if (datePreset.value === 'custom') scheduleLoad() })
+watch(datePreset, () => {
+  if (datePreset.value !== 'custom') scheduleLoad()
+})
+watch([fromTime, toTime], () => {
+  if (datePreset.value === 'custom') scheduleLoad()
+})
 watch([page, pageSize], () => scheduleLoad(false))
-watch(activeTab, tab => { if (tab === 'request') scheduleLoad(false) })
-onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
+watch(activeTab, tab => {
+  if (tab === 'request') scheduleLoad(false)
+})
+onMounted(() => {
+  if (activeTab.value === 'request') void loadLogs()
+})
 </script>
 
 <style scoped>
@@ -660,12 +856,24 @@ onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
   @apply [height:calc(100dvh_-_var(--app-header-height)_-_var(--app-content-gap)_-_var(--app-content-gap))] min-h-0 overflow-hidden;
 }
 
-.logs-page-header { @apply grid [grid-template-columns:minmax(0,_1fr)_auto] items-center gap-x-6 gap-y-1 shrink-0 pb-3 border-b border-border; }
-.logs-page-header > :deep(.page-header) { @apply mb-0; }
-.logs-storage { @apply col-span-full min-w-0; }
-.logs-storage :deep(.storage-details) { @apply m-0; }
-.logs-storage :deep(summary) { @apply py-1; }
-.logs-storage :deep(.storage-details[open]) { @apply max-h-[25dvh] overflow-y-auto; }
+.logs-page-header {
+  @apply grid [grid-template-columns:minmax(0,_1fr)_auto] items-center gap-x-6 gap-y-1 shrink-0 pb-3 border-b border-border;
+}
+.logs-page-header > :deep(.page-header) {
+  @apply mb-0;
+}
+.logs-storage {
+  @apply col-span-full min-w-0;
+}
+.logs-storage :deep(.storage-details) {
+  @apply m-0;
+}
+.logs-storage :deep(summary) {
+  @apply py-1;
+}
+.logs-storage :deep(.storage-details[open]) {
+  @apply max-h-[25dvh] overflow-y-auto;
+}
 
 .logs-toolbar {
   @apply flex items-center justify-end min-w-0 p-0 shrink-0;
@@ -679,14 +887,17 @@ onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
   @apply [flex:0_0_auto];
 }
 
-.logs-tabs :deep([role=tab]) {
+.logs-tabs :deep([role='tab']) {
   @apply [font-size:13px] font-semibold [letter-spacing:0] min-w-22;
 }
 
-.date-preset-select, .type-filter-select {
+.date-preset-select,
+.type-filter-select {
   @apply [flex:0_1_152px] min-w-32;
 }
-.logs-count { @apply [flex:1] whitespace-nowrap self-center; }
+.logs-count {
+  @apply [flex:1] whitespace-nowrap self-center;
+}
 
 .system-tab-active > :deep(.system-logs-panel) {
   @apply [flex:1_1_auto] min-h-0;
@@ -696,15 +907,34 @@ onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
   @apply [flex:1_1_auto] min-h-0 flex flex-col overflow-y-auto pr-0.5;
 }
 
-.stats-tab-panel { @apply [flex:1_1_auto] min-h-0 p-0.5 overflow-y-auto; }
-.log-search-field { @apply [flex:1_1_240px] min-w-52; }
-.sort-order-button { @apply min-h-9; }
-.advanced-filters { @apply shrink-0 [padding:7px_12px] text-muted-foreground [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--surface-bright)_30%,_transparent)]; }
-.advanced-filters summary { overflow-wrap: anywhere; @apply [font-size:12px] cursor-pointer [user-select:none]; }
-.advanced-filters__grid { @apply grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] gap-2.5 items-center pt-2.5; }
-.logs-table-footer { @apply flex items-center justify-between gap-3 flex-wrap border-t border-border bg-muted/15 px-3.5 py-2; }
-.page-size-select { @apply w-22.5 [flex:0_0_90px]; }
-.performance-cell { @apply min-w-23; }
+.stats-tab-panel {
+  @apply [flex:1_1_auto] min-h-0 p-0.5 overflow-y-auto;
+}
+.log-search-field {
+  @apply [flex:1_1_240px] min-w-52;
+}
+.sort-order-button {
+  @apply min-h-9;
+}
+.advanced-filters {
+  @apply shrink-0 [padding:7px_12px] text-muted-foreground [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--surface-bright)_30%,_transparent)];
+}
+.advanced-filters summary {
+  overflow-wrap: anywhere;
+  @apply [font-size:12px] cursor-pointer [user-select:none];
+}
+.advanced-filters__grid {
+  @apply grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] gap-2.5 items-center pt-2.5;
+}
+.logs-table-footer {
+  @apply flex items-center justify-between gap-3 flex-wrap border-t border-border bg-muted/15 px-3.5 py-2;
+}
+.page-size-select {
+  @apply w-22.5 [flex:0_0_90px];
+}
+.performance-cell {
+  @apply min-w-23;
+}
 
 .action-cell {
   @apply whitespace-nowrap;
@@ -717,8 +947,12 @@ onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
 .request-logs-table {
   @apply [flex:1] min-h-0;
 }
-.request-logs-table :deep(table) { @apply min-w-280; }
-.request-tab-panel .logs-actions { @apply shrink-0; }
+.request-logs-table :deep(table) {
+  @apply min-w-280;
+}
+.request-tab-panel .logs-actions {
+  @apply shrink-0;
+}
 
 .request-logs-table :deep(th) {
   @apply text-xs font-medium text-muted-foreground bg-muted/45 whitespace-nowrap py-2;
@@ -728,12 +962,24 @@ onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
   @apply [vertical-align:middle] [font-size:12.5px] leading-tight py-1.5 tabular-nums;
 }
 
-.error-summary { @apply flex flex-col gap-0.5 w-full min-h-8 p-0 text-left rounded-badge; }
-.error-summary__heading { @apply flex items-center justify-between gap-2 font-semibold text-foreground; }
-.error-summary__heading > span { @apply min-w-0 truncate; }
-.error-summary__heading .ui-icon { @apply shrink-0 text-muted-foreground; }
-.error-summary:hover .error-summary__heading { @apply text-primary; }
-.error-summary__message { @apply truncate text-muted-foreground [font-size:0.75rem] [line-height:1.35]; }
+.error-summary {
+  @apply flex flex-col gap-0.5 w-full min-h-8 p-0 text-left rounded-badge;
+}
+.error-summary__heading {
+  @apply flex items-center justify-between gap-2 font-semibold text-foreground;
+}
+.error-summary__heading > span {
+  @apply min-w-0 truncate;
+}
+.error-summary__heading .ui-icon {
+  @apply shrink-0 text-muted-foreground;
+}
+.error-summary:hover .error-summary__heading {
+  @apply text-primary;
+}
+.error-summary__message {
+  @apply truncate text-muted-foreground [font-size:0.75rem] [line-height:1.35];
+}
 
 .channel-cell,
 .model-cell,
@@ -749,14 +995,25 @@ onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
   .request-logs-view {
     @apply min-h-120;
   }
-  .date-preset-select, .type-filter-select { @apply [flex:1_1_140px]; }
+  .date-preset-select,
+  .type-filter-select {
+    @apply [flex:1_1_140px];
+  }
 }
 
 @media (max-width: 900px) {
-  .logs-page-header { @apply grid-cols-1 gap-y-2; }
-  .logs-toolbar { @apply justify-start overflow-x-auto; }
-  .logs-tabs { @apply w-full; }
-  .logs-tabs :deep([role=tab]) { @apply min-w-0 flex-1; }
+  .logs-page-header {
+    @apply grid-cols-1 gap-y-2;
+  }
+  .logs-toolbar {
+    @apply justify-start overflow-x-auto;
+  }
+  .logs-tabs {
+    @apply w-full;
+  }
+  .logs-tabs :deep([role='tab']) {
+    @apply min-w-0 flex-1;
+  }
 
   .logs-actions {
     @apply justify-start;

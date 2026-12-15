@@ -23,9 +23,25 @@ export interface SearchLibrary {
   active: string
   warning: string
   source: VectorSource | null
-  models: Array<{ id: string; description: string; language: string; size: number; installed: boolean; partial: boolean; dimensions: number; revision: string }>
+  models: Array<{
+    id: string
+    description: string
+    language: string
+    size: number
+    installed: boolean
+    partial: boolean
+    dimensions: number
+    revision: string
+  }>
   channels: Array<{ id: string; name: string; models: string[]; dimensions: number }>
-  indexes: Array<{ key: string; source: VectorSource; updated: number; count: number; bytes: number; dimensions: number }>
+  indexes: Array<{
+    key: string
+    source: VectorSource
+    updated: number
+    count: number
+    bytes: number
+    dimensions: number
+  }>
   counts: Record<string, number>
   modelRoot: string
   job: { id: string; running: boolean; stage: string; error: string; current: number; total: number; model?: string }

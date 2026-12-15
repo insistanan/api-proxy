@@ -1,13 +1,33 @@
 <template>
-  <UiDialog :model-value="show" max-width="900" custom-title :persistent="saving" @update:model-value="value => { if (!value) requestClose() }">
+  <UiDialog
+    :model-value="show"
+    max-width="900"
+    custom-title
+    :persistent="saving"
+    @update:model-value="
+      value => {
+        if (!value) requestClose()
+      }
+    "
+  >
     <UiCard class="dialog-card-shell">
       <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-3 dialog-card-header">
-        <div    class="inline-flex size-10 shrink-0 items-center justify-center rounded-control bg-primary/12 text-primary dialog-header-avatar">
+        <div
+          class="inline-flex size-10 shrink-0 items-center justify-center rounded-control bg-primary/12 text-primary dialog-header-avatar"
+        >
           <UiIcon size="20">{{ isEditing ? 'mdi-pencil' : 'mdi-plus' }}</UiIcon>
         </div>
         <div class="grow">
           <DialogTitle as="h2" class="text-lg font-bold">
-            {{ isEditing ? '编辑渠道' : isCopying ? '克隆渠道' : draftPreset === 'vision' ? '添加图片理解渠道' : '添加新渠道' }}
+            {{
+              isEditing
+                ? '编辑渠道'
+                : isCopying
+                  ? '克隆渠道'
+                  : draftPreset === 'vision'
+                    ? '添加图片理解渠道'
+                    : '添加新渠道'
+            }}
           </DialogTitle>
           <div class="text-sm text-muted-foreground dialog-card-subtitle">
             {{
@@ -18,11 +38,25 @@
           </div>
         </div>
         <div class="flex items-center gap-2 header-actions">
-          <UiButton v-if="!isEditing && !isCopying && isPresetProtocol(channelType)" variant="tonal" size="small" :disabled="saving" :aria-expanded="editor.providerDrawerOpen.value" @click="editor.providerDrawerOpen.value = true">
+          <UiButton
+            v-if="!isEditing && !isCopying && isPresetProtocol(channelType)"
+            variant="tonal"
+            size="small"
+            :disabled="saving"
+            :aria-expanded="editor.providerDrawerOpen.value"
+            @click="editor.providerDrawerOpen.value = true"
+          >
             常见渠道商
           </UiButton>
           <!-- 模式切换按钮（仅在添加模式显示） -->
-          <UiButton v-if="!isEditing && !isCopying" variant="outlined" size="small" class="mode-toggle-btn" :disabled="saving" @click="toggleMode">
+          <UiButton
+            v-if="!isEditing && !isCopying"
+            variant="outlined"
+            size="small"
+            class="mode-toggle-btn"
+            :disabled="saving"
+            @click="toggleMode"
+          >
             <UiIcon start size="16">{{ isQuickMode ? 'mdi-form-textbox' : 'mdi-lightning-bolt' }}</UiIcon>
             {{ isQuickMode ? '详细配置' : '快速添加' }}
           </UiButton>
@@ -44,7 +78,9 @@
       <div class="p-4 dialog-card-body">
         <fieldset :disabled="saving" :inert="saving" class="agent-config-editor">
           <template v-if="canSelectProtocol">
-            <p v-if="isCopying" class="text-sm text-muted-foreground mb-4">从 {{ copySourceLabel }} 的“{{ copySource?.name }}”创建新渠道，可修改连接信息、分组与模型配置。</p>
+            <p v-if="isCopying" class="text-sm text-muted-foreground mb-4">
+              从 {{ copySourceLabel }} 的“{{ copySource?.name }}”创建新渠道，可修改连接信息、分组与模型配置。
+            </p>
             <UiSelect
               :model-value="channelType"
               label="目标协议"
@@ -74,8 +110,14 @@
         >
           探测模型
         </UiButton>
-        <span v-if="!isQuickMode && (fetchModelsError || probeResult)" class="text-xs" :class="fetchModelsError ? 'text-destructive' : 'text-muted-foreground'" role="status">{{ fetchModelsError || probeResult }}</span>
-        <span class="flex-1" ></span>
+        <span
+          v-if="!isQuickMode && (fetchModelsError || probeResult)"
+          class="text-xs"
+          :class="fetchModelsError ? 'text-destructive' : 'text-muted-foreground'"
+          role="status"
+          >{{ fetchModelsError || probeResult }}</span
+        >
+        <span class="flex-1"></span>
         <UiButton variant="outlined" :disabled="saving" @click="requestClose()"> 取消 </UiButton>
         <UiButton
           v-if="!isEditing && !isCopying && isQuickMode"
@@ -100,7 +142,11 @@
           {{ isEditing ? '更新渠道' : isCopying ? '确认复制' : '创建渠道' }}
         </UiButton>
       </div>
-      <ChannelProviderDrawer v-model="editor.providerDrawerOpen.value" :channel-type="channelType" @select="chooseProvider" />
+      <ChannelProviderDrawer
+        v-model="editor.providerDrawerOpen.value"
+        :channel-type="channelType"
+        @select="chooseProvider"
+      />
     </UiCard>
   </UiDialog>
   <ConfirmDialog v-bind="confirmDialog" />
@@ -163,21 +209,42 @@ const selectTargetProtocol = (value: ApiTab) => {
   if (canSelectProtocol.value && !props.saving && API_TABS.includes(value)) emit('update:channelType', value)
 }
 const {
-  isEditing, isQuickMode, toggleMode,
-  isQuickFormValid, handleQuickSubmit, handleSubmit, handleCancel,
-  form, quickInput, detectedBaseUrls
+  isEditing,
+  isQuickMode,
+  toggleMode,
+  isQuickFormValid,
+  handleQuickSubmit,
+  handleSubmit,
+  handleCancel,
+  form,
+  quickInput,
+  detectedBaseUrls
 } = editor
 
 const { probeResult, fetchModelsError } = editor
 const { askConfirm, dialog: confirmDialog } = useConfirm()
-const { dirty, markSaved } = useDraftSnapshot(() => [props.channelType, form, quickInput.value, editor.quickChannelName.value, editor.baseUrlsText.value, editor.newApiKey.value])
-watch(() => props.show, visible => { if (visible) markSaved() }, { immediate: true, flush: 'post' })
+const { dirty, markSaved } = useDraftSnapshot(() => [
+  props.channelType,
+  form,
+  quickInput.value,
+  editor.quickChannelName.value,
+  editor.baseUrlsText.value,
+  editor.newApiKey.value
+])
+watch(
+  () => props.show,
+  visible => {
+    if (visible) markSaved()
+  },
+  { immediate: true, flush: 'post' }
+)
 
 function chooseProvider(preset: ChannelPreset) {
   const apply = () => editor.applyProviderPreset(preset)
   if (!form.baseUrl && !detectedBaseUrls.value.length) return apply()
   askConfirm({
-    title: '更换渠道商', confirmText: '替换地址',
+    title: '更换渠道商',
+    confirmText: '替换地址',
     message: `使用 ${preset.name} 将替换当前地址、官网与上游协议，保留密钥和分组。请核对密钥是否属于该渠道商。`,
     action: apply
   })
@@ -191,8 +258,10 @@ function requestClose() {
   }
   if (!dirty.value) return handleCancel()
   askConfirm({
-    title: '放弃渠道修改', confirmText: '放弃修改',
-    message: '关闭将丢弃本次编辑中各协议的未保存内容。', action: handleCancel
+    title: '放弃渠道修改',
+    confirmText: '放弃修改',
+    message: '关闭将丢弃本次编辑中各协议的未保存内容。',
+    action: handleCancel
   })
 }
 

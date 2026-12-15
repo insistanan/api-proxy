@@ -15,13 +15,21 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
     skillsDir.value = dir
   }
 
-  const saveExtensionsSettings = settingsSaver(saving, reloadRequired, extensionsNotice)(async () => {
+  const saveExtensionsSettings = settingsSaver(
+    saving,
+    reloadRequired,
+    extensionsNotice
+  )(async () => {
     const dirChanged = skillsDir.value.trim() !== savedSkillsDir.value
     const { valid } = await extensionsFormRef.value.validate()
     if (!valid) return
-    const saved = await updateSettingsSection('extensions', {
-      skillsDir: skillsDir.value.trim(),
-    }, '扩展')
+    const saved = await updateSettingsSection(
+      'extensions',
+      {
+        skillsDir: skillsDir.value.trim()
+      },
+      '扩展'
+    )
     applySaved(saved.skillsDir)
     extensionsNotice.value = {
       type: 'success',

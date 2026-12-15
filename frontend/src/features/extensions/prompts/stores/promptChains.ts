@@ -13,14 +13,18 @@ export const usePromptChainsStore = defineStore('prompt-chains', () => {
   const templates = computed(() => entries.value.filter(entry => entry.isTemplate))
   const auth = useAuthStore()
   const { showToast } = useToast()
-  watch(() => auth.generation, () => {
-    entries.value = []
-    try {
-      sessionStorage.removeItem(chainRecoveryKey)
-    } catch (cause) {
-      showToast(`清除本地草稿失败。${apiErrorText(cause)}`, 'warning')
-    }
-  }, { flush: 'sync' })
+  watch(
+    () => auth.generation,
+    () => {
+      entries.value = []
+      try {
+        sessionStorage.removeItem(chainRecoveryKey)
+      } catch (cause) {
+        showToast(`清除本地草稿失败。${apiErrorText(cause)}`, 'warning')
+      }
+    },
+    { flush: 'sync' }
+  )
 
   function remove(id: string) {
     entries.value = entries.value.filter(item => item.id !== id)

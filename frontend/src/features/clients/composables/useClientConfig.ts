@@ -69,7 +69,7 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
       const message = await write(current)
       if (message) showToast(message, 'success')
       markSaved()
-      return await reload('save') ? 'saved' : 'committed'
+      return (await reload('save')) ? 'saved' : 'committed'
     } catch (cause) {
       const committed = cause instanceof ApiError && cause.committed === true
       if (committed) {

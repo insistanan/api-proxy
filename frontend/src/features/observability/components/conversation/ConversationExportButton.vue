@@ -1,9 +1,14 @@
 <template>
   <UiButton
-    size="small" variant="tonal" prepend-icon="mdi-download"
-    title="下载此会话所有已保留的轮次（JSON）" :loading="loading" :disabled="disabled"
+    size="small"
+    variant="tonal"
+    prepend-icon="mdi-download"
+    title="下载此会话所有已保留的轮次（JSON）"
+    :loading="loading"
+    :disabled="disabled"
     @click="download"
-  >{{ loading ? progress : '导出会话轨迹' }}</UiButton>
+    >{{ loading ? progress : '导出会话轨迹' }}</UiButton
+  >
 </template>
 
 <script setup lang="ts">
@@ -22,12 +27,19 @@ const { showToast } = useToast()
 const loading = ref(false)
 const progress = ref('')
 const task = useLatestLoad(loading)
-watch(() => [props.groupKey, auth.generation], () => task.invalidate(), { flush: 'sync' })
+watch(
+  () => [props.groupKey, auth.generation],
+  () => task.invalidate(),
+  { flush: 'sync' }
+)
 
 function download() {
   progress.value = '正在读取轮次…'
   return task.run(
-    signal => exportConversation(props.groupKey, signal, (done, total) => { progress.value = `正在导出 ${done}/${total}` }),
+    signal =>
+      exportConversation(props.groupKey, signal, (done, total) => {
+        progress.value = `正在导出 ${done}/${total}`
+      }),
     ({ filename, blob }) => downloadBlob(filename, blob),
     cause => showToast(`导出会话轨迹失败。${apiErrorText(cause)}`, 'error')
   )

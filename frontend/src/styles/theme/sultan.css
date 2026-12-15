@@ -59,7 +59,8 @@
   --antique-desk-shade: #313f395e;
   --ease-spring: var(--ease-out);
 }
-[data-theme-mode='dark'][data-palette='sultan'], [data-theme-mode='dark'] [data-palette='sultan'] {
+[data-theme-mode='dark'][data-palette='sultan'],
+[data-theme-mode='dark'] [data-palette='sultan'] {
   --canvas-neutral: var(--bg-deep);
   --panel-neutral: var(--bg-panel);
   --background: var(--bg-deep);
@@ -113,7 +114,11 @@
   --antique-card-alpha: calc(100% - var(--translucency, 0) * 55%);
   --card: color-mix(in srgb, var(--surface) var(--antique-card-alpha), transparent);
   --nested-card: color-mix(in srgb, var(--surface-variant) calc(100% - var(--translucency, 0) * 45%), transparent);
-  --group-card: color-mix(in srgb, var(--antique-well, var(--surface-variant)) calc(100% - var(--translucency, 0) * 42%), transparent);
+  --group-card: color-mix(
+    in srgb,
+    var(--antique-well, var(--surface-variant)) calc(100% - var(--translucency, 0) * 42%),
+    transparent
+  );
   --header-surface: color-mix(in srgb, var(--surface) calc(100% - var(--translucency, 0) * 32%), transparent);
   --control-surface: color-mix(in srgb, var(--surface-bright) calc(94% - var(--translucency, 0) * 38%), transparent);
   --control-muted-surface: color-mix(in srgb, var(--muted) calc(92% - var(--translucency, 0) * 35%), transparent);
@@ -180,7 +185,9 @@
 [data-surface='antique'] .ui-dialog {
   border-color: #9b7b50;
   background-image: var(--paper-grain);
-  box-shadow: inset 0 0 24px #52331c35, var(--shadow-dialog);
+  box-shadow:
+    inset 0 0 24px #52331c35,
+    var(--shadow-dialog);
   backdrop-filter: none;
 }
 [data-surface='antique'] .ui-dialog:not(.ui-dialog--drawer) {
@@ -189,7 +196,9 @@
 }
 [data-surface='antique'] .ui-dialog--drawer {
   border-width: 0 0 0 2px;
-  box-shadow: inset 4px 0 12px #52331c38, -16px 0 52px #0e090955;
+  box-shadow:
+    inset 4px 0 12px #52331c38,
+    -16px 0 52px #0e090955;
 }
 [data-surface='antique'] .menu-surface {
   border-radius: 6px;
@@ -199,8 +208,12 @@
 [data-surface='antique'] :is(.app-dialog__head, .dialog-card-header, .ui-dialog--drawer > aside > header) {
   background-color: #433038;
   background-image: var(--antique-stamp), var(--paper-grain);
-  background-position: center bottom 1px, 0 0;
-  background-size: 32px 12px, auto;
+  background-position:
+    center bottom 1px,
+    0 0;
+  background-size:
+    32px 12px,
+    auto;
   background-repeat: no-repeat, repeat;
   color: #f2e8d5;
   box-shadow: inset 0 -1px #b48f568c;
@@ -222,7 +235,8 @@
   background-image: var(--paper-grain);
   box-shadow: inset 0 1px #a68b64;
 }
-[data-surface='antique'] .ui-button[data-color='primary']:is([data-variant='solid'], [data-variant='flat'], [data-variant='elevated']) {
+[data-surface='antique']
+  .ui-button[data-color='primary']:is([data-variant='solid'], [data-variant='flat'], [data-variant='elevated']) {
   border: 1px solid var(--gold, #b48f56);
   border-radius: 6px;
   corner-shape: bevel;
@@ -254,6 +268,9 @@
 :is(html[data-palette='sultan'], .theme-preview[data-palette='sultan']) :is(h1, h2, h3) {
   color: var(--ornament-ink);
   font-family: var(--font-heading);
-  letter-spacing: .04em;
+  letter-spacing: 0.04em;
 }
-[data-palette='sultan'] { --page-motion: theme-page-calm; --page-duration: 300ms; }
+[data-palette='sultan'] {
+  --page-motion: theme-page-calm;
+  --page-duration: 300ms;
+}

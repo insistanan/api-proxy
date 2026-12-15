@@ -29,7 +29,9 @@
         >
           {{ expanded ? '收起命令' : '安装命令' }}
         </UiButton>
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="checking" @click="check(true)">重新检测</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="checking" @click="check(true)"
+          >重新检测</UiButton
+        >
       </div>
     </div>
     <template v-if="!isCompact">
@@ -40,7 +42,9 @@
         <template v-if="info">
           <div class="flex flex-wrap items-center gap-2 mb-3">
             <span class="text-sm text-muted-foreground">当前版本</span>
-            <code class="tool-install-banner__version">{{ info.current || (info.currentError ? '未知' : '未安装') }}</code>
+            <code class="tool-install-banner__version">{{
+              info.current || (info.currentError ? '未知' : '未安装')
+            }}</code>
             <UiIcon v-if="info.current" icon="mdi-arrow-right" size="16" />
             <span class="text-sm text-muted-foreground">最新版本</span>
             <code class="tool-install-banner__version">{{ info.latest || '未知' }}</code>
@@ -105,7 +109,10 @@ const { copyText } = useClipboard()
 
 /** 解析 x.y.z[-pre] 为可比较的三段数字 + 预发布段；解析失败返回 null */
 const parseSemver = (version: string): { core: number[]; pre: string } | null => {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*))?(?:\+[\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*)?$/.exec(version.trim())
+  const match =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*))?(?:\+[\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*)?$/.exec(
+      version.trim()
+    )
   if (!match) return null
   const core = [Number(match[1]), Number(match[2]), Number(match[3])]
   const pre = match[4] ?? ''
@@ -169,7 +176,9 @@ const statusBadge = computed(() => {
   return { color: 'success', icon: 'mdi-check-circle', text: '已最新' }
 })
 const isLatest = computed(() => statusBadge.value?.text === '已最新' && !loadError.value)
-const isCompact = computed(() => (isLatest.value || (checking.value && info.value?.current && !info.value.currentError)) && !expanded.value)
+const isCompact = computed(
+  () => (isLatest.value || (checking.value && info.value?.current && !info.value.currentError)) && !expanded.value
+)
 
 const detectedAtText = computed(() => {
   if (!info.value?.detectedAt) return '未知'
@@ -200,13 +209,15 @@ const check = async (force: boolean) => {
 const copyInstallCmd = async () => {
   if (!info.value) return
   copyError.value = ''
-  if (!await copyText(info.value.installCmd)) {
+  if (!(await copyText(info.value.installCmd))) {
     // 剪贴板被浏览器策略拒绝时保留可见反馈
     copyError.value = '复制失败，请检查浏览器剪贴板权限'
     return
   }
   copied.value = true
-  setTimeout(() => { copied.value = false }, 2000)
+  setTimeout(() => {
+    copied.value = false
+  }, 2000)
 }
 
 onMounted(() => check(false))
@@ -215,8 +226,12 @@ onMounted(() => check(false))
 <style scoped>
 @reference "@/styles/index.css";
 
-.tool-install-banner.is-compact { @apply border-0! bg-transparent! shadow-none!; }
-.tool-install-banner.is-compact .agent-config-panel-header { @apply flex-row items-center px-0! gap-2; }
+.tool-install-banner.is-compact {
+  @apply border-0! bg-transparent! shadow-none!;
+}
+.tool-install-banner.is-compact .agent-config-panel-header {
+  @apply flex-row items-center px-0! gap-2;
+}
 .tool-install-banner__version {
   @apply [padding:2px_8px] [font-weight:650];
 }

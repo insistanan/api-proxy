@@ -27,7 +27,9 @@ export function loadMediaUrl(id: string, generation: number): Promise<string> {
       return URL.createObjectURL(blob)
     })
     // 失败不缓存，下次出现时可以重试。
-    entry.catch(() => { if (cache.get(id) === entry) cache.delete(id) })
+    entry.catch(() => {
+      if (cache.get(id) === entry) cache.delete(id)
+    })
     cache.set(id, entry)
   }
   return entry

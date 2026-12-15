@@ -35,15 +35,26 @@ const REPOSITORY = 'https://github.com/insistanan/api-proxy'
 export function releaseDownload(platform: { os: string; arch: string }): { asset: string; url: string; label: string } {
   const systems: Record<string, string> = { windows: 'Windows', linux: 'Linux', darwin: 'macOS' }
   const architectures: Record<string, string> = { amd64: 'x64', arm64: 'ARM64' }
-  if (!Object.prototype.hasOwnProperty.call(systems, platform.os) || !Object.prototype.hasOwnProperty.call(architectures, platform.arch)) throw new Error(`尚未发布 ${platform.os}/${platform.arch} 的安装包`)
+  if (
+    !Object.prototype.hasOwnProperty.call(systems, platform.os) ||
+    !Object.prototype.hasOwnProperty.call(architectures, platform.arch)
+  )
+    throw new Error(`尚未发布 ${platform.os}/${platform.arch} 的安装包`)
   const asset = `api-proxy-${platform.os}-${platform.arch}${platform.os === 'windows' ? '.exe' : ''}`
-  return { asset, url: `${REPOSITORY}/releases/latest/download/${asset}`, label: `${systems[platform.os]} ${architectures[platform.arch]}` }
+  return {
+    asset,
+    url: `${REPOSITORY}/releases/latest/download/${asset}`,
+    label: `${systems[platform.os]} ${architectures[platform.arch]}`
+  }
 }
 
 // 同时比较正式版本和预发布标识，构建元数据不参与版本先后判断。
 export function compareVersions(current: string, latest: string): number {
   const parse = (value: string) => {
-    const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(value)
+    const match =
+      /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+        value
+      )
     if (!match) throw new Error(`无法识别版本号：${value}`)
     const parts = [Number(match[1]), Number(match[2]), Number(match[3])]
     if (parts.some(part => !Number.isSafeInteger(part))) throw new Error(`版本号超出有效范围：${value}`)
@@ -111,16 +122,18 @@ class VersionService {
       const versionInfo: VersionInfo = JSON.parse(cached)
       const now = Date.now()
 
-      if (!Number.isFinite(versionInfo.lastCheckTime) || !['latest', 'update-available', 'unavailable', 'error'].includes(versionInfo.status)) return null
+      if (
+        !Number.isFinite(versionInfo.lastCheckTime) ||
+        !['latest', 'update-available', 'unavailable', 'error'].includes(versionInfo.status)
+      )
+        return null
       if (versionInfo.status === 'latest' || versionInfo.status === 'update-available') {
         if (!versionInfo.latestVersion || !Array.isArray(versionInfo.assets)) return null
         compareVersions(versionInfo.currentVersion, versionInfo.latestVersion)
       }
 
       // 根据状态选择不同的缓存时长
-      const cacheDuration = versionInfo.status === 'error'
-        ? ERROR_CACHE_DURATION
-        : CACHE_DURATION
+      const cacheDuration = versionInfo.status === 'error' ? ERROR_CACHE_DURATION : CACHE_DURATION
 
       // 检查缓存是否过期
       if (now - versionInfo.lastCheckTime > cacheDuration) {
@@ -175,20 +188,18 @@ class VersionService {
     const timeoutId = setTimeout(() => controller.abort(), GITHUB_API_TIMEOUT)
     try {
       // 与固定下载入口使用同一个 latest 正式发布，草稿和预发布不作为更新。
-      const response = await fetch(
-        'https://api.github.com/repos/insistanan/api-proxy/releases/latest',
-        {
-          headers: {
-            Accept: 'application/vnd.github.v3+json',
-          },
-          signal: controller.signal,
-        }
-      )
+      const response = await fetch('https://api.github.com/repos/insistanan/api-proxy/releases/latest', {
+        headers: {
+          Accept: 'application/vnd.github.v3+json'
+        },
+        signal: controller.signal
+      })
 
       if (response.status === 404) return null
       if (!response.ok) throw new Error(`GitHub 版本检查失败（HTTP ${response.status}）`)
       const release: GitHubRelease = await response.json()
-      if (release.draft || release.prerelease || this.isPrerelease(release.tag_name) || !Array.isArray(release.assets)) throw new Error('GitHub latest 未提供完整的正式发布信息')
+      if (release.draft || release.prerelease || this.isPrerelease(release.tag_name) || !Array.isArray(release.assets))
+        throw new Error('GitHub latest 未提供完整的正式发布信息')
       return release
     } finally {
       clearTimeout(timeoutId)
@@ -208,7 +219,7 @@ class VersionService {
         hasUpdate: false,
         releaseUrl: null,
         lastCheckTime: Date.now(),
-        status: 'error',
+        status: 'error'
       }
     }
 
@@ -226,7 +237,7 @@ class VersionService {
       hasUpdate: false,
       releaseUrl: null,
       lastCheckTime: Date.now(),
-      status: 'checking',
+      status: 'checking'
     }
 
     // 获取最新版本

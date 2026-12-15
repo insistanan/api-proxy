@@ -58,7 +58,8 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     promptEntries.value = entries
     promptActiveVersion.value = activeVersion
     savedActiveVersion.value = activeVersion
-    selectedPromptEntry.value = promptEntries.value.find(entry => entry.version === activeVersion) ?? promptEntries.value[0] ?? null
+    selectedPromptEntry.value =
+      promptEntries.value.find(entry => entry.version === activeVersion) ?? promptEntries.value[0] ?? null
     markSaved()
   }
 
@@ -76,10 +77,16 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
       const result = await settingsApi.applyPromptToAllAgents({ content: entry.content })
       const failed = result.results.filter(item => !item.success)
       if (failed.length === 0) {
-        promptNotice.value = { type: 'success', message: `已写入全部 ${result.results.length} 个 Agent 的全局提示词文件（原文件已自动备份）` }
+        promptNotice.value = {
+          type: 'success',
+          message: `已写入全部 ${result.results.length} 个 Agent 的全局提示词文件（原文件已自动备份）`
+        }
       } else {
         const detail = failed.map(item => `${item.displayName}：${item.error || '写入失败'}`).join('；')
-        promptNotice.value = { type: 'warning', message: `已写入 ${result.results.length - failed.length}/${result.results.length} 个 Agent；失败：${detail}` }
+        promptNotice.value = {
+          type: 'warning',
+          message: `已写入 ${result.results.length - failed.length}/${result.results.length} 个 Agent；失败：${detail}`
+        }
       }
     } catch (error) {
       promptNotice.value = { type: 'error', message: '应用到所有 Agent 失败：' + apiErrorText(error) }
@@ -88,13 +95,21 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     }
   }
 
-  const savePromptSettings = settingsSaver(saving, reloadRequired, promptNotice)(async () => {
+  const savePromptSettings = settingsSaver(
+    saving,
+    reloadRequired,
+    promptNotice
+  )(async () => {
     const validationError = validatePromptsForSave()
     if (validationError) {
       promptNotice.value = { type: 'error', message: validationError }
       return
     }
-    const saved = await updateSettingsSection('prompts', { entries: promptEntries.value, activeVersion: promptActiveVersion.value }, '提示词')
+    const saved = await updateSettingsSection(
+      'prompts',
+      { entries: promptEntries.value, activeVersion: promptActiveVersion.value },
+      '提示词'
+    )
     applySaved(saved.entries, saved.activeVersion)
     promptNotice.value = { type: 'success', message: '通用提示词已保存' }
   })

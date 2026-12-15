@@ -48,18 +48,30 @@ function foodRoute(body: number[], consumed: number, foods: Set<number>, adjacen
 }
 
 /** 只在开始或活跃日期变化时规划；寻找用量前先检查移动后能否绕回尾部，避免困住自己。 */
-export function planCalendarSnake(count: number, offset: number, foodIndices: number[], random = Math.random): SnakeCell[] {
+export function planCalendarSnake(
+  count: number,
+  offset: number,
+  foodIndices: number[],
+  random = Math.random
+): SnakeCell[] {
   if (!foodIndices.length || count < 1) return []
   const columns = Math.ceil((count + offset) / 7)
   const size = columns * 7
   const foods = new Set(foodIndices.map(index => index + offset))
-  const directions = [[0, 1], [1, 0], [0, -1], [-1, 0]]
+  const directions = [
+    [0, 1],
+    [1, 0],
+    [0, -1],
+    [-1, 0]
+  ]
   const turn = Math.floor(random() * 4)
   const adjacent = Array.from({ length: size }, (_, cell) => {
-    const column = Math.floor(cell / 7), row = cell % 7
+    const column = Math.floor(cell / 7),
+      row = cell % 7
     return directions.flatMap((_, i) => {
       const [dx, dy] = directions[(i + turn) % 4]
-      const x = column + dx, y = row + dy
+      const x = column + dx,
+        y = row + dy
       return x >= 0 && x < columns && y >= 0 && y < 7 ? [x * 7 + y] : []
     })
   })
@@ -76,7 +88,10 @@ export function planCalendarSnake(count: number, offset: number, foodIndices: nu
       const next = planned.shift()!
       route.push(next)
       body.push(next)
-      if (foods.delete(next)) { consumed++; visits.clear() }
+      if (foods.delete(next)) {
+        consumed++
+        visits.clear()
+      }
       while (body.length > Math.min(10, 3 + consumed)) body.shift()
       continue
     }
@@ -90,13 +105,16 @@ export function planCalendarSnake(count: number, offset: number, foodIndices: nu
       while (nextBody.length > length) nextBody.shift()
       if (nextBody.slice(0, -1).includes(candidate)) continue
       const blocked = new Uint8Array(size)
-      nextBody.slice(1, -1).forEach(cell => { blocked[cell] = 1 })
+      nextBody.slice(1, -1).forEach(cell => {
+        blocked[cell] = 1
+      })
       const distances = new Int16Array(size).fill(-1)
       distances[candidate] = 0
       const open = [candidate]
       let distance = growing ? 0 : Infinity
       for (let i = 0; i < open.length; i++) {
-        const cell = open[i], depth = distances[cell]
+        const cell = open[i],
+          depth = distances[cell]
         if (foods.has(cell)) distance = Math.min(distance, depth)
         for (const next of adjacent[cell]) {
           if (blocked[next] || distances[next] >= 0) continue
@@ -105,14 +123,24 @@ export function planCalendarSnake(count: number, offset: number, foodIndices: nu
         }
       }
       const safe = distances[nextBody[0]] >= 0
-      const score = Number(safe) * size * size - (Number.isFinite(distance) ? distance : size) * size
-        - (visits.get(candidate) || 0) * 4 + open.length / size
-      if (score > best) { best = score; chosen = candidate; chosenBody = nextBody }
+      const score =
+        Number(safe) * size * size -
+        (Number.isFinite(distance) ? distance : size) * size -
+        (visits.get(candidate) || 0) * 4 +
+        open.length / size
+      if (score > best) {
+        best = score
+        chosen = candidate
+        chosenBody = nextBody
+      }
     }
     if (chosen === undefined) break
     route.push(chosen)
     visits.set(chosen, (visits.get(chosen) || 0) + 1)
-    if (foods.delete(chosen)) { consumed++; visits.clear() }
+    if (foods.delete(chosen)) {
+      consumed++
+      visits.clear()
+    }
     body = chosenBody
   }
   return route.map(cell => ({ column: Math.floor(cell / 7), row: cell % 7, index: cell - offset }))

@@ -54,22 +54,50 @@
 .dialog-card-header {
   @apply shrink-0 flex-wrap px-6 py-5 border-b border-border/70 whitespace-normal;
 }
-.dialog-card-header > .grow { @apply min-w-0; }
-.header-actions { @apply ms-auto max-w-full flex-wrap justify-end; }
+.dialog-card-header > .grow {
+  @apply min-w-0;
+}
+.header-actions {
+  @apply ms-auto max-w-full flex-wrap justify-end;
+}
 
-.dialog-card-subtitle { @apply mt-1 [line-height:1.5]; }
+.dialog-card-subtitle {
+  @apply mt-1 [line-height:1.5];
+}
 
-.form-section-heading { @apply [padding:4px_0_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)]; }
-.form-section-heading h3 { @apply m-0 [font-size:0.9375rem] [font-weight:650] text-foreground; }
-.form-section-heading p { @apply [margin:5px_0_0] [font-size:0.8125rem] [line-height:1.6] text-muted-foreground; }
-.quick-form-note { @apply [margin:12px_0_0] text-muted-foreground [font-size:0.8125rem] [line-height:1.6]; }
+.form-section-heading {
+  @apply [padding:4px_0_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)];
+}
+.form-section-heading h3 {
+  @apply m-0 [font-size:0.9375rem] [font-weight:650] text-foreground;
+}
+.form-section-heading p {
+  @apply [margin:5px_0_0] [font-size:0.8125rem] [line-height:1.6] text-muted-foreground;
+}
+.quick-form-note {
+  @apply [margin:12px_0_0] text-muted-foreground [font-size:0.8125rem] [line-height:1.6];
+}
 
 @media (max-width: 600px) {
-  .dialog-card-shell { @apply [max-height:var(--dialog-max-height)]; }
-  .dialog-card-header { @apply p-4 flex-wrap; }
-  .dialog-header-avatar { @apply hidden; }
-  .header-actions { @apply ms-auto; }
-  .dialog-card-body { @apply [padding:20px_16px]; }
-  .dialog-card-actions { @apply [padding:12px_16px_max(12px,_env(safe-area-inset-bottom))]; }
-  :deep(.ui-card-title) { @apply whitespace-normal flex-wrap gap-2; }
+  .dialog-card-shell {
+    @apply [max-height:var(--dialog-max-height)];
+  }
+  .dialog-card-header {
+    @apply p-4 flex-wrap;
+  }
+  .dialog-header-avatar {
+    @apply hidden;
+  }
+  .header-actions {
+    @apply ms-auto;
+  }
+  .dialog-card-body {
+    @apply [padding:20px_16px];
+  }
+  .dialog-card-actions {
+    @apply [padding:12px_16px_max(12px,_env(safe-area-inset-bottom))];
+  }
+  :deep(.ui-card-title) {
+    @apply whitespace-normal flex-wrap gap-2;
+  }
 }

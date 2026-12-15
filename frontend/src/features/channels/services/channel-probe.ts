@@ -32,7 +32,7 @@ export type { TestTelemetry } from '@/types/model-test'
 function randomNumber(min: number, range: number) {
   const value = new Uint32Array(1)
   crypto.getRandomValues(value)
-  return min + value[0] % range
+  return min + (value[0] % range)
 }
 
 function visionProbe(): VisionProbe {
@@ -58,7 +58,7 @@ function visionProbe(): VisionProbe {
     context.fillStyle = '#1d4ed8'
     for (let index = 0; index < count; index += 1) {
       context.beginPath()
-      context.arc(left + 22 + index % 3 * 34, 68 + Math.floor(index / 3) * 26, 9, 0, Math.PI * 2)
+      context.arc(left + 22 + (index % 3) * 34, 68 + Math.floor(index / 3) * 26, 9, 0, Math.PI * 2)
       context.fill()
     }
   }
@@ -115,18 +115,40 @@ export function applyProbeRequest(api: ApiTab, body: Record<string, unknown>, pr
   if (probe.kind === 'vision') {
     if (!probe.image.startsWith('data:image/png;base64,')) throw new Error('视觉测试缺少有效的 PNG 图片')
     const data = probe.image.slice('data:image/png;base64,'.length)
-    if (api === 'messages') body.messages = [{ role: 'user', content: [
-      { type: 'image', source: { type: 'base64', media_type: 'image/png', data } }, { type: 'text', text: probe.prompt }
-    ] }]
-    if (api === 'chat') body.messages = [{ role: 'user', content: [
-      { type: 'text', text: probe.prompt }, { type: 'image_url', image_url: { url: probe.image } }
-    ] }]
-    if (api === 'responses') body.input = [{ role: 'user', content: [
-      { type: 'input_text', text: probe.prompt }, { type: 'input_image', image_url: probe.image }
-    ] }]
-    if (api === 'gemini') body.contents = [{ role: 'user', parts: [
-      { inlineData: { mimeType: 'image/png', data } }, { text: probe.prompt }
-    ] }]
+    if (api === 'messages')
+      body.messages = [
+        {
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+            { type: 'text', text: probe.prompt }
+          ]
+        }
+      ]
+    if (api === 'chat')
+      body.messages = [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: probe.prompt },
+            { type: 'image_url', image_url: { url: probe.image } }
+          ]
+        }
+      ]
+    if (api === 'responses')
+      body.input = [
+        {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: probe.prompt },
+            { type: 'input_image', image_url: probe.image }
+          ]
+        }
+      ]
+    if (api === 'gemini')
+      body.contents = [
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data } }, { text: probe.prompt }] }
+      ]
   }
   if (probe.kind === 'tools') {
     const { name, description, parameters } = probe.tool

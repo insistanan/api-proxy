@@ -8,7 +8,6 @@
     </div>
 
     <div class="p-4 pt-2">
-
       <!-- 现有映射列表：按 orderValue 从上到下匹配，先命中先生效 -->
       <div v-if="Object.keys(modelValue).length" class="mb-4">
         <div class="text-xs text-muted-foreground mb-2">
@@ -24,13 +23,11 @@
           @change="emitOrder"
         >
           <template #item="{ element: source }">
-            <UiListItem
-              class="mb-0"
-              rounded="lg"
-              color="surface-variant"
-            >
+            <UiListItem class="mb-0" rounded="lg" color="surface-variant">
               <template #prepend>
-                <UiIcon size="small" class="mapping-source-drag-handle" title="拖拽调整匹配优先级">mdi-drag-vertical</UiIcon>
+                <UiIcon size="small" class="mapping-source-drag-handle" title="拖拽调整匹配优先级"
+                  >mdi-drag-vertical</UiIcon
+                >
                 <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
               </template>
               <span class="block">
@@ -38,7 +35,9 @@
                   <div class="flex items-center gap-2">
                     <code class="text-xs font-bold">{{ source }}</code>
                     <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
-                    <UiBadge size="x-small" color="info" variant="tonal">{{ modelValue[source]?.length ?? 0 }} 个备选</UiBadge>
+                    <UiBadge size="x-small" color="info" variant="tonal"
+                      >{{ modelValue[source]?.length ?? 0 }} 个备选</UiBadge
+                    >
                   </div>
                   <draggable
                     :list="modelValue[source]"
@@ -50,10 +49,7 @@
                     @change="reorderTargets(source, modelValue[source])"
                   >
                     <template #item="{ element: target }">
-                      <UiBadge
-                        size="x-small"
-                        :color="isChannelUnavailable(source, target) ? 'warning' : undefined"
-                      >
+                      <UiBadge size="x-small" :color="isChannelUnavailable(source, target) ? 'warning' : undefined">
                         <UiIcon size="12" class="mapping-target-drag-handle mr-1" title="拖拽调整优先级">
                           mdi-drag-vertical
                         </UiIcon>
@@ -77,7 +73,14 @@
                 </div>
               </span>
               <template #append>
-                <UiButton size="small" color="error" icon variant="text" title="删除所有映射" @click="removeSource(source)">
+                <UiButton
+                  size="small"
+                  color="error"
+                  icon
+                  variant="text"
+                  title="删除所有映射"
+                  @click="removeSource(source)"
+                >
                   <UiIcon size="small" color="error">mdi-delete</UiIcon>
                 </UiButton>
               </template>
@@ -134,14 +137,7 @@
           @update:menu="onTargetMenuChange"
           @keyup.enter="addMapping"
         />
-        <UiButton
-          color="secondary"
-          variant="elevated"
-          :disabled="!isValid"
-          @click="addMapping"
-        >
-          添加
-        </UiButton>
+        <UiButton color="secondary" variant="elevated" :disabled="!isValid" @click="addMapping"> 添加 </UiButton>
       </div>
       <div v-if="activeTargetModels?.error" class="text-destructive text-xs mt-2">
         {{ activeTargetModels.error }}
@@ -195,7 +191,7 @@ const localTarget = ref('')
 const localChannelId = ref<string | null>(null)
 
 const allowTargetChannel = computed(() => !props.imageMode)
-const selectedChannelId = computed(() => props.imageMode ? '' : localChannelId.value ?? '')
+const selectedChannelId = computed(() => (props.imageMode ? '' : (localChannelId.value ?? '')))
 const selectedSource = computed(() => modelOptionValue(localSource.value))
 const selectedTarget = computed(() => modelOptionValue(localTarget.value))
 
@@ -212,12 +208,12 @@ const existingTargets = computed(() => (selectedSource.value && props.modelValue
 
 const availableTargetOptions = computed(() => {
   const existing = new Set(existingTargets.value)
-  const candidates = props.imageMode ? props.modelSuggestions : activeTargetModels.value?.options ?? []
+  const candidates = props.imageMode ? props.modelSuggestions : (activeTargetModels.value?.options ?? [])
   return candidates.filter(opt => !existing.has(opt.value))
 })
 
-const isValid = computed(() =>
-  !!selectedSource.value && !!selectedTarget.value && !existingTargets.value.includes(selectedTarget.value)
+const isValid = computed(
+  () => !!selectedSource.value && !!selectedTarget.value && !existingTargets.value.includes(selectedTarget.value)
 )
 
 // 切换目标渠道后，已选目标模型属于旧渠道的候选，必须清空
@@ -297,7 +293,10 @@ const removeTarget = (source: string, target: string) => {
   updated[source] = updated[source].filter(t => t !== target)
   if (updated[source].length === 0) {
     delete updated[source]
-    emit('update:orderValue', orderedSources.value.filter(s => s !== source))
+    emit(
+      'update:orderValue',
+      orderedSources.value.filter(s => s !== source)
+    )
   }
   emit('update:modelValue', updated)
   emit('update:channelValue', withTargetChannel(props.channelValue, source, target, ''))
@@ -312,7 +311,10 @@ const removeSource = (source: string) => {
   const updated = { ...props.modelValue }
   delete updated[source]
   emit('update:modelValue', updated)
-  emit('update:orderValue', orderedSources.value.filter(s => s !== source))
+  emit(
+    'update:orderValue',
+    orderedSources.value.filter(s => s !== source)
+  )
   const updatedChannels = { ...props.channelValue }
   delete updatedChannels[source]
   emit('update:channelValue', updatedChannels)

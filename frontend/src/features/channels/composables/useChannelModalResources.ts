@@ -22,10 +22,14 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
   const poolsLoading = ref(false)
   const poolLoadError = ref('')
 
-  const poolOptions = computed(() => pools.value.filter(pool => pool.id !== 'builtin-free').map(pool => ({
-    title: pool.id === 'default' ? pool.name : `${pool.name}（匹配 ${pool.modelMatcher}）`,
-    value: pool.id
-  })))
+  const poolOptions = computed(() =>
+    pools.value
+      .filter(pool => pool.id !== 'builtin-free')
+      .map(pool => ({
+        title: pool.id === 'default' ? pool.name : `${pool.name}（匹配 ${pool.modelMatcher}）`,
+        value: pool.id
+      }))
+  )
 
   const visionChannelOptions = computed(() => {
     const currentChannelID = props.channel?.id
@@ -57,10 +61,14 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
   // 每次切换协议或关闭弹窗都使旧请求失效，避免迟到响应覆盖当前候选。
   const visionReads = useLatestLoad(visionChannelsLoading)
   const poolReads = useLatestLoad(poolsLoading)
-  watch([() => props.show, () => props.channelType], () => {
-    visionReads.invalidate(false)
-    poolReads.invalidate(false)
-  }, { flush: 'sync' })
+  watch(
+    [() => props.show, () => props.channelType],
+    () => {
+      visionReads.invalidate(false)
+      poolReads.invalidate(false)
+    },
+    { flush: 'sync' }
+  )
 
   const loadVisionChannels = () => {
     const kind = props.channelType
@@ -103,9 +111,12 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
     )
   }
 
-  watch(() => form.poolId, poolId => {
-    if (poolOptions.value.some(pool => pool.value === poolId)) poolLoadError.value = ''
-  })
+  watch(
+    () => form.poolId,
+    poolId => {
+      if (poolOptions.value.some(pool => pool.value === poolId)) poolLoadError.value = ''
+    }
+  )
 
   // 协议切换或重新打开弹窗前清空旧候选，避免闪现上一协议的数据。
   const resetResourceState = () => {

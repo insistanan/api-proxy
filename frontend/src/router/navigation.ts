@@ -14,7 +14,9 @@ export interface NavigationGroup {
 
 export const navigationGroups: NavigationGroup[] = [
   {
-    key: 'channels', label: '渠道协议', defaultTo: '/channels/messages',
+    key: 'channels',
+    label: '渠道协议',
+    defaultTo: '/channels/messages',
     items: [
       { label: 'Messages', to: '/channels/messages', description: '管理 Claude Messages 入口的渠道与模型分组。' },
       { label: 'Responses', to: '/channels/responses', description: '管理 OpenAI Responses 入口的渠道与模型分组。' },
@@ -27,7 +29,9 @@ export const navigationGroups: NavigationGroup[] = [
     ]
   },
   {
-    key: 'activity', label: '运行观测', defaultTo: '/logs',
+    key: 'activity',
+    label: '运行观测',
+    defaultTo: '/logs',
     items: [
       { label: '用量', to: '/usage-journal', description: '查看每日用量、用量日历与森林成长。' },
       { label: '对话', to: '/conversations', description: '查看网关对话，以及五种客户端保存的本机会话。' },
@@ -36,7 +40,9 @@ export const navigationGroups: NavigationGroup[] = [
     ]
   },
   {
-    key: 'clients', label: '客户端配置', defaultTo: '/gpt',
+    key: 'clients',
+    label: '客户端配置',
+    defaultTo: '/gpt',
     items: [
       { label: 'Claude Code', to: '/claude-code', description: '连接代理，配置模型与 Claude Code 客户端选项。' },
       { label: 'GPT', to: '/gpt', description: '连接代理，管理 Codex 的模型与客户端配置。' },
@@ -47,7 +53,9 @@ export const navigationGroups: NavigationGroup[] = [
     ]
   },
   {
-    key: 'extensions', label: '工具与扩展', defaultTo: '/skills',
+    key: 'extensions',
+    label: '工具与扩展',
+    defaultTo: '/skills',
     items: [
       { label: 'SKILLS', to: '/skills', description: '发现、安装并管理各客户端使用的技能。' },
       { label: 'MCP', to: '/mcp', description: '管理工具服务器，并按客户端启用与分发。' },

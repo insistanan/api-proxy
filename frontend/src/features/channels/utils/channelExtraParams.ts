@@ -3,11 +3,23 @@
 import { compileImagesExtraParams, type ImagesExtraParamRow } from '@/features/channels/utils/imagesExtraParams'
 
 const reservedRoots = new Set([
-  'model', 'stream', 'stream_options', 'messages', 'input', 'contents',
-  'system', 'systemInstruction', 'system_instruction', 'tools', 'previous_response_id'
+  'model',
+  'stream',
+  'stream_options',
+  'messages',
+  'input',
+  'contents',
+  'system',
+  'systemInstruction',
+  'system_instruction',
+  'tools',
+  'previous_response_id'
 ])
 
-export function compileChannelExtraParams(rows: ImagesExtraParamRow[]): { params: Record<string, string>; error: string } {
+export function compileChannelExtraParams(rows: ImagesExtraParamRow[]): {
+  params: Record<string, string>
+  error: string
+} {
   const compiled = compileImagesExtraParams(rows, validateKey)
   if (compiled.error) return compiled
   const { params } = compiled
@@ -23,7 +35,8 @@ function validateKey(key: string): string {
   if (!key) return '自定义参数名不能为空'
   if (/[\r\n\\*?#|@]/.test(key)) return `自定义参数名 ${key} 不能包含换行或 \\ * ? # | @`
   const segments = key.split('.')
-  if (segments.some(segment => !segment.trim() || segment !== segment.trim())) return `自定义参数名 ${key} 含有空的路径段`
+  if (segments.some(segment => !segment.trim() || segment !== segment.trim()))
+    return `自定义参数名 ${key} 含有空的路径段`
   if (reservedRoots.has(segments[0])) return `自定义参数不能使用保留字段 ${segments[0]}`
   return ''
 }

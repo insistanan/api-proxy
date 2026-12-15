@@ -22,25 +22,43 @@ afterEach(() => {
 const setupProtocolForm = (copying = true) => {
   vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
   const source: Channel = {
-    id: 'source-id', name: '供应商A', index: 2, poolId: 'source-pool',
-    serviceType: 'responses', baseUrl: 'https://api.example.com/v1', apiKeys: ['sk-fixture-key'],
+    id: 'source-id',
+    name: '供应商A',
+    index: 2,
+    poolId: 'source-pool',
+    serviceType: 'responses',
+    baseUrl: 'https://api.example.com/v1',
+    apiKeys: ['sk-fixture-key'],
     modelMapping: { '*': ['model-a'] }
   }
   const props = reactive({
-    show: false, saving: false, channelType: 'responses' as ApiTab,
-    copySource: copying ? source : null, copySourceType: 'responses' as ApiTab, allowProtocolChange: !copying
+    show: false,
+    saving: false,
+    channelType: 'responses' as ApiTab,
+    copySource: copying ? source : null,
+    copySourceType: 'responses' as ApiTab,
+    allowProtocolChange: !copying
   })
   let editor!: ReturnType<typeof useChannelModal>
   const emit = vi.fn()
   const renderer = createRenderer<Record<string, unknown>, Record<string, unknown>>({
-    patchProp: () => {}, insert: () => {}, remove: () => {},
-    createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
-    setText: () => {}, setElementText: () => {}, parentNode: () => null, nextSibling: () => null
+    patchProp: () => {},
+    insert: () => {},
+    remove: () => {},
+    createElement: () => ({}),
+    createText: () => ({}),
+    createComment: () => ({}),
+    setText: () => {},
+    setElementText: () => {},
+    parentNode: () => null,
+    nextSibling: () => null
   })
-  const app = renderer.createApp({ setup() {
-    editor = useChannelModal(props, emit)
-    return () => null
-  } })
+  const app = renderer.createApp({
+    setup() {
+      editor = useChannelModal(props, emit)
+      return () => null
+    }
+  })
   app.mount({})
   cleanups.push(() => app.unmount())
   return { props, source, emit, editor }
@@ -48,17 +66,27 @@ const setupProtocolForm = (copying = true) => {
 
 const defaultPool: ChannelPool = { id: 'default', name: '兜底分组', modelMatcher: '', priority: 0 }
 const mockCopyResources = () => {
-  vi.spyOn(channelsApi, 'getChannelPools').mockResolvedValue({ pools: [defaultPool, { ...defaultPool, id: 'builtin-free', name: 'Free' }] })
+  vi.spyOn(channelsApi, 'getChannelPools').mockResolvedValue({
+    pools: [defaultPool, { ...defaultPool, id: 'builtin-free', name: 'Free' }]
+  })
   vi.spyOn(channelsApi, 'getVisionChannels').mockResolvedValue({ channels: [] })
   const factory = channelsApi.channelApi.bind(channelsApi)
   vi.spyOn(channelsApi, 'channelApi').mockImplementation(kind => ({
-    ...factory(kind), getChannels: vi.fn().mockResolvedValue({ channels: [] }), listMappingTargets: vi.fn().mockResolvedValue({ channels: [] })
+    ...factory(kind),
+    getChannels: vi.fn().mockResolvedValue({ channels: [] }),
+    listMappingTargets: vi.fn().mockResolvedValue({ channels: [] })
   }))
   return factory
 }
 
 const mappingCandidate = (id: string, name: string, serviceType: string): MappingTargetChannel => ({
-  id, name, serviceType, index: 0, poolId: 'default', status: 'active', circuitState: 'closed'
+  id,
+  name,
+  serviceType,
+  index: 0,
+  poolId: 'default',
+  status: 'active',
+  circuitState: 'closed'
 })
 
 describe('复制渠道协议切换', () => {
@@ -94,16 +122,23 @@ describe('复制渠道协议切换', () => {
   it('原协议的迟到分组和模型候选不会覆盖目标协议', async () => {
     const factory = mockCopyResources()
     let resolvePools!: (value: { pools: ChannelPool[] }) => void
-    vi.mocked(channelsApi.getChannelPools).mockImplementation(kind => kind === 'responses'
-      ? new Promise(resolve => { resolvePools = resolve })
-      : Promise.resolve({ pools: [defaultPool, { ...defaultPool, id: 'chat-pool', name: 'Chat 分组' }] }))
+    vi.mocked(channelsApi.getChannelPools).mockImplementation(kind =>
+      kind === 'responses'
+        ? new Promise(resolve => {
+            resolvePools = resolve
+          })
+        : Promise.resolve({ pools: [defaultPool, { ...defaultPool, id: 'chat-pool', name: 'Chat 分组' }] })
+    )
     let resolveTargets!: (value: MappingTargetChannelsResponse) => void
     vi.mocked(channelsApi.channelApi).mockImplementation(kind => ({
       ...factory(kind),
       getChannels: vi.fn().mockResolvedValue({ channels: [], current: -1, loadBalance: 'failover' }),
-      listMappingTargets: () => kind === 'responses'
-        ? new Promise(resolve => { resolveTargets = resolve })
-        : Promise.resolve({ channels: [mappingCandidate('chat-channel', 'Chat 渠道', 'openai')] })
+      listMappingTargets: () =>
+        kind === 'responses'
+          ? new Promise(resolve => {
+              resolveTargets = resolve
+            })
+          : Promise.resolve({ channels: [mappingCandidate('chat-channel', 'Chat 渠道', 'openai')] })
     }))
     const { props, editor } = setupProtocolForm()
     props.show = true
@@ -159,26 +194,39 @@ it('快捷添加切换目标协议时保留各自的输入和分组', async () =
   await nextTick()
   await nextTick()
   editor.handleQuickSubmit()
-  expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-    name: 'Responses 草稿', apiKeys: [fixtureKey], poolId: extraPool.id
-  }), { isQuickAdd: true })
+  expect(emit).toHaveBeenCalledWith(
+    'save',
+    expect.objectContaining({
+      name: 'Responses 草稿',
+      apiKeys: [fixtureKey],
+      poolId: extraPool.id
+    }),
+    { isQuickAdd: true }
+  )
 })
 const submit = (state: State) => (state.handleSubmit as () => Promise<void>)()
 const setupForm = async (saving = false) => {
   let state!: State
   const emit = vi.fn()
   const setup = (AddChannelModal as unknown as { setup: (props: object, context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({
-    setup(_props, context) {
-      state = setup({ show: false, saving, channelType: 'images', channel: null }, { ...context, emit }).editor as State
-      return () => null
-    }
-  }))
+  await renderToString(
+    createSSRApp({
+      setup(_props, context) {
+        state = setup({ show: false, saving, channelType: 'images', channel: null }, { ...context, emit })
+          .editor as State
+        return () => null
+      }
+    })
+  )
   const validate = vi.fn().mockResolvedValue({ valid: true })
   ;(state.formRef as Ref<unknown>).value = { validate }
   Object.assign(state.form as ChannelFormState, {
-    name: ' 图片渠道 ', serviceType: 'responses', responsesModel: ' main-model ',
-    baseUrl: 'https://images.example/', apiKeys: ['fixture-key'], imagesForceNonStream: true,
+    name: ' 图片渠道 ',
+    serviceType: 'responses',
+    responsesModel: ' main-model ',
+    baseUrl: 'https://images.example/',
+    apiKeys: ['fixture-key'],
+    imagesForceNonStream: true,
     imagesExtraParams: [{ key: ' size ', value: ' "1024x1024" ' }]
   })
   return { state, emit, validate }
@@ -243,7 +291,9 @@ describe('渠道表单提交入口', () => {
     ;(state.parseQuickInput as () => void)()
     expect((state.detectedBaseUrl as Ref<string>).value).toBe(url)
     ;(state.handleQuickSubmit as () => void)()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({ useFullUrl: true, baseUrl: url }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({ useFullUrl: true, baseUrl: url }), {
+      isQuickAdd: true
+    })
     ;(state.autoCompleteUrl as Ref<boolean>).value = true
     ;(state.form as ChannelFormState).serviceType = 'openai'
     ;(state.handleQuickSubmit as () => void)()
@@ -254,10 +304,16 @@ describe('渠道表单提交入口', () => {
     const { state, emit, validate } = await setupForm()
     await submit(state)
     expect(validate).toHaveBeenCalledOnce()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      name: '图片渠道', baseUrl: 'https://images.example', responsesModel: 'main-model',
-      imagesForceNonStream: true, imagesExtraParams: { size: '"1024x1024"' }
-    }))
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({
+        name: '图片渠道',
+        baseUrl: 'https://images.example',
+        responsesModel: 'main-model',
+        imagesForceNonStream: true,
+        imagesExtraParams: { size: '"1024x1024"' }
+      })
+    )
     expect(emit).toHaveBeenCalledOnce()
   })
 
@@ -286,9 +342,17 @@ describe('渠道表单提交入口', () => {
 
   it('渠道选择 GIF 会保存独立输出设置，无需自定义参数行', async () => {
     const { state, emit } = await setupForm()
-    Object.assign(state.form as ChannelFormState, { imagesOutputFormat: 'gif', imagesFrameCount: '9', imagesFrameDurationMs: '200', imagesExtraParams: [] })
+    Object.assign(state.form as ChannelFormState, {
+      imagesOutputFormat: 'gif',
+      imagesFrameCount: '9',
+      imagesFrameDurationMs: '200',
+      imagesExtraParams: []
+    })
     await submit(state)
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({ imagesOutputFormat: 'gif', imagesFrameCount: 9, imagesFrameDurationMs: 200 }))
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({ imagesOutputFormat: 'gif', imagesFrameCount: 9, imagesFrameDurationMs: 200 })
+    )
   })
 
   it('GIF 帧参数非法时不保存，并显示明确错误', async () => {
@@ -304,9 +368,17 @@ describe('渠道表单提交入口', () => {
     ;(state.detectedBaseUrl as Ref<string>).value = 'https://images.example'
     ;(state.detectedBaseUrls as Ref<string[]>).value = ['https://images.example']
     ;(state.detectedApiKeys as Ref<string[]>).value = ['fixture-key']
-    Object.assign(state.form as ChannelFormState, { imagesOutputFormat: 'gif', imagesFrameCount: 9, imagesFrameDurationMs: 200 })
+    Object.assign(state.form as ChannelFormState, {
+      imagesOutputFormat: 'gif',
+      imagesFrameCount: 9,
+      imagesFrameDurationMs: 200
+    })
     ;(state.handleQuickSubmit as () => void)()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({ imagesOutputFormat: 'gif', imagesFrameCount: 9, imagesFrameDurationMs: 200 }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({ imagesOutputFormat: 'gif', imagesFrameCount: 9, imagesFrameDurationMs: 200 }),
+      { isQuickAdd: true }
+    )
     emit.mockClear()
     ;(state.form as ChannelFormState).imagesFrameCount = 17
     ;(state.handleQuickSubmit as () => void)()

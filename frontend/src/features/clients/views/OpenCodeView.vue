@@ -1,17 +1,41 @@
 <template>
-  <AgentConfigPage title="OpenCode 配置" tool="opencode" prompt-agent="opencode" class="opencode-page" :editor="editor" @save="saveConfig">
-    <fieldset :disabled="editorBusy || reloadRequired" :inert="editorBusy || reloadRequired" class="agent-config-editor">
-      <AgentConfigLocation
-        :label="config?.exists ? '当前配置文件' : '首次保存将创建配置文件'"
-        :path="config?.path"
-      >
+  <AgentConfigPage
+    title="OpenCode 配置"
+    tool="opencode"
+    prompt-agent="opencode"
+    class="opencode-page"
+    :editor="editor"
+    @save="saveConfig"
+  >
+    <fieldset
+      :disabled="editorBusy || reloadRequired"
+      :inert="editorBusy || reloadRequired"
+      class="agent-config-editor"
+    >
+      <AgentConfigLocation :label="config?.exists ? '当前配置文件' : '首次保存将创建配置文件'" :path="config?.path">
         <UiBadge v-if="config" size="x-small" label>{{ formatBadge }}</UiBadge>
         <UiBadge v-if="config?.jsonc" size="x-small" label>JSONC 将在保存后规范化为 JSON</UiBadge>
       </AgentConfigLocation>
 
-      <AgentProviderLayout :selected="selectedProviderId" :providers="providerList" :editing="!!selectedProvider" @select="selectedProviderId = $event" @add="addProvider">
-        <AgentProviderCard v-if="selectedProvider" :title="selectedProvider.name || '新提供商'" @remove="removeProvider(selectedProvider.id)">
-          <p v-if="fieldError && fieldError.provider === selectedProvider.id" role="alert" class="mb-3 text-sm text-destructive">{{ fieldError.message }}</p>
+      <AgentProviderLayout
+        :selected="selectedProviderId"
+        :providers="providerList"
+        :editing="!!selectedProvider"
+        @select="selectedProviderId = $event"
+        @add="addProvider"
+      >
+        <AgentProviderCard
+          v-if="selectedProvider"
+          :title="selectedProvider.name || '新提供商'"
+          @remove="removeProvider(selectedProvider.id)"
+        >
+          <p
+            v-if="fieldError && fieldError.provider === selectedProvider.id"
+            role="alert"
+            class="mb-3 text-sm text-destructive"
+          >
+            {{ fieldError.message }}
+          </p>
           <ProxyProtocolPicker
             v-model="quickPickType"
             :provider-id="selectedProviderId"
@@ -21,21 +45,59 @@
           />
 
           <div class="grid grid-cols-12 gap-4">
-            <UiInput v-model.trim="selectedProvider.id" class="min-w-0 col-span-12 sm:col-span-6" label="提供商标识" density="comfortable" :disabled="providerIdInUse" @update:model-value="selectedProviderId = $event" />
-            <UiInput v-model.trim="selectedProvider.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 DeepSeek" />
-            <UiSelect v-model="selectedProvider.protocol" class="min-w-0 col-span-12 sm:col-span-6" label="协议" :items="protocols" item-title="title" item-value="value" @update:model-value="applyProtocolNpm(selectedProvider)" />
-            <p v-if="selectedProvider.protocol !== 'custom'" class="col-span-12 self-center text-sm sm:col-span-6">AI SDK <code>{{ selectedProvider.npm }}</code></p>
-            <div v-else class="min-w-0 col-span-12 sm:col-span-6"  >
-              <UiInput v-model.trim="selectedProvider.npm" label="AI SDK 包" density="comfortable" placeholder="例如 @ai-sdk/provider" />
+            <UiInput
+              v-model.trim="selectedProvider.id"
+              class="min-w-0 col-span-12 sm:col-span-6"
+              label="提供商标识"
+              density="comfortable"
+              :disabled="providerIdInUse"
+              @update:model-value="selectedProviderId = $event"
+            />
+            <UiInput
+              v-model.trim="selectedProvider.name"
+              class="min-w-0 col-span-12 sm:col-span-6"
+              label="显示名称"
+              density="comfortable"
+              placeholder="例如 DeepSeek"
+            />
+            <UiSelect
+              v-model="selectedProvider.protocol"
+              class="min-w-0 col-span-12 sm:col-span-6"
+              label="协议"
+              :items="protocols"
+              item-title="title"
+              item-value="value"
+              @update:model-value="applyProtocolNpm(selectedProvider)"
+            />
+            <p v-if="selectedProvider.protocol !== 'custom'" class="col-span-12 self-center text-sm sm:col-span-6">
+              AI SDK <code>{{ selectedProvider.npm }}</code>
+            </p>
+            <div v-else class="min-w-0 col-span-12 sm:col-span-6">
+              <UiInput
+                v-model.trim="selectedProvider.npm"
+                label="AI SDK 包"
+                density="comfortable"
+                placeholder="例如 @ai-sdk/provider"
+              />
             </div>
             <div class="min-w-0 col-span-12">
-              <UiInput v-model.trim="selectedProvider.baseUrl" label="Base URL" density="comfortable" placeholder="例如 http://127.0.0.1:8080/v1" />
+              <UiInput
+                v-model.trim="selectedProvider.baseUrl"
+                label="Base URL"
+                density="comfortable"
+                placeholder="例如 http://127.0.0.1:8080/v1"
+              />
             </div>
             <AgentCredentialInput
-v-model="selectedProvider.apiKey"
-              class="min-w-0 col-span-12" :present="selectedProvider.apiKeyPresent" :action="selectedProvider.apiKeyAction" :masked="selectedProvider.apiKeyMasked"
+              v-model="selectedProvider.apiKey"
+              class="min-w-0 col-span-12"
+              :present="selectedProvider.apiKeyPresent"
+              :action="selectedProvider.apiKeyAction"
+              :masked="selectedProvider.apiKeyMasked"
               placeholder="可直接填写，也可使用 {env:VARIABLE}"
-              clearable @update:model-value="onAPIKeyInput(selectedProvider)" @clear="clearAPIKey(selectedProvider)"
+              clearable
+              @update:model-value="onAPIKeyInput(selectedProvider)"
+              @clear="clearAPIKey(selectedProvider)"
             />
           </div>
 
@@ -43,11 +105,25 @@ v-model="selectedProvider.apiKey"
             <UiAccordionItem :title="advancedChanged ? '请求头与高级提供商选项 · 未保存' : '请求头与高级提供商选项'">
               <div class="px-4 pb-4">
                 <div class="grid grid-cols-12 gap-4">
-                  <div class="min-w-0 col-span-12 md:col-span-6"  >
-                    <JsonPreviewTrigger :data="selectedProvider.headersText" title="OpenCode 请求头"><UiTextarea v-model="selectedProvider.headersText" label="请求头 JSON" rows="5" auto-grow placeholder="{&#10;  &quot;X-Custom-Header&quot;: &quot;value&quot;&#10;}" /></JsonPreviewTrigger>
+                  <div class="min-w-0 col-span-12 md:col-span-6">
+                    <JsonPreviewTrigger :data="selectedProvider.headersText" title="OpenCode 请求头"
+                      ><UiTextarea
+                        v-model="selectedProvider.headersText"
+                        label="请求头 JSON"
+                        rows="5"
+                        auto-grow
+                        placeholder='{&#10;  "X-Custom-Header": "value"&#10;}'
+                    /></JsonPreviewTrigger>
                   </div>
-                  <div class="min-w-0 col-span-12 md:col-span-6"  >
-                    <JsonPreviewTrigger :data="selectedProvider.optionsText" title="OpenCode 提供商选项"><UiTextarea v-model="selectedProvider.optionsText" label="高级 provider options JSON" rows="5" auto-grow placeholder="{&#10;  &quot;timeout&quot;: 600000&#10;}" /></JsonPreviewTrigger>
+                  <div class="min-w-0 col-span-12 md:col-span-6">
+                    <JsonPreviewTrigger :data="selectedProvider.optionsText" title="OpenCode 提供商选项"
+                      ><UiTextarea
+                        v-model="selectedProvider.optionsText"
+                        label="高级 provider options JSON"
+                        rows="5"
+                        auto-grow
+                        placeholder='{&#10;  "timeout": 600000&#10;}'
+                    /></JsonPreviewTrigger>
                   </div>
                 </div>
               </div>
@@ -68,21 +144,70 @@ v-model="selectedProvider.apiKey"
           >
             <template #default="{ model }">
               <div class="grid grid-cols-12 gap-4">
-                <UiInput v-model.trim="model.key" class="min-w-0 col-span-12 sm:col-span-6" label="模型标识" density="comfortable" placeholder="例如 deepseek-v4-pro" />
-                <UiInput v-model.trim="model.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 DeepSeek V4 Pro" />
-                <UiInput v-model.trim="model.apiModelId" class="min-w-0 col-span-12" label="上游模型 ID（可选）" density="comfortable" placeholder="留空时使用模型标识；用于上游名称与 OpenCode 名称不同的情况" />
-                <UiInput v-model.number="model.contextLimit" class="min-w-0 col-span-12 sm:col-span-4" label="上下文长度" type="number" min="0" density="comfortable" />
-                <UiInput v-model.number="model.inputLimit" class="min-w-0 col-span-12 sm:col-span-4" label="最大输入 Token" type="number" min="0" density="comfortable" />
-                <UiInput v-model.number="model.outputLimit" class="min-w-0 col-span-12 sm:col-span-4" label="最大输出 Token" type="number" min="0" density="comfortable" />
-                <div  class="min-w-0 col-span-12 flex items-center">
+                <UiInput
+                  v-model.trim="model.key"
+                  class="min-w-0 col-span-12 sm:col-span-6"
+                  label="模型标识"
+                  density="comfortable"
+                  placeholder="例如 deepseek-v4-pro"
+                />
+                <UiInput
+                  v-model.trim="model.name"
+                  class="min-w-0 col-span-12 sm:col-span-6"
+                  label="显示名称"
+                  density="comfortable"
+                  placeholder="例如 DeepSeek V4 Pro"
+                />
+                <UiInput
+                  v-model.trim="model.apiModelId"
+                  class="min-w-0 col-span-12"
+                  label="上游模型 ID（可选）"
+                  density="comfortable"
+                  placeholder="留空时使用模型标识；用于上游名称与 OpenCode 名称不同的情况"
+                />
+                <UiInput
+                  v-model.number="model.contextLimit"
+                  class="min-w-0 col-span-12 sm:col-span-4"
+                  label="上下文长度"
+                  type="number"
+                  min="0"
+                  density="comfortable"
+                />
+                <UiInput
+                  v-model.number="model.inputLimit"
+                  class="min-w-0 col-span-12 sm:col-span-4"
+                  label="最大输入 Token"
+                  type="number"
+                  min="0"
+                  density="comfortable"
+                />
+                <UiInput
+                  v-model.number="model.outputLimit"
+                  class="min-w-0 col-span-12 sm:col-span-4"
+                  label="最大输出 Token"
+                  type="number"
+                  min="0"
+                  density="comfortable"
+                />
+                <div class="min-w-0 col-span-12 flex items-center">
                   <UiSwitch v-model="model.supportsImage" label="支持图片输入（识图）" />
                   <!-- V1 写入 options.attachment/modalities，V2 写入 capabilities.input/output；本项目有图片理解层兜底 -->
                 </div>
               </div>
 
-              <div v-if="config?.writeFormat === 'v2' && selectedProvider.protocol === 'messages'" class="mt-3 flex flex-wrap items-center gap-3">
-                <UiSelect v-model="model.thinkingSignature" label="历史思考签名" :items="signatureOptions" class="w-full sm:max-w-60" />
-                <span class="text-xs text-muted-foreground">跟随客户端会沿用提供商设置或自动判断。仅当该模型的所有候选渠道都接受无签名思考时，才允许回传。</span>
+              <div
+                v-if="config?.writeFormat === 'v2' && selectedProvider.protocol === 'messages'"
+                class="mt-3 flex flex-wrap items-center gap-3"
+              >
+                <UiSelect
+                  v-model="model.thinkingSignature"
+                  label="历史思考签名"
+                  :items="signatureOptions"
+                  class="w-full sm:max-w-60"
+                />
+                <span class="text-xs text-muted-foreground"
+                  >跟随客户端会沿用提供商设置或自动判断。仅当该模型的所有候选渠道都接受无签名思考时，才允许回传。</span
+                >
               </div>
 
               <!-- 思考等级：V2 写 variants 数组与模型 settings.reasoningEffort，读取时兼容 V1 的 variants 对象 -->
@@ -95,30 +220,81 @@ v-model="selectedProvider.apiKey"
                   <UiSwitch v-model="model.variantsEnabled" aria-label="启用思考等级" />
                 </div>
                 <div class="flex flex-wrap items-center gap-3 mb-3">
-                  <UiSelect v-model="model.defaultReasoningEffort" label="默认思考等级" :items="defaultReasoningEfforts" item-title="title" item-value="value" style="max-width: 240px;" />
-                  <span class="text-xs text-muted-foreground">V2 写入 variants 数组与 settings.reasoningEffort；保存格式跟随已安装的 OpenCode 主版本</span>
+                  <UiSelect
+                    v-model="model.defaultReasoningEffort"
+                    label="默认思考等级"
+                    :items="defaultReasoningEfforts"
+                    item-title="title"
+                    item-value="value"
+                    style="max-width: 240px"
+                  />
+                  <span class="text-xs text-muted-foreground"
+                    >V2 写入 variants 数组与 settings.reasoningEffort；保存格式跟随已安装的 OpenCode 主版本</span
+                  >
                 </div>
                 <Transition name="ui-expand">
                   <div v-show="model.variantsEnabled" class="variants-list pl-1">
-                    <div v-for="(variant, vi) in model.variants" :key="vi" class="variant-row flex items-center gap-2 mb-2">
-                      <UiCheckbox v-model="variant.enabled" :aria-label="'启用变体 ' + (variant.name || vi + 1)" density="compact" hide-details class="grow-0" />
-                      <UiInput v-model.trim="variant.name" label="变体名称" density="compact" hide-details style="max-width: 160px;" placeholder="high" />
-                      <UiSelect v-model="variant.reasoningEffort" label="reasoningEffort" :items="reasoningEfforts" item-title="title" item-value="value" style="max-width: 200px;" />
-                      <UiButton icon="mdi-delete" :aria-label="'删除变体 ' + (variant.name || vi + 1)" size="x-small" variant="text" @click="model.variants.splice(vi, 1)" />
+                    <div
+                      v-for="(variant, vi) in model.variants"
+                      :key="vi"
+                      class="variant-row flex items-center gap-2 mb-2"
+                    >
+                      <UiCheckbox
+                        v-model="variant.enabled"
+                        :aria-label="'启用变体 ' + (variant.name || vi + 1)"
+                        density="compact"
+                        hide-details
+                        class="grow-0"
+                      />
+                      <UiInput
+                        v-model.trim="variant.name"
+                        label="变体名称"
+                        density="compact"
+                        hide-details
+                        style="max-width: 160px"
+                        placeholder="high"
+                      />
+                      <UiSelect
+                        v-model="variant.reasoningEffort"
+                        label="reasoningEffort"
+                        :items="reasoningEfforts"
+                        item-title="title"
+                        item-value="value"
+                        style="max-width: 200px"
+                      />
+                      <UiButton
+                        icon="mdi-delete"
+                        :aria-label="'删除变体 ' + (variant.name || vi + 1)"
+                        size="x-small"
+                        variant="text"
+                        @click="model.variants.splice(vi, 1)"
+                      />
                     </div>
-                    <UiButton size="small" variant="tonal" prepend-icon="mdi-plus" @click="model.variants.push({ name: '', reasoningEffort: 'medium', enabled: true })">添加变体</UiButton>
+                    <UiButton
+                      size="small"
+                      variant="tonal"
+                      prepend-icon="mdi-plus"
+                      @click="model.variants.push({ name: '', reasoningEffort: 'medium', enabled: true })"
+                      >添加变体</UiButton
+                    >
                   </div>
                 </Transition>
               </div>
 
-              <div  class="min-w-0 col-span-12 p-0 mt-4">
-                <JsonPreviewTrigger :data="model.optionsText" title="OpenCode 模型选项"><UiTextarea v-model="model.optionsText" label="模型高级 options JSON" rows="3" auto-grow placeholder='{ "key": "value" }' /></JsonPreviewTrigger>
+              <div class="min-w-0 col-span-12 p-0 mt-4">
+                <JsonPreviewTrigger :data="model.optionsText" title="OpenCode 模型选项"
+                  ><UiTextarea
+                    v-model="model.optionsText"
+                    label="模型高级 options JSON"
+                    rows="3"
+                    auto-grow
+                    placeholder='{ "key": "value" }'
+                /></JsonPreviewTrigger>
               </div>
             </template>
           </AgentProviderModels>
         </AgentProviderCard>
       </AgentProviderLayout>
-
     </fieldset>
     <template #dialogs>
       <ConfirmDialog v-bind="confirmDialog" />
@@ -146,7 +322,15 @@ import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import { computed, ref, toRaw } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
-import type { OpenCodeConfig, OpenCodeProtocol, OpenCodeProvider, OpenCodeModel, OpenCodeVariant, SaveOpenCodeProvider, ApiTab } from '@/types'
+import type {
+  OpenCodeConfig,
+  OpenCodeProtocol,
+  OpenCodeProvider,
+  OpenCodeModel,
+  OpenCodeVariant,
+  SaveOpenCodeProvider,
+  ApiTab
+} from '@/types'
 import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useDirectChannelFill, useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
@@ -206,17 +390,14 @@ const signatureOptions = [
   { title: '要求签名', value: 'require' }
 ]
 // 默认思考等级可以为空，表示沿用模型自身的默认设置。
-const defaultReasoningEfforts = [
-  { title: '不设置（跟随模型默认）', value: '' },
-  ...reasoningEfforts
-]
+const defaultReasoningEfforts = [{ title: '不设置（跟随模型默认）', value: '' }, ...reasoningEfforts]
 
 // 思考等级从低到高的标准排序，用于加载后端配置时保证 variants 显示顺序一致
 const reasoningEffortOrder = reasoningEfforts.map(effort => effort.value)
 
 const { importing, importModels } = useProxyModelImport()
 // 写入格式由后端按已安装的 OpenCode 主版本决定；文件代际与写入代际不同时提示迁移。
-const formatName = (format: OpenCodeConfig['format']) => format === 'v2' ? 'V2' : 'V1'
+const formatName = (format: OpenCodeConfig['format']) => (format === 'v2' ? 'V2' : 'V1')
 const formatBadge = computed(() => {
   const current = config.value
   if (!current) return ''
@@ -227,9 +408,14 @@ const formatBadge = computed(() => {
 })
 const providers = ref<EditableProvider[]>([])
 const selectedProviderId = ref('')
-const providerList = computed(() => providers.value.map(({ id, name, protocol }) => ({
-  key: id, id, title: name || id, badge: { color: protocolColor(protocol), text: protocolLabel(protocol) }
-})))
+const providerList = computed(() =>
+  providers.value.map(({ id, name, protocol }) => ({
+    key: id,
+    id,
+    title: name || id,
+    badge: { color: protocolColor(protocol), text: protocolLabel(protocol) }
+  }))
+)
 
 const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
@@ -242,26 +428,40 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
   provider.baseUrl = `${root}/${type === 'gemini' ? 'v1beta' : 'v1'}`
 }
 
-const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
+const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(
+  selectedProviderId,
+  applyProtocol
+)
 
-const selectedProvider = computed(() => providers.value.find(provider => provider.id === selectedProviderId.value) ?? null)
+const selectedProvider = computed(
+  () => providers.value.find(provider => provider.id === selectedProviderId.value) ?? null
+)
 const currentConversationProtocol = computed<ConversationProtocol | null>(() => {
   const protocol = selectedProvider.value?.protocol
   return protocol && protocol !== 'custom' ? protocol : null
 })
 
-const applyDirectChannel = useDirectChannelFill('opencode', () => !selectedProvider.value || editorBusy.value || reloadRequired.value, ({ protocol, baseUrl, apiKey }) => {
-  const provider = selectedProvider.value!
-  provider.protocol = conversationProtocolFor(protocol)
-  applyProtocolNpm(provider)
-  provider.baseUrl = baseUrl
-  provider.apiKey = apiKey
-  onAPIKeyInput(provider)
-})
-const providerIdInUse = computed(() => Boolean(selectedProvider.value && config.value?.providers.some(provider => provider.id === selectedProvider.value?.id)))
+const applyDirectChannel = useDirectChannelFill(
+  'opencode',
+  () => !selectedProvider.value || editorBusy.value || reloadRequired.value,
+  ({ protocol, baseUrl, apiKey }) => {
+    const provider = selectedProvider.value!
+    provider.protocol = conversationProtocolFor(protocol)
+    applyProtocolNpm(provider)
+    provider.baseUrl = baseUrl
+    provider.apiKey = apiKey
+    onAPIKeyInput(provider)
+  }
+)
+const providerIdInUse = computed(() =>
+  Boolean(
+    selectedProvider.value && config.value?.providers.some(provider => provider.id === selectedProvider.value?.id)
+  )
+)
 const localID = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
-const stringifyJSON = (value: Record<string, unknown>) => Object.keys(value).length ? JSON.stringify(value, null, 2) : ''
+const stringifyJSON = (value: Record<string, unknown>) =>
+  Object.keys(value).length ? JSON.stringify(value, null, 2) : ''
 
 // 从后端 options 推断识图开关状态（attachment 为 false 或 modalities.input 不含 image 视为关闭；
 // V2 的 capabilities 已由后端映射为同样的字段）
@@ -301,9 +501,25 @@ const toEditableProvider = (provider: OpenCodeProvider): EditableProvider => ({
     // 默认思考等级由后端单独映射：V2 取 models.<id>.settings.reasoningEffort，V1 取 options.reasoningEffort。
     const variantsEnabled = variantNames.length > 0
     const variants = variantNames.length
-      ? variantNames.map(name => ({ name, reasoningEffort: rawVariants[name]?.reasoningEffort ?? 'high', enabled: true }))
-      : reasoningEffortOrder.map(name => ({ name, reasoningEffort: name, enabled: !model.defaultReasoningEffort || name === model.defaultReasoningEffort }))
-    return { ...model, thinkingSignature: model.thinkingSignature ?? 'inherit' as const, localId: localID(), variantsEnabled, variants, supportsImage, optionsText: stringifyJSON(options) }
+      ? variantNames.map(name => ({
+          name,
+          reasoningEffort: rawVariants[name]?.reasoningEffort ?? 'high',
+          enabled: true
+        }))
+      : reasoningEffortOrder.map(name => ({
+          name,
+          reasoningEffort: name,
+          enabled: !model.defaultReasoningEffort || name === model.defaultReasoningEffort
+        }))
+    return {
+      ...model,
+      thinkingSignature: model.thinkingSignature ?? ('inherit' as const),
+      localId: localID(),
+      variantsEnabled,
+      variants,
+      supportsImage,
+      optionsText: stringifyJSON(options)
+    }
   })
 })
 
@@ -313,13 +529,17 @@ const editor = useClientConfig({
   draft: () => providers.value,
   otherBusy: () => importing.value || protocolLoading.value,
   loadError: '加载 OpenCode 配置失败',
-  reloadWarning: error => `配置已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态，请勿重复提交`,
+  reloadWarning: error =>
+    `配置已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态，请勿重复提交`,
   apply(loaded) {
     const selectedId = selectedProviderId.value
     providers.value = loaded.providers.map(toEditableProvider)
-    modelBaselines.value = Object.fromEntries(providers.value.map(item => [item.id, structuredClone(toRaw(item.models))]))
+    modelBaselines.value = Object.fromEntries(
+      providers.value.map(item => [item.id, structuredClone(toRaw(item.models))])
+    )
     selectedProviderId.value = providers.value.some(provider => provider.id === selectedId)
-      ? selectedId : providers.value[0]?.id ?? ''
+      ? selectedId
+      : (providers.value[0]?.id ?? '')
   }
 })
 const { settings: config, busy: editorBusy, reloadRequired, save } = editor
@@ -327,7 +547,10 @@ const advancedChanged = computed(() => {
   const provider = selectedProvider.value
   if (!provider) return false
   const saved = config.value?.providers.find(item => item.id === provider.id)
-  return provider.headersText !== stringifyJSON(saved?.headers ?? {}) || provider.optionsText !== stringifyJSON(saved?.options ?? {})
+  return (
+    provider.headersText !== stringifyJSON(saved?.headers ?? {}) ||
+    provider.optionsText !== stringifyJSON(saved?.options ?? {})
+  )
 })
 
 const addProvider = () => {
@@ -373,7 +596,11 @@ const newModelDraft = (model: ReturnType<typeof buildOpenCodeModel>, variantsEna
   defaultReasoningEffort: '',
   thinkingSignature: 'inherit',
   variantsEnabled,
-  variants: Object.entries(model.variants).map(([name, variant]) => ({ name, reasoningEffort: variant.reasoningEffort, enabled: true })),
+  variants: Object.entries(model.variants).map(([name, variant]) => ({
+    name,
+    reasoningEffort: variant.reasoningEffort,
+    enabled: true
+  })),
   optionsText: ''
 })
 
@@ -408,8 +635,10 @@ const applyProtocolNpm = (provider: EditableProvider) => {
   provider.npm = npm[provider.protocol]
 }
 
-const protocolLabel = (protocol: OpenCodeProtocol) => protocols.find(item => item.value === protocol)?.title ?? '自定义 SDK'
-const protocolColor = (protocol: OpenCodeProtocol) => ({ chat: 'info', responses: 'primary', messages: 'success', gemini: 'deep-purple', custom: 'warning' })[protocol]
+const protocolLabel = (protocol: OpenCodeProtocol) =>
+  protocols.find(item => item.value === protocol)?.title ?? '自定义 SDK'
+const protocolColor = (protocol: OpenCodeProtocol) =>
+  ({ chat: 'info', responses: 'primary', messages: 'success', gemini: 'deep-purple', custom: 'warning' })[protocol]
 
 const onAPIKeyInput = (provider: EditableProvider) => {
   if (provider.apiKey) provider.apiKeyAction = 'replace'
@@ -418,7 +647,8 @@ const onAPIKeyInput = (provider: EditableProvider) => {
 
 const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
   const headers = parseJSONObject(provider.headersText, `提供商 ${provider.id} 的请求头`)
-  if (Object.values(headers).some(value => typeof value !== 'string')) throw new Error(`提供商 ${provider.id} 的请求头值必须是字符串`)
+  if (Object.values(headers).some(value => typeof value !== 'string'))
+    throw new Error(`提供商 ${provider.id} 的请求头值必须是字符串`)
   return {
     id: provider.id.trim(),
     name: provider.name.trim(),
@@ -442,7 +672,8 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
       const variants: Record<string, OpenCodeVariant> = {}
       if (model.variantsEnabled) {
         const enabledVariants = model.variants.filter(v => v.enabled && v.name.trim())
-        if (enabledVariants.length === 0) throw new Error(`模型 ${model.key || '新模型'} 开启了 Variants 但未启用任何变体`)
+        if (enabledVariants.length === 0)
+          throw new Error(`模型 ${model.key || '新模型'} 开启了 Variants 但未启用任何变体`)
         for (const v of enabledVariants) {
           variants[v.name.trim()] = { reasoningEffort: v.reasoningEffort }
         }
@@ -455,7 +686,8 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
         inputLimit: optionalModelLimit(model.inputLimit, '模型 ' + model.key + ' 的最大输入') ?? 0,
         outputLimit: optionalModelLimit(model.outputLimit, '模型 ' + model.key + ' 的最大输出') ?? 0,
         defaultReasoningEffort: model.defaultReasoningEffort,
-        thinkingSignature: config.value?.writeFormat === 'v2' && provider.protocol === 'messages' ? model.thinkingSignature : undefined,
+        thinkingSignature:
+          config.value?.writeFormat === 'v2' && provider.protocol === 'messages' ? model.thinkingSignature : undefined,
         options,
         variants: model.variantsEnabled ? variants : {}
       }
@@ -464,30 +696,35 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
 }
 
 const fieldError = ref<{ provider: string; message: string }>()
-const saveConfig = () => save(async current => {
-  fieldError.value = undefined
-  const prepared = providers.value.map(provider => {
-    try {
-      if (!provider.id.trim()) throw new Error('请填写提供商标识')
-      if (provider.protocol === 'custom' && !provider.npm.trim()) throw new Error('请填写 AI SDK 包')
-      return prepareProvider(provider)
-    } catch (error) {
-      selectedProviderId.value = provider.id
-      const message = error instanceof Error ? error.message : String(error)
-      fieldError.value = { provider: provider.id, message }
-      throw new Error(`${provider.name || provider.id || '新提供商'} · ${message}`)
-    }
+const saveConfig = () =>
+  save(async current => {
+    fieldError.value = undefined
+    const prepared = providers.value.map(provider => {
+      try {
+        if (!provider.id.trim()) throw new Error('请填写提供商标识')
+        if (provider.protocol === 'custom' && !provider.npm.trim()) throw new Error('请填写 AI SDK 包')
+        return prepareProvider(provider)
+      } catch (error) {
+        selectedProviderId.value = provider.id
+        const message = error instanceof Error ? error.message : String(error)
+        fieldError.value = { provider: provider.id, message }
+        throw new Error(`${provider.name || provider.id || '新提供商'} · ${message}`)
+      }
+    })
+    const payload = { providers: prepared, revision: current.revision }
+    const response = await clientConfigApi.saveOpenCodeConfig(payload)
+    current.revision = response.revision
+    return `OpenCode 配置已保存到 ${response.path}`
   })
-  const payload = { providers: prepared, revision: current.revision }
-  const response = await clientConfigApi.saveOpenCodeConfig(payload)
-  current.revision = response.revision
-  return `OpenCode 配置已保存到 ${response.path}`
-})
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
-.variants-section { @apply [border:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)] rounded-control [padding:12px_16px]; }
-.variant-row { @apply flex-wrap; }
+.variants-section {
+  @apply [border:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)] rounded-control [padding:12px_16px];
+}
+.variant-row {
+  @apply flex-wrap;
+}
 </style>

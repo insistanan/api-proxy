@@ -21,7 +21,14 @@ export interface McpFormState {
 }
 
 export const emptyForm = (): McpFormState => ({
-  name: '', transport: 'stdio', command: '', argsText: '', envText: '', url: '', headersText: '', agents: []
+  name: '',
+  transport: 'stdio',
+  command: '',
+  argsText: '',
+  envText: '',
+  url: '',
+  headersText: '',
+  agents: []
 })
 
 // 用 JSON 回填已有数据，完整保留空参数、换行和首尾空格。
@@ -31,9 +38,11 @@ const recordToText = (record?: Record<string, string>) => JSON.stringify(record 
 export const parseKeyValueLines = (text: string, label: string): Record<string, string> => {
   if (text.trim().startsWith('{')) {
     const parsed: unknown = JSON.parse(text)
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${label}必须是 JSON 对象`)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+      throw new Error(`${label}必须是 JSON 对象`)
     const entries = Object.entries(parsed)
-    if (entries.some(([key, value]) => !key || typeof value !== 'string')) throw new Error(`${label}的键不能为空，值必须是字符串`)
+    if (entries.some(([key, value]) => !key || typeof value !== 'string'))
+      throw new Error(`${label}的键不能为空，值必须是字符串`)
     return Object.fromEntries(entries)
   }
   const entries = new Map<string, string>()
@@ -53,7 +62,8 @@ export const parseKeyValueLines = (text: string, label: string): Record<string, 
 export const parseArgs = (text: string): string[] => {
   if (text.trim().startsWith('[')) {
     const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed) || parsed.some(value => typeof value !== 'string')) throw new Error('参数必须是 JSON 字符串数组')
+    if (!Array.isArray(parsed) || parsed.some(value => typeof value !== 'string'))
+      throw new Error('参数必须是 JSON 字符串数组')
     return parsed
   }
   return text.split(/\r?\n/).filter(line => line.length > 0)
@@ -85,7 +95,10 @@ export function buildMcpServer(form: McpFormState, servers: McpServer[], editing
     const command = form.command.trim()
     if (!command) throw new Error('stdio 传输必须填写命令')
     return toPayload({
-      name, transport: 'stdio', command, agents,
+      name,
+      transport: 'stdio',
+      command,
+      agents,
       args: parseArgs(form.argsText),
       env: parseKeyValueLines(form.envText, '环境变量')
     })
@@ -142,27 +155,34 @@ export const connectionOf = (server: McpConnection): McpConnection => ({
   ...(server.headers ? { headers: { ...server.headers } } : {})
 })
 export const configForAgent = (server: McpServer, agent: McpAgentKey): McpServer => ({
-  ...connectionOf(server.agentConfigs?.[agent] ?? server), name: server.name, agents: [...server.agents]
+  ...connectionOf(server.agentConfigs?.[agent] ?? server),
+  name: server.name,
+  agents: [...server.agents]
 })
 
 // 比较配置内容时忽略来源和可选集合的空值，并固定字典顺序，避免把相同配置误判为冲突。
-export const configKey = (server: McpServer): string => JSON.stringify({
-  name: server.name,
-  transport: server.transport,
-  command: server.command ?? '',
-  args: server.args ?? [],
-  env: Object.entries(server.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
-  url: server.url ?? '',
-  headers: Object.entries(server.headers ?? {}).sort(([a], [b]) => a.localeCompare(b))
-})
+export const configKey = (server: McpServer): string =>
+  JSON.stringify({
+    name: server.name,
+    transport: server.transport,
+    command: server.command ?? '',
+    args: server.args ?? [],
+    env: Object.entries(server.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    url: server.url ?? '',
+    headers: Object.entries(server.headers ?? {}).sort(([a], [b]) => a.localeCompare(b))
+  })
 
 // 仅折叠已拆分参数、没有 shell 元字符的 npx 包装，复杂 shell 命令仍按不同配置处理。
 export const identityKey = (server: McpServer): string => {
   let command = server.command ?? ''
   let args = [...(server.args ?? [])]
-  if (server.transport === 'stdio' && /^(cmd(?:\.exe)?)$/i.test(command)
-    && args[0]?.toLowerCase() === '/c' && /^npx(?:\.cmd)?$/i.test(args[1] ?? '')
-    && args.slice(2).every(arg => arg.length > 0 && !/[\s&|<>^%!"'()]/.test(arg))) {
+  if (
+    server.transport === 'stdio' &&
+    /^(cmd(?:\.exe)?)$/i.test(command) &&
+    args[0]?.toLowerCase() === '/c' &&
+    /^npx(?:\.cmd)?$/i.test(args[1] ?? '') &&
+    args.slice(2).every(arg => arg.length > 0 && !/[\s&|<>^%!"'()]/.test(arg))
+  ) {
     command = 'npx'
     args = args.slice(2)
   } else if (/^npx(?:\.cmd)?$/i.test(command)) command = 'npx'

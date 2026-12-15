@@ -1,13 +1,10 @@
 <template>
-  <UiDialog
-    v-model="open"
-    drawer
-    custom-title
-    :title="`${protocolLabel} 模型列表`"
-  >
+  <UiDialog v-model="open" drawer custom-title :title="`${protocolLabel} 模型列表`">
     <template #activator><slot name="activator"></slot></template>
     <UiCard class="flex h-full min-h-0 flex-col overflow-hidden rounded-none dialog-card-shell">
-      <header class="dialog-card-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 md:pl-6">
+      <header
+        class="dialog-card-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 md:pl-6"
+      >
         <DialogTitle :id="titleId" as="h2" class="text-lg font-semibold">{{ protocolLabel }} 模型列表</DialogTitle>
         <UiButton icon="mdi-close" variant="text" :aria-label="`返回 ${protocolLabel} 渠道`" @click="open = false" />
       </header>
@@ -33,5 +30,10 @@ const open = ref(false)
 const protocolLabel = computed(() => findNavigation(`/channels/${props.channelType}`)?.label)
 
 // 关闭抽屉即卸载观测面板，终止请求；切换协议后重新打开时使用独立筛选状态。
-watch(() => props.channelType, () => { open.value = false })
+watch(
+  () => props.channelType,
+  () => {
+    open.value = false
+  }
+)
 </script>

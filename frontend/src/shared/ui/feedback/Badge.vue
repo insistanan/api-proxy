@@ -9,7 +9,8 @@
     <button
       v-if="closable"
       type="button"
-      aria-label="移除标签" class="grid size-6 place-items-center rounded-control hover:bg-muted"
+      aria-label="移除标签"
+      class="grid size-6 place-items-center rounded-control hover:bg-muted"
       :disabled="disabled"
       @click.stop="close"
     >

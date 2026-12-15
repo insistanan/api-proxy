@@ -1,9 +1,10 @@
-:root, .theme-preview {
-  --space-inline: .5rem;
+:root,
+.theme-preview {
+  --space-inline: 0.5rem;
   --space-section: 1rem;
   --control-compact: 2rem;
   --control-height: 2.5rem;
-  --type-body: .875rem;
+  --type-body: 0.875rem;
   --type-heading: 1.375rem;
   --focus-width: 2px;
   --motion-quick: 150ms;
@@ -39,9 +40,9 @@
   --popover-foreground: var(--foreground);
   --card-foreground: var(--foreground);
   --ring: var(--primary);
-  --ease-out: cubic-bezier(.22, 1, .36, 1);
-  --ease-spring: cubic-bezier(.34, 1.4, .5, 1);
-  --ease-io: cubic-bezier(.4, 0, .2, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+  --ease-io: cubic-bezier(0.4, 0, 0.2, 1);
   --chart-1: #5c6bc8;
   --chart-2: #c1804a;
   --chart-3: #2fa478;

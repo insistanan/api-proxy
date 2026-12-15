@@ -8,7 +8,9 @@ import type { OfficialSettings } from '@/types/officialSettings'
 const defaults = { url: 'http://localhost:3000', hasKey: true, models: [], defaultImageModel: 'gpt-image-2' }
 
 describe('官方技能连接', () => {
-  afterEach(() => { vi.restoreAllMocks() })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
 
   it('按 Images 建议顺序合并网关模型，刷新建议不覆盖已保存的模型或草稿', async () => {
     vi.spyOn(api, 'defaults').mockResolvedValue({ ...defaults, models: ['local-image', 'gpt-image-2'] })
@@ -27,7 +29,9 @@ describe('官方技能连接', () => {
     editor.changeConnection(false, 'https://gateway.example.org')
     expect(editor.draft.value!.model).toBe('gpt-image-2')
     expect(editor.models.value).toEqual(['multi', 'gpt-image-2'])
-    vi.spyOn(api, 'check').mockResolvedValueOnce({ models: ['remote-image'] }).mockRejectedValueOnce(new Error('连接失败'))
+    vi.spyOn(api, 'check')
+      .mockResolvedValueOnce({ models: ['remote-image'] })
+      .mockRejectedValueOnce(new Error('连接失败'))
     await editor.check()
     expect(editor.models.value).toEqual(['multi', 'gpt-image-2', 'remote-image'])
     expect(editor.draft.value!.model).toBe('gpt-image-2')
@@ -56,8 +60,14 @@ describe('官方技能连接', () => {
 
   it('换址时清除旧连接的密钥和渠道，恢复本机配置只更新草稿', async () => {
     const saved = {
-      local: false, url: 'https://old.example.org', key: '', hasKey: true, channels: ['source'],
-      searchId: 'source', readId: 'source', revision: 'initial'
+      local: false,
+      url: 'https://old.example.org',
+      key: '',
+      hasKey: true,
+      channels: ['source'],
+      searchId: 'source',
+      readId: 'source',
+      revision: 'initial'
     } as OfficialSettings
     vi.spyOn(api, 'defaults').mockResolvedValue(defaults)
     vi.spyOn(api, 'get').mockResolvedValue(saved)

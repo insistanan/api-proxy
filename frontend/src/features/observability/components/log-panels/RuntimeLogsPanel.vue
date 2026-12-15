@@ -1,12 +1,26 @@
 <template>
   <section class="runtime-logs" aria-label="进程运行日志">
     <div class="runtime-toolbar">
-      <UiInput v-model="search" label="搜索运行日志标签或正文" maxlength="200" prepend-inner-icon="mdi-magnify" hide-details density="compact" clearable />
+      <UiInput
+        v-model="search"
+        label="搜索运行日志标签或正文"
+        maxlength="200"
+        prepend-inner-icon="mdi-magnify"
+        hide-details
+        density="compact"
+        clearable
+      />
       <UiButton variant="tonal" :loading="loading" @click="load(false)">刷新到最新</UiButton>
     </div>
     <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
     <div class="runtime-lines" tabindex="0" role="region" aria-label="运行日志正文" :aria-busy="loading">
-      <EmptyState v-if="!error && !entries.length" variant="inline" :icon="loading ? 'mdi-progress-clock' : 'mdi-magnify-close'" :title="loading ? '正在读取日志…' : '暂无匹配的运行日志'" :description="loading ? undefined : '清空搜索词或换一个标签再试。'" />
+      <EmptyState
+        v-if="!error && !entries.length"
+        variant="inline"
+        :icon="loading ? 'mdi-progress-clock' : 'mdi-magnify-close'"
+        :title="loading ? '正在读取日志…' : '暂无匹配的运行日志'"
+        :description="loading ? undefined : '清空搜索词或换一个标签再试。'"
+      />
       <div v-for="entry in entries" :key="entry.id" :data-entry="entry.id" class="runtime-line">
         <span class="runtime-time">{{ formatDateTime(entry.timestamp) }}</span>
         <span class="runtime-tag">{{ entry.tag || '未分类' }}</span>
@@ -36,13 +50,23 @@ const error = ref('')
 const logReads = useLatestLoad(loading)
 function load(more = false) {
   error.value = ''
-  return logReads.run(signal => observabilityApi.getRuntimeLogs({ q: (search.value || '').trim(), before: more ? nextCursor.value : undefined }, signal), page => {
-    const merged = new Map((more ? entries.value : []).map(entry => [entry.id, entry]))
-    page.logs.forEach(entry => merged.set(entry.id, entry))
-    const ordered = Array.from(merged.values()).sort((a, b) => b.unixMilli - a.unixMilli || b.id - a.id)
-    entries.value = more ? ordered.slice(-200) : ordered.slice(0, 200)
-    nextCursor.value = page.nextCursor || ''
-  }, failure => { error.value = failure instanceof Error ? failure.message : '读取运行日志失败' })
+  return logReads.run(
+    signal =>
+      observabilityApi.getRuntimeLogs(
+        { q: (search.value || '').trim(), before: more ? nextCursor.value : undefined },
+        signal
+      ),
+    page => {
+      const merged = new Map((more ? entries.value : []).map(entry => [entry.id, entry]))
+      page.logs.forEach(entry => merged.set(entry.id, entry))
+      const ordered = Array.from(merged.values()).sort((a, b) => b.unixMilli - a.unixMilli || b.id - a.id)
+      entries.value = more ? ordered.slice(-200) : ordered.slice(0, 200)
+      nextCursor.value = page.nextCursor || ''
+    },
+    failure => {
+      error.value = failure instanceof Error ? failure.message : '读取运行日志失败'
+    }
+  )
 }
 watch(search, (_value, _previous, onCleanup) => {
   logReads.invalidate(false)
@@ -50,21 +74,43 @@ watch(search, (_value, _previous, onCleanup) => {
   nextCursor.value = ''
   error.value = ''
   loading.value = true
-  const timer = setTimeout(() => { void load() }, 300)
+  const timer = setTimeout(() => {
+    void load()
+  }, 300)
   onCleanup(() => clearTimeout(timer))
 })
-onMounted(() => { void load() })
+onMounted(() => {
+  void load()
+})
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
-.runtime-logs { @apply flex [flex:1] flex-col gap-3 min-h-0 overflow-hidden; }
-.runtime-toolbar { @apply flex items-center gap-3 flex-wrap; }
-.runtime-lines { @apply [flex:1] min-h-0 overflow-auto [border-top:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)]; }
-.runtime-line { @apply grid [grid-template-columns:165px_170px_minmax(0,_1fr)] gap-3 [padding:10px_4px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--foreground)_8%,_transparent)] [font-size:12px]; }
-.runtime-time { @apply [color:color-mix(in_srgb,_var(--foreground)_60%,_transparent)]; }
-.runtime-tag { @apply [overflow-wrap:anywhere] text-primary; }
-pre { @apply whitespace-pre-wrap [overflow-wrap:anywhere] [font:inherit] [font-family:monospace]; }
-@media (max-width: 700px) { .runtime-line { @apply [grid-template-columns:1fr] gap-1; } }
+.runtime-logs {
+  @apply flex [flex:1] flex-col gap-3 min-h-0 overflow-hidden;
+}
+.runtime-toolbar {
+  @apply flex items-center gap-3 flex-wrap;
+}
+.runtime-lines {
+  @apply [flex:1] min-h-0 overflow-auto [border-top:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)];
+}
+.runtime-line {
+  @apply grid [grid-template-columns:165px_170px_minmax(0,_1fr)] gap-3 [padding:10px_4px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--foreground)_8%,_transparent)] [font-size:12px];
+}
+.runtime-time {
+  @apply [color:color-mix(in_srgb,_var(--foreground)_60%,_transparent)];
+}
+.runtime-tag {
+  @apply [overflow-wrap:anywhere] text-primary;
+}
+pre {
+  @apply whitespace-pre-wrap [overflow-wrap:anywhere] [font:inherit] [font-family:monospace];
+}
+@media (max-width: 700px) {
+  .runtime-line {
+    @apply [grid-template-columns:1fr] gap-1;
+  }
+}
 </style>

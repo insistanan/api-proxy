@@ -2,16 +2,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { downloadBlob } from '@/shared/utils/download'
 
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe('浏览器文件下载', () => {
   it('使用原文件名下载并在浏览器取得链接后释放资源', () => {
     vi.useFakeTimers()
-    const createObjectURL = vi.fn(() => 'blob:download'), revokeObjectURL = vi.fn()
+    const createObjectURL = vi.fn(() => 'blob:download'),
+      revokeObjectURL = vi.fn()
     vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
-    let filename = '', attached = false
-    vi.spyOn(Object.getPrototypeOf(document.createElement('a')), 'click').mockImplementation(function (this: { download: string; isConnected: boolean }) {
-      filename = this.download; attached = this.isConnected
+    let filename = '',
+      attached = false
+    vi.spyOn(Object.getPrototypeOf(document.createElement('a')), 'click').mockImplementation(function (this: {
+      download: string
+      isConnected: boolean
+    }) {
+      filename = this.download
+      attached = this.isConnected
     })
     const blob = new Blob(['正文'])
     downloadBlob('提示词.json', blob)
@@ -27,7 +37,9 @@ describe('浏览器文件下载', () => {
     vi.useFakeTimers()
     const revokeObjectURL = vi.fn()
     vi.stubGlobal('URL', { createObjectURL: () => 'blob:failed', revokeObjectURL })
-    vi.spyOn(Object.getPrototypeOf(document.createElement('a')), 'click').mockImplementation(() => { throw new Error('下载被拒绝') })
+    vi.spyOn(Object.getPrototypeOf(document.createElement('a')), 'click').mockImplementation(() => {
+      throw new Error('下载被拒绝')
+    })
     expect(() => downloadBlob('test.json', new Blob(['test']))).toThrow('下载被拒绝')
     expect(document.querySelector('a[download]')).toBeNull()
     vi.runAllTimers()

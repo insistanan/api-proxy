@@ -35,7 +35,10 @@ export const skillsApi = {
     return apiJSON('/skills/group', 'POST', { names, group })
   },
 
-  consolidateSkills: apiEndpoint<{ imported: number; duplicates: number; errors?: string[] }>('/skills/consolidate', 'POST'),
+  consolidateSkills: apiEndpoint<{ imported: number; duplicates: number; errors?: string[] }>(
+    '/skills/consolidate',
+    'POST'
+  ),
 
   async archiveSkill(locationKey: string, name: string, signal?: AbortSignal): Promise<{ archived: boolean }> {
     return apiRequest('/skills/archive', { method: 'POST', body: JSON.stringify({ locationKey, name }), signal })
@@ -76,7 +79,11 @@ export const skillsApi = {
     revision: string,
     signal: AbortSignal
   ): Promise<{ report: SkillSyncReport }> {
-    return apiRequest('/skills/updates/apply', { method: 'POST', body: JSON.stringify({ name, commit, revision }), signal })
+    return apiRequest('/skills/updates/apply', {
+      method: 'POST',
+      body: JSON.stringify({ name, commit, revision }),
+      signal
+    })
   },
 
   async copySkill(
@@ -107,7 +114,27 @@ export const skillsApi = {
     return apiRequest(`/skills/translation/${encodeURIComponent(taskId)}`, { method: 'DELETE' })
   },
 
-  startSkillTranslation: apiJSONEndpoint<{ channelId: string; protocol: string; model: string; names?: string[]; }, { task: SkillTranslationTask; }>('/skills/translation', 'POST'),
+  startSkillTranslation: apiJSONEndpoint<
+    { channelId: string; protocol: string; model: string; names?: string[] },
+    { task: SkillTranslationTask }
+  >('/skills/translation', 'POST'),
 
-  backupSkill: apiJSONEndpoint<{ locationKey: string; name: string; original: string; translated: string; model?: string; channelName?: string; automatic?: boolean; }, { success: boolean; path: string; translatedName: string; translatedDescription: string; translationLanguage: SkillLanguage; }>('/skills/backup', 'POST')
+  backupSkill: apiJSONEndpoint<
+    {
+      locationKey: string
+      name: string
+      original: string
+      translated: string
+      model?: string
+      channelName?: string
+      automatic?: boolean
+    },
+    {
+      success: boolean
+      path: string
+      translatedName: string
+      translatedDescription: string
+      translationLanguage: SkillLanguage
+    }
+  >('/skills/backup', 'POST')
 }

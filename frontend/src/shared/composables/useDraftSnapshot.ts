@@ -4,6 +4,8 @@ import { computed, ref } from 'vue'
 export function useDraftSnapshot(read: () => unknown) {
   const saved = ref<string>()
   const dirty = computed(() => saved.value !== undefined && JSON.stringify(read()) !== saved.value)
-  const markSaved = () => { saved.value = JSON.stringify(read()) }
+  const markSaved = () => {
+    saved.value = JSON.stringify(read())
+  }
   return { dirty, markSaved }
 }

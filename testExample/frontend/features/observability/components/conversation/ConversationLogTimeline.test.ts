@@ -11,15 +11,46 @@ vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, cl
 type State = Record<string, unknown>
 type Props = { groupKey: string; requests: SystemLogSummary[] }
 const get = <T>(state: State, key: string) => (state[key] as Ref<T>).value
-const summary = (id: string, order = 1): SystemLogSummary => ({ requestId: id, conversationId: 'conversation', timestamp: '', unixMilli: order, startedAt: order, apiType: 'messages', phases: [], stream: false, truncated: false, status: 'completed' })
+const summary = (id: string, order = 1): SystemLogSummary => ({
+  requestId: id,
+  conversationId: 'conversation',
+  timestamp: '',
+  unixMilli: order,
+  startedAt: order,
+  apiType: 'messages',
+  phases: [],
+  stream: false,
+  truncated: false,
+  status: 'completed'
+})
 const detail = (id: string, order = 1): SystemLogDetail => ({
-  requestId: id, summary: summary(id, order), trafficLogs: [{ requestId: id, timestamp: '', phase: 'client_request', body: JSON.stringify({ system: '公共提示', messages: Array.from({ length: order }, (_, index) => ({ role: 'user', content: `消息${index + 1}` })) }) }]
+  requestId: id,
+  summary: summary(id, order),
+  trafficLogs: [
+    {
+      requestId: id,
+      timestamp: '',
+      phase: 'client_request',
+      body: JSON.stringify({
+        system: '公共提示',
+        messages: Array.from({ length: order }, (_, index) => ({ role: 'user', content: `消息${index + 1}` }))
+      })
+    }
+  ]
 })
 
 async function mountSetup(props: Props) {
   let state!: State
-  const setup = (ConversationLogTimeline as unknown as { setup: (_props: object, _context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({ setup(_props, context) { state = setup(props, { ...context, expose: vi.fn() }); return () => null } }))
+  const setup = (ConversationLogTimeline as unknown as { setup: (_props: object, _context: SetupContext) => State })
+    .setup
+  await renderToString(
+    createSSRApp({
+      setup(_props, context) {
+        state = setup(props, { ...context, expose: vi.fn() })
+        return () => null
+      }
+    })
+  )
   await nextTick()
   return state
 }
@@ -33,14 +64,19 @@ describe('会话时间线按需加载', () => {
       { ...summary('main'), status: 'processing', startedAt: 1000, promptPreview: '检查主线问题' },
       { ...summary('side', 2), status: 'retrying', startedAt: 61000, promptPreview: '检查旁路问题' }
     ]
-    vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve({ ...detail(id), summary: requests.find(item => item.requestId === id)! }))
+    vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id =>
+      Promise.resolve({ ...detail(id), summary: requests.find(item => item.requestId === id)! })
+    )
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     const duration = state.requestDuration as (item: SystemLogSummary) => string
     ;(state.now as Ref<number>).value = 66000
     expect(duration(requests[0]!)).toBe('已运行 1分5秒')
     expect(duration(requests[1]!)).toBe('已运行 5秒')
-    expect(get<{ summary: SystemLogSummary }[]>(state, 'rows').map(row => row.summary.promptPreview)).toEqual(['检查主线问题', '检查旁路问题'])
+    expect(get<{ summary: SystemLogSummary }[]>(state, 'rows').map(row => row.summary.promptPreview)).toEqual([
+      '检查主线问题',
+      '检查旁路问题'
+    ])
     ;(state.now as Ref<number>).value = 126000
     expect(duration(requests[0]!)).toBe('已运行 2分5秒')
     expect(duration({ ...requests[1]!, status: 'completed', endedAt: 66000, durationMs: 5000 })).toBe('耗时 5秒')
@@ -52,7 +88,9 @@ describe('会话时间线按需加载', () => {
 
   it('折叠调用的旧详情不能覆盖最新终态和耗时', async () => {
     const requests = [{ ...summary('done'), endedAt: 5001, durationMs: 5000 }, summary('latest', 2)]
-    vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve({ ...detail(id), summary: { ...summary(id), status: 'processing' } }))
+    vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id =>
+      Promise.resolve({ ...detail(id), summary: { ...summary(id), status: 'processing' } })
+    )
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     const row = get<{ active: boolean; summary: SystemLogSummary; status: { label: string } }[]>(state, 'rows')[0]!
@@ -63,7 +101,9 @@ describe('会话时间线按需加载', () => {
 
   it('只加载展开轮次及前序，重复刷新复用正文', async () => {
     const requests = Array.from({ length: 6 }, (_, index) => summary(String(index + 1), index + 1))
-    const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve(detail(id, Number(id))))
+    const fetch = vi
+      .spyOn(observabilityApi, 'getSystemLog')
+      .mockImplementation(id => Promise.resolve(detail(id, Number(id))))
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     expect(fetch.mock.calls.map(([id]) => id).sort()).toEqual(['5', '6'])
@@ -76,7 +116,9 @@ describe('会话时间线按需加载', () => {
 
   it('加载更早摘要时不下载折叠轮次正文', async () => {
     const requests = Array.from({ length: 6 }, (_, index) => summary(String(index + 1), index + 1))
-    const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve(detail(id, Number(id))))
+    const fetch = vi
+      .spyOn(observabilityApi, 'getSystemLog')
+      .mockImplementation(id => Promise.resolve(detail(id, Number(id))))
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     await (state.loadEarlier as () => Promise<void>)()
@@ -85,7 +127,9 @@ describe('会话时间线按需加载', () => {
   })
 
   it('一轮读取失败不阻断前序加载，重试后清除错误', async () => {
-    const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => id === 'bad' ? Promise.reject(new Error('读取失败')) : Promise.resolve(detail(id)))
+    const fetch = vi
+      .spyOn(observabilityApi, 'getSystemLog')
+      .mockImplementation(id => (id === 'bad' ? Promise.reject(new Error('读取失败')) : Promise.resolve(detail(id))))
     const state = await mountSetup({ groupKey: 'conversation', requests: [summary('ok'), summary('bad', 2)] })
     await (state.loadOpened as () => Promise<void>)()
     const store = useLogsStore()

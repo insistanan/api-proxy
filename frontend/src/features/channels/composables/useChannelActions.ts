@@ -44,7 +44,10 @@ export function useChannelActions(notify: ToastFn) {
       await channelStore.refreshChannels(tab)
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onAuthError?.(error)
-      notify(`变更已写入，但刷新渠道失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态`, 'warning')
+      notify(
+        `变更已写入，但刷新渠道失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态`,
+        'warning'
+      )
     }
   }
 
@@ -97,9 +100,14 @@ export function useChannelActions(notify: ToastFn) {
     const tab = dialogStore.channelType
     const editingIndex = dialogStore.editingChannel?.index ?? null
     const expectedChannelId = dialogStore.editingChannel?.id
-    return mutate('isSavingChannel', tab,
+    return mutate(
+      'isSavingChannel',
+      tab,
       () => channelStore.saveChannel(channel, editingIndex, { ...options, expectedChannelId }, tab),
-      '变更', dialogStore.closeAddChannelModal, onAuthError)
+      '变更',
+      dialogStore.closeAddChannelModal,
+      onAuthError
+    )
   }
 
   const deleteChannel = async (
@@ -107,13 +115,21 @@ export function useChannelActions(notify: ToastFn) {
     expectedId: string,
     onAuthError?: (error: unknown) => void,
     tab: ApiTab = channelStore.activeTab
-  ): Promise<void> => mutate('isDeletingChannel', tab,
-    () => channelStore.deleteChannel(channelId, expectedId, tab), '删除', () => {}, onAuthError)
+  ): Promise<void> =>
+    mutate(
+      'isDeletingChannel',
+      tab,
+      () => channelStore.deleteChannel(channelId, expectedId, tab),
+      '删除',
+      () => {},
+      onAuthError
+    )
 
   const pingChannel = async (channelId: number, tab?: ApiTab): Promise<void> => {
     try {
       const result = await channelStore.pingChannel(channelId, tab)
-      if (result.success && tab && tab !== channelStore.activeTab) notify(`${tab} 渠道延迟 ${result.latency} ms`, 'info')
+      if (result.success && tab && tab !== channelStore.activeTab)
+        notify(`${tab} 渠道延迟 ${result.latency} ms`, 'info')
     } catch (error) {
       notify(`延迟测试失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
     }

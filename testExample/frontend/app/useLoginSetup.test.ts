@@ -4,12 +4,19 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useLoginSetup } from '@/app/useLoginSetup'
 import { useAuthStore } from '@/shared/stores/auth'
 
-beforeEach(() => { setActivePinia(createPinia()); localStorage.clear() })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  localStorage.clear()
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe('首次设置控制台密码', () => {
   it('发现旧配置后使用原密钥验证，成功后返回新密码供登录', async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(new Response('{"setupRequired":true,"accessKeyRequired":false,"loginKeyRequired":true}'))
       .mockResolvedValueOnce(new Response('{"configured":true}'))
     vi.stubGlobal('fetch', fetch)
@@ -18,7 +25,10 @@ describe('首次设置控制台密码', () => {
     expect(setup.setupRequired.value).toBe(true)
     setup.newLoginKey.value = setup.confirmLoginKey.value = 'new-console-password'
     await expect(setup.setup('old-proxy-key')).resolves.toBe('new-console-password')
-    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ accessKey: 'old-proxy-key', loginKey: 'new-console-password' })
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+      accessKey: 'old-proxy-key',
+      loginKey: 'new-console-password'
+    })
     expect(setup.setupRequired.value).toBe(false)
     expect(setup.newLoginKey.value).toBe('')
     expect(setup.confirmLoginKey.value).toBe('')
@@ -50,9 +60,15 @@ describe('首次设置控制台密码', () => {
   })
 
   it('写入已提交的错误切换到登录，不能重复初始化', async () => {
-    vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce(new Response('{"error":"同步失败","committed":true}', { status: 500 }))
-      .mockResolvedValueOnce(new Response('{"setupRequired":false,"accessKeyRequired":false,"loginKeyRequired":false}')))
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response('{"error":"同步失败","committed":true}', { status: 500 }))
+        .mockResolvedValueOnce(
+          new Response('{"setupRequired":false,"accessKeyRequired":false,"loginKeyRequired":false}')
+        )
+    )
     const setup = useLoginSetup()
     setup.setupRequired.value = true
     setup.newLoginKey.value = setup.confirmLoginKey.value = 'new-console-password'
@@ -64,7 +80,8 @@ describe('首次设置控制台密码', () => {
 
 describe('全新配置与部分配置', () => {
   it('同时提交新代理密钥与两次确认的浏览器密码', async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(new Response('{"setupRequired":true,"accessKeyRequired":true,"loginKeyRequired":true}'))
       .mockResolvedValueOnce(new Response('{"configured":true}'))
     vi.stubGlobal('fetch', fetch)
@@ -73,12 +90,16 @@ describe('全新配置与部分配置', () => {
     expect(setup.accessKeyRequired.value).toBe(true)
     setup.newLoginKey.value = setup.confirmLoginKey.value = 'new-console-password'
     await expect(setup.setup('new-proxy-key')).resolves.toBe('new-console-password')
-    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ accessKey: 'new-proxy-key', loginKey: 'new-console-password' })
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+      accessKey: 'new-proxy-key',
+      loginKey: 'new-console-password'
+    })
     expect(setup.accessKeyRequired.value).toBe(false)
   })
 
   it('只缺代理密钥时验证已有浏览器密码，无需重复确认', async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(new Response('{"setupRequired":true,"accessKeyRequired":true,"loginKeyRequired":false}'))
       .mockResolvedValueOnce(new Response('{"configured":true}'))
     vi.stubGlobal('fetch', fetch)

@@ -12,20 +12,9 @@
         @keyup.enter="emit('refresh')"
       />
 
-      <UiSelect
-        v-model="kindFilter"
-        :items="kindItems"
-        label="类型"
-        placeholder="全部类型"
-        class="filter-field"
-      />
+      <UiSelect v-model="kindFilter" :items="kindItems" label="类型" placeholder="全部类型" class="filter-field" />
 
-      <UiSelect
-        v-model="statusFilter"
-        :items="statusItems"
-        label="状态"
-        class="filter-field"
-      />
+      <UiSelect v-model="statusFilter" :items="statusItems" label="状态" class="filter-field" />
 
       <UiSelect
         v-model="orderMode"
@@ -39,12 +28,16 @@
         刷新
       </UiButton>
 
-      <div class="conversation-count text-sm text-muted-foreground">
-        本页 {{ count }} 条 · 共 {{ total }} 条
-      </div>
+      <div class="conversation-count text-sm text-muted-foreground">本页 {{ count }} 条 · 共 {{ total }} 条</div>
 
       <span class="h-5 w-px bg-border/80 hidden sm:inline-block" aria-hidden="true"></span>
-      <UiButton color="error" prepend-icon="mdi-delete" variant="tonal" :disabled="count === 0" @click="emit('delete-all')">
+      <UiButton
+        color="error"
+        prepend-icon="mdi-delete"
+        variant="tonal"
+        :disabled="count === 0"
+        @click="emit('delete-all')"
+      >
         清空全部
       </UiButton>
     </div>
@@ -58,7 +51,10 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import type { ConversationKind } from '@/types'
 import { API_TABS } from '@/features/channels'
-import type { ConversationOrderMode, ConversationStatusFilter } from '@/features/observability/utils/conversationPresentation'
+import type {
+  ConversationOrderMode,
+  ConversationStatusFilter
+} from '@/features/observability/utils/conversationPresentation'
 
 const searchText = defineModel<string>('searchText', { required: true })
 const kindFilter = defineModel<ConversationKind | null>('kindFilter', { required: true })

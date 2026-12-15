@@ -1,10 +1,28 @@
 <template>
   <div class="agent-config-page piagent-page">
-    <DraftGuard :dirty="providersDirty || settingsDirty || promptState.dirty" :busy="loading || editorBusy || promptState.busy" />
+    <DraftGuard
+      :dirty="providersDirty || settingsDirty || promptState.dirty"
+      :busy="loading || editorBusy || promptState.busy"
+    />
     <AgentConfigHeader title="pi 配置">
       <template #default>
-        <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="editorBusy || deleteProviderDialog" @click="requestReload">刷新</UiButton>
-        <UiButton variant="outlined" prepend-icon="mdi-content-save" :loading="savingProvider || savingSettings" :disabled="!saveScope || actionBlocked || reloadRequired" :title="saveScope" @click="saveChanges">{{ selectedDirty ? settingsDirty ? '保存供应商与默认模型' : '保存当前供应商' : '保存默认模型' }}</UiButton>
+        <UiButton
+          variant="text"
+          prepend-icon="mdi-refresh"
+          :loading="loading"
+          :disabled="editorBusy || deleteProviderDialog"
+          @click="requestReload"
+          >刷新</UiButton
+        >
+        <UiButton
+          variant="outlined"
+          prepend-icon="mdi-content-save"
+          :loading="savingProvider || savingSettings"
+          :disabled="!saveScope || actionBlocked || reloadRequired"
+          :title="saveScope"
+          @click="saveChanges"
+          >{{ selectedDirty ? (settingsDirty ? '保存供应商与默认模型' : '保存当前供应商') : '保存默认模型' }}</UiButton
+        >
       </template>
     </AgentConfigHeader>
 
@@ -21,7 +39,11 @@
     </UiAlert>
 
     <UiAlert v-if="reloadRequired" type="warning" class="mb-3">配置已写入，请刷新核对后再进行修改。</UiAlert>
-    <p v-if="providersDirty || settingsDirty || promptState.dirty" class="mb-3 break-all text-sm text-warning" role="status">
+    <p
+      v-if="providersDirty || settingsDirty || promptState.dirty"
+      class="mb-3 break-all text-sm text-warning"
+      role="status"
+    >
       未保存 · {{ dirtyLabels.join('、') }}
     </p>
     <ToolInstallBanner tool="pi" class="mb-4" />
@@ -34,7 +56,12 @@
       <UiBadge v-else size="x-small" color="success" label>可写</UiBadge>
     </AgentConfigLocation>
 
-    <fieldset v-if="!disabled && status && loaded" :disabled="actionBlocked || reloadRequired" :inert="actionBlocked || reloadRequired" class="agent-config-editor">
+    <fieldset
+      v-if="!disabled && status && loaded"
+      :disabled="actionBlocked || reloadRequired"
+      :inert="actionBlocked || reloadRequired"
+      class="agent-config-editor"
+    >
       <!-- 默认模型设置（置顶，方便快速选定启动模型） -->
       <PiAgentModelSettingsCard
         v-model="modelSettings"
@@ -76,7 +103,12 @@
           @select-channel="applyDirectChannel"
         />
         <template #empty>
-          <EmptyState variant="panel" icon="mdi-server-network" title="选择一个供应商或创建新的供应商" description="从左侧选择已有供应商，或点击“添加供应商”新建一个再填写协议、密钥与模型。" />
+          <EmptyState
+            variant="panel"
+            icon="mdi-server-network"
+            title="选择一个供应商或创建新的供应商"
+            description="从左侧选择已有供应商，或点击“添加供应商”新建一个再填写协议、密钥与模型。"
+          />
         </template>
       </AgentProviderLayout>
     </fieldset>
@@ -164,12 +196,22 @@ const thinkingLevelsSettings = [
 ]
 
 const providers = ref<EditableProvider[]>([])
-const providerList = computed(() => providers.value.map(provider => ({
-  key: provider.localId, id: provider.id, title: provider.name || provider.id,
-  badge: provider.apiKeyPresent ? { color: 'success', text: '密钥' } : provider.hasOAuth ? { color: 'info', text: 'OAuth' } : undefined
-})))
+const providerList = computed(() =>
+  providers.value.map(provider => ({
+    key: provider.localId,
+    id: provider.id,
+    title: provider.name || provider.id,
+    badge: provider.apiKeyPresent
+      ? { color: 'success', text: '密钥' }
+      : provider.hasOAuth
+        ? { color: 'info', text: 'OAuth' }
+        : undefined
+  }))
+)
 const providerBaselines = ref<Record<string, string>>({})
-const dirtyProviders = computed(() => providers.value.filter(provider => providerBaselines.value[provider.localId] !== JSON.stringify(provider)))
+const dirtyProviders = computed(() =>
+  providers.value.filter(provider => providerBaselines.value[provider.localId] !== JSON.stringify(provider))
+)
 const providersDirty = computed(() => !!dirtyProviders.value.length)
 const selectedProviderId = ref('')
 const providersRevision = ref('')
@@ -185,16 +227,39 @@ const providerToDelete = ref<{
 } | null>(null)
 const testing = ref(false)
 const discovering = ref(false)
-const modelSettings = ref<PiAgentModelSettings>({ defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] })
+const modelSettings = ref<PiAgentModelSettings>({
+  defaultProvider: '',
+  defaultModel: '',
+  defaultThinkingLevel: '',
+  enabledModels: []
+})
 const { dirty: settingsDirty, markSaved: markSettingsSaved } = useDraftSnapshot(() => modelSettings.value)
 const settingsRevision = ref('')
 const savingSettings = ref(false)
 const { importing, importModels } = useProxyModelImport(
-  message => { notice.value = { visible: true, type: 'success', message } },
+  message => {
+    notice.value = { visible: true, type: 'success', message }
+  },
   (error, fallback) => handleApiError(error, fallback)
 )
-const editorBusy = computed(() => savingProvider.value || savingSettings.value || deletingProvider.value || testing.value || discovering.value || importing.value || protocolLoading.value)
-const actionBlocked = computed(() => editorBusy.value || loading.value || deleteProviderDialog.value || disabled.value || status.value?.writable === false)
+const editorBusy = computed(
+  () =>
+    savingProvider.value ||
+    savingSettings.value ||
+    deletingProvider.value ||
+    testing.value ||
+    discovering.value ||
+    importing.value ||
+    protocolLoading.value
+)
+const actionBlocked = computed(
+  () =>
+    editorBusy.value ||
+    loading.value ||
+    deleteProviderDialog.value ||
+    disabled.value ||
+    status.value?.writable === false
+)
 const notify = (message: string, type: 'success' | 'error' | 'warning' = 'success') => {
   notice.value = { visible: true, type, message }
 }
@@ -214,15 +279,21 @@ const selectedBaseline = computed<EditableProvider | undefined>(() => {
 })
 const savedModelSettings = ref<PiAgentModelSettings>()
 const providerLabel = (provider: EditableProvider) => `供应商 ${provider.id || provider.name || '未命名'}`
-const saveScope = computed(() => [
-  selectedDirty.value && selectedProvider.value && providerLabel(selectedProvider.value),
-  settingsDirty.value && '默认模型'
-].filter(Boolean).join('、'))
-const dirtyLabels = computed(() => [
-  ...dirtyProviders.value.map(providerLabel),
-  settingsDirty.value && '默认模型',
-  promptState.value.dirty && '提示词（单独保存）'
-].filter(Boolean))
+const saveScope = computed(() =>
+  [
+    selectedDirty.value && selectedProvider.value && providerLabel(selectedProvider.value),
+    settingsDirty.value && '默认模型'
+  ]
+    .filter(Boolean)
+    .join('、')
+)
+const dirtyLabels = computed(() =>
+  [
+    ...dirtyProviders.value.map(providerLabel),
+    settingsDirty.value && '默认模型',
+    promptState.value.dirty && '提示词（单独保存）'
+  ].filter(Boolean)
+)
 
 function discardSelection() {
   if (reloadRequired.value) return requestReload()
@@ -239,7 +310,10 @@ function discardSelection() {
         }
       }
       if (settingsDirty.value && savedModelSettings.value) {
-        modelSettings.value = { ...savedModelSettings.value, enabledModels: [...savedModelSettings.value.enabledModels] }
+        modelSettings.value = {
+          ...savedModelSettings.value,
+          enabledModels: [...savedModelSettings.value.enabledModels]
+        }
       }
     }
   })
@@ -251,7 +325,9 @@ function requestReload() {
     title: '重新读取 pi 配置？',
     message: '将放弃所有供应商和默认模型修改。提示词草稿不受影响。',
     confirmText: '放弃并重读',
-    action: async () => { await loadAll() }
+    action: async () => {
+      await loadAll()
+    }
   })
 }
 
@@ -294,14 +370,23 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
   provider.baseUrl = provider.api.startsWith('openai-') ? `${proxyBaseUrl}/v1` : proxyBaseUrl
 }
 
-const { selectedType: quickPickType, defaultBaseUrl, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
+const {
+  selectedType: quickPickType,
+  defaultBaseUrl,
+  loading: protocolLoading
+} = useProxyProtocolPick(selectedProviderId, applyProtocol)
 
-const applyDirectChannel = useDirectChannelFill('pi', () => !selectedProvider.value || editorBusy.value || loading.value, ({ protocol, baseUrl, apiKey }) => {
-  const provider = selectedProvider.value!
-  provider.api = piProtocols.apiFor(protocol)
-  provider.baseUrl = baseUrl
-  provider.apiKey = apiKey
-}, notify)
+const applyDirectChannel = useDirectChannelFill(
+  'pi',
+  () => !selectedProvider.value || editorBusy.value || loading.value,
+  ({ protocol, baseUrl, apiKey }) => {
+    const provider = selectedProvider.value!
+    provider.api = piProtocols.apiFor(protocol)
+    provider.baseUrl = baseUrl
+    provider.apiKey = apiKey
+  },
+  notify
+)
 
 const toEditableModel = (m: PiAgentModel): EditableModel => {
   return {
@@ -313,11 +398,18 @@ const toEditableModel = (m: PiAgentModel): EditableModel => {
     reasoning: m.reasoning ?? null,
     contextWindow: m.contextWindow ?? null,
     maxTokens: m.maxTokens ?? null,
-    cost: { input: m.cost?.input ?? null, output: m.cost?.output ?? null, cacheRead: m.cost?.cacheRead ?? null, cacheWrite: m.cost?.cacheWrite ?? null },
-    thinkingLevels: Object.fromEntries(thinkingLevelsList.map(({ key }) => {
-      const value = m.thinkingLevelMap?.[key]
-      return [key, { enabled: value !== null, value: typeof value === 'string' ? value : '' }]
-    })),
+    cost: {
+      input: m.cost?.input ?? null,
+      output: m.cost?.output ?? null,
+      cacheRead: m.cost?.cacheRead ?? null,
+      cacheWrite: m.cost?.cacheWrite ?? null
+    },
+    thinkingLevels: Object.fromEntries(
+      thinkingLevelsList.map(({ key }) => {
+        const value = m.thinkingLevelMap?.[key]
+        return [key, { enabled: value !== null, value: typeof value === 'string' ? value : '' }]
+      })
+    ),
     input: ['text', 'image'].filter(kind => m.input?.includes(kind)),
     headersText: toJSON(m.headers),
     compatText: toJSON(m.compat)
@@ -358,14 +450,18 @@ const toModelObj = (m: EditableModel): Record<string, unknown> => {
   if (Object.values(m.cost).some(v => v !== null && v !== 0)) obj.cost = m.cost
   // 仅 reasoning=true 时写映射：勾选 = 支持（留空取等级名），未勾选 = null（pi 中隐藏该等级）
   if (m.reasoning === true) {
-    obj.thinkingLevelMap = Object.fromEntries(thinkingLevelsList.map(({ key }) => {
-      const { enabled, value } = m.thinkingLevels[key]
-      return [key, enabled ? (value.trim() || key) : null]
-    }))
+    obj.thinkingLevelMap = Object.fromEntries(
+      thinkingLevelsList.map(({ key }) => {
+        const { enabled, value } = m.thinkingLevels[key]
+        return [key, enabled ? value.trim() || key : null]
+      })
+    )
   }
   if (m.input.length) obj.input = m.input
-  const h = parseJSONObject(m.headersText, 'headers'); if (Object.keys(h).length) obj.headers = h
-  const c = parseJSONObject(m.compatText, 'compat'); if (Object.keys(c).length) obj.compat = c
+  const h = parseJSONObject(m.headersText, 'headers')
+  if (Object.keys(h).length) obj.headers = h
+  const c = parseJSONObject(m.compatText, 'compat')
+  if (Object.keys(c).length) obj.compat = c
   return obj
 }
 
@@ -377,9 +473,12 @@ const toProviderObj = (p: EditableProvider): Record<string, unknown> => {
   if (p.baseUrl) obj.baseUrl = p.baseUrl
   if (p.apiKey) obj.apiKey = p.apiKey
   if (p.authHeader !== null) obj.authHeader = p.authHeader
-  const h = parseJSONObject(p.headersText, 'headers'); if (Object.keys(h).length) obj.headers = h
-  const c = parseJSONObject(p.compatText, 'compat'); if (Object.keys(c).length) obj.compat = c
-  const o = parseJSONObject(p.modelOverridesText, 'modelOverrides'); if (Object.keys(o).length) obj.modelOverrides = o
+  const h = parseJSONObject(p.headersText, 'headers')
+  if (Object.keys(h).length) obj.headers = h
+  const c = parseJSONObject(p.compatText, 'compat')
+  if (Object.keys(c).length) obj.compat = c
+  const o = parseJSONObject(p.modelOverridesText, 'modelOverrides')
+  if (Object.keys(o).length) obj.modelOverrides = o
   const blankModel = p.models.find(m => !m.id.trim())
   if (blankModel) throw new Error('模型 ID 不能为空；请填写或删除空模型')
   const models = p.models.map(toModelObj)
@@ -387,22 +486,39 @@ const toProviderObj = (p: EditableProvider): Record<string, unknown> => {
   return obj
 }
 
-const selectProvider = (id: string) => { selectedProviderId.value = id }
+const selectProvider = (id: string) => {
+  selectedProviderId.value = id
+}
 
 const addProvider = () => {
   const draft: EditableProvider = {
-    localId: localID(), persisted: false, id: '', name: '', api: '', baseUrl: '', apiKey: '',
-    authHeader: null, headersText: '', compatText: '', modelOverridesText: '',
-    models: [], hasOAuth: false, apiKeyMasked: '', apiKeyPresent: false
+    localId: localID(),
+    persisted: false,
+    id: '',
+    name: '',
+    api: '',
+    baseUrl: '',
+    apiKey: '',
+    authHeader: null,
+    headersText: '',
+    compatText: '',
+    modelOverridesText: '',
+    models: [],
+    hasOAuth: false,
+    apiKeyMasked: '',
+    apiKeyPresent: false
   }
   providers.value.push(draft)
   selectedProviderId.value = draft.localId
 }
 
 // 手动新增和上游发现的模型只启用文本输入，思考等级由用户选择。
-const newModelDraft = (id: string) => toEditableModel({
-  id, input: ['text'], thinkingLevelMap: Object.fromEntries(thinkingLevelsList.map(({ key }) => [key, null]))
-})
+const newModelDraft = (id: string) =>
+  toEditableModel({
+    id,
+    input: ['text'],
+    thinkingLevelMap: Object.fromEntries(thinkingLevelsList.map(({ key }) => [key, null]))
+  })
 
 const addModel = () => {
   selectedProvider.value?.models.push(newModelDraft(''))
@@ -427,37 +543,45 @@ const saveSelectedProvider = async (): Promise<ClientSaveResult> => {
   const provider = selectedProvider.value
   if (!provider || actionBlocked.value || reloadRequired.value) return 'blocked'
   let written = false
-  const result = await runWithBusy(savingProvider, async () => {
-    if (!provider.id.trim()) throw new Error('供应商标识不能为空')
-    const providerObj = toProviderObj(provider)
-    const existing = providers.value.find(p => p.id === provider.id && p.localId !== provider.localId)
-    if (existing) throw new Error(`供应商 ${provider.id} 已存在`)
-    const request = { revision: providersRevision.value, provider: providerObj }
-    const result = provider.persisted
-      ? await clientConfigApi.updatePiAgentProvider(provider.id, request)
-      : await clientConfigApi.createPiAgentProvider({ ...request, id: provider.id.trim() })
-    providersRevision.value = result.revision
-    notify(`已${provider.persisted ? '更新' : '创建'}供应商 ${provider.id}`)
-    written = true
-    provider.persisted = true
-    provider.id = provider.id.trim()
-    providerBaselines.value[provider.localId] = JSON.stringify(provider)
-    const refreshed = await clientConfigApi.getPiAgentProviders()
-    const saved = refreshed.providers.find(p => p.id === provider.id)
-    if (!saved) throw new Error(`保存后未找到供应商 ${provider.id}`)
-    // 只刷新本次保存的供应商，其余供应商的未保存草稿保留。
-    const updated = { ...toEditableProvider(saved), localId: provider.localId }
-    providers.value = providers.value.map(p => p.localId === provider.localId ? updated : p)
-    providerBaselines.value[provider.localId] = JSON.stringify(updated)
-    return 'saved' as const
-  }, error => {
-    if (written || (error as ApiError)?.committed) reloadRequired.value = true
-    if (written) notify(`供应商已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请勿重复创建`, 'warning')
-    else {
-      handleApiError(error, '保存供应商失败')
-      notice.value.message = providerLabel(provider) + ' · ' + notice.value.message
+  const result = await runWithBusy(
+    savingProvider,
+    async () => {
+      if (!provider.id.trim()) throw new Error('供应商标识不能为空')
+      const providerObj = toProviderObj(provider)
+      const existing = providers.value.find(p => p.id === provider.id && p.localId !== provider.localId)
+      if (existing) throw new Error(`供应商 ${provider.id} 已存在`)
+      const request = { revision: providersRevision.value, provider: providerObj }
+      const result = provider.persisted
+        ? await clientConfigApi.updatePiAgentProvider(provider.id, request)
+        : await clientConfigApi.createPiAgentProvider({ ...request, id: provider.id.trim() })
+      providersRevision.value = result.revision
+      notify(`已${provider.persisted ? '更新' : '创建'}供应商 ${provider.id}`)
+      written = true
+      provider.persisted = true
+      provider.id = provider.id.trim()
+      providerBaselines.value[provider.localId] = JSON.stringify(provider)
+      const refreshed = await clientConfigApi.getPiAgentProviders()
+      const saved = refreshed.providers.find(p => p.id === provider.id)
+      if (!saved) throw new Error(`保存后未找到供应商 ${provider.id}`)
+      // 只刷新本次保存的供应商，其余供应商的未保存草稿保留。
+      const updated = { ...toEditableProvider(saved), localId: provider.localId }
+      providers.value = providers.value.map(p => (p.localId === provider.localId ? updated : p))
+      providerBaselines.value[provider.localId] = JSON.stringify(updated)
+      return 'saved' as const
+    },
+    error => {
+      if (written || (error as ApiError)?.committed) reloadRequired.value = true
+      if (written)
+        notify(
+          `供应商已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请勿重复创建`,
+          'warning'
+        )
+      else {
+        handleApiError(error, '保存供应商失败')
+        notice.value.message = providerLabel(provider) + ' · ' + notice.value.message
+      }
     }
-  })
+  )
   return result ?? (written || reloadRequired.value ? 'committed' : 'failed')
 }
 
@@ -466,8 +590,11 @@ const removeProvider = (localId: string) => {
   if (!provider || savingProvider.value || deletingProvider.value) return
   // 固定确认时的目标与版本，避免后续选择或刷新改变待删除的配置。
   providerToDelete.value = {
-    localId: provider.localId, id: provider.id, name: provider.name,
-    persisted: provider.persisted, revision: providersRevision.value
+    localId: provider.localId,
+    id: provider.id,
+    name: provider.name,
+    persisted: provider.persisted,
+    revision: providersRevision.value
   }
   deleteProviderDialog.value = true
 }
@@ -475,27 +602,31 @@ const removeProvider = (localId: string) => {
 const confirmDeleteProvider = () => {
   const provider = providerToDelete.value
   if (!provider || deletingProvider.value) return
-  return runWithBusy(deletingProvider, async () => {
-    if (provider.persisted) {
-      const result = await clientConfigApi.deletePiAgentProvider(provider.id, provider.revision)
-      providersRevision.value = result.revision
-    }
-    // 仅移除已删除的供应商，保留其他供应商尚未保存的编辑。
-    providers.value = providers.value.filter(p => p.localId !== provider.localId)
-    if (!selectedProvider.value) selectedProviderId.value = providers.value[0]?.localId ?? ''
-    deleteProviderDialog.value = false
-    notify(`已删除供应商 ${provider.name || provider.id || '新供应商'}`)
-  }, error => {
-    handleApiError(error, '删除供应商失败')
-    const apiError = error as ApiError
-    if (apiError?.committed) {
-      reloadRequired.value = true
+  return runWithBusy(
+    deletingProvider,
+    async () => {
+      if (provider.persisted) {
+        const result = await clientConfigApi.deletePiAgentProvider(provider.id, provider.revision)
+        providersRevision.value = result.revision
+      }
+      // 仅移除已删除的供应商，保留其他供应商尚未保存的编辑。
+      providers.value = providers.value.filter(p => p.localId !== provider.localId)
+      if (!selectedProvider.value) selectedProviderId.value = providers.value[0]?.localId ?? ''
       deleteProviderDialog.value = false
-    } else if (apiError?.code === 'revision_conflict' || apiError?.code === 'revision_required') {
-      // 刷新后需重新确认目标，不能重复提交旧版本的删除请求。
-      deleteProviderDialog.value = false
+      notify(`已删除供应商 ${provider.name || provider.id || '新供应商'}`)
+    },
+    error => {
+      handleApiError(error, '删除供应商失败')
+      const apiError = error as ApiError
+      if (apiError?.committed) {
+        reloadRequired.value = true
+        deleteProviderDialog.value = false
+      } else if (apiError?.code === 'revision_conflict' || apiError?.code === 'revision_required') {
+        // 刷新后需重新确认目标，不能重复提交旧版本的删除请求。
+        deleteProviderDialog.value = false
+      }
     }
-  })
+  )
 }
 
 function probeInput(provider: EditableProvider) {
@@ -507,33 +638,45 @@ function probeInput(provider: EditableProvider) {
 const testProvider = () => {
   const provider = selectedProvider.value
   if (!provider || actionBlocked.value) return
-  return runWithBusy(testing, async () => {
-    const result = await clientConfigApi.testPiAgentProvider(provider.id, probeInput(provider))
-    if (result.success) {
-      notify(`连通性测试通过（${result.latencyMs}ms，HTTP ${result.statusCode}）`)
-    } else {
-      notify(result.error || '连通性测试失败', 'error')
+  return runWithBusy(
+    testing,
+    async () => {
+      const result = await clientConfigApi.testPiAgentProvider(provider.id, probeInput(provider))
+      if (result.success) {
+        notify(`连通性测试通过（${result.latencyMs}ms，HTTP ${result.statusCode}）`)
+      } else {
+        notify(result.error || '连通性测试失败', 'error')
+      }
+    },
+    error => {
+      handleApiError(error, '连通性测试失败')
     }
-  }, error => { handleApiError(error, '连通性测试失败') })
+  )
 }
 
 const discoverModels = () => {
   const provider = selectedProvider.value
   if (!provider || actionBlocked.value) return
-  return runWithBusy(discovering, async () => {
-    const result = await clientConfigApi.discoverPiAgentModels(provider.id, probeInput(provider))
-    if (result.success && result.models?.length) {
-      const existing = new Set(provider.models.map(m => m.id).filter(Boolean))
-      for (const modelID of result.models) {
-        if (existing.has(modelID)) continue
-        provider.models.push(newModelDraft(modelID))
-        existing.add(modelID)
+  return runWithBusy(
+    discovering,
+    async () => {
+      const result = await clientConfigApi.discoverPiAgentModels(provider.id, probeInput(provider))
+      if (result.success && result.models?.length) {
+        const existing = new Set(provider.models.map(m => m.id).filter(Boolean))
+        for (const modelID of result.models) {
+          if (existing.has(modelID)) continue
+          provider.models.push(newModelDraft(modelID))
+          existing.add(modelID)
+        }
+        notify(`发现 ${result.models.length} 个模型候选，已加入列表（未保存）`)
+      } else {
+        notify(result.error || '未发现任何模型', 'error')
       }
-      notify(`发现 ${result.models.length} 个模型候选，已加入列表（未保存）`)
-    } else {
-      notify(result.error || '未发现任何模型', 'error')
+    },
+    error => {
+      handleApiError(error, '模型发现失败')
     }
-  }, error => { handleApiError(error, '模型发现失败') })
+  )
 }
 
 function confirmModelBaseline() {
@@ -543,25 +686,29 @@ function confirmModelBaseline() {
 
 const saveModelSettings = async (): Promise<ClientSaveResult> => {
   if (actionBlocked.value || reloadRequired.value) return 'blocked'
-  const result = await runWithBusy(savingSettings, async () => {
-    const result = await clientConfigApi.updatePiAgentModelSettings({
-      revision: settingsRevision.value,
-      settings: {
-        defaultProvider: modelSettings.value.defaultProvider || undefined,
-        defaultModel: modelSettings.value.defaultModel || undefined,
-        defaultThinkingLevel: modelSettings.value.defaultThinkingLevel || undefined,
-        enabledModels: modelSettings.value.enabledModels
-      }
-    })
-    settingsRevision.value = result.revision
-    confirmModelBaseline()
-    notify('默认模型设置已保存')
-    return 'saved' as const
-  }, error => {
-    if ((error as ApiError)?.committed) reloadRequired.value = true
-    handleApiError(error, '保存默认模型失败')
-    notice.value.message = '默认模型 · ' + notice.value.message
-  })
+  const result = await runWithBusy(
+    savingSettings,
+    async () => {
+      const result = await clientConfigApi.updatePiAgentModelSettings({
+        revision: settingsRevision.value,
+        settings: {
+          defaultProvider: modelSettings.value.defaultProvider || undefined,
+          defaultModel: modelSettings.value.defaultModel || undefined,
+          defaultThinkingLevel: modelSettings.value.defaultThinkingLevel || undefined,
+          enabledModels: modelSettings.value.enabledModels
+        }
+      })
+      settingsRevision.value = result.revision
+      confirmModelBaseline()
+      notify('默认模型设置已保存')
+      return 'saved' as const
+    },
+    error => {
+      if ((error as ApiError)?.committed) reloadRequired.value = true
+      handleApiError(error, '保存默认模型失败')
+      notice.value.message = '默认模型 · ' + notice.value.message
+    }
+  )
   return result ?? (reloadRequired.value ? 'committed' : 'failed')
 }
 
@@ -574,10 +721,18 @@ const handleApiError = (error: unknown, fallback: string) => {
     return notice.value.message
   }
   if (apiError?.code === 'revision_conflict' || apiError?.code === 'revision_required') {
-    notice.value = { visible: true, type: 'error', message: '配置版本已失效，当前编辑已保留。请先记录需要保留的修改，再刷新配置后重新编辑' }
+    notice.value = {
+      visible: true,
+      type: 'error',
+      message: '配置版本已失效，当前编辑已保留。请先记录需要保留的修改，再刷新配置后重新编辑'
+    }
     return notice.value.message
   }
-  notice.value = { visible: true, type: apiError?.committed ? 'warning' : 'error', message: error instanceof Error ? apiErrorText(error) : fallback }
+  notice.value = {
+    visible: true,
+    type: apiError?.committed ? 'warning' : 'error',
+    message: error instanceof Error ? apiErrorText(error) : fallback
+  }
   return notice.value.message
 }
 
@@ -585,7 +740,9 @@ const applyProviders = (result: Awaited<ReturnType<typeof clientConfigApi.getPiA
   providersRevision.value = result.revision
   const prevSelectionId = selectedProvider.value?.id ?? ''
   providers.value = result.providers.map(toEditableProvider)
-  providerBaselines.value = Object.fromEntries(providers.value.map(provider => [provider.localId, JSON.stringify(provider)]))
+  providerBaselines.value = Object.fromEntries(
+    providers.value.map(provider => [provider.localId, JSON.stringify(provider)])
+  )
   const target = prevSelectionId ? providers.value.find(p => p.id === prevSelectionId) : undefined
   selectedProviderId.value = target?.localId ?? providers.value[0]?.localId ?? ''
 }
@@ -603,19 +760,26 @@ const applyModelSettings = (result: Awaited<ReturnType<typeof clientConfigApi.ge
 const loadAll = () => {
   if (editorBusy.value || loading.value || deleteProviderDialog.value) return
   loadError.value = ''
-  return runWithBusy(loading, async () => {
-    status.value = await clientConfigApi.getPiAgentStatus()
-    disabled.value = false
-    const [loadedProviders, loadedSettings] = await Promise.all([clientConfigApi.getPiAgentProviders(), clientConfigApi.getPiAgentModelSettings()])
-    applyProviders(loadedProviders)
-    applyModelSettings(loadedSettings)
-    confirmModelBaseline()
-    loaded.value = true
-    reloadRequired.value = false
-    notice.value.visible = false
-  }, error => {
-    loadError.value = handleApiError(error, '加载 pi-agent 配置失败')
-  })
+  return runWithBusy(
+    loading,
+    async () => {
+      status.value = await clientConfigApi.getPiAgentStatus()
+      disabled.value = false
+      const [loadedProviders, loadedSettings] = await Promise.all([
+        clientConfigApi.getPiAgentProviders(),
+        clientConfigApi.getPiAgentModelSettings()
+      ])
+      applyProviders(loadedProviders)
+      applyModelSettings(loadedSettings)
+      confirmModelBaseline()
+      loaded.value = true
+      reloadRequired.value = false
+      notice.value.visible = false
+    },
+    error => {
+      loadError.value = handleApiError(error, '加载 pi-agent 配置失败')
+    }
+  )
 }
 
 onMounted(() => loadAll())

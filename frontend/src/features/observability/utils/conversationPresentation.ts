@@ -25,15 +25,15 @@ export const normalizeConversationPrompts = (item?: ConversationEntry | null): s
     .slice(0, 3)
 }
 
-export const conversationPrompts = (item?: ConversationEntry | null): string[] =>
-  normalizeConversationPrompts(item)
+export const conversationPrompts = (item?: ConversationEntry | null): string[] => normalizeConversationPrompts(item)
 
 export const displayConversationName = (item: ConversationEntry): string =>
   item.name || item.firstPrompt || conversationPrompts(item)[0] || '未命名对话'
 
 export const fallbackModelLabel = (kind: ConversationKind): string => {
   if (kind === 'messages') return 'claude'
-  if (kind === 'responses' || kind === 'chat' || kind === 'images' || kind === 'embeddings' || kind === 'decisions') return 'GPT'
+  if (kind === 'responses' || kind === 'chat' || kind === 'images' || kind === 'embeddings' || kind === 'decisions')
+    return 'GPT'
   if (kind === 'gemini') return 'gemini'
   return '--'
 }

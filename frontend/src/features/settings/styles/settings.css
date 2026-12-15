@@ -17,8 +17,8 @@
   @apply min-w-0 panel-surface p-6;
 }
 
-.settings-content :deep(details:has([aria-invalid=true]) > summary)::after {
-  content: "请检查";
+.settings-content :deep(details:has([aria-invalid='true']) > summary)::after {
+  content: '请检查';
   @apply shrink-0 text-sm text-destructive;
 }
 
@@ -125,7 +125,9 @@
   }
 }
 
-.settings-mobile-nav { display: none; }
+.settings-mobile-nav {
+  display: none;
+}
 
 @media (max-width: 900px) {
   .settings-layout {
@@ -136,8 +138,12 @@
     @apply sticky z-20 min-w-0 overflow-x-auto overscroll-x-contain max-w-full p-1.5 [top:var(--app-header-height,_56px)] bg-background;
   }
 
-  .settings-nav :deep(.settings-desktop-nav) { display: none; }
-  .settings-mobile-nav { display: block; }
+  .settings-nav :deep(.settings-desktop-nav) {
+    display: none;
+  }
+  .settings-mobile-nav {
+    display: block;
+  }
 
   .mode-setting-row {
     @apply items-start flex-col;
@@ -154,8 +160,14 @@
   }
 }
 
-.settings-dirty-dot { @apply [width:7px] [height:7px] ml-2 rounded-full bg-warning; }
-.settings-nav :deep(.ui-list-item) { @apply min-h-11; }
+.settings-dirty-dot {
+  @apply [width:7px] [height:7px] ml-2 rounded-full bg-warning;
+}
+.settings-nav :deep(.ui-list-item) {
+  @apply min-h-11;
+}
 @media (max-width: 600px) {
-  .settings-content { @apply p-4; }
+  .settings-content {
+    @apply p-4;
+  }
 }

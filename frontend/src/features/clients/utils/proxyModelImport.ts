@@ -113,10 +113,7 @@ export interface ClaudeCodeImportDefault {
 const CLAUDE_CODE_FAMILIES = ['fable', 'opus', 'sonnet', 'haiku']
 
 // 每个系列取首个匹配模型；1M 后缀由后端按各系列的设置补齐。
-export function buildClaudeCodeModelDefaults(
-  modelIds: string[],
-  supports1M: boolean
-): ClaudeCodeImportDefault[] {
+export function buildClaudeCodeModelDefaults(modelIds: string[], supports1M: boolean): ClaudeCodeImportDefault[] {
   const result: ClaudeCodeImportDefault[] = []
   const usedFamilies = new Set<string>()
 

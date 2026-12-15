@@ -7,5 +7,6 @@ export const memoStatuses: { value: MemoStatus; title: string; icon: string; ton
   { value: 'cancelled', title: '已取消', icon: 'mdi-close-circle', tone: 'bg-destructive/10 text-destructive' }
 ]
 
-export const memoAccept = '.png,.jpg,.jpeg,.gif,.webp,.bmp,.ico,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.mp3,.mp4,.html,.htm'
+export const memoAccept =
+  '.png,.jpg,.jpeg,.gif,.webp,.bmp,.ico,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.mp3,.mp4,.html,.htm'
 export const statusFor = (status: string) => memoStatuses.find(item => item.value === status)

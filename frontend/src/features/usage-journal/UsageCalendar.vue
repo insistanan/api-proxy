@@ -9,15 +9,26 @@
         <UiButton size="small" variant="outlined" :disabled="year <= firstYear || busy" @click="emit('year', year - 1)">
           上一年
         </UiButton>
-        <UiButton size="small" variant="outlined" :disabled="year >= currentYear || busy" @click="emit('year', year + 1)">
+        <UiButton
+          size="small"
+          variant="outlined"
+          :disabled="year >= currentYear || busy"
+          @click="emit('year', year + 1)"
+        >
           下一年
         </UiButton>
         <UiButton size="small" variant="tonal" color="primary" :disabled="busy" @click="emit('today')">今天</UiButton>
       </div>
     </div>
     <div class="mb-3 flex flex-wrap items-center gap-3 text-sm">
-      <label>查看月份
-        <select class="field-surface ml-2 min-h-9 px-2" :disabled="busy" :value="focusDate.slice(0, 7)" @change="jumpMonth">
+      <label
+        >查看月份
+        <select
+          class="field-surface ml-2 min-h-9 px-2"
+          :disabled="busy"
+          :value="focusDate.slice(0, 7)"
+          @change="jumpMonth"
+        >
           <option v-for="month in months" :key="month.date" :value="month.date.slice(0, 7)">{{ month.name }}</option>
         </select>
       </label>
@@ -31,7 +42,15 @@
         aria-label="每日用量，点击日期查看票据"
         @keydown="moveFocus"
       >
-        <text v-for="weekday in weekdayLabels" :key="weekday.row" x="0" :y="weekday.row * unit + 35" class="weekday-label">{{ weekday.label }}</text>
+        <text
+          v-for="weekday in weekdayLabels"
+          :key="weekday.row"
+          x="0"
+          :y="weekday.row * unit + 35"
+          class="weekday-label"
+        >
+          {{ weekday.label }}
+        </text>
         <text v-for="month in months" :key="month.name" :x="month.x" y="12" class="month-label">{{ month.name }}</text>
         <g
           v-for="(day, i) in days"
@@ -131,7 +150,9 @@ const activeDays = computed(() => props.days.filter(day => day.tokens > 0).lengt
 const maximum = computed(() => Math.max(1, ...props.days.map(day => day.tokens)))
 const months = computed(() =>
   props.days.flatMap((day, index) =>
-    day.date.endsWith('-01') ? [{ date: day.date, name: `${Number(day.date.slice(5, 7))}月`, x: position(index).x - 7 }] : []
+    day.date.endsWith('-01')
+      ? [{ date: day.date, name: `${Number(day.date.slice(5, 7))}月`, x: position(index).x - 7 }]
+      : []
   )
 )
 const selectedDay = computed(() => props.days.find(day => day.date === props.selected))
@@ -139,7 +160,10 @@ const heat = (day: JournalDay) =>
   day.tokens ? Math.max(1, Math.ceil((Math.log1p(day.tokens) / Math.log1p(maximum.value)) * 4)) : 0
 const dayLabel = (day: JournalDay) => `${day.date} · ${formatNumber(day.tokens)} Token · ${coverageText(day)}`
 function position(index: number) {
-  return { x: Math.floor((index + offset.value) / 7) * unit + weekdayOffset + 9, y: ((index + offset.value) % 7) * unit + 32 }
+  return {
+    x: Math.floor((index + offset.value) / 7) * unit + weekdayOffset + 9,
+    y: ((index + offset.value) % 7) * unit + 32
+  }
 }
 
 const scroll = ref<HTMLDivElement>()
@@ -160,9 +184,11 @@ let pausedByUser = false
 let completed = false
 
 function prepare() {
-  const foods = props.days.flatMap((day, index) => day.tokens > 0 ? [index] : [])
+  const foods = props.days.flatMap((day, index) => (day.tokens > 0 ? [index] : []))
   path = planCalendarSnake(props.days.length, offset.value, foods).map(point => ({
-    x: point.column * unit + weekdayOffset + 9, y: point.row * unit + 32, index: point.index
+    x: point.column * unit + weekdayOffset + 9,
+    y: point.row * unit + 32,
+    index: point.index
   }))
 }
 
@@ -215,10 +241,12 @@ function tick(now: number) {
   const current = { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction }
   const length = Math.min(10, 3 + eaten.value.size)
   const tailStep = Math.max(0, step - length + 1)
-  const tail = path[tailStep], tailNext = path[Math.min(tailStep + 1, step)]
+  const tail = path[tailStep],
+    tailNext = path[Math.min(tailStep + 1, step)]
   body.value = [
     { x: tail.x + (tailNext.x - tail.x) * fraction, y: tail.y + (tailNext.y - tail.y) * fraction },
-    ...path.slice(tailStep + 1, step + 1), current
+    ...path.slice(tailStep + 1, step + 1),
+    current
   ]
   if (from !== to) heading.value = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI
   if (travel >= path.length - 1 + 4) {
@@ -279,10 +307,13 @@ watch(
   },
   { immediate: true }
 )
-watch(() => props.days.map(day => `${day.date}:${Number(day.tokens > 0)}`).join(','), (value, previous) => {
-  if (value.slice(0, 4) !== previous.slice(0, 4)) pausedByUser = false
-  start()
-})
+watch(
+  () => props.days.map(day => `${day.date}:${Number(day.tokens > 0)}`).join(','),
+  (value, previous) => {
+    if (value.slice(0, 4) !== previous.slice(0, 4)) pausedByUser = false
+    start()
+  }
+)
 onMounted(() => {
   start()
   document.addEventListener('visibilitychange', visibility)

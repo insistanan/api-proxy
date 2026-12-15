@@ -13,8 +13,13 @@ export async function readSSEStream<T>(
   const failures: unknown[] = []
   let cancellation: Promise<void> | undefined
   // 取消与正常收尾等待同一个结果，避免异步取消错误在函数返回后才到达。
-  const cancel = () => cancellation ??= reader.cancel(options?.signal?.reason).catch(error => { failures.push(error) })
-  const abort = () => { void cancel() }
+  const cancel = () =>
+    (cancellation ??= reader.cancel(options?.signal?.reason).catch(error => {
+      failures.push(error)
+    }))
+  const abort = () => {
+    void cancel()
+  }
   options?.signal?.addEventListener('abort', abort, { once: true })
 
   function line(value: string): boolean {
@@ -22,10 +27,16 @@ export async function readSSEStream<T>(
       if (!data.length) return false
       const payload = data.join('\n')
       data = []
-      if (payload === '[DONE]') { doneMarker = true; return true }
+      if (payload === '[DONE]') {
+        doneMarker = true
+        return true
+      }
       let parsed: T
-      try { parsed = JSON.parse(payload) as T }
-      catch { throw new Error('SSE 事件不是有效的 JSON') }
+      try {
+        parsed = JSON.parse(payload) as T
+      } catch {
+        throw new Error('SSE 事件不是有效的 JSON')
+      }
       onData(parsed)
       return options?.stopWhen?.(parsed) ?? false
     }
@@ -66,9 +77,14 @@ export async function readSSEStream<T>(
     failures.unshift(error)
   } finally {
     options?.signal?.removeEventListener('abort', abort)
-    try { await cancel() } finally { reader.releaseLock() }
+    try {
+      await cancel()
+    } finally {
+      reader.releaseLock()
+    }
   }
-  if (failures.length > 1) throw Object.assign(new Error('读取流失败，取消流时也发生错误'), { cause: failures[0], cleanupError: failures[1] })
+  if (failures.length > 1)
+    throw Object.assign(new Error('读取流失败，取消流时也发生错误'), { cause: failures[0], cleanupError: failures[1] })
   if (failures.length) throw failures[0]
   return { doneMarker }
 }

@@ -47,8 +47,15 @@ function computeLogStats(records: ChannelLogEntry[]) {
     let bucket = buckets.get(x)
     if (!bucket) {
       bucket = {
-        x, success: 0, unfinished: 0, inputTotalTokens: 0, outputTokens: 0,
-        cacheCreationTokens: 0, cacheReadTokens: 0, durationMs: 0, durationCount: 0
+        x,
+        success: 0,
+        unfinished: 0,
+        inputTotalTokens: 0,
+        outputTokens: 0,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        durationMs: 0,
+        durationCount: 0
       }
       buckets.set(x, bucket)
     }
@@ -77,7 +84,8 @@ function buildLogTrendChartOptions(
   points: LogTrendBucket[]
 ): ApexOptions {
   const mode = colors.isDark ? 'dark' : 'light'
-  const axisLabel = trendMode === 'duration' ? (value: number) => value === 0 ? '0' : formatDuration(value) : formatCompactNumber
+  const axisLabel =
+    trendMode === 'duration' ? (value: number) => (value === 0 ? '0' : formatDuration(value)) : formatCompactNumber
   const valueLabel = trendMode === 'duration' ? formatDuration : (value: number) => formatNumber(value)
   const first = points[0]?.x
   const last = points[points.length - 1]?.x
@@ -91,7 +99,13 @@ function buildLogTrendChartOptions(
   }
   return {
     theme: { mode },
-    chart: { background: 'transparent', foreColor: colors.text, toolbar: { show: false }, animations: { enabled: false }, fontFamily: 'inherit' },
+    chart: {
+      background: 'transparent',
+      foreColor: colors.text,
+      toolbar: { show: false },
+      animations: { enabled: false },
+      fontFamily: 'inherit'
+    },
     colors: seriesColors[trendMode],
     dataLabels: { enabled: false },
     plotOptions: { bar: { borderRadius: 2, columnWidth: points.length === 1 ? '20%' : '50%' } },
@@ -99,14 +113,28 @@ function buildLogTrendChartOptions(
     stroke: { show: false },
     grid: { borderColor: colors.grid, strokeDashArray: 3 },
     xaxis: {
-      type: 'datetime', min: first === undefined ? undefined : first - padding,
+      type: 'datetime',
+      min: first === undefined ? undefined : first - padding,
       max: last === undefined ? undefined : last + padding,
       labels: { datetimeUTC: false, format: longRange ? 'MM/dd HH:mm' : 'HH:mm', hideOverlappingLabels: true },
-      axisBorder: { show: false }, axisTicks: { show: false }
+      axisBorder: { show: false },
+      axisTicks: { show: false }
     },
     yaxis: { min: 0, labels: { formatter: axisLabel } },
-    tooltip: { theme: mode, shared: true, intersect: false, x: { format: 'MM/dd HH:mm' }, y: { formatter: valueLabel } },
-    legend: { position: 'top', horizontalAlign: 'right', showForSingleSeries: true, labels: { colors: colors.text }, markers: { strokeWidth: 0, size: 5, shape: 'circle' } },
+    tooltip: {
+      theme: mode,
+      shared: true,
+      intersect: false,
+      x: { format: 'MM/dd HH:mm' },
+      y: { formatter: valueLabel }
+    },
+    legend: {
+      position: 'top',
+      horizontalAlign: 'right',
+      showForSingleSeries: true,
+      labels: { colors: colors.text },
+      markers: { strokeWidth: 0, size: 5, shape: 'circle' }
+    },
     noData: { text: '暂无趋势数据' }
   }
 }
@@ -169,7 +197,8 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
   const logTrendSeries = computed(() => {
     const points = logStats.value.buckets
     const series = (name: string, value: (point: LogTrendBucket) => number | null) => ({
-      name, data: points.map(point => ({ x: point.x, y: value(point) }))
+      name,
+      data: points.map(point => ({ x: point.x, y: value(point) }))
     })
     switch (trendMode.value) {
       case 'tokens':
@@ -177,7 +206,7 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
       case 'cache':
         return [series('读取', point => point.cacheReadTokens), series('写入', point => point.cacheCreationTokens)]
       case 'duration':
-        return [series('平均耗时', point => point.durationCount ? point.durationMs / point.durationCount : null)]
+        return [series('平均耗时', point => (point.durationCount ? point.durationMs / point.durationCount : null))]
       default:
         return [series('成功', point => point.success), series('未成功', point => point.unfinished)]
     }
@@ -196,7 +225,9 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     channelLogs.value = []
     return logReads.run(
       signal => channelsApi.getChannelLogs(channel.kind ?? props.channelType, channel.index, signal),
-      response => { if (showLogsDialog.value) channelLogs.value = response.logs ?? [] },
+      response => {
+        if (showLogsDialog.value) channelLogs.value = response.logs ?? []
+      },
       error => {
         if (!showLogsDialog.value) return
         console.error('加载渠道日志失败', error)
@@ -214,9 +245,23 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
   }
 
   return {
-    showLogsDialog, logsChannel, channelLogs, isLoadingLogs, logsError,
-    trendMode, trendModes, logSummary, logTrendSeries, logTrendChartOptions, openLogsDialog, closeLogsDialog,
-    formatLogTime, getLogStatusColor, formatLogStatus, formatLogBaseUrl,
-    formatLogError, logInputTotalTokens
+    showLogsDialog,
+    logsChannel,
+    channelLogs,
+    isLoadingLogs,
+    logsError,
+    trendMode,
+    trendModes,
+    logSummary,
+    logTrendSeries,
+    logTrendChartOptions,
+    openLogsDialog,
+    closeLogsDialog,
+    formatLogTime,
+    getLogStatusColor,
+    formatLogStatus,
+    formatLogBaseUrl,
+    formatLogError,
+    logInputTotalTokens
   }
 }

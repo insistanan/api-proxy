@@ -14,7 +14,10 @@ interface UseChannelFormValidationDeps {
 }
 
 export function splitChannelBaseUrls(value: string): string[] {
-  return value.split('\n').map(url => url.trim()).filter(Boolean)
+  return value
+    .split('\n')
+    .map(url => url.trim())
+    .filter(Boolean)
 }
 
 function parseUrl(value: string): URL | undefined {
@@ -36,7 +39,8 @@ export function useChannelFormValidation({ props, form, poolsLoading, poolLoadEr
       const invalidUrl = urls.find(url => !parseUrl(url))
       return invalidUrl ? `无效的 URL: ${invalidUrl}` : true
     },
-    proxyUrl: (value: string) => form.proxyMode !== 'custom' || validateProxyUrl(value, '使用独立代理时必须填写代理地址'),
+    proxyUrl: (value: string) =>
+      form.proxyMode !== 'custom' || validateProxyUrl(value, '使用独立代理时必须填写代理地址'),
     maxConcurrency: (value: unknown) => {
       const limit = Number(value)
       return (Number.isSafeInteger(limit) && limit > 0) || '请输入正整数'
@@ -45,20 +49,26 @@ export function useChannelFormValidation({ props, form, poolsLoading, poolLoadEr
     embeddingsDimensions: (value: unknown) => validateEmbeddingsDimensions(value) || true
   }
 
-  const isImagesProtocolValid = computed(() => props.channelType !== 'images' || (
-    isImagesServiceType(form.serviceType) && (form.serviceType !== 'responses' || !!form.responsesModel.trim())
-  ))
+  const isImagesProtocolValid = computed(
+    () =>
+      props.channelType !== 'images' ||
+      (isImagesServiceType(form.serviceType) && (form.serviceType !== 'responses' || !!form.responsesModel.trim()))
+  )
 
-  const isFormValid = computed(() =>
-    !poolsLoading.value && !poolLoadError.value &&
-    rules.maxConcurrency(form.maxConcurrency) === true &&
-    rules.maxBranchConcurrency(form.maxBranchConcurrency) === true &&
-    rules.required(form.name) === true && !!form.serviceType &&
-    !!parseUrl(form.baseUrl) && form.apiKeys.length > 0 &&
-    isImagesProtocolValid.value &&
-    (!form.visionLayerEnabled || !!form.visionLayerChannelId) &&
-    rules.proxyUrl(form.proxyUrl) === true &&
-    (props.channelType !== 'embeddings' || rules.embeddingsDimensions(form.embeddingsDimensions) === true)
+  const isFormValid = computed(
+    () =>
+      !poolsLoading.value &&
+      !poolLoadError.value &&
+      rules.maxConcurrency(form.maxConcurrency) === true &&
+      rules.maxBranchConcurrency(form.maxBranchConcurrency) === true &&
+      rules.required(form.name) === true &&
+      !!form.serviceType &&
+      !!parseUrl(form.baseUrl) &&
+      form.apiKeys.length > 0 &&
+      isImagesProtocolValid.value &&
+      (!form.visionLayerEnabled || !!form.visionLayerChannelId) &&
+      rules.proxyUrl(form.proxyUrl) === true &&
+      (props.channelType !== 'embeddings' || rules.embeddingsDimensions(form.embeddingsDimensions) === true)
   )
 
   return { rules, isFormValid, isImagesProtocolValid }

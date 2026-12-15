@@ -1,16 +1,40 @@
 <template>
-  <ResourceToolbar label="筛选 Skills" class="mb-3" :filtered="!!(query || agentFilter || groupFilter || aiSelectedIds)" @reset="reset">
+  <ResourceToolbar
+    label="筛选 Skills"
+    class="mb-3"
+    :filtered="!!(query || agentFilter || groupFilter || aiSelectedIds)"
+    @reset="reset"
+  >
     <template #search>
-      <slot ></slot>
+      <slot></slot>
     </template>
     <template #filters>
-      <label class="flex items-center gap-1.5 py-2 text-sm"><input v-model="mergeCopies" type="checkbox" class="accent-primary"/>合并同名技能</label>
-      <UiSelect v-model="agentFilter" class="min-w-0 flex-[1_1_9rem]" density="compact" :items="agentOptions" label="来源" />
-      <UiSelect v-model="groupFilter" class="min-w-0 flex-[1_1_9rem]" density="compact" :items="groupOptions" label="分组" />
+      <label class="flex items-center gap-1.5 py-2 text-sm"
+        ><input v-model="mergeCopies" type="checkbox" class="accent-primary" />合并同名技能</label
+      >
+      <UiSelect
+        v-model="agentFilter"
+        class="min-w-0 flex-[1_1_9rem]"
+        density="compact"
+        :items="agentOptions"
+        label="来源"
+      />
+      <UiSelect
+        v-model="groupFilter"
+        class="min-w-0 flex-[1_1_9rem]"
+        density="compact"
+        :items="groupOptions"
+        label="分组"
+      />
     </template>
     <template #batch>
-      <div v-if="selectedCount > 0" class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-        <span class="text-sm text-muted-foreground" role="status">跨页已选 {{ selectedCount }} 个名称（含同名副本）</span>
+      <div
+        v-if="selectedCount > 0"
+        class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
+      >
+        <span class="text-sm text-muted-foreground" role="status"
+          >跨页已选 {{ selectedCount }} 个名称（含同名副本）</span
+        >
         <div class="flex flex-wrap items-center gap-1">
           <UiButton size="small" variant="tonal" prepend-icon="mdi-account-group-outline" @click="openBatchGroup"
             >设置分组</UiButton
@@ -52,12 +76,30 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import ResourceToolbar from '@/shared/components/layout/ResourceToolbar.vue'
-import { batchRunning, batchStarting, translationInProgress } from '@/features/extensions/skills/composables/translationBatch'
+import {
+  batchRunning,
+  batchStarting,
+  translationInProgress
+} from '@/features/extensions/skills/composables/translationBatch'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
 const { catalog, batch } = useSkillsPage()
-const { searchSession, mergeCopies, aiSelectedIds, query, agentFilter, groupFilter, agentOptions, groupOptions, selectedCount, selectedNames,
-  clearSelection, openBatchGroup, openBatchCopy, openBatchDelete } = catalog
+const {
+  searchSession,
+  mergeCopies,
+  aiSelectedIds,
+  query,
+  agentFilter,
+  groupFilter,
+  agentOptions,
+  groupOptions,
+  selectedCount,
+  selectedNames,
+  clearSelection,
+  openBatchGroup,
+  openBatchCopy,
+  openBatchDelete
+} = catalog
 const translateSelected = () => batch.openBatchTranslation([...selectedNames.value])
 function reset() {
   searchSession.value++

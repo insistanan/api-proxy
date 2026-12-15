@@ -51,9 +51,7 @@ export const defaultContentSafety = (): ContentSafetySettings => ({
   }
 })
 
-export const normalizeContentSafety = (
-  settings: ContentSafetySettings | null | undefined
-): ContentSafetySettings => {
+export const normalizeContentSafety = (settings: ContentSafetySettings | null | undefined): ContentSafetySettings => {
   const defaults = defaultContentSafety()
   if (!settings) return defaults
 
@@ -62,9 +60,7 @@ export const normalizeContentSafety = (
   const credential = settings.credential
   const dangerousCmd = settings.dangerousCmd
 
-  const rawInfoRules = Array.isArray(sensitiveInfo?.enabledRules)
-    ? (sensitiveInfo.enabledRules as string[])
-    : []
+  const rawInfoRules = Array.isArray(sensitiveInfo?.enabledRules) ? (sensitiveInfo.enabledRules as string[]) : []
   const legacyAPIKey = rawInfoRules.includes('api_key')
   const normalizedInfoRules = rawInfoRules.filter(rule => rule !== 'api_key') as SensitiveInfoRule[]
 
@@ -109,7 +105,8 @@ export const normalizeContentSafety = (
       aiGate: {
         ...defaults.dangerousCmd.aiGate,
         ...(dangerousCmd?.aiGate || {}),
-        protocol: dangerousCmd?.aiGate?.protocol === 'systemone' ? 'decisions' : dangerousCmd?.aiGate?.protocol ?? 'chat',
+        protocol:
+          dangerousCmd?.aiGate?.protocol === 'systemone' ? 'decisions' : (dangerousCmd?.aiGate?.protocol ?? 'chat'),
         model: typeof dangerousCmd?.aiGate?.model === 'string' ? dangerousCmd.aiGate.model : '',
         channelId: typeof dangerousCmd?.aiGate?.channelId === 'string' ? dangerousCmd.aiGate.channelId : '',
         waitSeconds:
@@ -138,7 +135,10 @@ export const normalizeContentSafety = (
         ? settings.customRules.rules
             .filter(
               (rule): rule is CustomRuleItem =>
-                rule && typeof rule.name === 'string' && typeof rule.type === 'string' && typeof rule.pattern === 'string'
+                rule &&
+                typeof rule.name === 'string' &&
+                typeof rule.type === 'string' &&
+                typeof rule.pattern === 'string'
             )
             .map(rule => ({ name: rule.name, type: rule.type, pattern: rule.pattern }))
         : []
@@ -154,7 +154,8 @@ const validateCustomRulesForSave = (rules: CustomRuleItem[]): string | null => {
     if (rule.name.length > 64) return `自定义规则名 ${rule.name} 超过 64 个字符`
     if (seenNames.has(rule.name)) return `自定义规则名 ${rule.name} 重复`
     seenNames.add(rule.name)
-    if (!/^[A-Z0-9_]{1,16}$/.test(rule.type)) return `自定义规则 ${rule.name} 的类型前缀只能包含大写字母、数字和下划线（1-16 位）`
+    if (!/^[A-Z0-9_]{1,16}$/.test(rule.type))
+      return `自定义规则 ${rule.name} 的类型前缀只能包含大写字母、数字和下划线（1-16 位）`
     if (seenTypes.has(rule.type)) return `自定义规则类型前缀 ${rule.type} 重复`
     seenTypes.add(rule.type)
     if (!rule.pattern.trim()) return `自定义规则 ${rule.name} 缺少正则表达式`
@@ -175,7 +176,8 @@ export function validateContentSafetyForSave(settings: ContentSafetySettings): s
     if (group.enabled && group.enabledRules.length === 0) return `${label}已启用，但未选择任何规则`
   }
   if (gate.enabled && !dangerousCmd.enabled) return '危险命令 AI 闸门依赖危险命令检测：请先启用危险命令检测'
-  if (customRules.enabled && sensitiveData.mode !== 'mask') return '自定义检测规则依赖可逆脱敏：请将敏感数据处置切换为可逆脱敏'
+  if (customRules.enabled && sensitiveData.mode !== 'mask')
+    return '自定义检测规则依赖可逆脱敏：请将敏感数据处置切换为可逆脱敏'
   if (customRules.enabled && customRules.rules.length === 0) return '自定义检测规则已启用，但没有配置任何规则'
 
   const customRuleError = validateCustomRulesForSave(customRules.rules)

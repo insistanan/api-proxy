@@ -10,11 +10,27 @@ import { useToast } from '@/shared/composables/useToast'
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
 type State = Record<string, unknown>
 const value = <T>(state: State, key: string) => (state[key] as Ref<T>).value
-const entry = (id = 'one', name?: string): ConversationEntry => ({ id, name, apiKind: 'responses', stream: false, firstSeenAt: '', lastSeenAt: '', requestCount: 1, errorCount: 0 })
+const entry = (id = 'one', name?: string): ConversationEntry => ({
+  id,
+  name,
+  apiKind: 'responses',
+  stream: false,
+  firstSeenAt: '',
+  lastSeenAt: '',
+  requestCount: 1,
+  errorCount: 0
+})
 async function setupView() {
   let state!: State
   const setup = (ConversationsView as unknown as { setup: (props: object, context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({ setup(props, context) { state = setup(props, { ...context, expose: vi.fn() }); return () => null } }))
+  await renderToString(
+    createSSRApp({
+      setup(props, context) {
+        state = setup(props, { ...context, expose: vi.fn() })
+        return () => null
+      }
+    })
+  )
   ;(state.conversations as Ref<ConversationEntry[]>).value = [entry()]
   ;(state.openDetailDialog as (item: ConversationEntry) => void)(entry())
   return state
@@ -25,7 +41,11 @@ afterEach(() => vi.restoreAllMocks())
 describe('对话详情命名', () => {
   it('在详情中命名并同步列表和所选会话，保存期间重复提交只发送一次', async () => {
     let finish!: (result: ConversationEntry) => void
-    const save = vi.spyOn(observabilityApi, 'setConversationName').mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const save = vi.spyOn(observabilityApi, 'setConversationName').mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve
+      })
+    )
     const state = await setupView()
     ;(state.detailName as Ref<string>).value = '  新名称  '
     const action = state.saveDetailName as () => Promise<void>
@@ -53,7 +73,11 @@ describe('对话详情命名', () => {
 
   it('保存期间切换到另一对话，晚到响应只更新原列表项', async () => {
     let finish!: (result: ConversationEntry) => void
-    vi.spyOn(observabilityApi, 'setConversationName').mockReturnValue(new Promise(resolve => { finish = resolve }))
+    vi.spyOn(observabilityApi, 'setConversationName').mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve
+      })
+    )
     const state = await setupView()
     ;(state.detailName as Ref<string>).value = '第一条'
     const pending = (state.saveDetailName as () => Promise<void>)()

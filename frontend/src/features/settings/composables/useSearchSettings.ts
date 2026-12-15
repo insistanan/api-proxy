@@ -24,14 +24,18 @@ export function useSearchSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   async function load() {
     if (loading.value || (dirty.value && !reloadRequired.value)) return
     notice.value = null
-    return runWithBusy(loading, async () => {
-      apply(await searchApi.getConfig())
-    }, error => {
-      saved.value = undefined
-      draft.value = undefined
-      markSaved()
-      notice.value = { type: 'error', message: apiErrorText(error) }
-    })
+    return runWithBusy(
+      loading,
+      async () => {
+        apply(await searchApi.getConfig())
+      },
+      error => {
+        saved.value = undefined
+        draft.value = undefined
+        markSaved()
+        notice.value = { type: 'error', message: apiErrorText(error) }
+      }
+    )
   }
 
   function choices(operation: SearchOperation) {
@@ -41,15 +45,27 @@ export function useSearchSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     return [{ title: '按优先级选择', value: '' }, ...options]
   }
 
-  const save = settingsSaver(saving, reloadRequired, notice)(async () => {
-    if (!saved.value || !draft.value) throw new Error('请先加载联网搜索设置')
-    const { maxResults, maxChars, timeoutSeconds } = draft.value
-    for (const [value, limit, label] of [[maxResults, 100, '结果数'], [maxChars, 1000000, '正文字符数'], [timeoutSeconds, 300, '超时秒数']] as const) {
-      if (!Number.isInteger(value) || value < 1 || value > limit) throw new Error(label + '须为 1 至 ' + limit + ' 的整数')
-    }
-    apply(await searchApi.saveConfig({ ...saved.value, ...draft.value }))
-    notice.value = { type: 'success', message: '联网搜索设置已保存' }
-  }, () => loading.value || !dirty.value)
+  const save = settingsSaver(
+    saving,
+    reloadRequired,
+    notice
+  )(
+    async () => {
+      if (!saved.value || !draft.value) throw new Error('请先加载联网搜索设置')
+      const { maxResults, maxChars, timeoutSeconds } = draft.value
+      for (const [value, limit, label] of [
+        [maxResults, 100, '结果数'],
+        [maxChars, 1000000, '正文字符数'],
+        [timeoutSeconds, 300, '超时秒数']
+      ] as const) {
+        if (!Number.isInteger(value) || value < 1 || value > limit)
+          throw new Error(label + '须为 1 至 ' + limit + ' 的整数')
+      }
+      apply(await searchApi.saveConfig({ ...saved.value, ...draft.value }))
+      notice.value = { type: 'success', message: '联网搜索设置已保存' }
+    },
+    () => loading.value || !dirty.value
+  )
 
   return { load, loading, save, choices, draft, notice, dirty }
 }

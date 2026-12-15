@@ -48,7 +48,7 @@ function collectUsage() {
 
 const registered = loadRegistered()
 const usage = collectUsage()
-const unregistered = [...usage.keys()].filter((k) => !registered.has(k))
+const unregistered = [...usage.keys()].filter(k => !registered.has(k))
 
 if (unregistered.length > 0) {
   console.error('[FAIL] 未注册的 mdi 图标 (请先在 src/shared/ui/icon/icons.ts 的 iconMap 注册):')

@@ -4,7 +4,11 @@ import { apiErrorText } from '@/shared/services/http'
 import { fetchHealth } from '@/shared/services/health'
 import { useToast } from '@/shared/composables/useToast'
 import type { ApiTab } from '@/types'
-import { formatDirectChannelBaseUrl, type DirectChannelSelection, type DirectChannelTarget } from '@/features/clients/utils/directChannel'
+import {
+  formatDirectChannelBaseUrl,
+  type DirectChannelSelection,
+  type DirectChannelTarget
+} from '@/features/clients/utils/directChannel'
 
 export function useDirectChannelFill(
   target: DirectChannelTarget,
@@ -60,7 +64,9 @@ export function fetchProxyPort(): Promise<number> {
       }
       throw new Error('健康接口未返回有效的代理端口')
     })
-    .finally(() => { portFetchPromise = null })
+    .finally(() => {
+      portFetchPromise = null
+    })
   return portFetchPromise
 }
 
@@ -73,10 +79,7 @@ export async function fetchProxyBaseUrl(): Promise<string> {
   return `http://localhost:${port}`
 }
 
-export function useProxyConnection(
-  apply: (url: string) => void,
-  responsesEndpoint = false
-) {
+export function useProxyConnection(apply: (url: string) => void, responsesEndpoint = false) {
   const connecting = ref(false)
   const defaultBaseUrl = ref('')
   const { showToast } = useToast()
@@ -86,19 +89,26 @@ export function useProxyConnection(
   }
 
   function preview() {
-    void resolve().then(url => { defaultBaseUrl.value = url })
+    void resolve()
+      .then(url => {
+        defaultBaseUrl.value = url
+      })
       .catch(error => showToast(apiErrorText(error), 'warning'))
   }
 
   async function connect() {
-    return runWithBusy(connecting, async () => {
-      const url = await resolve()
-      defaultBaseUrl.value = url
-      apply(url)
-      showToast(`已填入 ${url}，请核对代理 API 密钥后保存`, 'success')
-    }, (error) => {
-      showToast(error instanceof Error ? error.message : '获取本代理地址失败', 'error')
-    })
+    return runWithBusy(
+      connecting,
+      async () => {
+        const url = await resolve()
+        defaultBaseUrl.value = url
+        apply(url)
+        showToast(`已填入 ${url}，请核对代理 API 密钥后保存`, 'success')
+      },
+      error => {
+        showToast(error instanceof Error ? error.message : '获取本代理地址失败', 'error')
+      }
+    )
   }
 
   return { connecting, defaultBaseUrl, preview, connect }
@@ -109,10 +119,7 @@ export function useProxyConnection(
  *
  * @param onTypeChange 获取代理地址后，同步更新当前客户端草稿
  */
-export function useProxyProtocolPick(
-  providerId: Ref<string>,
-  onTypeChange: (type: ApiTab, baseUrl: string) => void
-) {
+export function useProxyProtocolPick(providerId: Ref<string>, onTypeChange: (type: ApiTab, baseUrl: string) => void) {
   const selectedType = ref<ApiTab | null>(null)
   const defaultBaseUrl = ref('')
   const loading = ref(false)
@@ -121,39 +128,54 @@ export function useProxyProtocolPick(
   let disposed = false
 
   // 连接操作属于发起时的提供商；切换后丢弃未完成结果，并重新选择协议。
-  watch(providerId, () => {
-    revision++
-    selectedType.value = null
-    loading.value = false
-  }, { flush: 'sync' })
+  watch(
+    providerId,
+    () => {
+      revision++
+      selectedType.value = null
+      loading.value = false
+    },
+    { flush: 'sync' }
+  )
 
   // 初始化默认 Base URL
-  fetchProxyBaseUrl().then(url => {
-    if (!disposed) defaultBaseUrl.value = url
-  }).catch(error => { if (!disposed) showToast(`读取代理端口失败：${error instanceof Error ? error.message : String(error)}`, 'error') })
+  fetchProxyBaseUrl()
+    .then(url => {
+      if (!disposed) defaultBaseUrl.value = url
+    })
+    .catch(error => {
+      if (!disposed) showToast(`读取代理端口失败：${error instanceof Error ? error.message : String(error)}`, 'error')
+    })
 
-  watch(selectedType, async (type) => {
-    const current = ++revision
-    if (!type) {
-      loading.value = false
-      return
-    }
-    loading.value = true
-    try {
-      const url = await fetchProxyBaseUrl()
-      if (disposed || revision !== current) return
-      defaultBaseUrl.value = url
-      loading.value = false
-      onTypeChange(type, url)
-    } catch (error) {
-      if (disposed || revision !== current) return
-      selectedType.value = null
-      showToast(`读取代理地址失败：${error instanceof Error ? error.message : String(error)}`, 'error')
-    } finally {
-      if (revision === current) loading.value = false
-    }
-  }, { flush: 'sync' })
-  onScopeDispose(() => { disposed = true; revision++ })
+  watch(
+    selectedType,
+    async type => {
+      const current = ++revision
+      if (!type) {
+        loading.value = false
+        return
+      }
+      loading.value = true
+      try {
+        const url = await fetchProxyBaseUrl()
+        if (disposed || revision !== current) return
+        defaultBaseUrl.value = url
+        loading.value = false
+        onTypeChange(type, url)
+      } catch (error) {
+        if (disposed || revision !== current) return
+        selectedType.value = null
+        showToast(`读取代理地址失败：${error instanceof Error ? error.message : String(error)}`, 'error')
+      } finally {
+        if (revision === current) loading.value = false
+      }
+    },
+    { flush: 'sync' }
+  )
+  onScopeDispose(() => {
+    disposed = true
+    revision++
+  })
 
   return {
     selectedType,

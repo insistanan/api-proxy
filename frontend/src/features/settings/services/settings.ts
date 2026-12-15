@@ -14,22 +14,33 @@ import type {
 } from '@/types'
 
 function readModelSuggestions(entries: ModelSuggestion[]): ModelSuggestion[] {
-  if (!Array.isArray(entries) || entries.some(entry =>
-    !entry || typeof entry.name !== 'string' || !Array.isArray(entry.protocols) ||
-    entry.protocols.some(protocol => typeof protocol !== 'string')
-  )) {
+  if (
+    !Array.isArray(entries) ||
+    entries.some(
+      entry =>
+        !entry ||
+        typeof entry.name !== 'string' ||
+        !Array.isArray(entry.protocols) ||
+        entry.protocols.some(protocol => typeof protocol !== 'string')
+    )
+  ) {
     throw new Error('服务端未返回有效的模型建议列表')
   }
   return entries
 }
 
 export const settingsApi = {
-  exportConfig: () => apiReadResponse('/settings/export', response => {
-    if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
-      throw new Error('服务器未返回配置文件')
-    }
-    return response.blob()
-  }, { cache: 'no-store', signal: AbortSignal.timeout(30_000) }),
+  exportConfig: () =>
+    apiReadResponse(
+      '/settings/export',
+      response => {
+        if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
+          throw new Error('服务器未返回配置文件')
+        }
+        return response.blob()
+      },
+      { cache: 'no-store', signal: AbortSignal.timeout(30_000) }
+    ),
 
   // 获取网关设置
   getSettings: apiEndpoint<AppSettings>('/settings'),
@@ -43,7 +54,10 @@ export const settingsApi = {
   getFingerprintScheduleStatus: apiEndpoint<FingerprintScheduleStatus>('/settings/schedules/fingerprint-status'),
 
   /** 把一份提示词内容写入全部智能体的全局提示词文件，逐项返回结果 */
-  applyPromptToAllAgents: apiJSONEndpoint<{ content: string }, AgentPromptApplyAllResult>('/settings/agent-prompts/apply-all', 'POST'),
+  applyPromptToAllAgents: apiJSONEndpoint<{ content: string }, AgentPromptApplyAllResult>(
+    '/settings/agent-prompts/apply-all',
+    'POST'
+  ),
 
   async getModelSuggestions(signal?: AbortSignal): Promise<ModelSuggestion[]> {
     return readModelSuggestions(await apiRequest<ModelSuggestion[]>('/settings/model-suggestions', { signal }))
@@ -55,7 +69,9 @@ export const settingsApi = {
   },
 
   // 获取 Fuzzy 模式状态
-  getFuzzyMode: apiEndpoint<{ fuzzyModeEnabled: boolean; fuzzyModeByProtocol: Record<ApiTab, boolean> }>('/settings/fuzzy-mode'),
+  getFuzzyMode: apiEndpoint<{ fuzzyModeEnabled: boolean; fuzzyModeByProtocol: Record<ApiTab, boolean> }>(
+    '/settings/fuzzy-mode'
+  ),
 
   // 设置 Fuzzy 模式状态
   async setFuzzyMode(protocol: ApiTab, enabled: boolean): Promise<void> {
@@ -63,7 +79,9 @@ export const settingsApi = {
   },
 
   // 获取各入口协议的熔断机制开关状态
-  getCircuitBreaker: apiEndpoint<{ circuitBreakerEnabled: boolean; circuitBreakerByProtocol: Record<ApiTab, boolean> }>('/settings/circuit-breaker'),
+  getCircuitBreaker: apiEndpoint<{ circuitBreakerEnabled: boolean; circuitBreakerByProtocol: Record<ApiTab, boolean> }>(
+    '/settings/circuit-breaker'
+  ),
 
   // 设置指定入口协议的熔断机制开关
   async setCircuitBreaker(protocol: ApiTab, enabled: boolean): Promise<void> {
@@ -78,6 +96,5 @@ export const settingsApi = {
   // 设置指定入口协议的客户端伪装身份
   async setClientDisguise(protocol: ClientDisguiseProtocol, identity: ClientDisguiseIdentity): Promise<void> {
     await apiJSON('/settings/client-disguise', 'PUT', { protocol, identity })
-  },
-
+  }
 }

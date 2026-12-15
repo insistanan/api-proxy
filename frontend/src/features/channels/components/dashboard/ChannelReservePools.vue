@@ -10,8 +10,18 @@
       :count="pool.channels.length"
       lazy
     >
-      <div v-if="pool.channels.length" class="inactive-pool" :class="{ 'deprecated-pool': pool.status === 'deprecated' }">
-        <div v-for="channel in pool.channels" :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined" :key="channel.id ?? channel.index" class="inactive-channel-row" tabindex="-1">
+      <div
+        v-if="pool.channels.length"
+        class="inactive-pool"
+        :class="{ 'deprecated-pool': pool.status === 'deprecated' }"
+      >
+        <div
+          v-for="channel in pool.channels"
+          :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined"
+          :key="channel.id ?? channel.index"
+          class="inactive-channel-row"
+          tabindex="-1"
+        >
           <!-- 渠道信息 -->
           <div class="channel-info">
             <div class="channel-info-main">
@@ -22,9 +32,12 @@
                 @click="$emit('edit', channel)"
                 @keydown.enter="$emit('edit', channel)"
                 @keydown.space.prevent="$emit('edit', channel)"
-              >{{ channel.name }}</span>
+                >{{ channel.name }}</span
+              >
               <ChannelWebsiteLink :channel="channel" />
-              <span class="text-xs text-muted-foreground/65 ml-2">{{ channelServiceLabel(channelType, channel.serviceType) }}</span>
+              <span class="text-xs text-muted-foreground/65 ml-2">{{
+                channelServiceLabel(channelType, channel.serviceType)
+              }}</span>
               <UiBadge v-if="channel.temporary" size="x-small" color="warning" variant="tonal" class="ml-2">
                 临时 {{ formatDateTimeOr(channel.temporaryUntil) }}
               </UiBadge>
@@ -35,12 +48,7 @@
                 :open-delay="150"
               >
                 <template #activator>
-                  <UiBadge
-                    size="x-small"
-                    color="primary"
-                    variant="flat"
-                    class="ml-2 vision-default-chip"
-                  >
+                  <UiBadge size="x-small" color="primary" variant="flat" class="ml-2 vision-default-chip">
                     <UiIcon start size="12">mdi-image-search-outline</UiIcon>
                     图片
                   </UiBadge>
@@ -96,9 +104,24 @@
                     @click="emit('vision', channel)"
                   />
                   <hr class="border-0 border-t border-border" />
-                  <ChannelActionItem icon="mdi-play-circle" icon-color="success" label="启用" @click="emit('enable', channel)" />
-                  <ChannelActionItem icon="mdi-archive-clock-outline" icon-color="grey" label="移至弃用池" @click="emit('status', channel, 'deprecated')" />
-                  <ChannelActionItem icon="mdi-delete" icon-color="error" label="删除" @click="$emit('delete', channel.index)" />
+                  <ChannelActionItem
+                    icon="mdi-play-circle"
+                    icon-color="success"
+                    label="启用"
+                    @click="emit('enable', channel)"
+                  />
+                  <ChannelActionItem
+                    icon="mdi-archive-clock-outline"
+                    icon-color="grey"
+                    label="移至弃用池"
+                    @click="emit('status', channel, 'deprecated')"
+                  />
+                  <ChannelActionItem
+                    icon="mdi-delete"
+                    icon-color="error"
+                    label="删除"
+                    @click="$emit('delete', channel.index)"
+                  />
                 </UiList>
               </UiMenu>
             </template>
@@ -116,8 +139,16 @@
         </div>
       </div>
 
-      <div v-else-if="pool.status === 'disabled'" class="text-center py-4 text-muted-foreground text-xs">所有渠道都处于活跃状态</div>
-      <EmptyState v-else variant="inline" icon="mdi-archive-outline" title="暂无弃用渠道" description="停用或删除渠道时会先移入这里，可随时恢复。" />
+      <div v-else-if="pool.status === 'disabled'" class="text-center py-4 text-muted-foreground text-xs">
+        所有渠道都处于活跃状态
+      </div>
+      <EmptyState
+        v-else
+        variant="inline"
+        icon="mdi-archive-outline"
+        title="暂无弃用渠道"
+        description="停用或删除渠道时会先移入这里，可随时恢复。"
+      />
     </DisclosureSection>
   </div>
 </template>
@@ -149,17 +180,31 @@ const props = defineProps<{
 }>()
 
 const expanded = reactive({ disabled: false, deprecated: false })
-const pools = computed(() => [
-  {
-    status: 'disabled', channels: props.inactiveChannels, title: '备用渠道',
-    description: '暂不参与调度，启用后回到所属分组。', icon: 'mdi-archive-outline'
-  },
-  {
-    status: 'deprecated', channels: props.deprecatedChannels, title: '弃用渠道',
-    description: '可转为备用或手动删除；弃用超过 3 天后由后台清理。', icon: 'mdi-archive-clock-outline'
+const pools = computed(
+  () =>
+    [
+      {
+        status: 'disabled',
+        channels: props.inactiveChannels,
+        title: '备用渠道',
+        description: '暂不参与调度，启用后回到所属分组。',
+        icon: 'mdi-archive-outline'
+      },
+      {
+        status: 'deprecated',
+        channels: props.deprecatedChannels,
+        title: '弃用渠道',
+        description: '可转为备用或手动删除；弃用超过 3 天后由后台清理。',
+        icon: 'mdi-archive-clock-outline'
+      }
+    ] as const
+)
+watch(
+  () => props.channelType,
+  () => {
+    expanded.disabled = expanded.deprecated = false
   }
-] as const)
-watch(() => props.channelType, () => { expanded.disabled = expanded.deprecated = false })
+)
 
 async function revealChannel(channel: Channel) {
   if (channel.excludeFromConversation) return
@@ -177,7 +222,6 @@ const emit = defineEmits<{
   vision: [channel: Channel]
   status: [channel: Channel, status: ChannelStatus]
 }>()
-
 </script>
 
 <style scoped src="@/features/channels/styles/channel-orchestration.css"></style>

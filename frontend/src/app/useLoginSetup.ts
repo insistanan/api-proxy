@@ -17,8 +17,15 @@ export function useLoginSetup() {
     confirmLoginKey.value = ''
   }
   async function refreshStatus() {
-    const status = await apiRequest<{ setupRequired: boolean; accessKeyRequired: boolean; loginKeyRequired: boolean }>('/auth/status')
-    if (typeof status.setupRequired !== 'boolean' || typeof status.accessKeyRequired !== 'boolean' || typeof status.loginKeyRequired !== 'boolean' || status.setupRequired !== (status.accessKeyRequired || status.loginKeyRequired)) {
+    const status = await apiRequest<{ setupRequired: boolean; accessKeyRequired: boolean; loginKeyRequired: boolean }>(
+      '/auth/status'
+    )
+    if (
+      typeof status.setupRequired !== 'boolean' ||
+      typeof status.accessKeyRequired !== 'boolean' ||
+      typeof status.loginKeyRequired !== 'boolean' ||
+      status.setupRequired !== (status.accessKeyRequired || status.loginKeyRequired)
+    ) {
       throw new Error('登录状态接口返回无效数据')
     }
     setupRequired.value = status.setupRequired
@@ -29,7 +36,10 @@ export function useLoginSetup() {
   async function setup(accessKey: string): Promise<string | null> {
     const key = newLoginKey.value
     errorField.value = 'primary'
-    if (accessKeyRequired.value && (!accessKey || [...accessKey].length > 256 || accessKey.trim() !== accessKey || /\p{Cc}/u.test(accessKey))) {
+    if (
+      accessKeyRequired.value &&
+      (!accessKey || [...accessKey].length > 256 || accessKey.trim() !== accessKey || /\p{Cc}/u.test(accessKey))
+    ) {
       auth.setAuthError('代理 API 密钥不能为空、超过 256 个字符、含控制字符或首尾空格')
       return null
     }
@@ -39,12 +49,25 @@ export function useLoginSetup() {
         auth.setAuthError('新密码须为 12 至 256 个字符，不能含控制字符或首尾空格')
         return null
       }
-      if (key !== confirmLoginKey.value) { errorField.value = 'confirm'; auth.setAuthError('两次输入的浏览器密码不一致'); return null }
-    } else if (!key) { auth.setAuthError('请输入已有浏览器控制台密码'); return null }
-    if (key === accessKey) { auth.setAuthError('浏览器密码不能与代理 API 密钥相同'); return null }
+      if (key !== confirmLoginKey.value) {
+        errorField.value = 'confirm'
+        auth.setAuthError('两次输入的浏览器密码不一致')
+        return null
+      }
+    } else if (!key) {
+      auth.setAuthError('请输入已有浏览器控制台密码')
+      return null
+    }
+    if (key === accessKey) {
+      auth.setAuthError('浏览器密码不能与代理 API 密钥相同')
+      return null
+    }
     errorField.value = undefined
     try {
-      const result = await apiRequest<{ configured: boolean }>('/auth/setup', { method: 'POST', body: JSON.stringify({ accessKey, loginKey: key }) })
+      const result = await apiRequest<{ configured: boolean }>('/auth/setup', {
+        method: 'POST',
+        body: JSON.stringify({ accessKey, loginKey: key })
+      })
       if (result.configured !== true) throw new Error('设置接口未确认保存结果，请刷新页面核对登录状态')
       setupRequired.value = false
       accessKeyRequired.value = false
@@ -57,12 +80,25 @@ export function useLoginSetup() {
         auth.setAuthKeyInput('')
         resetFields()
         await refreshStatus()
-        throw new Error(error.committed ? '密码已写入，但持久化收尾失败。请使用浏览器密码登录，不要重复设置。' : error.message)
+        throw new Error(
+          error.committed ? '密码已写入，但持久化收尾失败。请使用浏览器密码登录，不要重复设置。' : error.message
+        )
       }
-      if (error instanceof ApiError && error.status === 401) errorField.value = accessKeyRequired.value ? 'login' : 'primary'
+      if (error instanceof ApiError && error.status === 401)
+        errorField.value = accessKeyRequired.value ? 'login' : 'primary'
       throw error
     }
   }
 
-  return { errorField, resetFields, setupRequired, accessKeyRequired, loginKeyRequired, newLoginKey, confirmLoginKey, refreshStatus, setup }
+  return {
+    errorField,
+    resetFields,
+    setupRequired,
+    accessKeyRequired,
+    loginKeyRequired,
+    newLoginKey,
+    confirmLoginKey,
+    refreshStatus,
+    setup
+  }
 }

@@ -20,7 +20,12 @@ export function useCountUp(targetValue: Ref<number>) {
       // 从当前显示值续接，避免快速刷新时多条动画同时争写；首次渲染直接展示数据。
       const start = Number(displayValue.value)
       const end = newVal
-      if (oldVal === undefined || start === end || window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
+      if (
+        oldVal === undefined ||
+        start === end ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        document.hidden
+      ) {
         displayValue.value = String(end)
         return
       }

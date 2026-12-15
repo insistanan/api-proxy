@@ -15,19 +15,34 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 type State = Record<string, unknown>
 const value = <T>(state: State, key: string) => (state[key] as Ref<T>).value
-const put = <T>(state: State, key: string, next: T) => { (state[key] as Ref<T>).value = next }
+const put = <T>(state: State, key: string, next: T) => {
+  ;(state[key] as Ref<T>).value = next
+}
 const run = (state: State) => (state.confirmPromotion as () => Promise<void>)()
-const suspended: Channel = { id: 'suspended-id', name: '暂停渠道', serviceType: 'claude', baseUrl: 'https://example.com', apiKeys: [], index: 2, status: 'suspended' }
+const suspended: Channel = {
+  id: 'suspended-id',
+  name: '暂停渠道',
+  serviceType: 'claude',
+  baseUrl: 'https://example.com',
+  apiKeys: [],
+  index: 2,
+  status: 'suspended'
+}
 const setupPromotion = async (dashboardMetrics: ChannelMetrics[] = []) => {
   let state!: State
   const emit = vi.fn()
   const setup = (ChannelOrchestration as unknown as { setup: (props: object, context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({
-    setup(_props, context) {
-      state = setup({ channels: [], currentChannelIndex: 0, channelType: 'messages', dashboardMetrics }, { ...context, emit, expose: vi.fn() })
-      return () => null
-    }
-  }))
+  await renderToString(
+    createSSRApp({
+      setup(_props, context) {
+        state = setup(
+          { channels: [], currentChannelIndex: 0, channelType: 'messages', dashboardMetrics },
+          { ...context, emit, expose: vi.fn() }
+        )
+        return () => null
+      }
+    })
+  )
   const promotion = state.promotionEditor as State
   ;(promotion.openPromotionDialog as (_channel: Channel) => void)(suspended)
   return { state: { ...state, ...promotion }, emit }
@@ -44,9 +59,17 @@ beforeEach(() => {
   promote.mockReset().mockResolvedValue(undefined)
   updateChannel.mockReset().mockResolvedValue(undefined)
   const factory = channelsApi.channelApi.bind(channelsApi)
-  vi.spyOn(channelsApi, 'channelApi').mockImplementation(type => ({ ...factory(type), resumeChannel: resume, setStatus: status, setPromotion: promote, updateChannel }))
+  vi.spyOn(channelsApi, 'channelApi').mockImplementation(type => ({
+    ...factory(type),
+    resumeChannel: resume,
+    setStatus: status,
+    setPromotion: promote,
+    updateChannel
+  }))
 })
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 it('点击爱心只切换指定渠道的保活，写入期间重复点击不重复提交', async () => {
   const { state } = await setupPromotion()
@@ -63,8 +86,14 @@ it('点击爱心只切换指定渠道的保活，写入期间重复点击不重�
 describe('手动恢复渠道', () => {
   it('相同指标快照复用引用，实际变化后才向子组件提供新快照', async () => {
     const metric: ChannelMetrics = {
-      channelIndex: 2, requestCount: 4, successCount: 4, failureCount: 0,
-      successRate: 100, errorRate: 0, consecutiveFailures: 0, latency: 0
+      channelIndex: 2,
+      requestCount: 4,
+      successCount: 4,
+      failureCount: 0,
+      successRate: 100,
+      errorRate: 0,
+      consecutiveFailures: 0,
+      latency: 0
     }
     const metrics = reactive([metric])
     const { state } = await setupPromotion(metrics)
@@ -90,10 +119,19 @@ describe('手动恢复渠道', () => {
   })
 
   it.each(['open', 'half_open'] as const)('配置为 active、运行时为 %s 时点击徽章直接恢复', async circuitState => {
-    const { state, emit } = await setupPromotion([{
-      channelIndex: 2, requestCount: 4, successCount: 0, failureCount: 4,
-      successRate: 0, errorRate: 100, consecutiveFailures: 4, latency: 0, circuitState
-    }])
+    const { state, emit } = await setupPromotion([
+      {
+        channelIndex: 2,
+        requestCount: 4,
+        successCount: 0,
+        failureCount: 4,
+        successRate: 0,
+        errorRate: 100,
+        consecutiveFailures: 4,
+        latency: 0,
+        circuitState
+      }
+    ])
     const channel = { ...suspended, status: 'active' as const }
     await (state.toggleChannelPrimaryStatus as (_channel: Channel) => Promise<void>)(channel)
     expect(status).toHaveBeenCalledExactlyOnceWith(2, 'active', suspended.id)

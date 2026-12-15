@@ -14,10 +14,17 @@
     </template>
 
     <UiList class="channel-quick-menu w-56 max-w-full">
-      <div class="truncate border-b border-border px-3 py-2 text-xs font-semibold text-foreground" :title="channel.name">{{ channel.name }}</div>
+      <div
+        class="truncate border-b border-border px-3 py-2 text-xs font-semibold text-foreground"
+        :title="channel.name"
+      >
+        {{ channel.name }}
+      </div>
       <template v-for="(section, index) in sections" :key="section.title">
         <hr v-if="index" class="my-1 border-0 border-t border-border" />
-        <div class="px-3 pb-0.5 text-[11px] font-medium text-muted-foreground" :class="index ? 'pt-1' : 'pt-1.5'">{{ section.title }}</div>
+        <div class="px-3 pb-0.5 text-[11px] font-medium text-muted-foreground" :class="index ? 'pt-1' : 'pt-1.5'">
+          {{ section.title }}
+        </div>
         <ChannelActionItem
           v-for="action in section.actions"
           :key="action.id"
@@ -36,8 +43,18 @@
 
 <script lang="ts">
 export const channelMenuActions = [
-  'edit', 'duplicate', 'toggleVision', 'copyConfig', 'quickTest', 'ping',
-  'logs', 'promotion', 'resume', 'suspend', 'disable', 'deprecate'
+  'edit',
+  'duplicate',
+  'toggleVision',
+  'copyConfig',
+  'quickTest',
+  'ping',
+  'logs',
+  'promotion',
+  'resume',
+  'suspend',
+  'disable',
+  'deprecate'
 ] as const
 export type ChannelMenuAction = (typeof channelMenuActions)[number]
 </script>
@@ -51,20 +68,23 @@ import { computed, ref } from 'vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import type { Channel } from '@/types'
 
-const props = withDefaults(defineProps<{
-  channel: Channel
-  position?: number
-  total?: number
-  copied?: boolean
-  allowReorder?: boolean
-  allowVision?: boolean
-}>(), {
-  position: 0,
-  total: 1,
-  copied: false,
-  allowReorder: true,
-  allowVision: true
-})
+const props = withDefaults(
+  defineProps<{
+    channel: Channel
+    position?: number
+    total?: number
+    copied?: boolean
+    allowReorder?: boolean
+    allowVision?: boolean
+  }>(),
+  {
+    position: 0,
+    total: 1,
+    copied: false,
+    allowReorder: true,
+    allowVision: true
+  }
+)
 
 // 通用操作统一走 action；排序和删除单独发出事件。
 const emit = defineEmits<{
@@ -84,35 +104,60 @@ type Item = {
 }
 
 const sections = computed<{ title: string; actions: Item[] }[]>(() => [
-  { title: '常用与诊断', actions: [
-    { id: 'edit', icon: 'mdi-pencil', label: '编辑渠道' },
-    { id: 'quickTest', icon: 'mdi-test-tube', label: '快捷测试' },
-    { id: 'ping', icon: 'mdi-speedometer', label: '测试延迟' },
-    { id: 'logs', icon: 'mdi-text-box-search-outline', label: '请求日志' }
-  ] },
-  { title: '配置与排序', actions: [
-    { id: 'duplicate', icon: 'mdi-content-copy', label: '克隆渠道' },
-    props.copied
-      ? { id: 'copyConfig', icon: 'mdi-check', iconColor: 'success', label: '已复制配置' }
-      : { id: 'copyConfig', icon: 'mdi-code-json', label: '复制连接信息（含密钥）' },
-    ...props.allowVision ? [props.channel.visionCapable
-      ? { id: 'toggleVision', icon: 'mdi-check-circle', iconColor: 'success', label: '取消图片理解' }
-      : { id: 'toggleVision', icon: 'mdi-image-search-outline', label: '设为图片理解' }] satisfies Item[] : [],
-    { id: 'promotion', icon: 'mdi-rocket-launch', label: '限时抢优先', disabled: props.position === 0 && props.total <= 1 },
-    ...props.allowReorder ? [
-      { id: 'move', icon: 'mdi-swap-horizontal', label: '移动到分组或位置' },
-      { id: 'moveTop', icon: 'mdi-arrow-collapse-up', label: '置顶', disabled: props.position <= 0 },
-      { id: 'moveBottom', icon: 'mdi-arrow-collapse-down', label: '置底', disabled: props.position >= props.total - 1 }
-    ] satisfies Item[] : []
-  ] },
-  { title: '状态与危险操作', actions: [
-    props.channel.status === 'suspended'
-      ? { id: 'resume', icon: 'mdi-play-circle', iconColor: 'success', label: '恢复（重置指标）' }
-      : { id: 'suspend', icon: 'mdi-pause-circle', iconColor: 'warning', label: '暂停调度' },
-    { id: 'disable', icon: 'mdi-stop-circle', label: '禁用（移至备用池）' },
-    { id: 'deprecate', icon: 'mdi-archive-clock-outline', label: '弃用（移至弃用池）' },
-    { id: 'delete', icon: 'mdi-delete', iconColor: 'error', label: '删除渠道' }
-  ] }
+  {
+    title: '常用与诊断',
+    actions: [
+      { id: 'edit', icon: 'mdi-pencil', label: '编辑渠道' },
+      { id: 'quickTest', icon: 'mdi-test-tube', label: '快捷测试' },
+      { id: 'ping', icon: 'mdi-speedometer', label: '测试延迟' },
+      { id: 'logs', icon: 'mdi-text-box-search-outline', label: '请求日志' }
+    ]
+  },
+  {
+    title: '配置与排序',
+    actions: [
+      { id: 'duplicate', icon: 'mdi-content-copy', label: '克隆渠道' },
+      props.copied
+        ? { id: 'copyConfig', icon: 'mdi-check', iconColor: 'success', label: '已复制配置' }
+        : { id: 'copyConfig', icon: 'mdi-code-json', label: '复制连接信息（含密钥）' },
+      ...(props.allowVision
+        ? ([
+            props.channel.visionCapable
+              ? { id: 'toggleVision', icon: 'mdi-check-circle', iconColor: 'success', label: '取消图片理解' }
+              : { id: 'toggleVision', icon: 'mdi-image-search-outline', label: '设为图片理解' }
+          ] satisfies Item[])
+        : []),
+      {
+        id: 'promotion',
+        icon: 'mdi-rocket-launch',
+        label: '限时抢优先',
+        disabled: props.position === 0 && props.total <= 1
+      },
+      ...(props.allowReorder
+        ? ([
+            { id: 'move', icon: 'mdi-swap-horizontal', label: '移动到分组或位置' },
+            { id: 'moveTop', icon: 'mdi-arrow-collapse-up', label: '置顶', disabled: props.position <= 0 },
+            {
+              id: 'moveBottom',
+              icon: 'mdi-arrow-collapse-down',
+              label: '置底',
+              disabled: props.position >= props.total - 1
+            }
+          ] satisfies Item[])
+        : [])
+    ]
+  },
+  {
+    title: '状态与危险操作',
+    actions: [
+      props.channel.status === 'suspended'
+        ? { id: 'resume', icon: 'mdi-play-circle', iconColor: 'success', label: '恢复（重置指标）' }
+        : { id: 'suspend', icon: 'mdi-pause-circle', iconColor: 'warning', label: '暂停调度' },
+      { id: 'disable', icon: 'mdi-stop-circle', label: '禁用（移至备用池）' },
+      { id: 'deprecate', icon: 'mdi-archive-clock-outline', label: '弃用（移至弃用池）' },
+      { id: 'delete', icon: 'mdi-delete', iconColor: 'error', label: '删除渠道' }
+    ]
+  }
 ])
 
 const trigger = ref<{ $el: HTMLElement }>()
@@ -130,6 +175,10 @@ function activate(action: Item['id']) {
 <style scoped>
 @reference "@/styles/index.css";
 
-.channel-quick-menu { @apply space-y-0.5; }
-.channel-quick-menu :deep(.ui-list-item) { @apply min-h-9 gap-3 px-3 py-2 transition-colors; }
+.channel-quick-menu {
+  @apply space-y-0.5;
+}
+.channel-quick-menu :deep(.ui-list-item) {
+  @apply min-h-9 gap-3 px-3 py-2 transition-colors;
+}
 </style>

@@ -6,14 +6,18 @@ export function useSearchReturn(ids: Ref<string[] | null>, enter: () => () => vo
   const auth = useAuthStore()
   const generation = auth.generation
   let restore: (() => void) | undefined
-  watch(ids, value => {
-    if (generation !== auth.generation) {
-      restore = undefined
-    } else if (value !== null) {
-      restore ??= enter()
-    } else {
-      restore?.()
-      restore = undefined
-    }
-  }, { flush: 'sync' })
+  watch(
+    ids,
+    value => {
+      if (generation !== auth.generation) {
+        restore = undefined
+      } else if (value !== null) {
+        restore ??= enter()
+      } else {
+        restore?.()
+        restore = undefined
+      }
+    },
+    { flush: 'sync' }
+  )
 }

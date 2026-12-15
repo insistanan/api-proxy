@@ -7,12 +7,21 @@ import { channelsApi } from '@/api/channels'
 import ChannelConcurrency from '@/features/channels/components/dashboard/ChannelConcurrency.vue'
 
 const { freeUpdate } = vi.hoisted(() => ({ freeUpdate: vi.fn() }))
-vi.mock('@/features/channels/stores/freeChannels', () => ({ useFreeChannelsStore: () => ({ setBranchConcurrency: freeUpdate }) }))
+vi.mock('@/features/channels/stores/freeChannels', () => ({
+  useFreeChannelsStore: () => ({ setBranchConcurrency: freeUpdate })
+}))
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
 
 type State = Record<string, unknown>
 const value = <T>(state: State, key: string) => (state[key] as Ref<T>).value
-const channel: Channel = { id: 'stable-id', index: 2, name: '测试渠道', serviceType: 'responses', baseUrl: 'https://example.com', apiKeys: [] }
+const channel: Channel = {
+  id: 'stable-id',
+  index: 2,
+  name: '测试渠道',
+  serviceType: 'responses',
+  baseUrl: 'https://example.com',
+  apiKeys: []
+}
 const update = vi.fn()
 beforeEach(() => {
   update.mockReset().mockResolvedValue(undefined)
@@ -26,14 +35,24 @@ async function editor(source = channel) {
   let state!: State
   const emit = vi.fn()
   const setup = (ChannelConcurrency as unknown as { setup: (props: object, context: SetupContext) => State }).setup
-  await renderToString(createSSRApp({
-    setup(_props, context) {
-      state = setup({ channel: source, kind: 'responses', active: 2, title: '分支统计' }, { ...context, emit, expose: vi.fn() })
-      return () => null
-    }
-  }))
+  await renderToString(
+    createSSRApp({
+      setup(_props, context) {
+        state = setup(
+          { channel: source, kind: 'responses', active: 2, title: '分支统计' },
+          { ...context, emit, expose: vi.fn() }
+        )
+        return () => null
+      }
+    })
+  )
   await (state.edit as () => Promise<void>)()
-  return { state, emit, save: state.save as (explicit: boolean) => Promise<void>, draft: state.draft as Ref<string | number | null> }
+  return {
+    state,
+    emit,
+    save: state.save as (explicit: boolean) => Promise<void>,
+    draft: state.draft as Ref<string | number | null>
+  }
 }
 
 describe('渠道分支并发快速设置', () => {
@@ -41,7 +60,12 @@ describe('渠道分支并发快速设置', () => {
     const { state, emit, save, draft } = await editor()
     expect(draft.value).toBe(3)
     let finish!: () => void
-    update.mockImplementation(() => new Promise<void>(resolve => { finish = resolve }))
+    update.mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve
+        })
+    )
     draft.value = '6'
     const pending = save(true)
     await save(false)
@@ -55,14 +79,17 @@ describe('渠道分支并发快速设置', () => {
     expect(channel.maxBranchConcurrency).toBeUndefined()
   })
 
-  it.each(['', '0', '-1', '1.5', 'NaN', 'Infinity', '9007199254740992', null])('拒绝非法值 %s，保留草稿并显示提示', async invalid => {
-    const { state, save, draft } = await editor()
-    draft.value = invalid
-    await save(false)
-    expect(update).not.toHaveBeenCalled()
-    expect(value<boolean>(state, 'editing')).toBe(true)
-    expect(value<string>(state, 'error')).toContain('大于零的整数')
-  })
+  it.each(['', '0', '-1', '1.5', 'NaN', 'Infinity', '9007199254740992', null])(
+    '拒绝非法值 %s，保留草稿并显示提示',
+    async invalid => {
+      const { state, save, draft } = await editor()
+      draft.value = invalid
+      await save(false)
+      expect(update).not.toHaveBeenCalled()
+      expect(value<boolean>(state, 'editing')).toBe(true)
+      expect(value<string>(state, 'error')).toContain('大于零的整数')
+    }
+  )
 
   it('失焦可保存；失败后的重复失焦不重试，Enter 可明确重试', async () => {
     const { state, save, draft } = await editor()

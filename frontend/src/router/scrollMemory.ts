@@ -18,9 +18,7 @@ export function scrollKeyForRoute(route: Pick<RouteLocationNormalized, 'path' | 
 }
 
 export function saveScrollPosition(key: string, y?: number): void {
-  const value = typeof y === 'number'
-    ? y
-    : (typeof window !== 'undefined' ? window.scrollY : 0)
+  const value = typeof y === 'number' ? y : typeof window !== 'undefined' ? window.scrollY : 0
   scrollPositions.set(key, Math.max(0, Math.round(value)))
 }
 
@@ -50,8 +48,8 @@ export function scrollToTopSmooth(key?: string): void {
     scrollPositions.set(key, 0)
   }
   if (typeof window === 'undefined') return
-  const prefersReduced = typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const prefersReduced =
+    typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   window.scrollTo({ top: 0, behavior: prefersReduced ? 'instant' : 'smooth' })
 }
 

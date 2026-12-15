@@ -1,8 +1,11 @@
 <template>
   <AppDialog
-    v-model="copyDialog" :title="copySource ? '复制 Skill 到其他 Agent' : '复制到其他 Agent'"
-    :size="copySource ? 'md' : 'sm'" :busy="copying"
-    :confirm="{ text: '复制', disabled: copyTargets.length === 0 }" @confirm="copySkills"
+    v-model="copyDialog"
+    :title="copySource ? '复制 Skill 到其他 Agent' : '复制到其他 Agent'"
+    :size="copySource ? 'md' : 'sm'"
+    :busy="copying"
+    :confirm="{ text: '复制', disabled: copyTargets.length === 0 }"
+    @confirm="copySkills"
   >
     <div v-if="copySource" class="text-sm mb-4">
       来源：<strong>{{ copySource.name }}</strong
@@ -23,14 +26,24 @@
     <ul v-if="copySource" class="my-3 max-h-32 overflow-auto break-all text-sm">
       <li v-for="location in copyTargetLocations.filter(item => copyTargets.includes(item.key))" :key="location.key">
         {{ location.agent }} · {{ location.path }}
-        <span v-if="skills.some(item => item.name === copySource?.name && item.locationKey === location.key)" class="text-warning">替换同名副本</span>
+        <span
+          v-if="skills.some(item => item.name === copySource?.name && item.locationKey === location.key)"
+          class="text-warning"
+          >替换同名副本</span
+        >
       </li>
     </ul>
     <ul v-else class="mt-3 max-h-48 overflow-auto break-all text-sm">
       <li v-for="name in selectedNames" :key="name">
         {{ name }} · {{ batchSourceFor(name)?.agent || '没有可写来源' }}
         <template v-if="copyTargets.length">
-          → {{ copyTargetLocations.filter(item => item.key !== batchSourceFor(name)?.locationKey && copyTargets.includes(item.key)).map(item => item.agent).join('、') || '无其他目标' }}
+          →
+          {{
+            copyTargetLocations
+              .filter(item => item.key !== batchSourceFor(name)?.locationKey && copyTargets.includes(item.key))
+              .map(item => item.agent)
+              .join('、') || '无其他目标'
+          }}
         </template>
       </li>
     </ul>
@@ -49,6 +62,16 @@ import { sourceName } from '@/features/extensions/skills/composables/skillsCatal
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
 const { catalog } = useSkillsPage()
-const { copyDialog, skills, copySource, copyTargets, copyTargetLocations, copying, copySkills,
-  selectedCount, selectedNames, batchSourceFor } = catalog
+const {
+  copyDialog,
+  skills,
+  copySource,
+  copyTargets,
+  copyTargetLocations,
+  copying,
+  copySkills,
+  selectedCount,
+  selectedNames,
+  batchSourceFor
+} = catalog
 </script>

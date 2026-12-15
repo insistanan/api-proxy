@@ -7,11 +7,12 @@ export const journalTimeZone = 'Asia/Shanghai'
 
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 
-export const countTrees = (counts: Record<string, number>) => Object.values(counts).reduce((sum, count) => sum + count, 0)
+export const countTrees = (counts: Record<string, number>) =>
+  Object.values(counts).reduce((sum, count) => sum + count, 0)
 
 export const inputTotal = (usage: JournalUsage) => usage.inputTotal
 export const allTokens = (usage: JournalUsage) => usage.inputTotal + usage.output
-export const tokenShare = (part: number, total: number) => total ? percent.format(part / total) : '—'
+export const tokenShare = (part: number, total: number) => (total ? percent.format(part / total) : '—')
 
 /**
  * 缓存命中率，口径与请求日志、渠道指标一致（见 shared/utils/tokens）。
@@ -24,15 +25,21 @@ export function cacheHitShare(usage: JournalUsage) {
 
 export function coverageText(day: JournalDay) {
   switch (day.coverage) {
-    case 'unrecorded': return '未记录'
-    case 'partial': return '记录不完整'
-    case 'open': return '更新中'
-    case 'complete': return day.tokens ? '记录完整' : '无用量'
+    case 'unrecorded':
+      return '未记录'
+    case 'partial':
+      return '记录不完整'
+    case 'open':
+      return '更新中'
+    case 'complete':
+      return day.tokens ? '记录完整' : '无用量'
   }
 }
 
 export function ticketVersion(detail: JournalDetail) {
-  return [`第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : ''].filter(Boolean).join(' · ')
+  return [`第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : '']
+    .filter(Boolean)
+    .join(' · ')
 }
 
 export function reportRows(detail: JournalDetail): Array<[string, string]> {
@@ -89,13 +96,21 @@ export async function exportTicket(detail: JournalDetail) {
   }
   context.font = `24px ${font}`
   reportRows(detail).forEach(([label, value], index) => row(label, value, 360 + index * 43))
-  models.forEach((model, index) => row(model.name || '未报告模型', `${formatNumber(model.tokens)} · ${tokenShare(model.tokens, detail.tokens)}`, 765 + index * 44))
+  models.forEach((model, index) =>
+    row(
+      model.name || '未报告模型',
+      `${formatNumber(model.tokens)} · ${tokenShare(model.tokens, detail.tokens)}`,
+      765 + index * 44
+    )
+  )
   context.font = `20px ${font}`
   context.textAlign = 'left'
   context.fillText(ticketVersion(detail), 120, canvas.height - 76, 650)
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => {
-    if (value) resolve(value)
-    else reject(new Error('无法导出 PNG 票据'))
-  }))
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(value => {
+      if (value) resolve(value)
+      else reject(new Error('无法导出 PNG 票据'))
+    })
+  )
   downloadBlob(`用量票据-${detail.date}.png`, blob)
 }

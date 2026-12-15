@@ -104,6 +104,6 @@ export const useDialogStore = defineStore('dialog', () => {
     openEditChannelModal,
     openCopyChannelModal,
     closeAddChannelModal,
-    resetDialogState,
+    resetDialogState
   }
 })

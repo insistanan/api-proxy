@@ -5,6 +5,6 @@
 import { moveFocus } from '@/shared/ui/navigation/moveFocus'
 import { provide, useId } from 'vue'
 import { accordionKey } from '@/shared/ui/navigation/context'
-const props = defineProps<{ multiple?: boolean; }>()
+const props = defineProps<{ multiple?: boolean }>()
 provide(accordionKey, props.multiple ? '' : useId())
 </script>

@@ -5,12 +5,25 @@
         <div class="metrics-visual" tabindex="0">
           <div class="metric-row" :class="successLevel">
             <span class="metric-label">成功</span>
-            <span class="metric-track" aria-hidden="true"><span class="metric-fill" :style="{ width: `${Math.min(100, Math.max(0, recent?.successRate ?? 0))}%` }"></span></span>
-            <strong>{{ !recent?.requestCount || recent.successRate === undefined ? '—' : `${recent.successRate.toFixed(0)}%` }}</strong>
+            <span class="metric-track" aria-hidden="true"
+              ><span
+                class="metric-fill"
+                :style="{ width: `${Math.min(100, Math.max(0, recent?.successRate ?? 0))}%` }"
+              ></span
+            ></span>
+            <strong>{{
+              !recent?.requestCount || recent.successRate === undefined ? '—' : `${recent.successRate.toFixed(0)}%`
+            }}</strong>
           </div>
           <div v-if="showCache" class="metric-row cache-rate">
             <span class="metric-label">缓存</span>
-            <span class="metric-track" aria-hidden="true"><span v-if="cacheRate !== undefined" class="metric-fill" :style="{ width: `${Math.min(100, Math.max(0, cacheRate))}%` }"></span></span>
+            <span class="metric-track" aria-hidden="true"
+              ><span
+                v-if="cacheRate !== undefined"
+                class="metric-fill"
+                :style="{ width: `${Math.min(100, Math.max(0, cacheRate))}%` }"
+              ></span
+            ></span>
             <strong>{{ cacheRate === undefined ? '—' : `${cacheRate.toFixed(0)}%` }}</strong>
           </div>
         </div>
@@ -22,11 +35,11 @@
           <span>{{ formatStats(metrics.timeWindows?.[item.key]) }}</span>
         </div>
         <template v-if="showCache">
-        <div class="text-xs font-bold mt-2 mb-1">缓存统计 (Token)</div>
-        <div v-for="item in windows" :key="item.key" class="metrics-tooltip-row">
-          <span>{{ item.label }}:</span>
-          <span>{{ formatCacheStats(metrics.timeWindows?.[item.key]) }}</span>
-        </div>
+          <div class="text-xs font-bold mt-2 mb-1">缓存统计 (Token)</div>
+          <div v-for="item in windows" :key="item.key" class="metrics-tooltip-row">
+            <span>{{ item.label }}:</span>
+            <span>{{ formatCacheStats(metrics.timeWindows?.[item.key]) }}</span>
+          </div>
         </template>
       </div>
     </UiTooltip>
@@ -65,31 +78,65 @@ const windows = [
 
 const recent = computed(() => props.metrics?.timeWindows?.['15m'])
 const successLevel = computed(() => getRateLevel(recent.value?.requestCount ? recent.value.successRate : undefined))
-const cacheRate = computed(() => shouldShowCacheHitRate(recent.value) ? getCacheHitRate(recent.value) : undefined)
+const cacheRate = computed(() => (shouldShowCacheHitRate(recent.value) ? getCacheHitRate(recent.value) : undefined))
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
-.channel-metrics { @apply min-w-0; }
-.metrics-visual { @apply w-full grid gap-1.5; }
-.metric-row { @apply grid [grid-template-columns:28px_minmax(80px,_1fr)_38px] items-center [gap:9px]; }
-.metric-label { @apply text-muted-foreground; }
-.metric-track { @apply block h-1.5 overflow-hidden rounded-badge [background:color-mix(in_srgb,_var(--foreground)_10%,_transparent)]; }
-.metric-fill { @apply relative block h-full overflow-hidden [border-radius:inherit] [background:currentColor]; }
-.metric-row strong { @apply text-end tabular-nums; }
-.metrics-empty { @apply text-muted-foreground; }
-.metrics-visual strong { @apply [font-weight:650]; }
-.high { @apply [color:var(--metric-success)]; }
-.medium { @apply [color:var(--metric-warning)]; }
-.low { @apply [color:var(--metric-failure)]; }
-.cache-rate { @apply [color:var(--metric-info)]; }
-.metrics-tooltip { @apply [font-size:0.8125rem] [line-height:1.6]; }
-.metrics-tooltip-row { @apply flex justify-between gap-4 [padding:2px_0]; }
-.metrics-tooltip-row span:first-child { @apply opacity-75; }
+.channel-metrics {
+  @apply min-w-0;
+}
+.metrics-visual {
+  @apply w-full grid gap-1.5;
+}
+.metric-row {
+  @apply grid [grid-template-columns:28px_minmax(80px,_1fr)_38px] items-center [gap:9px];
+}
+.metric-label {
+  @apply text-muted-foreground;
+}
+.metric-track {
+  @apply block h-1.5 overflow-hidden rounded-badge [background:color-mix(in_srgb,_var(--foreground)_10%,_transparent)];
+}
+.metric-fill {
+  @apply relative block h-full overflow-hidden [border-radius:inherit] [background:currentColor];
+}
+.metric-row strong {
+  @apply text-end tabular-nums;
+}
+.metrics-empty {
+  @apply text-muted-foreground;
+}
+.metrics-visual strong {
+  @apply [font-weight:650];
+}
+.high {
+  @apply [color:var(--metric-success)];
+}
+.medium {
+  @apply [color:var(--metric-warning)];
+}
+.low {
+  @apply [color:var(--metric-failure)];
+}
+.cache-rate {
+  @apply [color:var(--metric-info)];
+}
+.metrics-tooltip {
+  @apply [font-size:0.8125rem] [line-height:1.6];
+}
+.metrics-tooltip-row {
+  @apply flex justify-between gap-4 [padding:2px_0];
+}
+.metrics-tooltip-row span:first-child {
+  @apply opacity-75;
+}
 
 /* 纹理仅改变表现，百分比仍由真实宽度表达。 */
-[data-palette='pop'] .metric-track { height: 8px; }
+[data-palette='pop'] .metric-track {
+  height: 8px;
+}
 [data-palette='pop'] .metric-fill {
   background-image: repeating-linear-gradient(-55deg, transparent 0 6px, #fff5 6px 9px, transparent 9px 14px);
   background-size: 28px 100%;
@@ -107,19 +154,39 @@ const cacheRate = computed(() => shouldShowCacheHitRate(recent.value) ? getCache
   background: linear-gradient(100deg, transparent 15%, #fff5 50%, transparent 85%);
   transform: translateX(-100%);
 }
-[data-palette='breeze'] .metric-track { height: 5px; }
+[data-palette='breeze'] .metric-track {
+  height: 5px;
+}
 [data-radius='square'] .metric-fill {
   background-image: repeating-linear-gradient(90deg, transparent 0 7px, var(--card) 7px 9px);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .metric-fill { transition: width 320ms var(--ease-out); }
-  [data-palette='pop'] .channel-row.has-live-traffic .metric-fill { animation: metric-stripes 2s linear 3; }
-  .channel-row.has-live-traffic .metric-fill::after { animation: metric-light 3s ease-in-out 2; }
+  .metric-fill {
+    transition: width 320ms var(--ease-out);
+  }
+  [data-palette='pop'] .channel-row.has-live-traffic .metric-fill {
+    animation: metric-stripes 2s linear 3;
+  }
+  .channel-row.has-live-traffic .metric-fill::after {
+    animation: metric-light 3s ease-in-out 2;
+  }
 }
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  [data-palette='pop'] .channel-row:is(:hover, :focus-within) .metric-fill { animation: metric-stripes 2s linear 2; }
-  .channel-row:is(:hover, :focus-within) .metric-fill::after { animation: metric-light 2.4s ease-in-out 1; }
+  [data-palette='pop'] .channel-row:is(:hover, :focus-within) .metric-fill {
+    animation: metric-stripes 2s linear 2;
+  }
+  .channel-row:is(:hover, :focus-within) .metric-fill::after {
+    animation: metric-light 2.4s ease-in-out 1;
+  }
 }
-@keyframes metric-stripes { to { background-position-x: 28px; } }
-@keyframes metric-light { to { transform: translateX(100%); } }
+@keyframes metric-stripes {
+  to {
+    background-position-x: 28px;
+  }
+}
+@keyframes metric-light {
+  to {
+    transform: translateX(100%);
+  }
+}
 </style>

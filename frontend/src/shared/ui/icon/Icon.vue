@@ -3,7 +3,8 @@
     class="ui-icon inline-block shrink-0 fill-current align-middle"
     :class="colorClass(color)"
     :style="{ width: dimension, height: dimension }"
-    focusable="false" viewBox="0 0 24 24"
+    focusable="false"
+    viewBox="0 0 24 24"
     :aria-hidden="$attrs['aria-label'] ? undefined : true"
     :role="$attrs['aria-label'] ? 'img' : undefined"
   >

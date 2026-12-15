@@ -13,8 +13,7 @@ export const useUsageJournal = defineStore('usage-journal', () => {
   let lifetime = 0
   let selection = 0
 
-  const isCurrentSelection = (generation: number, revision: number) =>
-    generation === lifetime && revision === selection
+  const isCurrentSelection = (generation: number, revision: number) => generation === lifetime && revision === selection
 
   function clearCalendar() {
     days.value = []
@@ -55,7 +54,8 @@ export const useUsageJournal = defineStore('usage-journal', () => {
   async function enable(timeZone: string) {
     const generation = lifetime
     const snapshot = await apiRequest<JournalStatus>('/usage-journal/enable', {
-      method: 'POST', body: JSON.stringify({ timeZone })
+      method: 'POST',
+      body: JSON.stringify({ timeZone })
     })
     if (generation !== lifetime) return
     status.value = snapshot

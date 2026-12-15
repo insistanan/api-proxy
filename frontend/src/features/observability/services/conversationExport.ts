@@ -43,17 +43,27 @@ function exportRound(detail: SystemLogDetail, round: number, previous?: TrafficL
   const record = {
     round,
     summary: detail.summary,
-    input: input ? {
-      bodyState: input.bodyState, truncated: input.truncated, originalBytes: input.originalBytes,
-      changes: delta ? { ...delta, top: content(delta.top), body: content(delta.body) } : null
-    } : null,
-    output: output ? {
-      phase: output.phase, bodyState: output.bodyState, truncated: output.truncated,
-      originalBytes: output.originalBytes, body: content(output.body)
-    } : null,
+    input: input
+      ? {
+          bodyState: input.bodyState,
+          truncated: input.truncated,
+          originalBytes: input.originalBytes,
+          changes: delta ? { ...delta, top: content(delta.top), body: content(delta.body) } : null
+        }
+      : null,
+    output: output
+      ? {
+          phase: output.phase,
+          bodyState: output.bodyState,
+          truncated: output.truncated,
+          originalBytes: output.originalBytes,
+          body: content(output.body)
+        }
+      : null,
     attempts: attempts.map(({ request, response, error, headers }) => ({
       attemptId: request?.attemptId ?? response?.attemptId ?? error?.attemptId ?? headers?.attemptId,
-      statusCode: response?.statusCode ?? headers?.statusCode, error: error?.body
+      statusCode: response?.statusCode ?? headers?.statusCode,
+      error: error?.body
     })),
     context: detail.contexts?.find(snapshot => snapshot.phase === input?.phase),
     contextChange: detail.contextChange,
@@ -62,10 +72,16 @@ function exportRound(detail: SystemLogDetail, round: number, previous?: TrafficL
   return { input, record }
 }
 
-export async function exportConversation(key: string, signal: AbortSignal, progress: (done: number, total: number) => void) {
+export async function exportConversation(
+  key: string,
+  signal: AbortSignal,
+  progress: (done: number, total: number) => void
+) {
   const ids = await conversationIds(key, signal)
   const exportedAt = new Date().toISOString()
-  const parts: Array<string | Blob> = [`{"conversationKey":${JSON.stringify(key)},"exportedAt":"${exportedAt}","roundCount":${ids.length},"rounds":[\n`]
+  const parts: Array<string | Blob> = [
+    `{"conversationKey":${JSON.stringify(key)},"exportedAt":"${exportedAt}","roundCount":${ids.length},"rounds":[\n`
+  ]
   let previous: TrafficLog | undefined
   progress(0, ids.length)
   // 按批读取，逐轮编码，只保留上一轮输入用于比较，不挤占页面详情缓存。

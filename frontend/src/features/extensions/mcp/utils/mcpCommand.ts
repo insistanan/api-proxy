@@ -16,7 +16,11 @@ export function parseMcpCommand(text: string): McpConnection & { suggestedName: 
       quote = char
       started = true
     } else if (/\s/.test(char)) {
-      if (started) { tokens.push(token); token = ''; started = false }
+      if (started) {
+        tokens.push(token)
+        token = ''
+        started = false
+      }
     } else if (/[&|<>;`$()]/.test(char)) {
       throw new Error('请粘贴单条启动命令，不支持管道、重定向、变量展开或 shell 运算符')
     } else if (char === '\\' && /[\s"']/.test(text[index + 1] ?? '\u0000')) {
@@ -57,6 +61,9 @@ export function parseMcpCommand(text: string): McpConnection & { suggestedName: 
 }
 
 export function formatMcpCommand(command: string, args: string[] = []): string {
-  return [command, ...args].map(token => !token || /[\s"'\\&|<>;`$()]/.test(token)
-    ? `"${token.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : token).join(' ')
+  return [command, ...args]
+    .map(token =>
+      !token || /[\s"'\\&|<>;`$()]/.test(token) ? `"${token.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : token
+    )
+    .join(' ')
 }

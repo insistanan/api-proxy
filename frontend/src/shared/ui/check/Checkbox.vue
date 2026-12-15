@@ -3,11 +3,15 @@
     ><input
       type="checkbox"
       :checked="checked"
-      :aria-invalid="!!message" :aria-describedby="message || hint ? id : undefined"
+      :aria-invalid="!!message"
+      :aria-describedby="message || hint ? id : undefined"
       :disabled="readonly || disabled"
       class="size-4 shrink-0 accent-primary"
-      @change="change" /><span v-if="label">{{ label }}</span
-    ><slot></slot><span v-if="message || hint" :id="id" :role="message ? 'alert' : undefined">{{ message || hint }}</span></label>
+      @change="change"
+    /><span v-if="label">{{ label }}</span
+    ><slot></slot
+    ><span v-if="message || hint" :id="id" :role="message ? 'alert' : undefined">{{ message || hint }}</span></label
+  >
 </template>
 <script setup lang="ts" generic="T">
 import { computed, useId } from 'vue'

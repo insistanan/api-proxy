@@ -1,5 +1,11 @@
 <template>
-  <DisclosureSection v-model="sourcesExpanded" title="来源与安装位置" :count="locations.length" icon="mdi-folder-open" class="mb-4">
+  <DisclosureSection
+    v-model="sourcesExpanded"
+    title="来源与安装位置"
+    :count="locations.length"
+    icon="mdi-folder-open"
+    class="mb-4"
+  >
     <div class="locations-strip">
       <div class="locations-heading">
         <div>
@@ -7,7 +13,12 @@
             {{ locations.filter(location => location.exists).length }} 个目录可用 · 选择目录筛选来源
           </div>
         </div>
-        <UiButton v-if="agentFilter" variant="text" size="small" prepend-icon="mdi-filter-remove-outline" @click="agentFilter = ''"
+        <UiButton
+          v-if="agentFilter"
+          variant="text"
+          size="small"
+          prepend-icon="mdi-filter-remove-outline"
+          @click="agentFilter = ''"
           >清除来源筛选</UiButton
         >
       </div>
@@ -26,8 +37,14 @@
           >
             <UiIcon icon="mdi-folder-open" size="small" />
             <span class="location-name">{{ sourceName(location.agent) }}</span>
-            <UiBadge size="x-small" label :color="location.exists ? (location.readOnly ? 'info' : 'success') : 'secondary'">
-              {{ location.error ? '读取失败' : location.exists ? (location.readOnly ? '只读' : '可安装') : '目录不存在' }}
+            <UiBadge
+              size="x-small"
+              label
+              :color="location.exists ? (location.readOnly ? 'info' : 'success') : 'secondary'"
+            >
+              {{
+                location.error ? '读取失败' : location.exists ? (location.readOnly ? '只读' : '可安装') : '目录不存在'
+              }}
             </UiBadge>
           </button>
           <p v-if="location.error" class="px-3 pb-2 break-words text-xs text-destructive">{{ location.error }}</p>

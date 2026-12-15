@@ -5,16 +5,27 @@ import type { ChannelLogEntry } from '@/types'
 import { useChannelLogs } from '@/features/channels/composables/useChannelLogs'
 
 const entry = (patch: Partial<ChannelLogEntry>): ChannelLogEntry => ({
-  requestId: 'req', attemptId: `attempt-${Math.random()}`, timestamp: '2026-12-06T10:00:10Z',
-  status: 'completed', success: true, durationMs: 100, apiType: 'Messages',
-  channelIndex: 0, baseUrl: 'https://example.com', keyMask: 'sk-***', retried: false, stream: false,
+  requestId: 'req',
+  attemptId: `attempt-${Math.random()}`,
+  timestamp: '2026-12-06T10:00:10Z',
+  status: 'completed',
+  success: true,
+  durationMs: 100,
+  apiType: 'Messages',
+  channelIndex: 0,
+  baseUrl: 'https://example.com',
+  keyMask: 'sk-***',
+  retried: false,
+  stream: false,
   ...patch
 })
 
 const seriesValues = (viewer: ReturnType<typeof useChannelLogs>, index: number): number[] =>
   (viewer.logTrendSeries.value[index]?.data ?? []).map(point => Number(point.y))
 
-beforeEach(() => { setActivePinia(createPinia()) })
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 describe('渠道日志趋势输入口径', () => {
   it('优先使用后端归一总量，同一分钟内按条累加', () => {

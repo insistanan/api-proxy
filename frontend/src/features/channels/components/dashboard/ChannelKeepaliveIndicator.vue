@@ -20,7 +20,11 @@
         <span>{{ paused ? '缓存保活已暂停' : '缓存保活' }}</span>
         <span v-if="loading" class="text-muted-foreground">读取中…</span>
       </div>
-      <p>{{ paused ? '点击爱心恢复。恢复后，等下一条用户消息再记录上下文。' : '点击爱心暂停此渠道的保活并清除保活上下文。' }}</p>
+      <p>
+        {{
+          paused ? '点击爱心恢复。恢复后，等下一条用户消息再记录上下文。' : '点击爱心暂停此渠道的保活并清除保活上下文。'
+        }}
+      </p>
       <div v-if="!paused" class="text-muted-foreground">
         每 {{ policy.intervalSeconds }} 秒
         <span v-if="policy.maxAttempts"> · 每会话最多 {{ policy.maxAttempts }} 次</span>
@@ -28,7 +32,9 @@
       </div>
       <p v-if="error" class="mt-2 text-destructive" role="alert">{{ error }}</p>
       <template v-else-if="!paused">
-        <p v-if="loaded && !sessions.some(session => session.state !== 'stopped')" class="mt-2 text-muted-foreground">当前没有保活任务，等待下一条带会话 ID 的用户消息成功返回。</p>
+        <p v-if="loaded && !sessions.some(session => session.state !== 'stopped')" class="mt-2 text-muted-foreground">
+          当前没有保活任务，等待下一条带会话 ID 的用户消息成功返回。
+        </p>
         <div class="max-h-80 overflow-y-auto overscroll-contain">
           <div v-for="session in sessions" :key="session.id" class="mt-2 border-t border-border pt-2">
             <div class="flex items-start justify-between gap-3">
@@ -46,7 +52,9 @@
                 <dd>{{ formatDateTime(session.lastAt) }}</dd>
               </template>
               <dt class="text-muted-foreground">本轮次数</dt>
-              <dd>{{ session.attempts }}<span v-if="policy.maxAttempts"> / {{ policy.maxAttempts }}</span> 次</dd>
+              <dd>
+                {{ session.attempts }}<span v-if="policy.maxAttempts"> / {{ policy.maxAttempts }}</span> 次
+              </dd>
             </dl>
             <p v-if="session.reason" class="mt-1 text-warning">{{ session.reason }}</p>
           </div>
@@ -66,7 +74,13 @@ import { formatDateTime } from '@/shared/utils/datetime'
 import { cacheKeepaliveStateLabels } from '@/features/channels/utils/cacheKeepalive'
 import type { CacheKeepaliveConfig, CacheKeepaliveStatus } from '@/types/channel'
 
-const props = defineProps<{ channelId: string; policy: CacheKeepaliveConfig; liveSessions?: number; paused: boolean; saving: boolean }>()
+const props = defineProps<{
+  channelId: string
+  policy: CacheKeepaliveConfig
+  liveSessions?: number
+  paused: boolean
+  saving: boolean
+}>()
 const emit = defineEmits<{ toggle: [] }>()
 const liveSessions = computed(() => props.liveSessions ?? 0)
 const status = useCacheKeepaliveStatus()
@@ -99,16 +113,19 @@ function handleOpenChange(open: boolean) {
 
 async function refresh() {
   if (!visible.value || props.paused) return
-  if (document.hidden || await status.load(props.channelId, 15000)) {
+  if (document.hidden || (await status.load(props.channelId, 15000))) {
     if (visible.value) refreshTimer = setTimeout(refresh, 10000)
   }
 }
 
-watch(() => props.paused, () => {
-  stopRefresh()
-  status.reset()
-  if (visible.value && !props.paused) void refresh()
-})
+watch(
+  () => props.paused,
+  () => {
+    stopRefresh()
+    status.reset()
+    if (visible.value && !props.paused) void refresh()
+  }
+)
 
 onUnmounted(() => {
   visible.value = false
@@ -122,16 +139,33 @@ onUnmounted(() => {
   transform-origin: center;
   animation: keepalive-beat 1.35s ease-in-out infinite;
 }
-.keepalive-heart.is-live { animation-duration: 0.9s; }
-.keepalive-heart.is-paused { animation: none; }
+.keepalive-heart.is-live {
+  animation-duration: 0.9s;
+}
+.keepalive-heart.is-paused {
+  animation: none;
+}
 @keyframes keepalive-beat {
-  0%, 100% { transform: scale(1); }
-  14% { transform: scale(1.28); }
-  28% { transform: scale(1); }
-  42% { transform: scale(1.16); }
-  70% { transform: scale(1); }
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  14% {
+    transform: scale(1.28);
+  }
+  28% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.16);
+  }
+  70% {
+    transform: scale(1);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .keepalive-heart { animation: none; }
+  .keepalive-heart {
+    animation: none;
+  }
 }
 </style>

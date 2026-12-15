@@ -14,27 +14,48 @@ afterEach(() => {
 
 async function mountCanvas() {
   // jsdom 没有布局引擎，提供端口几何和命中位置，保留真实的 VueFlow 事件和双向绑定。
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  )
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(900)
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(600)
   const host = document.createElement('div')
   document.body.appendChild(host)
-  const nodes = ref<CardNode[]>(['a', 'b', 'c', 'd'].map((id, i): CardNode => ({
-    ...card({ id, x: i < 2 ? 0 : 400, y: i % 2 * 240, title: '', content: id }),
-    measured: { width: 288, height: 192 },
-    handles: [
-      { id: null, type: 'source', position: Position.Right, x: 288, y: 96 },
-      { id: null, type: 'target', position: Position.Left, x: 0, y: 96 }
-    ]
-  })))
+  const nodes = ref<CardNode[]>(
+    ['a', 'b', 'c', 'd'].map(
+      (id, i): CardNode => ({
+        ...card({ id, x: i < 2 ? 0 : 400, y: (i % 2) * 240, title: '', content: id }),
+        measured: { width: 288, height: 192 },
+        handles: [
+          { id: null, type: 'source', position: Position.Right, x: 288, y: 96 },
+          { id: null, type: 'target', position: Position.Left, x: 0, y: 96 }
+        ]
+      })
+    )
+  )
   const edges = ref<Edge[]>([])
   const key = ref(0)
-  const app = createApp({ render: () => h(PromptChainCanvas, {
-    key: key.value, nodes: nodes.value, edges: edges.value, busy: false,
-    'onUpdate:nodes': (value: CardNode[]) => { nodes.value = value },
-    'onUpdate:edges': (value: Edge[]) => { edges.value = value }
-  }) })
+  const app = createApp({
+    render: () =>
+      h(PromptChainCanvas, {
+        key: key.value,
+        nodes: nodes.value,
+        edges: edges.value,
+        busy: false,
+        'onUpdate:nodes': (value: CardNode[]) => {
+          nodes.value = value
+        },
+        'onUpdate:edges': (value: Edge[]) => {
+          edges.value = value
+        }
+      })
+  })
   app.mount(host)
   const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
   let hit: HTMLElement = document.body
@@ -54,7 +75,9 @@ async function mountCanvas() {
     document.dispatchEvent(new MouseEvent('mouseup', { clientX: 400, clientY: 96 }))
     await nextTick()
   }
-  function snapshot() { return toChain('分支', nodes.value, edges.value).edges }
+  function snapshot() {
+    return toChain('分支', nodes.value, edges.value).edges
+  }
   async function reopen() {
     edges.value = snapshot().map(link)
     key.value++

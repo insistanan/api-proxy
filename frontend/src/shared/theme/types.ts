@@ -15,4 +15,9 @@ export interface ThemeSettings {
   opacity: ThemeOpacity
 }
 
-export type ThemePreset = { id: string; name: string; description?: string; settings: Omit<ThemeSettings, 'schemaVersion' | 'mode'> }
+export type ThemePreset = {
+  id: string
+  name: string
+  description?: string
+  settings: Omit<ThemeSettings, 'schemaVersion' | 'mode'>
+}

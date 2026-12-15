@@ -16,7 +16,10 @@ export interface ForestTree {
   conditionRevision: number
 }
 
-export interface ForestPoint { x: number; y: number }
+export interface ForestPoint {
+  x: number
+  y: number
+}
 export interface ForestExclusion {
   kind: 'circle' | 'capsule'
   a: ForestPoint

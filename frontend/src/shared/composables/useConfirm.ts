@@ -25,7 +25,10 @@ export function useConfirm() {
 
   const executing = ref(false)
   const askConfirm = (request: ConfirmRequest) => {
-    if (executing.value) { request.onCancel?.(); return }
+    if (executing.value) {
+      request.onCancel?.()
+      return
+    }
     const previous = pending.value
     pending.value = request
     previous?.onCancel?.()
@@ -59,7 +62,9 @@ export function useConfirm() {
     confirmText: pending.value?.confirmText,
     cancelText: pending.value?.cancelText,
     confirmColor: pending.value?.confirmColor,
-    'onUpdate:modelValue': (open: boolean) => { if (!open) cancelConfirm() },
+    'onUpdate:modelValue': (open: boolean) => {
+      if (!open) cancelConfirm()
+    },
     onConfirm: acceptConfirm
   }))
   return { pending, askConfirm, cancelConfirm, dialog }

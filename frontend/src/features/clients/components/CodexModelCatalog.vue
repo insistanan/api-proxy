@@ -17,7 +17,14 @@
         >
           同步内置（{{ settings.builtinUpdateCount }}）
         </UiButton>
-        <UiButton color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="catalogBusy" @click="openModelForm()">新增模型</UiButton>
+        <UiButton
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-plus"
+          :disabled="catalogBusy"
+          @click="openModelForm()"
+          >新增模型</UiButton
+        >
       </div>
     </div>
     <hr class="border-0 border-t border-border" />
@@ -29,7 +36,9 @@
         内置模型清单获取失败：{{ settings.builtinError }}
       </UiAlert>
       <UiAlert v-if="settings?.builtinUpdateCount" type="info" class="mb-4">
-        当前 Codex 内置清单有 {{ settings.builtinUpdateCount }} 项与模型目录不一致。同步后未定制的内置模型更新为官方版本，已定制和自定义的模型保持不变。
+        当前 Codex 内置清单有
+        {{ settings.builtinUpdateCount }}
+        项与模型目录不一致。同步后未定制的内置模型更新为官方版本，已定制和自定义的模型保持不变。
       </UiAlert>
 
       <section class="agent-config-callout mb-4">
@@ -95,7 +104,11 @@
           >
             <UiIcon size="16">{{ modelsExpanded ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</UiIcon>
             模型列表
-            <span class="font-normal">（{{ filteredModels.length === models.length ? models.length : `${filteredModels.length} / ${models.length}` }}）</span>
+            <span class="font-normal"
+              >（{{
+                filteredModels.length === models.length ? models.length : `${filteredModels.length} / ${models.length}`
+              }}）</span
+            >
           </button>
           <UiInput
             v-if="modelsExpanded"
@@ -137,14 +150,29 @@
               <td>
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-medium">{{ model.slug }}</span>
-                  <UiBadge v-if="model.builtin" size="x-small" variant="tonal" :color="model.builtinModified ? 'warning' : undefined">
+                  <UiBadge
+                    v-if="model.builtin"
+                    size="x-small"
+                    variant="tonal"
+                    :color="model.builtinModified ? 'warning' : undefined"
+                  >
                     {{ model.builtinModified ? '内置 · 已定制' : '内置' }}
                   </UiBadge>
                   <UiBadge v-else size="x-small" variant="tonal" color="info">自定义</UiBadge>
-                  <UiBadge v-if="model.visibility && model.visibility !== 'list'" size="x-small" variant="tonal" prepend-icon="mdi-eye-off">不在 /models 列表</UiBadge>
+                  <UiBadge
+                    v-if="model.visibility && model.visibility !== 'list'"
+                    size="x-small"
+                    variant="tonal"
+                    prepend-icon="mdi-eye-off"
+                    >不在 /models 列表</UiBadge
+                  >
                   <UiBadge v-if="model.supportsFast" size="x-small" variant="tonal" color="warning">Fast</UiBadge>
-                  <UiBadge v-if="model.supportsPersistent" size="x-small" variant="tonal" color="success">Persistent</UiBadge>
-                  <UiBadge v-if="settings?.model === model.slug" size="x-small" color="primary" variant="tonal">默认</UiBadge>
+                  <UiBadge v-if="model.supportsPersistent" size="x-small" variant="tonal" color="success"
+                    >Persistent</UiBadge
+                  >
+                  <UiBadge v-if="settings?.model === model.slug" size="x-small" color="primary" variant="tonal"
+                    >默认</UiBadge
+                  >
                 </div>
                 <div v-if="model.displayName || model.description" class="text-xs text-muted-foreground">
                   {{ model.displayName }}<template v-if="model.description"> · {{ model.description }}</template>
@@ -153,7 +181,14 @@
               <td>
                 <div class="flex gap-1">
                   <UiBadge size="x-small" variant="tonal" prepend-icon="mdi-text">文本</UiBadge>
-                  <UiBadge v-if="model.supportsImage" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-image">图片</UiBadge>
+                  <UiBadge
+                    v-if="model.supportsImage"
+                    size="x-small"
+                    variant="tonal"
+                    color="primary"
+                    prepend-icon="mdi-image"
+                    >图片</UiBadge
+                  >
                 </div>
               </td>
               <td class="whitespace-nowrap">{{ formatContextWindow(model.contextWindow) }}</td>
@@ -182,7 +217,14 @@
                   :disabled="catalogBusy"
                   @click="resetBuiltin(model)"
                 />
-                <UiButton icon="mdi-pencil" size="small" variant="text" title="编辑" :disabled="catalogBusy" @click="openModelForm(model)" />
+                <UiButton
+                  icon="mdi-pencil"
+                  size="small"
+                  variant="text"
+                  title="编辑"
+                  :disabled="catalogBusy"
+                  @click="openModelForm(model)"
+                />
                 <UiButton
                   v-if="!model.builtin"
                   icon="mdi-delete"
@@ -204,7 +246,19 @@
       </template>
       <UiAlert v-else type="info">尚未登记自定义模型。</UiAlert>
 
-      <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg" :confirm="{ text: form.editing ? '保存修改' : '新增模型', icon: 'mdi-content-save', loading: activeWrite?.type === 'upsert', disabled: !formValid }" :cancel-action="requestCloseForm" @confirm="saveModel">
+      <AppDialog
+        v-model="form.visible"
+        :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'"
+        size="lg"
+        :confirm="{
+          text: form.editing ? '保存修改' : '新增模型',
+          icon: 'mdi-content-save',
+          loading: activeWrite?.type === 'upsert',
+          disabled: !formValid
+        }"
+        :cancel-action="requestCloseForm"
+        @confirm="saveModel"
+      >
         <UiAlert v-if="editingBuiltin && !editingBuiltin.builtinModified" type="info" class="mb-4">
           这是 Codex 内置模型。保存修改后将保留你的设置，不再随 Codex 官方更新；之后可在列表中恢复官方版本。
         </UiAlert>
@@ -220,7 +274,13 @@
             />
             <UiInput v-else v-model="form.slug" label="Slug" density="comfortable" disabled />
           </div>
-          <UiInput v-model.trim="form.displayName" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="留空则使用 slug" />
+          <UiInput
+            v-model.trim="form.displayName"
+            class="min-w-0 col-span-12 sm:col-span-6"
+            label="显示名称"
+            density="comfortable"
+            placeholder="留空则使用 slug"
+          />
           <UiInput v-model.trim="form.description" class="min-w-0 col-span-12" label="描述" density="comfortable" />
           <div class="min-w-0 col-span-12 sm:col-span-6">
             <UiInput
@@ -313,7 +373,9 @@ const defaultFastMode = ref(false)
 const defaultPersistentMode = ref(false)
 const savedDefault = reactive({ model: '', effort: '', fastMode: false, persistentMode: false })
 type CatalogRowAction = 'setDefault' | 'resetBuiltin' | 'delete'
-type CatalogWrite = { type: 'upsert' | 'setDefault' | 'syncBuiltin' } | { type: 'row'; action: CatalogRowAction; slug: string }
+type CatalogWrite =
+  | { type: 'upsert' | 'setDefault' | 'syncBuiltin' }
+  | { type: 'row'; action: CatalogRowAction; slug: string }
 const activeWrite = ref<CatalogWrite>()
 const writing = computed(() => activeWrite.value !== undefined)
 
@@ -325,7 +387,10 @@ function reportWriteError(error: unknown, operation: string) {
     closeForm()
     emit('saved')
   }
-  showToast((committed ? '模型设置已写入，请核对。' : operation + '。') + apiErrorText(error), committed ? 'warning' : 'error')
+  showToast(
+    (committed ? '模型设置已写入，请核对。' : operation + '。') + apiErrorText(error),
+    committed ? 'warning' : 'error'
+  )
 }
 
 // 模型列表默认折叠，点击“模型列表”展开/收起。
@@ -416,18 +481,23 @@ const defaultPersistentHint = computed(() => {
   return 'model_reasoning_effort = persistent'
 })
 
-const defaultDirty = computed(() =>
-  defaultModel.value !== savedDefault.model ||
-  defaultFastMode.value !== savedDefault.fastMode ||
-  defaultPersistentMode.value !== savedDefault.persistentMode ||
-  (!defaultPersistentMode.value && defaultEffort.value !== savedDefault.effort)
+const defaultDirty = computed(
+  () =>
+    defaultModel.value !== savedDefault.model ||
+    defaultFastMode.value !== savedDefault.fastMode ||
+    defaultPersistentMode.value !== savedDefault.persistentMode ||
+    (!defaultPersistentMode.value && defaultEffort.value !== savedDefault.effort)
 )
 
-const editingBuiltin = computed(() => (form.editing ? models.value.find(model => model.slug === form.slug && model.builtin) : undefined))
+const editingBuiltin = computed(() =>
+  form.editing ? models.value.find(model => model.slug === form.slug && model.builtin) : undefined
+)
 
 const formReasoningLevels = computed(() => {
   const base = form.editing
-    ? (models.value.find(model => model.slug === form.slug)?.reasoningLevels ?? []).filter(level => level !== PERSISTENT_EFFORT)
+    ? (models.value.find(model => model.slug === form.slug)?.reasoningLevels ?? []).filter(
+        level => level !== PERSISTENT_EFFORT
+      )
     : CREATE_REASONING_LEVELS
   return form.supportsPersistent ? [...base, PERSISTENT_EFFORT] : base
 })
@@ -435,7 +505,8 @@ const formReasoningLevels = computed(() => {
 const slugError = computed(() => {
   if (!form.slug) return ''
   if (!slugPattern.test(form.slug)) return '仅支持字母、数字、点、下划线和连字符，且以字母或数字开头'
-  if (props.settings?.builtinModels.some(model => model.slug === form.slug)) return '该 slug 属于 Codex 内置模型，请换一个'
+  if (props.settings?.builtinModels.some(model => model.slug === form.slug))
+    return '该 slug 属于 Codex 内置模型，请换一个'
   if (models.value.some(model => model.slug === form.slug)) return '该 slug 已存在，请直接编辑'
   return ''
 })
@@ -447,11 +518,16 @@ const formValid = computed(() => {
   return form.defaultReasoningLevel !== ''
 })
 
-watch(() => form.supportsPersistent, enabled => {
-  if (!enabled && form.defaultReasoningLevel === PERSISTENT_EFFORT) {
-    form.defaultReasoningLevel = formReasoningLevels.value.includes('high') ? 'high' : (formReasoningLevels.value[0] ?? '')
+watch(
+  () => form.supportsPersistent,
+  enabled => {
+    if (!enabled && form.defaultReasoningLevel === PERSISTENT_EFFORT) {
+      form.defaultReasoningLevel = formReasoningLevels.value.includes('high')
+        ? 'high'
+        : (formReasoningLevels.value[0] ?? '')
+    }
   }
-})
+)
 
 watch(defaultModel, slug => {
   const model = selectableModels.value.find(item => item.slug === slug)
@@ -535,7 +611,12 @@ const writeErrors: Record<SaveCodexModelCatalog['action'], string> = {
   syncBuiltin: '同步内置模型失败',
   delete: '删除模型失败'
 }
-async function writeCatalog(operation: CatalogWrite, payload: SaveCodexModelCatalog, message: string, afterWrite?: () => void) {
+async function writeCatalog(
+  operation: CatalogWrite,
+  payload: SaveCodexModelCatalog,
+  message: string,
+  afterWrite?: () => void
+) {
   if (catalogBusy.value) return
   activeWrite.value = operation
   try {
@@ -549,18 +630,24 @@ async function writeCatalog(operation: CatalogWrite, payload: SaveCodexModelCata
     activeWrite.value = undefined
   }
 }
-const saveModel = () => writeCatalog({ type: 'upsert' }, {
-  revision: form.revision,
-  action: 'upsert',
-  slug: form.slug,
-  displayName: form.displayName,
-  description: form.description,
-  supportsImage: form.supportsImage,
-  supportsFast: form.supportsFast,
-  supportsPersistent: form.supportsPersistent,
-  contextWindow: form.contextWindow,
-  defaultReasoningLevel: form.defaultReasoningLevel
-}, form.editing ? `已保存 ${form.slug}` : `已新增 ${form.slug}`, closeForm)
+const saveModel = () =>
+  writeCatalog(
+    { type: 'upsert' },
+    {
+      revision: form.revision,
+      action: 'upsert',
+      slug: form.slug,
+      displayName: form.displayName,
+      description: form.description,
+      supportsImage: form.supportsImage,
+      supportsFast: form.supportsFast,
+      supportsPersistent: form.supportsPersistent,
+      contextWindow: form.contextWindow,
+      defaultReasoningLevel: form.defaultReasoningLevel
+    },
+    form.editing ? `已保存 ${form.slug}` : `已新增 ${form.slug}`,
+    closeForm
+  )
 
 const writeDefault = (
   slug: string,
@@ -603,7 +690,11 @@ const setDefaultTo = (model: CodexCatalogModel) => {
   const persistentMode = savedDefault.persistentMode && model.supportsPersistent
   const effort = !persistentMode && model.reasoningLevels.includes(savedDefault.effort) ? savedDefault.effort : ''
   const fastMode = savedDefault.fastMode && model.supportsFast
-  return writeDefault(model.slug, effort, fastMode, persistentMode, { type: 'row', slug: model.slug, action: 'setDefault' })
+  return writeDefault(model.slug, effort, fastMode, persistentMode, {
+    type: 'row',
+    slug: model.slug,
+    action: 'setDefault'
+  })
 }
 
 const resetBuiltin = (model: CodexCatalogModel) => {
@@ -611,26 +702,40 @@ const resetBuiltin = (model: CodexCatalogModel) => {
   askConfirm({
     message: `把“${model.slug}”恢复为 Codex 官方版本？你对它的修改会被覆盖，之后随官方更新。`,
     confirmText: '恢复',
-    action: () => writeCatalog({ type: 'row', slug: model.slug, action: 'resetBuiltin' },
-      { action: 'resetBuiltin', slug: model.slug, revision }, `${model.slug} 已恢复官方版本`)
+    action: () =>
+      writeCatalog(
+        { type: 'row', slug: model.slug, action: 'resetBuiltin' },
+        { action: 'resetBuiltin', slug: model.slug, revision },
+        `${model.slug} 已恢复官方版本`
+      )
   })
 }
 
-const syncBuiltin = () => writeCatalog({ type: 'syncBuiltin' }, {
-  revision: props.settings?.catalogRevision ?? '',
-  action: 'syncBuiltin',
-  slug: ''
-}, '已同步内置模型清单')
+const syncBuiltin = () =>
+  writeCatalog(
+    { type: 'syncBuiltin' },
+    {
+      revision: props.settings?.catalogRevision ?? '',
+      action: 'syncBuiltin',
+      slug: ''
+    },
+    '已同步内置模型清单'
+  )
 
 const deleteModel = (model: CodexCatalogModel) => {
   const revision = props.settings?.catalogRevision ?? ''
   askConfirm({
     message: `删除模型“${model.slug}”？若目录删空将自动回退 config.toml 的模型目录配置。`,
     confirmText: '删除',
-    action: () => writeCatalog({ type: 'row', slug: model.slug, action: 'delete' },
-      { action: 'delete', slug: model.slug, revision }, `已删除 ${model.slug}`, () => {
-        if (form.visible && form.editing && form.slug === model.slug) closeForm()
-      })
+    action: () =>
+      writeCatalog(
+        { type: 'row', slug: model.slug, action: 'delete' },
+        { action: 'delete', slug: model.slug, revision },
+        `已删除 ${model.slug}`,
+        () => {
+          if (form.visible && form.editing && form.slug === model.slug) closeForm()
+        }
+      )
   })
 }
 

@@ -13,13 +13,7 @@ export class ApiError extends Error {
    */
   readonly committed?: boolean
 
-  constructor(
-    message: string,
-    status: number,
-    details?: unknown,
-    code?: string,
-    committed?: boolean
-  ) {
+  constructor(message: string, status: number, details?: unknown, code?: string, committed?: boolean) {
     super(message)
     this.name = 'ApiError'
     this.status = status
@@ -68,7 +62,13 @@ async function parseResponseBody(response: Response, strict = false): Promise<un
     if (strict && (value === null || typeof value !== 'object')) throw new Error('期望 JSON 对象或数组')
     return value
   } catch {
-    if (strict) throw new ApiError('接口未返回有效的 JSON 对象或数组，请刷新核对服务状态', response.status, undefined, 'INVALID_RESPONSE')
+    if (strict)
+      throw new ApiError(
+        '接口未返回有效的 JSON 对象或数组，请刷新核对服务状态',
+        response.status,
+        undefined,
+        'INVALID_RESPONSE'
+      )
     return text
   }
 }
@@ -89,7 +89,11 @@ function responseErrorMessage(body: unknown): string | undefined {
 }
 
 /** 正文消费与认证检查在同一请求内完成。 */
-export function apiReadResponse<T>(url: string, read: (response: Response) => T | Promise<T>, options: RequestInit = {}): Promise<T> {
+export function apiReadResponse<T>(
+  url: string,
+  read: (response: Response) => T | Promise<T>,
+  options: RequestInit = {}
+): Promise<T> {
   return authorizedFetch(`${API_BASE}${url}`, options, read)
 }
 
@@ -113,13 +117,18 @@ async function authorizedFetch<T>(
   const generation = authStore.generation
   const apiKey = authStore.apiKey
   const headers = new Headers(options.headers)
-  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json')
-  const signals = [options.signal, authStore.requestSignal, timeout === undefined ? undefined : AbortSignal.timeout(timeout)]
-    .filter((signal): signal is AbortSignal => !!signal)
+  if (!headers.has('Content-Type') && !(options.body instanceof FormData))
+    headers.set('Content-Type', 'application/json')
+  const signals = [
+    options.signal,
+    authStore.requestSignal,
+    timeout === undefined ? undefined : AbortSignal.timeout(timeout)
+  ].filter((signal): signal is AbortSignal => !!signal)
   const signal = AbortSignal.any(signals)
   const assertCurrent = () => {
     signal.throwIfAborted()
-    if (generation !== authStore.generation || apiKey !== authStore.apiKey) throw new DOMException('认证会话已更改', 'AbortError')
+    if (generation !== authStore.generation || apiKey !== authStore.apiKey)
+      throw new DOMException('认证会话已更改', 'AbortError')
   }
 
   // 从 AuthStore 获取 API 密钥并添加到请求头
@@ -154,7 +163,7 @@ async function authorizedFetch<T>(
     }
 
     // 提取后端的业务错误码与已提交标记。
-    const fields = errorBody && typeof errorBody === 'object' ? errorBody as Record<string, unknown> : {}
+    const fields = errorBody && typeof errorBody === 'object' ? (errorBody as Record<string, unknown>) : {}
     const errorCode = typeof fields.code === 'string' ? fields.code : undefined
     const committed = typeof fields.committed === 'boolean' ? fields.committed : undefined
 
@@ -173,10 +182,15 @@ export function apiDownload(url: string, value: unknown): Promise<Blob> {
 
 export function apiRequest<T = unknown>(url: string, options: RequestInit = {}): Promise<T> {
   const reading = !options.method || ['GET', 'HEAD'].includes(options.method.toUpperCase())
-  return authorizedFetch(`${API_BASE}${url}`, options, async response => {
-    const result = response.status === 204 ? null : await parseResponseBody(response, true)
-    return result as T
-  }, reading ? 30_000 : undefined)
+  return authorizedFetch(
+    `${API_BASE}${url}`,
+    options,
+    async response => {
+      const result = response.status === 204 ? null : await parseResponseBody(response, true)
+      return result as T
+    },
+    reading ? 30_000 : undefined
+  )
 }
 
 export function apiJSON<T = unknown>(
@@ -192,14 +206,24 @@ export function apiEndpoint<T>(url: string, method?: 'POST' | 'PUT' | 'PATCH' | 
   return () => apiRequest(url, method ? { method } : undefined)
 }
 
-export function apiJSONEndpoint<I, T>(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'): (value: I) => Promise<T> {
+export function apiJSONEndpoint<I, T>(
+  url: string,
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+): (value: I) => Promise<T> {
   return async value => apiJSON(url, method, value)
 }
 
 /** 写入已完成和读取刷新失败必须在提示中保留提交边界。 */
 export function apiErrorText(error: unknown): string {
   let message = error instanceof Error ? error.message : String(error)
-  if (error instanceof ApiError && error.details && typeof error.details === 'object' && 'detail' in error.details && typeof error.details.detail === 'string') message += `：${error.details.detail}`
+  if (
+    error instanceof ApiError &&
+    error.details &&
+    typeof error.details === 'object' &&
+    'detail' in error.details &&
+    typeof error.details.detail === 'string'
+  )
+    message += `：${error.details.detail}`
   return error instanceof ApiError && error.committed
     ? `${message}（变更已写入，请刷新核对实际状态，请勿重复提交）`
     : message

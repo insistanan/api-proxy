@@ -19,7 +19,14 @@
           @click="openImport"
           >本地安装</UiButton
         >
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading && !togglingKey" @click="refresh">刷新</UiButton>
+        <UiButton
+          variant="outlined"
+          size="small"
+          prepend-icon="mdi-refresh"
+          :loading="loading && !togglingKey"
+          @click="refresh"
+          >刷新</UiButton
+        >
         <UiMenu :max-width="240">
           <template #activator>
             <UiButton
@@ -82,14 +89,18 @@
     </div>
 
     <UiAlert v-if="batchStatusError" type="warning" class="mb-4">读取翻译任务状态失败。{{ batchStatusError }}</UiAlert>
-    <UiAlert v-if="error" type="error" class="mb-5" closable @click:close="error = ''">{{
-      error
-    }}</UiAlert>
+    <UiAlert v-if="error" type="error" class="mb-5" closable @click:close="error = ''">{{ error }}</UiAlert>
 
     <ExtensionTransfer ref="transferDialog" scope="skills" hide-trigger @restored="loadSkills" />
     <SkillUpdatesDialog v-model="updatesDialog" @updated="loadSkills" />
     <SkillsFilterBar>
-      <AISearchPanel :key="catalog.searchSession.value" v-model:selected-ids="aiSelectedIds" scope="Skills" :items="aiItems" :searcher="aiApi.search" />
+      <AISearchPanel
+        :key="catalog.searchSession.value"
+        v-model:selected-ids="aiSelectedIds"
+        scope="Skills"
+        :items="aiItems"
+        :searcher="aiApi.search"
+      />
     </SkillsFilterBar>
     <SkillsLocationsPanel />
 
@@ -109,9 +120,11 @@
     <ConfirmDialog
       v-model="deleteDialog"
       :title="deleteSource ? '删除 Skill' : '批量删除 Skill'"
-      :message="deleteSource
-        ? `确认删除「${deleteSource.name}」吗？将移除 ${deleteSource.path} 下的整个 Skill 目录。`
-        : `确认删除选中的 ${selectedCount} 个 Skill 吗？将移除其在各 Agent 目录与项目目录中的全部副本（只读来源除外）。`"
+      :message="
+        deleteSource
+          ? `确认删除「${deleteSource.name}」吗？将移除 ${deleteSource.path} 下的整个 Skill 目录。`
+          : `确认删除选中的 ${selectedCount} 个 Skill 吗？将移除其在各 Agent 目录与项目目录中的全部副本（只读来源除外）。`
+      "
       :confirm-text="deleteSource ? '删除' : '全部删除'"
       :loading="deleting"
       @confirm="deleteSkills"
@@ -188,7 +201,14 @@ function openUpdates() {
 }
 
 function triggerBatchTranslation() {
-  if (loading.value || translationInProgress.value || batchRunning.value || batchStarting.value || !batchTargets.value.length) return
+  if (
+    loading.value ||
+    translationInProgress.value ||
+    batchRunning.value ||
+    batchStarting.value ||
+    !batchTargets.value.length
+  )
+    return
   openBatchTranslation()
 }
 
@@ -197,14 +217,16 @@ function openTransfer() {
   transferDialog.value?.show()
 }
 
-const aiItems = computed(() => catalog.searchIndexSkills.value.map(skill => ({
-  id: `${skill.locationKey}:${skill.name}`,
-  title: skill.displayName || skill.name,
-  content: [skill.description, skill.translatedDescription, skill.note].filter(Boolean).join('\n'),
-  tags: [skill.agent, skill.sourceType, skill.repository].filter((value): value is string => !!value),
-  group: skill.group,
-  category: skill.agent
-})))
+const aiItems = computed(() =>
+  catalog.searchIndexSkills.value.map(skill => ({
+    id: `${skill.locationKey}:${skill.name}`,
+    title: skill.displayName || skill.name,
+    content: [skill.description, skill.translatedDescription, skill.note].filter(Boolean).join('\n'),
+    tags: [skill.agent, skill.sourceType, skill.repository].filter((value): value is string => !!value),
+    group: skill.group,
+    category: skill.agent
+  }))
+)
 </script>
 
 <style scoped>

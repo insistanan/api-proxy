@@ -7,7 +7,9 @@
           此目录用于全局存放 Skills。安装、启用和分发由各项技能单独管理。
         </div>
       </div>
-      <UiButton to="/skills" target="_blank" rel="noopener" variant="outlined" size="small">管理 Skills（新标签页）</UiButton>
+      <UiButton to="/skills" target="_blank" rel="noopener" variant="outlined" size="small"
+        >管理 Skills（新标签页）</UiButton
+      >
     </div>
 
     <UiForm ref="extensionsFormRef" @submit.prevent="saveExtensionsSettings">
@@ -28,7 +30,9 @@
         {{ extensionsNotice.message }}
       </UiAlert>
 
-      <SettingsSaveAction type="submit" :loading="saving" :disabled="!extensionsDirty">保存 Skills 设置</SettingsSaveAction>
+      <SettingsSaveAction type="submit" :loading="saving" :disabled="!extensionsDirty"
+        >保存 Skills 设置</SettingsSaveAction
+      >
     </UiForm>
 
     <p v-if="extensionsDirty" class="mt-6 text-sm text-warning">请先保存目录修改，再导入或导出扩展。</p>
@@ -46,14 +50,7 @@ import { ExtensionTransfer } from '@/features/extensions'
 import type { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 
 const props = defineProps<{ editor: ReturnType<typeof useExtensionsSettings> }>()
-const {
-  extensionsFormRef,
-  skillsDir,
-  extensionsDirty,
-  extensionsNotice,
-  saveExtensionsSettings,
-  saving
-} = props.editor
+const { extensionsFormRef, skillsDir, extensionsDirty, extensionsNotice, saveExtensionsSettings, saving } = props.editor
 </script>
 
 <style scoped src="@/features/settings/styles/settings.css"></style>

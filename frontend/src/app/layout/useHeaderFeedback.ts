@@ -19,8 +19,12 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
 
   function hitTarget(event: Event): HTMLElement | null {
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-header-hit]') : null
-    return target && header.value?.contains(target) && !target.hasAttribute('disabled') && target.getAttribute('aria-disabled') !== 'true'
-      ? target : null
+    return target &&
+      header.value?.contains(target) &&
+      !target.hasAttribute('disabled') &&
+      target.getAttribute('aria-disabled') !== 'true'
+      ? target
+      : null
   }
 
   function resetTarget() {
@@ -40,13 +44,13 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
     frame = requestAnimationFrame(() => {
       frame = undefined
       if (!current || !bounds) return
-      const x = Math.max(-1, Math.min(1, (pointerX - bounds.left) / Math.max(bounds.width, 1) * 2 - 1))
-      const y = Math.max(-1, Math.min(1, (pointerY - bounds.top) / Math.max(bounds.height, 1) * 2 - 1))
+      const x = Math.max(-1, Math.min(1, ((pointerX - bounds.left) / Math.max(bounds.width, 1)) * 2 - 1))
+      const y = Math.max(-1, Math.min(1, ((pointerY - bounds.top) / Math.max(bounds.height, 1)) * 2 - 1))
       current.style.setProperty('--hover-x', x.toFixed(3))
       current.style.setProperty('--hover-y', (-y).toFixed(3))
       current.style.setProperty('--hover-speed', Math.min(speed, 2).toFixed(3))
       current.dataset.pointerActive = 'true'
-      current.dataset.hoverSpeed = speed > 1.1 ? 'swift' : speed > .3 ? 'brisk' : 'slow'
+      current.dataset.hoverSpeed = speed > 1.1 ? 'swift' : speed > 0.3 ? 'brisk' : 'slow'
     })
   }
 
@@ -57,7 +61,7 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
       const elapsed = event.timeStamp - previousPointer.time
       if (elapsed > 0) {
         const velocity = Math.hypot(pointerX - previousPointer.x, pointerY - previousPointer.y) / Math.max(elapsed, 8)
-        speed = elapsed > 150 ? 0 : speed * .35 + Math.min(velocity, 3) * .65
+        speed = elapsed > 150 ? 0 : speed * 0.35 + Math.min(velocity, 3) * 0.65
       }
     }
     previousPointer = { x: pointerX, y: pointerY, time: event.timeStamp }
@@ -112,7 +116,10 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
   }
 
   function visibilityChange() {
-    if (document.hidden) { pointerLeave(); sound.pauseSound() }
+    if (document.hidden) {
+      pointerLeave()
+      sound.pauseSound()
+    }
   }
 
   onMounted(() => {
@@ -140,7 +147,16 @@ function createHeaderSound(isDisposed: () => boolean) {
   let audio: AudioContext | undefined
   let lastTone = -Infinity
   let soundErrorReported = false
-  const baseNotes: Record<ThemeSettings['palette'], number> = { pop: 587.33, breeze: 440, ink: 493.88, ocean: 523.25, forest: 392, sunset: 466.16, rose: 415.3, sultan: 329.63 }
+  const baseNotes: Record<ThemeSettings['palette'], number> = {
+    pop: 587.33,
+    breeze: 440,
+    ink: 493.88,
+    ocean: 523.25,
+    forest: 392,
+    sunset: 466.16,
+    rose: 415.3,
+    sultan: 329.63
+  }
 
   function soundFailure(error: unknown) {
     if (isDisposed()) return
@@ -157,11 +173,14 @@ function createHeaderSound(isDisposed: () => boolean) {
       audio ??= new AudioContext()
       if (audio.state === 'suspended') await audio.resume()
       return audio
-    } catch (error) { soundFailure(error) }
+    } catch (error) {
+      soundFailure(error)
+    }
   }
 
   function playTone(kind: 'hover' | 'select', velocity: number) {
-    if (isDisposed() || !preferences.headerSoundEnabled || !audio || audio.state !== 'running' || document.hidden) return
+    if (isDisposed() || !preferences.headerSoundEnabled || !audio || audio.state !== 'running' || document.hidden)
+      return
     const now = performance.now()
     if (now - lastTone < (kind === 'hover' ? 110 : 50)) return
     lastTone = now
@@ -169,20 +188,25 @@ function createHeaderSound(isDisposed: () => boolean) {
       const oscillator = audio.createOscillator()
       const gain = audio.createGain()
       const start = audio.currentTime
-      const duration = kind === 'select' ? .075 : .045
-      const frequency = baseNotes[theme.settings.palette] * (kind === 'select' ? 1.5 : 1 + Math.min(velocity, 2) * .12)
+      const duration = kind === 'select' ? 0.075 : 0.045
+      const frequency = baseNotes[theme.settings.palette] * (kind === 'select' ? 1.5 : 1 + Math.min(velocity, 2) * 0.12)
       oscillator.type = theme.settings.palette === 'pop' ? 'triangle' : 'sine'
       oscillator.frequency.setValueAtTime(frequency, start)
-      oscillator.frequency.exponentialRampToValueAtTime(frequency * (kind === 'select' ? 1.15 : .92), start + duration)
+      oscillator.frequency.exponentialRampToValueAtTime(frequency * (kind === 'select' ? 1.15 : 0.92), start + duration)
       gain.gain.setValueAtTime(0, start)
-      gain.gain.linearRampToValueAtTime(kind === 'select' ? .025 : .012, start + .006)
-      gain.gain.exponentialRampToValueAtTime(.0001, start + duration)
+      gain.gain.linearRampToValueAtTime(kind === 'select' ? 0.025 : 0.012, start + 0.006)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
       oscillator.connect(gain)
       gain.connect(audio.destination)
-      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect() }
+      oscillator.onended = () => {
+        oscillator.disconnect()
+        gain.disconnect()
+      }
       oscillator.start(start)
-      oscillator.stop(start + duration + .01)
-    } catch (error) { soundFailure(error) }
+      oscillator.stop(start + duration + 0.01)
+    } catch (error) {
+      soundFailure(error)
+    }
   }
 
   function pauseSound() {
@@ -193,10 +217,13 @@ function createHeaderSound(isDisposed: () => boolean) {
     if (audio) void audio.close().catch(error => console.warn('关闭顶栏音效失败：', error))
   }
 
-  watch(() => preferences.headerSoundEnabled, enabled => {
-    if (!enabled) pauseSound()
-    else soundErrorReported = false
-  })
+  watch(
+    () => preferences.headerSoundEnabled,
+    enabled => {
+      if (!enabled) pauseSound()
+      else soundErrorReported = false
+    }
+  )
 
   return { unlockSound, playTone, pauseSound, close }
 }

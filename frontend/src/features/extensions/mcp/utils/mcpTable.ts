@@ -8,23 +8,31 @@ export type McpTableRow = { key: string; name: string; target?: string; variants
   | { server?: McpServer; discovery: DiscoveredRow }
 )
 
-const targetText = (server: McpServer) => server.transport === 'stdio'
-  ? [server.command ?? '', ...(server.args ?? [])].join(' ').trim()
-  : (server.url ?? '')
+const targetText = (server: McpServer) =>
+  server.transport === 'stdio' ? [server.command ?? '', ...(server.args ?? [])].join(' ').trim() : (server.url ?? '')
 
-const variantDetails = (server: McpServer) => AGENT_OPTIONS
-  .filter(agent => server.agentConfigs?.[agent.key])
-  .map(agent => `${agent.label}：${targetText(configForAgent(server, agent.key))}`).join('\n')
+const variantDetails = (server: McpServer) =>
+  AGENT_OPTIONS.filter(agent => server.agentConfigs?.[agent.key])
+    .map(agent => `${agent.label}：${targetText(configForAgent(server, agent.key))}`)
+    .join('\n')
 
 export function buildMcpRows(servers: McpServer[], discoveries: DiscoveredRow[]): McpTableRow[] {
   const rows: McpTableRow[] = servers.map((server, index) => ({
-    key: `managed:${index}`, server, index, name: server.name, target: targetText(server),
+    key: `managed:${index}`,
+    server,
+    index,
+    name: server.name,
+    target: targetText(server),
     variants: server.agentConfigs ? variantDetails(server) : undefined
   }))
   for (const discovery of discoveries) {
     const { key, name, server, sources } = discovery
     rows.push({
-      key, name, server, discovery, target: server && targetText(server),
+      key,
+      name,
+      server,
+      discovery,
+      target: server && targetText(server),
       variants: server && sources.length > 1 ? variantDetails(server) : undefined
     })
   }
@@ -36,7 +44,9 @@ function searchTarget(server?: McpServer) {
   if (!server) return ''
   if (server.url && URL.canParse(server.url)) return new URL(server.url).hostname
   const command = server.command?.split(/[\\/]/).pop() ?? ''
-  const packageName = server.args?.find(arg => /^(@[\w.-]+\/)?[\w.-]*mcp[\w.-]*(@[\w.-]+)?$/i.test(arg) && !arg.startsWith('-'))
+  const packageName = server.args?.find(
+    arg => /^(@[\w.-]+\/)?[\w.-]*mcp[\w.-]*(@[\w.-]+)?$/i.test(arg) && !arg.startsWith('-')
+  )
   return [command, packageName].filter(Boolean).join(' ')
 }
 

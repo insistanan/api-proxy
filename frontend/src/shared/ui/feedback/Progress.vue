@@ -12,7 +12,9 @@
     <div
       class="h-full transition-[width]"
       :class="[progressColor(color), indeterminate || modelValue == null ? 'w-1/2 animate-pulse' : '']"
-      :style="indeterminate || modelValue == null ? undefined : { width: `${Math.min(100, Math.max(0, modelValue ?? 0))}%` }"
+      :style="
+        indeterminate || modelValue == null ? undefined : { width: `${Math.min(100, Math.max(0, modelValue ?? 0))}%` }
+      "
     ></div>
   </div>
 </template>

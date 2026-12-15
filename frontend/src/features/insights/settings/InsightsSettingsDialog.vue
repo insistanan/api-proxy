@@ -1,35 +1,77 @@
 <template>
-  <AppDialog :model-value="modelValue" title="复盘与群聊设置" :busy="busy" :confirm="{ text: '保存复盘与群聊设置', color: '', loading: busy, disabled: !draft || !dirty }" @update:model-value="close" @confirm="requestSave">
+  <AppDialog
+    :model-value="modelValue"
+    title="复盘与群聊设置"
+    :busy="busy"
+    :confirm="{ text: '保存复盘与群聊设置', color: '', loading: busy, disabled: !draft || !dirty }"
+    @update:model-value="close"
+    @confirm="requestSave"
+  >
     <p v-if="error" role="alert" class="mb-4 text-destructive">{{ error }}</p>
     <fieldset v-if="draft" :disabled="busy" class="space-y-6">
-      <UiSelect v-model="draft.fallbackProtocol" :items="protocols" :disabled="busy" label="无来源任务的入口协议" hint="优先沿用会话或模型历史的入口。仅在来源缺失或并列时使用此选择；留空会报错。" />
+      <UiSelect
+        v-model="draft.fallbackProtocol"
+        :items="protocols"
+        :disabled="busy"
+        label="无来源任务的入口协议"
+        hint="优先沿用会话或模型历史的入口。仅在来源缺失或并列时使用此选择；留空会报错。"
+      />
       <section class="space-y-3">
         <h3 class="font-semibold">对话复盘</h3>
-        <label class="flex items-center gap-2"><input v-model="draft.review.autoEnabled" type="checkbox" class="size-4 accent-primary" /> 自动复盘已结束的会话</label>
+        <label class="flex items-center gap-2"
+          ><input v-model="draft.review.autoEnabled" type="checkbox" class="size-4 accent-primary" />
+          自动复盘已结束的会话</label
+        >
         <p class="text-sm text-muted-foreground">自动生成会话复盘，会产生模型用量。</p>
         <UiInput v-model="draft.review.model" label="用户画像模型" placeholder="留空自动选择" />
       </section>
       <section class="space-y-3 border-t border-border pt-4">
         <h3 class="font-semibold">主人不在家</h3>
-        <label class="flex items-center gap-2"><input v-model="draft.groupChat.enabled" type="checkbox" class="size-4 accent-primary" /> 启用群聊</label>
+        <label class="flex items-center gap-2"
+          ><input v-model="draft.groupChat.enabled" type="checkbox" class="size-4 accent-primary" /> 启用群聊</label
+        >
         <p class="text-sm text-muted-foreground">让成员根据与你的经历自动聊天，会产生模型用量。</p>
-        <label class="flex items-center gap-2"><input v-model="draft.groupChat.timedSpeech" type="checkbox" class="size-4 accent-primary" /> 定时发言</label>
+        <label class="flex items-center gap-2"
+          ><input v-model="draft.groupChat.timedSpeech" type="checkbox" class="size-4 accent-primary" /> 定时发言</label
+        >
         <div class="grid gap-3 sm:grid-cols-2">
-          <UiInput v-model.number="draft.groupChat.intervalMinutes" type="number" min="5" max="1440" label="发言间隔（分钟）" />
-          <UiInput v-model.number="draft.groupChat.dailyCallLimit" type="number" min="1" max="1000" label="每日群聊调用上限" />
+          <UiInput
+            v-model.number="draft.groupChat.intervalMinutes"
+            type="number"
+            min="5"
+            max="1440"
+            label="发言间隔（分钟）"
+          />
+          <UiInput
+            v-model.number="draft.groupChat.dailyCallLimit"
+            type="number"
+            min="1"
+            max="1000"
+            label="每日群聊调用上限"
+          />
         </div>
         <p class="text-sm text-muted-foreground">上限包含发言和配图调用，不包含工作日记、人设与头像生成。</p>
-        <p v-if="status" class="text-sm">今日群聊调用 {{ status.today.chatCalls }} 次 · 日记等后台调用 {{ status.today.backgroundCalls }} 次 · 已收录 {{ status.sessions }} 段会话</p>
+        <p v-if="status" class="text-sm">
+          今日群聊调用 {{ status.today.chatCalls }} 次 · 日记等后台调用 {{ status.today.backgroundCalls }} 次 · 已收录
+          {{ status.sessions }} 段会话
+        </p>
         <slot name="jobs"></slot>
       </section>
       <section class="space-y-3 border-t border-border pt-4">
         <h3 class="font-semibold text-destructive">{{ scope === 'chat' ? '清空群聊数据' : '清空复盘数据' }}</h3>
-        <p class="text-sm text-muted-foreground">{{ scope === 'chat' ? '永久删除群聊消息、成员、人设和图片，保留会话记录、复盘报告、提问画像和工作日记。' : '永久删除本功能收录的会话记录、复盘报告、提问画像和工作日记，保留群聊内容。' }}每日调用计数与功能开关保留，删除后无法恢复。</p>
+        <p class="text-sm text-muted-foreground">
+          {{
+            scope === 'chat'
+              ? '永久删除群聊消息、成员、人设和图片，保留会话记录、复盘报告、提问画像和工作日记。'
+              : '永久删除本功能收录的会话记录、复盘报告、提问画像和工作日记，保留群聊内容。'
+          }}每日调用计数与功能开关保留，删除后无法恢复。
+        </p>
         <UiInput v-model="confirmation" :label="scope === 'chat' ? '输入「清空群聊」' : '输入「清空素材」'" />
-        <UiButton color="error" variant="outlined" :disabled="confirmation !== clearText" @click="requestClear">{{ clearText }}</UiButton>
+        <UiButton color="error" variant="outlined" :disabled="confirmation !== clearText" @click="requestClear">{{
+          clearText
+        }}</UiButton>
       </section>
     </fieldset>
-
   </AppDialog>
   <ConfirmDialog v-bind="confirmDialog" />
   <DraftGuard guard-updates :dirty="modelValue && dirty" :busy="busy" />
@@ -63,35 +105,49 @@ const status = ref<InsightsStatus>()
 const error = ref('')
 const confirmation = ref('')
 const busy = ref(false)
-const clearText = computed(() => props.scope === 'chat' ? '清空群聊' : '清空素材')
+const clearText = computed(() => (props.scope === 'chat' ? '清空群聊' : '清空素材'))
 const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
 const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { showToast } = useToast()
 const reads = useLatestLoad()
 
-watch(() => [props.modelValue, auth.generation] as const, async ([open]) => {
-  reads.invalidate()
-  draft.value = undefined
-  baseline.value = undefined
-  status.value = undefined
-  error.value = ''
-  confirmation.value = ''
-  cancelConfirm()
-  if (!open || !auth.isAuthenticated) return
-  return reads.run(signal => Promise.all([insightsSettings.get(signal), insightsSettings.status(signal)]), ([settings, usage]) => {
-    draft.value = window.structuredClone(settings)
-    baseline.value = settings
-    status.value = usage
-    markSaved()
-  }, err => { error.value = apiErrorText(err) })
-}, { immediate: true })
+watch(
+  () => [props.modelValue, auth.generation] as const,
+  async ([open]) => {
+    reads.invalidate()
+    draft.value = undefined
+    baseline.value = undefined
+    status.value = undefined
+    error.value = ''
+    confirmation.value = ''
+    cancelConfirm()
+    if (!open || !auth.isAuthenticated) return
+    return reads.run(
+      signal => Promise.all([insightsSettings.get(signal), insightsSettings.status(signal)]),
+      ([settings, usage]) => {
+        draft.value = window.structuredClone(settings)
+        baseline.value = settings
+        status.value = usage
+        markSaved()
+      },
+      err => {
+        error.value = apiErrorText(err)
+      }
+    )
+  },
+  { immediate: true }
+)
 
 function close(open: boolean) {
   if (open || !dirty.value) {
     emit('update:modelValue', open)
     return
   }
-  askConfirm({ message: '设置尚未保存，放弃修改并关闭吗？', confirmText: '放弃修改', action: () => emit('update:modelValue', false) })
+  askConfirm({
+    message: '设置尚未保存，放弃修改并关闭吗？',
+    confirmText: '放弃修改',
+    action: () => emit('update:modelValue', false)
+  })
 }
 function requestSave() {
   if (!draft.value || !baseline.value) return
@@ -108,7 +164,9 @@ function requestSave() {
       enablingReview ? '符合条件的已结束会话会自动生成复盘报告。' : '',
       enablingChat ? '群聊会生成工作日记、成员资料和聊天内容，并补充最近 7 天内最多 20 段已结束会话的日记。' : '',
       '保存并开启吗？'
-    ].filter(Boolean).join(''),
+    ]
+      .filter(Boolean)
+      .join(''),
     confirmText: '保存并启用',
     confirmColor: 'primary',
     action: save

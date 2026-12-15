@@ -7,7 +7,8 @@ export function useQuickChannelDraft() {
   const quickInput = ref('')
   const quickChannelName = ref('')
   const detected = reactive(parseQuickInput(''))
-  const { detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, detectedServiceType } = toRefs(detected)
+  const { detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, detectedServiceType } =
+    toRefs(detected)
 
   // 生成随机字符串
   const generateRandomString = (length: number): string => {
@@ -54,5 +55,16 @@ export function useQuickChannelDraft() {
     randomSuffix.value = generateRandomString(6)
   }
 
-  return { quickInput, quickChannelName, detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, detectedServiceType, generatedChannelName, parse, reset }
+  return {
+    quickInput,
+    quickChannelName,
+    detectedBaseUrl,
+    detectedBaseUrls,
+    detectedApiKeys,
+    detectedChannelName,
+    detectedServiceType,
+    generatedChannelName,
+    parse,
+    reset
+  }
 }

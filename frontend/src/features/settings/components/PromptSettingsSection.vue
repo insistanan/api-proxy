@@ -11,7 +11,9 @@
       </UiBadge>
     </div>
 
-    <p v-if="savedActiveVersion !== promptActiveVersion" class="mb-3 text-sm text-warning">保存后生效 · {{ promptActiveVersion || '不指定版本' }}</p>
+    <p v-if="savedActiveVersion !== promptActiveVersion" class="mb-3 text-sm text-warning">
+      保存后生效 · {{ promptActiveVersion || '不指定版本' }}
+    </p>
     <UiAlert v-if="promptNotice" :type="promptNotice.type" class="mb-5">
       {{ promptNotice.message }}
     </UiAlert>
@@ -62,13 +64,14 @@
     </div>
 
     <p class="text-xs text-muted-foreground -mt-2 mb-5">
-      保存版本库不会修改客户端文件。「应用到所有 Agent」会把当前正文（含未保存修改）立即写入 Claude Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件。
+      保存版本库不会修改客户端文件。「应用到所有 Agent」会把当前正文（含未保存修改）立即写入 Claude
+      Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件。
     </p>
 
     <template v-if="selectedPromptEntry">
       <div class="grid grid-cols-12 gap-4">
         <UiInput
-v-model.trim="selectedPromptEntry.version"
+          v-model.trim="selectedPromptEntry.version"
           class="min-w-0 col-span-12 sm:col-span-4"
           label="版本号"
           density="comfortable"
@@ -76,7 +79,7 @@ v-model.trim="selectedPromptEntry.version"
           hide-details
         />
         <UiInput
-v-model.trim="selectedPromptEntry.note"
+          v-model.trim="selectedPromptEntry.note"
           class="min-w-0 col-span-12 sm:col-span-8"
           label="备注（可选）"
           density="comfortable"
@@ -106,7 +109,9 @@ v-model.trim="selectedPromptEntry.note"
       description="点击“新建版本”开始维护通用提示词，保存后会同步给各客户端。"
     />
 
-    <SettingsSaveAction :loading="saving" :disabled="!promptsDirty" @click="savePromptSettings">保存通用提示词</SettingsSaveAction>
+    <SettingsSaveAction :loading="saving" :disabled="!promptsDirty" @click="savePromptSettings"
+      >保存通用提示词</SettingsSaveAction
+    >
   </section>
   <ConfirmDialog v-bind="confirmDialog" />
 </template>

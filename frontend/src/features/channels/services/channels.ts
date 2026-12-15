@@ -56,7 +56,8 @@ export const channelsApi = {
       addChannel: channel => apiJSON(`${p}/channels`, 'POST', channel),
       updateChannel: (id, channel, expectedChannelId) =>
         apiJSON(`${p}/channels/${id}`, 'PUT', { ...channel, expectedChannelId }),
-      deleteChannel: (id, expectedId) => apiRequest(`${p}/channels/${id}`, { method: 'DELETE', headers: channelIdentity(expectedId) }),
+      deleteChannel: (id, expectedId) =>
+        apiRequest(`${p}/channels/${id}`, { method: 'DELETE', headers: channelIdentity(expectedId) }),
       addKey: (channelId, apiKey, expectedId) =>
         apiJSON(`${p}/channels/${channelId}/keys`, 'POST', { apiKey }, { headers: channelIdentity(expectedId) }),
       removeKey: (channelId, apiKey, expectedId) =>
@@ -71,16 +72,20 @@ export const channelsApi = {
       setPromotion: (channelId, durationSeconds, count, expectedId) => {
         const duration = normalizePromotionValue(durationSeconds)
         const normalizedCount = normalizePromotionValue(count)
-        return apiJSON(`${p}/channels/${channelId}/promotion`, 'POST', { duration, count: normalizedCount }, { headers: channelIdentity(expectedId) })
+        return apiJSON(
+          `${p}/channels/${channelId}/promotion`,
+          'POST',
+          { duration, count: normalizedCount },
+          { headers: channelIdentity(expectedId) }
+        )
       },
       pingChannel: id => apiRequest(`${p}/ping/${id}`),
       pingAllChannels: () => apiRequest(`${p}/ping`),
-      updateLoadBalance: strategy =>
-        apiJSON(`${p}/loadbalance`, 'PUT', { strategy }),
-      resumeChannel: (channelId, expectedId) => apiRequest(`${p}/channels/${channelId}/resume`, { method: 'POST', headers: channelIdentity(expectedId) }),
+      updateLoadBalance: strategy => apiJSON(`${p}/loadbalance`, 'PUT', { strategy }),
+      resumeChannel: (channelId, expectedId) =>
+        apiRequest(`${p}/channels/${channelId}/resume`, { method: 'POST', headers: channelIdentity(expectedId) }),
       getChannelMetrics: () => apiRequest(`${p}/channels/metrics`),
-      getChannelMetricsHistory: (duration = '24h') =>
-        apiRequest(`${p}/channels/metrics/history?duration=${duration}`),
+      getChannelMetricsHistory: (duration = '24h') => apiRequest(`${p}/channels/metrics/history?duration=${duration}`),
       getChannelKeyMetricsHistory: (channelId, duration = '6h') =>
         apiRequest(`${p}/channels/${channelId}/keys/metrics/history?duration=${duration}`),
       getGlobalStats: (duration = '24h') => apiRequest(`${p}/global/stats/history?duration=${duration}`),
@@ -89,8 +94,7 @@ export const channelsApi = {
         const query = excludeId ? `?excludeId=${encodeURIComponent(excludeId)}` : ''
         return apiRequest(`${p}/mapping-targets${query}`)
       },
-      listMappingTargetModels: channelId =>
-        apiRequest(`${p}/mapping-targets/${encodeURIComponent(channelId)}/models`)
+      listMappingTargetModels: channelId => apiRequest(`${p}/mapping-targets/${encodeURIComponent(channelId)}/models`)
     }
   },
 
@@ -120,20 +124,14 @@ export const channelsApi = {
     await apiRequest(`/${type}/pools/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
-  async saveChannelPoolLayout(
-    type: ApiTab,
-    pools: Array<{ poolId: string; channelIds: string[] }>
-  ): Promise<void> {
+  async saveChannelPoolLayout(type: ApiTab, pools: Array<{ poolId: string; channelIds: string[] }>): Promise<void> {
     await apiJSON(`/${type}/pools/layout`, 'PUT', { pools })
   },
 
   // ============== 多渠道调度 API ==============
 
   // 复制渠道
-  async duplicateChannel(
-    type: ApiTab,
-    channelId: number
-  ): Promise<void> {
+  async duplicateChannel(type: ApiTab, channelId: number): Promise<void> {
     await apiRequest(`/${type}/channels/${channelId}/duplicate`, {
       method: 'POST'
     })
@@ -146,7 +144,8 @@ export const channelsApi = {
   },
 
   // 获取渠道指标
-  getChannelMetrics: (): ReturnType<ChannelApi['getChannelMetrics']> => channelsApi.channelApi('messages').getChannelMetrics(),
+  getChannelMetrics: (): ReturnType<ChannelApi['getChannelMetrics']> =>
+    channelsApi.channelApi('messages').getChannelMetrics(),
 
   // 获取调度器统计信息
   async getSchedulerStats(type?: ApiTab): Promise<{
@@ -162,8 +161,10 @@ export const channelsApi = {
   },
 
   // 获取渠道仪表盘数据（合并 channels + metrics + stats）
-  getChannelDashboard: (type: ApiTab = 'messages', signal?: AbortSignal): ReturnType<ChannelApi['getChannelDashboard']> =>
-    channelsApi.channelApi(type).getChannelDashboard(signal),
+  getChannelDashboard: (
+    type: ApiTab = 'messages',
+    signal?: AbortSignal
+  ): ReturnType<ChannelApi['getChannelDashboard']> => channelsApi.channelApi(type).getChannelDashboard(signal),
 
   async getChannelLogs(type: ApiTab, channelId: number, signal?: AbortSignal): Promise<ChannelLogsResponse> {
     return apiRequest(`/${type}/channels/${channelId}/logs`, { signal })
@@ -174,7 +175,9 @@ export const channelsApi = {
   // ============== 历史指标 API ==============
 
   // 获取 Messages 渠道历史指标（用于时间序列图表）
-  getChannelMetricsHistory: (duration: '1h' | '6h' | '24h' = '24h'): ReturnType<ChannelApi['getChannelMetricsHistory']> =>
+  getChannelMetricsHistory: (
+    duration: '1h' | '6h' | '24h' = '24h'
+  ): ReturnType<ChannelApi['getChannelMetricsHistory']> =>
     channelsApi.channelApi('messages').getChannelMetricsHistory(duration),
 
   // ============== Key 级别历史指标 API ==============
@@ -194,5 +197,5 @@ export const channelsApi = {
 
   // 获取 Images 全局统计历史
   getImagesGlobalStats: (duration: '1h' | '6h' | '24h' | 'today' = '24h'): ReturnType<ChannelApi['getGlobalStats']> =>
-    channelsApi.channelApi('images').getGlobalStats(duration),
+    channelsApi.channelApi('images').getGlobalStats(duration)
 }

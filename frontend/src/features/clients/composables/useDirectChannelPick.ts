@@ -23,9 +23,7 @@ export function useDirectChannelPick(
   const selectedApiKey = ref('')
   const reads = useLatestLoad(loading)
 
-  const selectedChannel = computed(
-    () => channels.value.find(item => item.id === selectedChannelId.value) ?? null
-  )
+  const selectedChannel = computed(() => channels.value.find(item => item.id === selectedChannelId.value) ?? null)
 
   function clearSelection() {
     selectedChannelId.value = null
@@ -89,21 +87,29 @@ export function useDirectChannelPick(
     emitCurrentSelection()
   }
 
-  watch(resetKey, () => {
-    clearSelection()
-    void loadChannels()
-  }, { flush: 'sync' })
-
-  watch([protocol, enabled], ([nextProtocol, nextEnabled], [prevProtocol]) => {
-    reads.invalidate()
-    if (nextProtocol !== prevProtocol) clearSelection()
-    if (nextEnabled && nextProtocol) {
+  watch(
+    resetKey,
+    () => {
+      clearSelection()
       void loadChannels()
-    } else if (!nextProtocol) {
-      channels.value = []
-      loadError.value = ''
-    }
-  }, { immediate: true, flush: 'sync' })
+    },
+    { flush: 'sync' }
+  )
+
+  watch(
+    [protocol, enabled],
+    ([nextProtocol, nextEnabled], [prevProtocol]) => {
+      reads.invalidate()
+      if (nextProtocol !== prevProtocol) clearSelection()
+      if (nextEnabled && nextProtocol) {
+        void loadChannels()
+      } else if (!nextProtocol) {
+        channels.value = []
+        loadError.value = ''
+      }
+    },
+    { immediate: true, flush: 'sync' }
+  )
 
   return {
     channels,

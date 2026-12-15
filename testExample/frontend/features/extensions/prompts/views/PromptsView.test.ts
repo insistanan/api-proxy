@@ -13,25 +13,64 @@ vi.mock('@/shared/composables/useToast', () => ({ useToast: () => ({ showToast }
 // 列表用例保留真实卡片与按钮，只隔离第三方浮层和无关的联网检索。
 vi.mock('@/shared/ui/overlay/Tooltip.vue', () => ({ default: { template: '<slot name="activator" />' } }))
 vi.mock('@/shared/components/ai/AISearchPanel.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('@/features/extensions/prompts/components/PromptShareDialog.vue', () => ({ default: { props: ['prompts'], template: '<div data-share>分享 {{ prompts.length }} 条</div>' } }))
-vi.mock('@/shared/components/overlay/ConfirmDialog.vue', () => ({ default: { props: ['modelValue', 'message'], emits: ['confirm', 'update:modelValue'], template: '<div v-if="modelValue" data-confirm>{{ message }}<button data-confirm-delete @click="$emit(\'confirm\')">确认删除</button></div>' } }))
+vi.mock('@/features/extensions/prompts/components/PromptShareDialog.vue', () => ({
+  default: { props: ['prompts'], template: '<div data-share>分享 {{ prompts.length }} 条</div>' }
+}))
+vi.mock('@/shared/components/overlay/ConfirmDialog.vue', () => ({
+  default: {
+    props: ['modelValue', 'message'],
+    emits: ['confirm', 'update:modelValue'],
+    template:
+      '<div v-if="modelValue" data-confirm>{{ message }}<button data-confirm-delete @click="$emit(\'confirm\')">确认删除</button></div>'
+  }
+}))
 const cleanups: (() => void)[] = []
-afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.restoreAllMocks(); showToast.mockClear() })
-const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() }
-const entry = (id: number): PromptSnippet => ({ id: String(id), title: `提示词 ${id}`, content: '正文', tags: [], pinned: false, createdAt: id, updatedAt: id })
+afterEach(() => {
+  cleanups.splice(0).forEach(cleanup => cleanup())
+  vi.restoreAllMocks()
+  showToast.mockClear()
+})
+const settle = async () => {
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await nextTick()
+}
+const entry = (id: number): PromptSnippet => ({
+  id: String(id),
+  title: `提示词 ${id}`,
+  content: '正文',
+  tags: [],
+  pinned: false,
+  createdAt: id,
+  updatedAt: id
+})
 async function mount() {
-  const host = document.createElement('div'); document.body.appendChild(host)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
   const pinia = createPinia()
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: PromptsView }] })
-  await router.push('/'); await router.isReady()
-  const app = createApp({ render: () => h(RouterView) }); app.use(pinia); app.use(router); app.mount(host)
-  cleanups.push(() => { app.unmount(); disposePinia(pinia); setActivePinia(undefined); host.remove() })
+  await router.push('/')
+  await router.isReady()
+  const app = createApp({ render: () => h(RouterView) })
+  app.use(pinia)
+  app.use(router)
+  app.mount(host)
+  cleanups.push(() => {
+    app.unmount()
+    disposePinia(pinia)
+    setActivePinia(undefined)
+    host.remove()
+  })
   await settle()
   return { host, store: usePromptLibraryStore(pinia) }
 }
 function button(host: HTMLElement, text: string) {
-  const found = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === text || item.getAttribute('aria-label')?.startsWith(text))
-  if (!found) throw new Error(`未找到按钮「${text}」：${[...host.querySelectorAll('button')].map(item => `${item.textContent?.trim()} [${item.getAttribute('aria-label')}]`).join('; ')}`)
+  const found = [...host.querySelectorAll('button')].find(
+    item => item.textContent?.trim() === text || item.getAttribute('aria-label')?.startsWith(text)
+  )
+  if (!found)
+    throw new Error(
+      `未找到按钮「${text}」：${[...host.querySelectorAll('button')].map(item => `${item.textContent?.trim()} [${item.getAttribute('aria-label')}]`).join('; ')}`
+    )
   return found
 }
 
@@ -40,15 +79,22 @@ describe('提示词库列表操作', () => {
     vi.spyOn(promptsApi, 'list').mockResolvedValue([])
     const { host, store } = await mount()
     expect(button(host, '导出全部').disabled).toBe(true)
-    store.upsert(entry(1)); store.upsert(entry(2)); await nextTick()
+    store.upsert(entry(1))
+    store.upsert(entry(2))
+    await nextTick()
     expect(button(host, '导出全部').disabled).toBe(false)
-    button(host, '全选当前结果').click(); await nextTick()
+    button(host, '全选当前结果').click()
+    await nextTick()
     expect(host.querySelectorAll('article input:checked')).toHaveLength(2)
-    button(host, '分享所选').click(); await nextTick()
+    button(host, '分享所选').click()
+    await nextTick()
     expect(host.querySelector('[data-share]')?.textContent).toContain('分享 2 条')
-    button(host, '清空选择').click(); await nextTick()
+    button(host, '清空选择').click()
+    await nextTick()
     expect(host.querySelectorAll('article input:checked')).toHaveLength(0)
-    expect([...host.querySelectorAll('button')].find(item => item.getAttribute('aria-label')?.startsWith('分享所选'))).toBeUndefined()
+    expect(
+      [...host.querySelectorAll('button')].find(item => item.getAttribute('aria-label')?.startsWith('分享所选'))
+    ).toBeUndefined()
   })
   it('置顶成功后更新列表；删除必须先确认，再提交修订并移除条目', async () => {
     const original = entry(1)
@@ -56,14 +102,17 @@ describe('提示词库列表操作', () => {
     const update = vi.spyOn(promptsApi, 'update').mockResolvedValue({ ...original, pinned: true, updatedAt: 2 })
     const remove = vi.spyOn(promptsApi, 'remove').mockResolvedValue(null)
     const { host } = await mount()
-    button(host, '优先展示').click(); await settle()
+    button(host, '优先展示').click()
+    await settle()
     expect(update).toHaveBeenCalledWith({ ...original, pinned: true })
     expect(host.textContent).toContain('优先展示')
     expect(host.textContent).not.toContain('已置顶')
-    button(host, '删除').click(); await nextTick()
+    button(host, '删除').click()
+    await nextTick()
     expect(remove).not.toHaveBeenCalled()
     expect(host.querySelector('[data-confirm]')?.textContent).toContain('提示词 1')
-    host.querySelector<HTMLButtonElement>('[data-confirm-delete]')!.click(); await settle()
+    host.querySelector<HTMLButtonElement>('[data-confirm-delete]')!.click()
+    await settle()
     expect(remove).toHaveBeenCalledWith(expect.objectContaining({ id: '1', updatedAt: 2 }))
     expect(host.querySelector('article')).toBeNull()
     expect(button(host, '导出全部').disabled).toBe(true)
@@ -87,20 +136,30 @@ describe('提示词库列表操作', () => {
   it('多选后可统一替换标签并批量删除', async () => {
     const entries = [entry(1), entry(2)]
     vi.spyOn(promptsApi, 'list').mockResolvedValue(entries)
-    const update = vi.spyOn(promptsApi, 'update').mockImplementation(async value => ({ ...value, updatedAt: value.updatedAt + 1 }))
+    const update = vi
+      .spyOn(promptsApi, 'update')
+      .mockImplementation(async value => ({ ...value, updatedAt: value.updatedAt + 1 }))
     const remove = vi.spyOn(promptsApi, 'remove').mockResolvedValue(null)
     const { host } = await mount()
-    button(host, '全选当前结果').click(); await settle()
-    button(host, '修改标签').click(); await settle()
+    button(host, '全选当前结果').click()
+    await settle()
+    button(host, '修改标签').click()
+    await settle()
     const input = document.body.querySelector<HTMLInputElement>('input[aria-label="标签（用中文或英文逗号分隔）"]')!
-    input.value = '新标签，Go'; input.dispatchEvent(new Event('input', { bubbles: true })); await nextTick()
-    button(document.body, '替换标签').click(); await settle()
+    input.value = '新标签，Go'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    button(document.body, '替换标签').click()
+    await settle()
     expect(update).toHaveBeenCalledTimes(2)
     expect(host.querySelectorAll('article input:checked')).toHaveLength(0)
-    button(host, '全选当前结果').click(); await settle()
-    button(host, '删除所选').click(); await nextTick()
+    button(host, '全选当前结果').click()
+    await settle()
+    button(host, '删除所选').click()
+    await nextTick()
     expect(host.querySelector('[data-confirm]')?.textContent).toContain('2 条')
-    host.querySelector<HTMLButtonElement>('[data-confirm-delete]')!.click(); await settle()
+    host.querySelector<HTMLButtonElement>('[data-confirm-delete]')!.click()
+    await settle()
     expect(remove).toHaveBeenCalledTimes(2)
     expect(host.querySelectorAll('article')).toHaveLength(0)
   })
@@ -108,24 +167,35 @@ describe('提示词库列表操作', () => {
     vi.spyOn(promptsApi, 'list').mockResolvedValue(Array.from({ length: 201 }, (_, i) => entry(i)))
     const { host } = await mount()
     expect(host.querySelectorAll('article')).toHaveLength(24)
-    button(host, '导出全部').click(); await nextTick()
+    button(host, '导出全部').click()
+    await nextTick()
     expect(host.querySelector('[data-share]')).toBeNull()
     expect(showToast).toHaveBeenCalledWith(expect.stringContaining('分批'), 'info')
-    button(host, '全选当前结果').click(); await nextTick()
-    button(host, '分享所选').click(); await nextTick()
+    button(host, '全选当前结果').click()
+    await nextTick()
+    button(host, '分享所选').click()
+    await nextTick()
     expect(host.querySelector('[data-share]')).toBeNull()
     expect(showToast).toHaveBeenCalledTimes(2)
-    button(host, '下一页').click(); await nextTick()
+    button(host, '下一页').click()
+    await nextTick()
     expect(host.querySelectorAll('article')).toHaveLength(24)
     expect(host.querySelector('article')?.textContent).toContain('提示词 176')
   })
   it('加载中和读取失败时禁用导出', async () => {
     let reject!: (reason: Error) => void
-    vi.spyOn(promptsApi, 'list').mockImplementation(() => new Promise((_, fail) => { reject = fail }))
+    vi.spyOn(promptsApi, 'list').mockImplementation(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail
+        })
+    )
     const { host, store } = await mount()
-    store.upsert(entry(1)); await nextTick()
+    store.upsert(entry(1))
+    await nextTick()
     expect(button(host, '导出全部').disabled).toBe(true)
-    reject(new Error('读取失败')); await settle()
+    reject(new Error('读取失败'))
+    await settle()
     expect(host.textContent).toContain('读取失败')
     expect(button(host, '导出全部').disabled).toBe(true)
   })

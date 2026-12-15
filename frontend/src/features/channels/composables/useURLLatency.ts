@@ -7,7 +7,9 @@ export function useURLLatency(form: ChannelFormState, urls: Ref<string[]>, write
   const pending = ref<string[]>([])
   const running = ref(false)
   const notice = ref('')
-  const enabledURLs = computed(() => [...new Set(urls.value.map(url => url.trim()).filter(url => url && !form.disabledBaseUrls.includes(url)))])
+  const enabledURLs = computed(() => [
+    ...new Set(urls.value.map(url => url.trim()).filter(url => url && !form.disabledBaseUrls.includes(url)))
+  ])
   let active: AbortController | undefined
   const invalidate = () => {
     active?.abort()
@@ -17,10 +19,19 @@ export function useURLLatency(form: ChannelFormState, urls: Ref<string[]>, write
     running.value = false
     notice.value = ''
   }
-  watch(() => JSON.stringify([
-    urls.value.map(url => url.trim()).sort(), [...form.disabledBaseUrls].sort(),
-    form.proxyMode, form.proxyUrl, form.insecureSkipVerify, form.useFullUrl
-  ]), invalidate, { flush: 'sync' })
+  watch(
+    () =>
+      JSON.stringify([
+        urls.value.map(url => url.trim()).sort(),
+        [...form.disabledBaseUrls].sort(),
+        form.proxyMode,
+        form.proxyUrl,
+        form.insecureSkipVerify,
+        form.useFullUrl
+      ]),
+    invalidate,
+    { flush: 'sync' }
+  )
   onScopeDispose(invalidate)
 
   async function measure(address?: string) {
@@ -41,10 +52,13 @@ export function useURLLatency(form: ChannelFormState, urls: Ref<string[]>, write
           const result = await probeURL(url, form, controller.signal)
           if (active === controller) results.value[url] = result
         } catch (error) {
-          if (active === controller) results.value[url] = {
-            reachable: false, latencyMs: 0, statusCode: 0,
-            error: error instanceof Error ? error.message : '测速请求失败'
-          }
+          if (active === controller)
+            results.value[url] = {
+              reachable: false,
+              latencyMs: 0,
+              statusCode: 0,
+              error: error instanceof Error ? error.message : '测速请求失败'
+            }
         } finally {
           if (active === controller) pending.value = pending.value.filter(value => value !== url)
         }

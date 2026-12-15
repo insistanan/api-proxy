@@ -8,12 +8,22 @@ import { promptsApi } from '@/api/prompts'
 import type { PromptSnippet } from '@/types/prompt-library'
 
 const cleanups: (() => void)[] = []
-afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.restoreAllMocks() })
+afterEach(() => {
+  cleanups.splice(0).forEach(cleanup => cleanup())
+  vi.restoreAllMocks()
+})
 async function setup() {
-  const pinia = createPinia(), host = document.createElement('div')
+  const pinia = createPinia(),
+    host = document.createElement('div')
   let state!: ReturnType<typeof usePromptLibrary>
-  const app = createApp({ setup() { state = usePromptLibrary(); return () => null } })
-  app.use(pinia); app.mount(host)
+  const app = createApp({
+    setup() {
+      state = usePromptLibrary()
+      return () => null
+    }
+  })
+  app.use(pinia)
+  app.mount(host)
   cleanups.push(() => app.unmount())
   await new Promise(resolve => setTimeout(resolve, 0))
   return { state, auth: useAuthStore(pinia) }
@@ -59,7 +69,14 @@ describe('提示词库列表状态', () => {
     vi.spyOn(promptsApi, 'list').mockResolvedValueOnce([])
     const { state } = await setup()
     let resolveOld!: (entries: PromptSnippet[]) => void
-    const list = vi.spyOn(promptsApi, 'list').mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+    const list = vi
+      .spyOn(promptsApi, 'list')
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveOld = resolve
+          })
+      )
       .mockResolvedValueOnce([{ ...base, id: 'new', title: '新列表' }])
     const old = state.load()
     const signal = list.mock.calls[0][0]!
@@ -75,9 +92,21 @@ describe('提示词库列表状态', () => {
     const { state } = await setup()
     let rejectOld!: (error: Error) => void
     let rejectNew!: (error: Error) => void
-    vi.spyOn(promptsApi, 'list').mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject }))
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectNew = reject }))
-    const old = state.load(), current = state.load()
+    vi.spyOn(promptsApi, 'list')
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectOld = reject
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectNew = reject
+          })
+      )
+    const old = state.load(),
+      current = state.load()
     rejectOld(new Error('旧错误'))
     await old
     expect(state.loading.value).toBe(true)
@@ -97,18 +126,29 @@ describe('提示词库列表状态', () => {
     expect(state.busy.value).toBe(false)
   })
   it('批量替换标签后更新成功项并清除已完成选择', async () => {
-    const entries = [{ ...base, id: '1', title: '第一条' }, { ...base, id: '2', title: '第二条', tags: ['旧标签'] }]
+    const entries = [
+      { ...base, id: '1', title: '第一条' },
+      { ...base, id: '2', title: '第二条', tags: ['旧标签'] }
+    ]
     vi.spyOn(promptsApi, 'list').mockResolvedValue(entries)
-    const update = vi.spyOn(promptsApi, 'update').mockImplementation(async entry => ({ ...entry, updatedAt: entry.updatedAt + 1 }))
+    const update = vi
+      .spyOn(promptsApi, 'update')
+      .mockImplementation(async entry => ({ ...entry, updatedAt: entry.updatedAt + 1 }))
     const { state } = await setup()
     state.selection.value = ['1', '2']
     expect(await state.updateTags(state.selected.value, ['新标签', 'Go'])).toBe(true)
     expect(update).toHaveBeenCalledTimes(2)
-    expect(state.store.entries.map(item => item.tags)).toEqual([['新标签', 'Go'], ['新标签', 'Go']])
+    expect(state.store.entries.map(item => item.tags)).toEqual([
+      ['新标签', 'Go'],
+      ['新标签', 'Go']
+    ])
     expect(state.selection.value).toEqual([])
   })
   it('批量操作遇到单条失败时继续处理，并保留失败项供重试', async () => {
-    const entries = [{ ...base, id: '1', title: '失败项' }, { ...base, id: '2', title: '成功项' }]
+    const entries = [
+      { ...base, id: '1', title: '失败项' },
+      { ...base, id: '2', title: '成功项' }
+    ]
     vi.spyOn(promptsApi, 'list').mockResolvedValue(entries)
     vi.spyOn(promptsApi, 'remove').mockRejectedValueOnce(new Error('修订冲突')).mockResolvedValueOnce(null)
     const { state } = await setup()
@@ -118,9 +158,14 @@ describe('提示词库列表状态', () => {
     expect(state.selection.value).toEqual(['1'])
   })
   it('批量改标签遇到修订冲突时仅保留失败项并展示原因', async () => {
-    const entries = [{ ...base, id: '1', title: '冲突项' }, { ...base, id: '2', title: '成功项' }]
+    const entries = [
+      { ...base, id: '1', title: '冲突项' },
+      { ...base, id: '2', title: '成功项' }
+    ]
     vi.spyOn(promptsApi, 'list').mockResolvedValue(entries)
-    vi.spyOn(promptsApi, 'update').mockRejectedValueOnce(new Error('修订冲突')).mockImplementationOnce(async value => ({ ...value, updatedAt: value.updatedAt + 1 }))
+    vi.spyOn(promptsApi, 'update')
+      .mockRejectedValueOnce(new Error('修订冲突'))
+      .mockImplementationOnce(async value => ({ ...value, updatedAt: value.updatedAt + 1 }))
     const { state } = await setup()
     state.selection.value = ['1', '2']
     expect(await state.updateTags(state.selected.value, ['新标签'])).toBe(false)

@@ -72,11 +72,13 @@ const availabilitySample = (row: ModelAvailabilityRow) => {
 const channelKeyFor = (protocol: TranslationApiTab, id: string | number | undefined) => JSON.stringify([protocol, id])
 
 function protocolErrors(results: PromiseSettledResult<unknown>[], action: string) {
-  return results.flatMap((result, index) => {
-    if (result.status === 'fulfilled') return []
-    const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
-    return [`${TRANSLATION_PROTOCOL_LABELS[TRANSLATION_PROTOCOLS[index]]} ${action}：${reason}`]
-  }).join('；')
+  return results
+    .flatMap((result, index) => {
+      if (result.status === 'fulfilled') return []
+      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
+      return [`${TRANSLATION_PROTOCOL_LABELS[TRANSLATION_PROTOCOLS[index]]} ${action}：${reason}`]
+    })
+    .join('；')
 }
 
 // 按样本时段、成功率、样本量、最近出现时间排序；只保留能对应到当前渠道且有有效样本的行。
@@ -126,12 +128,16 @@ export function createTranslationCatalog() {
   const availabilityReads = useLatestLoad(modelAvailabilityLoading)
   const translationModelRequestIds = new WeakMap<TranslationState, number>()
 
-  const rankedAvailabilityRows = computed(() => rankAvailabilityRows(translationChannels.value, modelAvailabilityRows.value))
+  const rankedAvailabilityRows = computed(() =>
+    rankAvailabilityRows(translationChannels.value, modelAvailabilityRows.value)
+  )
   const recommendedTranslation = computed(() => rankedAvailabilityRows.value[0] ?? null)
-  const defaultChannelKey = computed(() =>
-    recommendedTranslation.value?.target.key ??
-    translationChannels.value.find(item => item.channel.defaultModel?.trim())?.key ??
-    translationChannels.value[0]?.key ?? null
+  const defaultChannelKey = computed(
+    () =>
+      recommendedTranslation.value?.target.key ??
+      translationChannels.value.find(item => item.channel.defaultModel?.trim())?.key ??
+      translationChannels.value[0]?.key ??
+      null
   )
   const translationRecommendation = computed(() => {
     if (modelAvailabilityLoading.value) return '正在读取模型观测数据，并为翻译推荐可用率最高的模型。'
@@ -188,7 +194,8 @@ export function createTranslationCatalog() {
       },
       availabilityError => {
         modelAvailabilityRows.value = []
-        modelAvailabilityError.value = availabilityError instanceof Error ? availabilityError.message : '读取模型可用率失败'
+        modelAvailabilityError.value =
+          availabilityError instanceof Error ? availabilityError.message : '读取模型可用率失败'
       }
     )
   }
@@ -207,8 +214,9 @@ export function createTranslationCatalog() {
       return
     }
     const apiKey = channel.apiKeys.find(key => key.trim() && !channel.disabledApiKeys?.includes(key))
-    const baseUrls = (channel.baseUrls?.length ? channel.baseUrls : [channel.baseUrl])
-      .filter(url => url.trim() && !channel.disabledBaseUrls?.includes(url))
+    const baseUrls = (channel.baseUrls?.length ? channel.baseUrls : [channel.baseUrl]).filter(
+      url => url.trim() && !channel.disabledBaseUrls?.includes(url)
+    )
     const models = new Set(modelTitlesByChannel.value.get(channelKey)?.keys())
     const configuredModel = channel.defaultModel?.trim()
     if (configuredModel) models.add(configuredModel)

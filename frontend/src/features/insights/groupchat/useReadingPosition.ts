@@ -2,9 +2,19 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import type { ChatMessage } from '@/types/insights'
 
 const storageKey = 'api-proxy-groupchat-reading'
-interface ReadingPosition { anchor: number; offset: number; read: number }
+interface ReadingPosition {
+  anchor: number
+  offset: number
+  read: number
+}
 
-export function useReadingPosition(scroller: Ref<HTMLElement | undefined>, messages: () => ChatMessage[], earlier: () => Promise<void>, hasMore: () => boolean, reportError: (message: string) => void) {
+export function useReadingPosition(
+  scroller: Ref<HTMLElement | undefined>,
+  messages: () => ChatMessage[],
+  earlier: () => Promise<void>,
+  hasMore: () => boolean,
+  reportError: (message: string) => void
+) {
   const read = ref(0)
   const nearBottom = ref(false)
   const ready = ref(false)
@@ -16,11 +26,20 @@ export function useReadingPosition(scroller: Ref<HTMLElement | undefined>, messa
     const raw = localStorage.getItem(storageKey)
     if (raw) {
       const value = JSON.parse(raw)
-      if (!Number.isSafeInteger(value.anchor) || value.anchor < 1 || !Number.isFinite(value.offset) || !Number.isSafeInteger(value.read) || value.read < 0) throw new Error('阅读位置格式无效')
+      if (
+        !Number.isSafeInteger(value.anchor) ||
+        value.anchor < 1 ||
+        !Number.isFinite(value.offset) ||
+        !Number.isSafeInteger(value.read) ||
+        value.read < 0
+      )
+        throw new Error('阅读位置格式无效')
       saved = value
       read.value = value.read
     }
-  } catch (error) { reportError(`恢复阅读位置失败：${String(error)}`) }
+  } catch (error) {
+    reportError(`恢复阅读位置失败：${String(error)}`)
+  }
   const unread = computed(() => messages().filter(message => message.id > read.value).length)
 
   function track() {
@@ -28,15 +47,24 @@ export function useReadingPosition(scroller: Ref<HTMLElement | undefined>, messa
     if (!element || !ready.value || restoring || document.hidden) return
     const bounds = element.getBoundingClientRect()
     const items = [...element.querySelectorAll<HTMLElement>('[data-message-id]')]
-    const visible = items.filter(item => item.getBoundingClientRect().bottom > bounds.top && item.getBoundingClientRect().top < bounds.bottom)
+    const visible = items.filter(
+      item => item.getBoundingClientRect().bottom > bounds.top && item.getBoundingClientRect().top < bounds.bottom
+    )
     nearBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight < 32
     for (const item of visible) read.value = Math.max(read.value, Number(item.dataset.messageId))
     if (nearBottom.value) read.value = messages()[messages().length - 1]?.id ?? read.value
     const anchor = visible[0]
     if (!anchor) return
-    saved = { anchor: Number(anchor.dataset.messageId), offset: anchor.getBoundingClientRect().top - bounds.top, read: read.value }
-    try { localStorage.setItem(storageKey, JSON.stringify(saved)) }
-    catch (error) { reportError(`保存阅读位置失败：${String(error)}`) }
+    saved = {
+      anchor: Number(anchor.dataset.messageId),
+      offset: anchor.getBoundingClientRect().top - bounds.top,
+      read: read.value
+    }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(saved))
+    } catch (error) {
+      reportError(`保存阅读位置失败：${String(error)}`)
+    }
   }
 
   function bottom() {
@@ -69,17 +97,26 @@ export function useReadingPosition(scroller: Ref<HTMLElement | undefined>, messa
       } else if (element) {
         element.scrollTop = position ? 0 : element.scrollHeight
       }
-    } finally { if (current === generation) restoring = false }
+    } finally {
+      if (current === generation) restoring = false
+    }
     track()
   }
 
-  watch([() => scroller.value, () => messages()[messages().length - 1]?.id], async () => {
-    if (!ready.value) { await restore(); return }
-    const current = generation
-    const follow = nearBottom.value
-    await nextTick()
-    if (!disposed && current === generation && follow && !document.hidden) bottom()
-  }, { immediate: true, flush: 'post' })
+  watch(
+    [() => scroller.value, () => messages()[messages().length - 1]?.id],
+    async () => {
+      if (!ready.value) {
+        await restore()
+        return
+      }
+      const current = generation
+      const follow = nearBottom.value
+      await nextTick()
+      if (!disposed && current === generation && follow && !document.hidden) bottom()
+    },
+    { immediate: true, flush: 'post' }
+  )
 
   function reset() {
     generation++
@@ -88,9 +125,15 @@ export function useReadingPosition(scroller: Ref<HTMLElement | undefined>, messa
     read.value = 0
     ready.value = false
     nearBottom.value = false
-    try { localStorage.removeItem(storageKey) }
-    catch (error) { reportError(`清除阅读位置失败：${String(error)}`) }
+    try {
+      localStorage.removeItem(storageKey)
+    } catch (error) {
+      reportError(`清除阅读位置失败：${String(error)}`)
+    }
   }
-  onBeforeUnmount(() => { track(); disposed = true })
+  onBeforeUnmount(() => {
+    track()
+    disposed = true
+  })
   return { unread, nearBottom, track, bottom, reset }
 }

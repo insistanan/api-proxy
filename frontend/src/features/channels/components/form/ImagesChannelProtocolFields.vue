@@ -2,10 +2,13 @@
   <div>
     <UiSelect
       v-model="form.serviceType"
-      label="上游 API 协议" required
+      label="上游 API 协议"
+      required
       :items="imagesProtocolOptions"
       :rules="[validateProtocol]"
-      :error-messages="form.serviceType && !isImagesServiceType(form.serviceType) ? '该图片协议不受支持，请重新选择' : ''"
+      :error-messages="
+        form.serviceType && !isImagesServiceType(form.serviceType) ? '该图片协议不受支持，请重新选择' : ''
+      "
       prepend-inner-icon="mdi-cog"
     />
     <UiSelect
@@ -13,7 +16,8 @@
       v-model="form.responsesModel"
       searchable
       creatable
-      label="Responses 主模型（上游对话模型）" required
+      label="Responses 主模型（上游对话模型）"
+      required
       placeholder="点击查询上游模型，也可手动输入"
       :items="targetModelOptions"
       item-title="title"
@@ -37,11 +41,9 @@ import { imagesProtocolOptions, isImagesServiceType } from '@/features/channels/
 const { editor } = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
 const { form, targetModelOptions, fetchingModels, fetchModelsError, handleFetchModels } = editor
 
-const validateProtocol = (value: unknown) => (
-  typeof value === 'string' && isImagesServiceType(value)
-) || '请选择 Images API 或 Responses API'
+const validateProtocol = (value: unknown) =>
+  (typeof value === 'string' && isImagesServiceType(value)) || '请选择 Images API 或 Responses API'
 
-const validateResponsesModel = (value: unknown) => (
-  typeof value === 'string' && !!value.trim()
-) || '请填写支持图片生成工具的 Responses 主模型'
+const validateResponsesModel = (value: unknown) =>
+  (typeof value === 'string' && !!value.trim()) || '请填写支持图片生成工具的 Responses 主模型'
 </script>

@@ -56,7 +56,17 @@ export interface RequestLogEntry extends ChannelLogEntry {
   responseHeadersMs?: number
   upstreamStatusCode?: number
   apiType: LogAPIType
-  entry?: 'claude' | 'codex' | 'gemini' | 'chat' | 'images' | 'embeddings' | 'decisions' | 'search' | 'read' | InternalLogAPIType
+  entry?:
+    | 'claude'
+    | 'codex'
+    | 'gemini'
+    | 'chat'
+    | 'images'
+    | 'embeddings'
+    | 'decisions'
+    | 'search'
+    | 'read'
+    | InternalLogAPIType
   firstTokenMs?: number
   resolvedModel?: string
   transform?: string
@@ -334,7 +344,14 @@ export interface LogStorageStatus {
   walBytes: number
   bodyCapturePaused: boolean
   writeError?: string
-  maintenance: { lastCleanupAt?: string; deletedRows: number; expiredBodies: number; cleanupError?: string; budgetError?: string; cleanupDeferred?: boolean }
+  maintenance: {
+    lastCleanupAt?: string
+    deletedRows: number
+    expiredBodies: number
+    cleanupError?: string
+    budgetError?: string
+    cleanupDeferred?: boolean
+  }
   budgetEvents: Array<{ timestamp: string; paused: boolean; usedBytes: number; budgetBytes: number }>
 }
 
@@ -350,8 +367,8 @@ export interface LogDatesResponse {
 
 /** 手动清理 logs.db 的删除行数统计。 */
 export interface PurgeLogsResult {
-	committed?: boolean
-	compactionError?: string
+  committed?: boolean
+  compactionError?: string
   deletedAppLogs: number
   deletedTrafficLogs: number
   deletedRequestLogs: number

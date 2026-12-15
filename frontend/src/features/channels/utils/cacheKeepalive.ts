@@ -10,7 +10,8 @@ export const cacheKeepaliveStateLabels: Record<CacheKeepaliveStatus['state'], st
 }
 
 type NumericField = Exclude<keyof CacheKeepaliveConfig, 'enabled' | 'prompt'>
-export type CacheKeepaliveDraft = Pick<CacheKeepaliveConfig, 'enabled' | 'prompt'> & Record<NumericField, number | string | null>
+export type CacheKeepaliveDraft = Pick<CacheKeepaliveConfig, 'enabled' | 'prompt'> &
+  Record<NumericField, number | string | null>
 
 export function supportsCacheKeepalive(kind: string, service: string): boolean {
   if (kind === 'messages' || kind === 'responses') return ['claude', 'openai', 'responses', 'gemini'].includes(service)
@@ -42,22 +43,38 @@ export function validateCacheKeepalive(draft: CacheKeepaliveDraft): string {
   for (const [field, min, max, message] of ranges) {
     const value = draft[field]
     const numeric = Number(value)
-    if (value === null || String(value).trim() === '' || !Number.isInteger(numeric) || numeric < min || numeric > max) return message
+    if (value === null || String(value).trim() === '' || !Number.isInteger(numeric) || numeric < min || numeric > max)
+      return message
   }
   if (Number(draft.maxAttempts) === 0 && Number(draft.maxIdleMinutes) === 0) return '次数和持续时间至少设置一个上限'
-  if (!draft.prompt.trim() || new TextEncoder().encode(draft.prompt).length > 2048) return '心跳内容不能为空，且不能超过 2048 字节'
+  if (!draft.prompt.trim() || new TextEncoder().encode(draft.prompt).length > 2048)
+    return '心跳内容不能为空，且不能超过 2048 字节'
   return ''
 }
 
 export function buildCacheKeepalive(draft: CacheKeepaliveDraft, supported: boolean): CacheKeepaliveConfig {
   // 未启用或渠道不支持时视为未配置，避免把界面默认参数写进每个渠道。
   if (!supported || !draft.enabled) {
-    return { enabled: false, intervalSeconds: 0, maxAttempts: 0, maxIdleMinutes: 0, prompt: '', minCacheHitPercent: 0, maxOutputTokens: 0 }
+    return {
+      enabled: false,
+      intervalSeconds: 0,
+      maxAttempts: 0,
+      maxIdleMinutes: 0,
+      prompt: '',
+      minCacheHitPercent: 0,
+      maxOutputTokens: 0
+    }
   }
   const error = validateCacheKeepalive(draft)
   if (error) throw new Error(error)
   // 未完成的数字输入不能被 Number('') 或 JSON 的 NaN -> null 静默改写。
-  for (const field of ['intervalSeconds', 'maxAttempts', 'maxIdleMinutes', 'minCacheHitPercent', 'maxOutputTokens'] as const) {
+  for (const field of [
+    'intervalSeconds',
+    'maxAttempts',
+    'maxIdleMinutes',
+    'minCacheHitPercent',
+    'maxOutputTokens'
+  ] as const) {
     const value = draft[field]
     if (value === null || String(value).trim() === '' || !Number.isInteger(Number(value))) {
       throw new Error('缓存保活参数包含未完成的数字，请补全后保存')

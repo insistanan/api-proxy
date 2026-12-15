@@ -7,7 +7,8 @@
       :value="modelValue ?? ''"
       :rows="rows ?? 3"
       :disabled="disabled"
-      :required="required" :readonly="readonly"
+      :required="required"
+      :readonly="readonly"
       :aria-invalid="!!message"
       :aria-describedby="message || hint ? `${id}-message` : undefined"
       class="ui-field field-surface w-full px-3 py-2.5 text-sm leading-6 outline-none! placeholder:text-muted-foreground/70 disabled:cursor-not-allowed"
@@ -16,7 +17,15 @@
       @input="input"
       @blur="validate"
     ></textarea>
-    <button v-if="clearable && modelValue && !readonly" type="button" class="text-xs text-primary" :disabled="disabled" @click="emit('update:modelValue', '' as T)">清空内容</button>
+    <button
+      v-if="clearable && modelValue && !readonly"
+      type="button"
+      class="text-xs text-primary"
+      :disabled="disabled"
+      @click="emit('update:modelValue', '' as T)"
+    >
+      清空内容
+    </button>
     <p
       v-if="message || hint"
       :id="`${id}-message`"

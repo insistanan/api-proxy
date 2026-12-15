@@ -1,6 +1,6 @@
 import type { TestTelemetry } from '@/types/model-test'
 
-export const seconds = (ms: number | null) => ms == null ? '—' : `${(ms / 1000).toFixed(2)}s`
+export const seconds = (ms: number | null) => (ms == null ? '—' : `${(ms / 1000).toFixed(2)}s`)
 
 export function speedHint(value: TestTelemetry) {
   if (value.tokensPerSecond != null) return '正文 token 数 ÷ 首段正文至流结束的耗时'

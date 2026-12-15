@@ -12,11 +12,15 @@ describe('退出 AI 搜索', () => {
     const query = ref('原始查询')
     const ids = ref<string[] | null>(null)
     try {
-      scope.run(() => useSearchReturn(ids, () => {
-        const saved = query.value
-        query.value = ''
-        return () => { query.value = saved }
-      }))
+      scope.run(() =>
+        useSearchReturn(ids, () => {
+          const saved = query.value
+          query.value = ''
+          return () => {
+            query.value = saved
+          }
+        })
+      )
       ids.value = ['a']
       expect(query.value).toBe('')
       query.value = '结果内查询'

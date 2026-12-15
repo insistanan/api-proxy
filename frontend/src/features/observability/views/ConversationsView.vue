@@ -1,6 +1,10 @@
 <template>
   <div class="conversation-view">
-    <PageHeader v-if="!embedded" title="对话" description="查看会话状态、真实输入与请求链路，追踪一次对话使用的渠道和模型。" />
+    <PageHeader
+      v-if="!embedded"
+      title="对话"
+      description="查看会话状态、真实输入与请求链路，追踪一次对话使用的渠道和模型。"
+    />
     <ConversationToolbar
       v-model:search-text="searchText"
       v-model:kind-filter="kindFilter"
@@ -14,7 +18,9 @@
       @delete-all="openDeleteAllDialog"
     />
 
-    <UiAlert v-if="loadError" type="error" class="mb-4">{{ loadError }}<span v-if="conversations.length">；下方保留上次成功加载的结果。</span></UiAlert>
+    <UiAlert v-if="loadError" type="error" class="mb-4"
+      >{{ loadError }}<span v-if="conversations.length">；下方保留上次成功加载的结果。</span></UiAlert
+    >
 
     <ConversationTable
       v-model:page="page"
@@ -33,8 +39,11 @@
     />
 
     <AppDialog
-v-model="routeDialog" title="设置固定渠道" size="md"
-      :confirm="{ text: '固定渠道', loading: saving, disabled: selectedChannelId === null || !!routeOptionsError }" @confirm="saveRoute"
+      v-model="routeDialog"
+      title="设置固定渠道"
+      size="md"
+      :confirm="{ text: '固定渠道', loading: saving, disabled: selectedChannelId === null || !!routeOptionsError }"
+      @confirm="saveRoute"
     >
       <div class="mb-3 text-sm text-muted-foreground">
         {{ editingConversation?.name || editingConversation?.id }} · 仅影响此对话后续请求
@@ -52,8 +61,11 @@ v-model="routeDialog" title="设置固定渠道" size="md"
     </AppDialog>
 
     <AppDialog
-v-model="nameDialog" title="给对话命名" size="md"
-      :confirm="{ text: '保存名称', loading: saving, disabled: !conversationName.trim() }" @confirm="saveName"
+      v-model="nameDialog"
+      title="给对话命名"
+      size="md"
+      :confirm="{ text: '保存名称', loading: saving, disabled: !conversationName.trim() }"
+      @confirm="saveName"
     >
       <div class="text-sm text-muted-foreground mb-3">{{ editingNameConversation?.id }}</div>
       <UiInput
@@ -77,17 +89,14 @@ v-model="nameDialog" title="给对话命名" size="md"
     />
 
     <AppDialog
-v-model="deleteAllDialog" title="清空全部对话" size="md"
-      :confirm="{ text: '清空全部', color: 'error', loading: saving, disabled: deleteAllConfirmation !== '清空全部' }" @confirm="deleteAllConversations"
+      v-model="deleteAllDialog"
+      title="清空全部对话"
+      size="md"
+      :confirm="{ text: '清空全部', color: 'error', loading: saving, disabled: deleteAllConfirmation !== '清空全部' }"
+      @confirm="deleteAllConversations"
     >
       此操作会删除全部对话、图片理解结果、固定渠道设置和 Responses 持久化会话链，且无法恢复。
-      <UiInput
-        v-model="deleteAllConfirmation"
-        label="输入 清空全部 以确认"
-        density="compact"
-        class="mt-4"
-        autofocus
-      />
+      <UiInput v-model="deleteAllConfirmation" label="输入 清空全部 以确认" density="compact" class="mt-4" autofocus />
     </AppDialog>
 
     <!-- 详情 Dialog -->
@@ -102,7 +111,11 @@ v-model="deleteAllDialog" title="清空全部对话" size="md"
       @delete="openDeleteDialog"
       @copy-text="copyText"
     />
-    <ConversationTraceDialog v-if="traceDialog && selectedConversation" v-model="traceDialog" :conversation="selectedConversation" />
+    <ConversationTraceDialog
+      v-if="traceDialog && selectedConversation"
+      v-model="traceDialog"
+      :conversation="selectedConversation"
+    />
   </div>
 </template>
 
@@ -130,7 +143,10 @@ import { useToast } from '@/shared/composables/useToast'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
-import type { ConversationOrderMode, ConversationStatusFilter } from '@/features/observability/utils/conversationPresentation'
+import type {
+  ConversationOrderMode,
+  ConversationStatusFilter
+} from '@/features/observability/utils/conversationPresentation'
 
 const { showToast } = useToast()
 const { copyText: copyToClipboard } = useClipboard()
@@ -142,7 +158,10 @@ type RouteSelectItem = {
   channel: ConversationRouteOptionChannel
 }
 function emptyRouteOptions() {
-  return Object.fromEntries<RouteSelectItem[]>(API_TABS.map(kind => [kind, []])) as Record<ConversationKind, RouteSelectItem[]>
+  return Object.fromEntries<RouteSelectItem[]>(API_TABS.map(kind => [kind, []])) as Record<
+    ConversationKind,
+    RouteSelectItem[]
+  >
 }
 
 const loading = ref(false)
@@ -154,9 +173,12 @@ const totalConversations = ref(0)
 const loadError = ref('')
 const routeOptionsError = ref('')
 const searchText = ref(props.externalSearch ?? '')
-watch(() => props.externalSearch, next => {
-  if (props.hideSearch) searchText.value = next ?? ''
-})
+watch(
+  () => props.externalSearch,
+  next => {
+    if (props.hideSearch) searchText.value = next ?? ''
+  }
+)
 const kindFilter = ref<ConversationKind | null>(null)
 const statusFilter = ref<ConversationStatusFilter>('all')
 const orderMode = ref<ConversationOrderMode>('created')
@@ -200,7 +222,7 @@ const openTraceDialog = (item: ConversationEntry) => {
 const invalidateConversationReads = conversationReads.invalidate
 
 const updateConversation = (updated: ConversationEntry) => {
-  conversations.value = conversations.value.map(item => item.id === updated.id ? updated : item)
+  conversations.value = conversations.value.map(item => (item.id === updated.id ? updated : item))
   if (selectedConversation.value?.id === updated.id) {
     selectedConversation.value = updated
   }
@@ -215,29 +237,37 @@ const openNameDialog = (item: ConversationEntry) => {
 const saveName = async () => {
   const target = editingNameConversation.value
   if (saving.value || !target || !conversationName.value.trim()) return
-  return runWithBusy(saving, async () => {
-    const updated = await observabilityApi.setConversationName(target.id, conversationName.value.trim())
-    invalidateConversationReads()
-    updateConversation(updated)
-    if (selectedConversation.value?.id === updated.id) detailName.value = updated.name || ''
-    nameDialog.value = false
-  }, (error) => {
-    showOperationError(error, '保存对话名称失败')
-  })
+  return runWithBusy(
+    saving,
+    async () => {
+      const updated = await observabilityApi.setConversationName(target.id, conversationName.value.trim())
+      invalidateConversationReads()
+      updateConversation(updated)
+      if (selectedConversation.value?.id === updated.id) detailName.value = updated.name || ''
+      nameDialog.value = false
+    },
+    error => {
+      showOperationError(error, '保存对话名称失败')
+    }
+  )
 }
 
 const saveDetailName = async () => {
   const target = selectedConversation.value
   const name = detailName.value.trim()
   if (!target || !name || savingName.value || name === (target.name || '')) return
-  return runWithBusy(savingName, async () => {
-    const updated = await observabilityApi.setConversationName(target.id, name)
-    invalidateConversationReads()
-    updateConversation(updated)
-    if (selectedConversation.value?.id === target.id) detailName.value = updated.name || ''
-  }, (error) => {
-    showOperationError(error, '保存对话名称失败')
-  })
+  return runWithBusy(
+    savingName,
+    async () => {
+      const updated = await observabilityApi.setConversationName(target.id, name)
+      invalidateConversationReads()
+      updateConversation(updated)
+      if (selectedConversation.value?.id === target.id) detailName.value = updated.name || ''
+    },
+    error => {
+      showOperationError(error, '保存对话名称失败')
+    }
+  )
 }
 
 const openDeleteDialog = (item: ConversationEntry) => {
@@ -248,20 +278,24 @@ const openDeleteDialog = (item: ConversationEntry) => {
 const deleteConversation = async () => {
   const target = deletingConversation.value
   if (!target) return
-  return runWithBusy(saving, async () => {
-    const id = target.id
-    await observabilityApi.deleteConversation(id)
-    invalidateConversationReads()
-    await loadConversations()
-    if (selectedConversation.value?.id === id) {
-      detailDialog.value = false
-      selectedConversation.value = null
+  return runWithBusy(
+    saving,
+    async () => {
+      const id = target.id
+      await observabilityApi.deleteConversation(id)
+      invalidateConversationReads()
+      await loadConversations()
+      if (selectedConversation.value?.id === id) {
+        detailDialog.value = false
+        selectedConversation.value = null
+      }
+      deleteDialog.value = false
+      showToast('对话已删除', 'success')
+    },
+    error => {
+      showToast(error instanceof Error ? error.message : '删除对话失败', 'error')
     }
-    deleteDialog.value = false
-    showToast('对话已删除', 'success')
-  }, (error) => {
-    showToast(error instanceof Error ? error.message : '删除对话失败', 'error')
-  })
+  )
 }
 
 const openDeleteAllDialog = () => {
@@ -271,19 +305,23 @@ const openDeleteAllDialog = () => {
 
 const deleteAllConversations = async () => {
   if (deleteAllConfirmation.value !== '清空全部') return
-  return runWithBusy(saving, async () => {
-    await observabilityApi.deleteAllConversations()
-    invalidateConversationReads()
-    conversations.value = []
-    totalConversations.value = 0
-    page.value = 1
-    selectedConversation.value = null
-    detailDialog.value = false
-    deleteAllDialog.value = false
-    showToast('已清空全部对话', 'success')
-  }, (error) => {
-    showToast(error instanceof Error ? error.message : '清空全部对话失败', 'error')
-  })
+  return runWithBusy(
+    saving,
+    async () => {
+      await observabilityApi.deleteAllConversations()
+      invalidateConversationReads()
+      conversations.value = []
+      totalConversations.value = 0
+      page.value = 1
+      selectedConversation.value = null
+      detailDialog.value = false
+      deleteAllDialog.value = false
+      showToast('已清空全部对话', 'success')
+    },
+    error => {
+      showToast(error instanceof Error ? error.message : '清空全部对话失败', 'error')
+    }
+  )
 }
 
 const openRouteOverrideFromDetail = () => {
@@ -294,7 +332,7 @@ const openRouteOverrideFromDetail = () => {
 
 const routeChannelItems = computed(() => {
   const kind = editingConversation.value?.apiKind
-  return kind ? routeOptions.value[kind] ?? [] : []
+  return kind ? (routeOptions.value[kind] ?? []) : []
 })
 
 const loadRouteOptions = async () => {
@@ -317,23 +355,38 @@ const loadRouteOptions = async () => {
 
 const loadConversations = async (silent = false) => {
   if (disposed || (silent && (document.hidden || conversationReads.inFlight()))) return
-  return conversationReads.run(signal => observabilityApi.getConversations({
-    page: page.value, pageSize: pageSize.value, q: searchText.value.trim(),
-    kind: kindFilter.value ?? undefined, status: statusFilter.value, order: orderMode.value
-  }, signal), res => {
-    loadError.value = ''
-    conversations.value = res.conversations
-    totalConversations.value = res.total ?? res.conversations.length
-    const lastPage = Math.max(1, Math.ceil(totalConversations.value / pageSize.value))
-    if (page.value > lastPage) {
-      page.value = lastPage
-      return
-    }
-    if (selectedConversation.value) {
-      const current = res.conversations.find(item => item.id === selectedConversation.value?.id)
-      if (current) selectedConversation.value = current
-    }
-  }, cause => { loadError.value = cause instanceof Error ? cause.message : '加载对话失败' }, silent)
+  return conversationReads.run(
+    signal =>
+      observabilityApi.getConversations(
+        {
+          page: page.value,
+          pageSize: pageSize.value,
+          q: searchText.value.trim(),
+          kind: kindFilter.value ?? undefined,
+          status: statusFilter.value,
+          order: orderMode.value
+        },
+        signal
+      ),
+    res => {
+      loadError.value = ''
+      conversations.value = res.conversations
+      totalConversations.value = res.total ?? res.conversations.length
+      const lastPage = Math.max(1, Math.ceil(totalConversations.value / pageSize.value))
+      if (page.value > lastPage) {
+        page.value = lastPage
+        return
+      }
+      if (selectedConversation.value) {
+        const current = res.conversations.find(item => item.id === selectedConversation.value?.id)
+        if (current) selectedConversation.value = current
+      }
+    },
+    cause => {
+      loadError.value = cause instanceof Error ? cause.message : '加载对话失败'
+    },
+    silent
+  )
 }
 const { start: startRefresh } = useAutoRefresh(() => loadConversations(true), toRef(conversationReads.inFlight), 3000)
 
@@ -346,21 +399,25 @@ const openRouteDialog = (item: ConversationEntry) => {
 const saveRoute = async () => {
   const conversation = editingConversation.value
   if (!conversation || selectedChannelId.value === null) return
-  return runWithBusy(saving, async () => {
-    const target = routeChannelItems.value.find(item => item.value === selectedChannelId.value)?.channel
-    if (!target?.channelId) throw new Error('渠道选项缺少稳定 ID，请刷新后重新选择')
-    const updated = await observabilityApi.setConversationRoute(
-      conversation.id,
-      conversation.apiKind,
-      target.channelIndex,
-      target.channelId
-    )
-    invalidateConversationReads()
-    updateConversation(updated)
-    routeDialog.value = false
-  }, (error) => {
-    showOperationError(error, '保存固定渠道失败')
-  })
+  return runWithBusy(
+    saving,
+    async () => {
+      const target = routeChannelItems.value.find(item => item.value === selectedChannelId.value)?.channel
+      if (!target?.channelId) throw new Error('渠道选项缺少稳定 ID，请刷新后重新选择')
+      const updated = await observabilityApi.setConversationRoute(
+        conversation.id,
+        conversation.apiKind,
+        target.channelIndex,
+        target.channelId
+      )
+      invalidateConversationReads()
+      updateConversation(updated)
+      routeDialog.value = false
+    },
+    error => {
+      showOperationError(error, '保存固定渠道失败')
+    }
+  )
 }
 
 const clearRoute = async (item: ConversationEntry) => {
@@ -387,7 +444,13 @@ const formatRouteChannelModelPreview = (channel: ConversationRouteOptionChannel)
   const entries = normalizeModelMappingEntries(channel.modelMapping)
   if (entries.length === 0) {
     if (channel.kind === 'messages') return 'claude'
-    if (channel.kind === 'responses' || channel.kind === 'chat' || channel.kind === 'embeddings' || channel.kind === 'decisions') return 'GPT'
+    if (
+      channel.kind === 'responses' ||
+      channel.kind === 'chat' ||
+      channel.kind === 'embeddings' ||
+      channel.kind === 'decisions'
+    )
+      return 'GPT'
     if (channel.kind === 'gemini') return 'gemini'
     return ''
   }
@@ -398,17 +461,14 @@ const formatRouteChannelModelPreview = (channel: ConversationRouteOptionChannel)
   return source === target ? target : `${source} -> ${target}`
 }
 
-const normalizeModelMappingEntries = (
-  mapping?: Record<string, string[]>
-): Array<readonly [string, string]> => {
-  return Object.entries(mapping || {})
-    .flatMap(([source, targets]) => {
-      const cleanSource = source.trim()
-      const targetList = Array.isArray(targets) ? targets : [targets]
-      return targetList
-        .map(target => [cleanSource, String(target || '').trim()] as const)
-        .filter(([cleanSource, target]) => cleanSource && target)
-    })
+const normalizeModelMappingEntries = (mapping?: Record<string, string[]>): Array<readonly [string, string]> => {
+  return Object.entries(mapping || {}).flatMap(([source, targets]) => {
+    const cleanSource = source.trim()
+    const targetList = Array.isArray(targets) ? targets : [targets]
+    return targetList
+      .map(target => [cleanSource, String(target || '').trim()] as const)
+      .filter(([cleanSource, target]) => cleanSource && target)
+  })
 }
 
 const pickPreferredMapping = (
@@ -416,11 +476,15 @@ const pickPreferredMapping = (
   channel: ConversationRouteOptionChannel
 ): readonly [string, string] | undefined => {
   const lowerService = String(channel.serviceType || '').toLowerCase()
-  const preferredTerms = channel.kind === 'messages' || lowerService.includes('claude')
-    ? ['opus', 'sonnet', 'claude']
-    : channel.kind === 'responses' || lowerService.includes('response') || lowerService.includes('openai') || lowerService.includes('chat')
-      ? ['gpt', 'codex']
-      : ['gemini']
+  const preferredTerms =
+    channel.kind === 'messages' || lowerService.includes('claude')
+      ? ['opus', 'sonnet', 'claude']
+      : channel.kind === 'responses' ||
+          lowerService.includes('response') ||
+          lowerService.includes('openai') ||
+          lowerService.includes('chat')
+        ? ['gpt', 'codex']
+        : ['gemini']
 
   for (const term of preferredTerms) {
     const match = entries.find(([source]) => source.toLowerCase().includes(term))
@@ -430,7 +494,9 @@ const pickPreferredMapping = (
   return [...entries].sort((a, b) => a[0].localeCompare(b[0]))[0]
 }
 
-watch([page, pageSize], () => { void loadConversations() })
+watch([page, pageSize], () => {
+  void loadConversations()
+})
 watch([kindFilter, statusFilter, orderMode], () => {
   if (page.value !== 1) page.value = 1
   else void loadConversations()

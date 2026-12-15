@@ -9,7 +9,12 @@ export const mcpApi = {
   async toggleMcp(request: McpToggleRequest, signal?: AbortSignal): Promise<McpSaveResponse> {
     return apiRequest('/mcp/toggle', { method: 'POST', body: JSON.stringify(request), signal })
   },
-  async saveMcp(revision: string, servers: McpServer[], adoptions: McpAdoption[] = [], signal?: AbortSignal): Promise<McpSaveResponse> {
+  async saveMcp(
+    revision: string,
+    servers: McpServer[],
+    adoptions: McpAdoption[] = [],
+    signal?: AbortSignal
+  ): Promise<McpSaveResponse> {
     return apiRequest('/mcp', { method: 'PUT', body: JSON.stringify({ revision, servers, adoptions }), signal })
   }
 }

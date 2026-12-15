@@ -70,13 +70,19 @@ const emit = defineEmits<{
 const mode = ref<'proxy' | 'channel'>('proxy')
 const channelProtocol = ref<ConversationProtocol | null>(props.currentProtocol ?? null)
 
-watch(() => props.providerId, () => {
-  channelProtocol.value = props.currentProtocol ?? null
-})
+watch(
+  () => props.providerId,
+  () => {
+    channelProtocol.value = props.currentProtocol ?? null
+  }
+)
 
-watch(() => props.currentProtocol, next => {
-  if (next) channelProtocol.value = next
-})
+watch(
+  () => props.currentProtocol,
+  next => {
+    if (next) channelProtocol.value = next
+  }
+)
 
 watch(mode, next => {
   if (next === 'channel' && !channelProtocol.value && props.currentProtocol) {

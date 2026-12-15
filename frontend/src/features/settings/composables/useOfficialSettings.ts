@@ -50,18 +50,22 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
   async function loadProfile() {
     if (loading.value || (dirty.value && !reloadRequired.value)) return
     notice.value = null
-    return runWithBusy(loading, async () => {
-      const [defaults, data] = await Promise.all([api.defaults(), api.get(id)])
-      local.value = defaults
-      sources.value = undefined
-      gatewayModels.value = data.local ? defaults.models : []
-      apply(data)
-      if (id === 'web-research' && data.local && data.hasKey) await check()
-    }, cause => {
-      notice.value = { type: 'error', message: apiErrorText(cause) }
-      draft.value = undefined
-      markSaved()
-    })
+    return runWithBusy(
+      loading,
+      async () => {
+        const [defaults, data] = await Promise.all([api.defaults(), api.get(id)])
+        local.value = defaults
+        sources.value = undefined
+        gatewayModels.value = data.local ? defaults.models : []
+        apply(data)
+        if (id === 'web-research' && data.local && data.hasKey) await check()
+      },
+      cause => {
+        notice.value = { type: 'error', message: apiErrorText(cause) }
+        draft.value = undefined
+        markSaved()
+      }
+    )
   }
 
   function changeConnection(useLocal: boolean, url = '') {
@@ -107,19 +111,40 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
     }
   }
 
-  const save = settingsSaver(saving, reloadRequired, notice)(async () => {
-    const data = draft.value!
-    if (id === 'generate-image') {
-      if (!data.model.trim()) throw new Error('请选择或填写默认图片模型')
-      if (data.size && !/^(auto|[124]K|[1-9]\d*[xX×][1-9]\d*)$/i.test(data.size)) throw new Error('请输入有效尺寸，例如 1024x1024')
-      if (data.format === 'svg' && data.count !== 1) throw new Error('SVG 仅支持单张输出')
-    }
-    apply(await api.save(id, data))
-    notice.value = { type: 'success', message: '技能设置已保存' }
-  }, () => loading.value || checking.value || !dirty.value)
+  const save = settingsSaver(
+    saving,
+    reloadRequired,
+    notice
+  )(
+    async () => {
+      const data = draft.value!
+      if (id === 'generate-image') {
+        if (!data.model.trim()) throw new Error('请选择或填写默认图片模型')
+        if (data.size && !/^(auto|[124]K|[1-9]\d*[xX×][1-9]\d*)$/i.test(data.size))
+          throw new Error('请输入有效尺寸，例如 1024x1024')
+        if (data.format === 'svg' && data.count !== 1) throw new Error('SVG 仅支持单张输出')
+      }
+      apply(await api.save(id, data))
+      notice.value = { type: 'success', message: '技能设置已保存' }
+    },
+    () => loading.value || checking.value || !dirty.value
+  )
 
   return {
-    id, draft, local, models, suggestionsLoading, suggestionsError, sources,
-    dirty, notice, loading, checking, load, save, changeConnection, check
+    id,
+    draft,
+    local,
+    models,
+    suggestionsLoading,
+    suggestionsError,
+    sources,
+    dirty,
+    notice,
+    loading,
+    checking,
+    load,
+    save,
+    changeConnection,
+    check
   }
 }

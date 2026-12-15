@@ -38,11 +38,13 @@ export function solveShapeSelectable(counts: number[][]): number | null {
   // 六格数量按实际最大值选进制压成整数键，避免反复拼字符串，也避免固定进制溢出。
   const base = Math.max(...round, ...star) + 1
   const place = base ** 3
-  const key = (remaining: number[]) => ((remaining[0]! * base + remaining[1]!) * base + remaining[2]!) * place +
+  const key = (remaining: number[]) =>
+    ((remaining[0]! * base + remaining[1]!) * base + remaining[2]!) * place +
     ((remaining[3]! * base + remaining[4]!) * base + remaining[5]!)
   const search = (remaining: number[], flags: number): number => {
     if (won(flags)) return 0
-    if (remaining[0]! + remaining[1]! + remaining[2]! + remaining[3]! + remaining[4]! + remaining[5]! === 0) return Infinity
+    if (remaining[0]! + remaining[1]! + remaining[2]! + remaining[3]! + remaining[4]! + remaining[5]! === 0)
+      return Infinity
     const memoKey = key(remaining) * 16 + flags
     const cached = memo.get(memoKey)
     if (cached !== undefined) return cached
@@ -80,12 +82,7 @@ export function solveRandomDraw(counts: number[][]): number | null {
   const roundTotal = roundA + roundB + roundFill
   const starTotal = starA + starB + starFill
   const total = roundTotal + starTotal
-  const avoid = [
-    roundFill + starTotal,
-    starFill + roundTotal,
-    total - roundA - starA,
-    total - roundB - starB
-  ]
+  const avoid = [roundFill + starTotal, starFill + roundTotal, total - roundA - starA, total - roundB - starB]
   const worst = Math.max(...avoid)
   return worst < total ? worst + 1 : null
 }
@@ -172,9 +169,7 @@ function promptControl(rng: () => number, counts: CandyCounts): string {
 
 function challenge(kind: CandyKind, counts: CandyCounts, prompt: string, rng: () => number): CandyChallenge {
   const answer = kind === 'control' ? solveRandomDraw(counts.counts) : solveShapeSelectable(counts.counts)
-  const note = kind === 'control'
-    ? '按“不能选择形状、只能随机取出”计算'
-    : '按“可凭手感选择形状、总数开始前定好”计算'
+  const note = kind === 'control' ? '按“不能选择形状、只能随机取出”计算' : '按“可凭手感选择形状、总数开始前定好”计算'
   return { id: `${kind}-${Math.floor(rng() * 1e9).toString(36)}`, kind, counts, prompt, answer, answerNote: note }
 }
 
@@ -183,7 +178,10 @@ export function originalChallenge(): CandyChallenge {
   const counts: CandyCounts = {
     shapes: ['圆形', '五角星'],
     flavors: ['苹果', '桃子', '西瓜'],
-    counts: [[7, 9, 8], [7, 6, 4]],
+    counts: [
+      [7, 9, 8],
+      [7, 6, 4]
+    ],
     shapeOrder: [0, 1],
     flavorOrder: [0, 1, 2]
   }
@@ -196,7 +194,14 @@ export function originalChallenge(): CandyChallenge {
     '',
     '请独立推理，不要调用工具或执行代码；最后一行只写结论，格式为：答案：N'
   ].join('\n')
-  return { id: 'calibration-original', kind: 'calibration', counts, prompt, answer: 21, answerNote: '原题，允许凭手感选择形状' }
+  return {
+    id: 'calibration-original',
+    kind: 'calibration',
+    counts,
+    prompt,
+    answer: 21,
+    answerNote: '原题，允许凭手感选择形状'
+  }
 }
 
 /**

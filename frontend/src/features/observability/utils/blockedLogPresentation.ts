@@ -128,16 +128,15 @@ export interface DisplayedBlockedLogEntry {
   snippet: BlockedLogSnippet
 }
 
-export const groupIdentityLabel = (group: {
-  conversationId?: string
-  latestLog?: BlockedLogEntry
-}) => {
+export const groupIdentityLabel = (group: { conversationId?: string; latestLog?: BlockedLogEntry }) => {
   if (group.conversationId) return group.conversationId
   if (group.latestLog?.requestId) return '旧记录（按请求保留）'
   return '旧记录（未关联）'
 }
 
-export const groupAriaLabel = (group: { conversationId?: string; latestLog?: BlockedLogEntry; count: number }, expanded: boolean) =>
-  `${groupIdentityLabel(group)}，${group.count} 条记录，${expanded ? '已展开' : '已折叠'}`
+export const groupAriaLabel = (
+  group: { conversationId?: string; latestLog?: BlockedLogEntry; count: number },
+  expanded: boolean
+) => `${groupIdentityLabel(group)}，${group.count} 条记录，${expanded ? '已展开' : '已折叠'}`
 
 export const formatBlockedLogTime = (value?: string) => formatDateTimeOr(value)

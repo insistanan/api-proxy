@@ -5,7 +5,8 @@
       class="clamp-body"
       :class="{ 'font-mono': monospace, wrap, clamped: collapsible && !expanded }"
       :style="bodyStyle"
-    >{{ text }}</pre>
+      >{{ text }}</pre
+    >
     <div v-if="collapsible" class="clamp-footer">
       <span class="clamp-hint">{{ sizeLabel }}</span>
       <UiButton
@@ -48,10 +49,17 @@ const LINE_HEIGHT = 21
 
 const expanded = ref(false)
 
-watch(() => props.text, () => { expanded.value = false })
+watch(
+  () => props.text,
+  () => {
+    expanded.value = false
+  }
+)
 
-const lineCount = computed(() => props.text ? props.text.split(/\r?\n/).length : 0)
-const collapsible = computed(() => props.text.length > props.minChars || lineCount.value * LINE_HEIGHT > props.maxHeight)
+const lineCount = computed(() => (props.text ? props.text.split(/\r?\n/).length : 0))
+const collapsible = computed(
+  () => props.text.length > props.minChars || lineCount.value * LINE_HEIGHT > props.maxHeight
+)
 
 const sizeLabel = computed(() => {
   const bytes = props.text.length

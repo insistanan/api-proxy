@@ -30,7 +30,7 @@ export const NATIVE_UPSTREAM_PROTOCOL: Record<ConversationProtocol, UpstreamProt
 }
 
 function enabledBaseUrls(channel: Channel): string[] {
-  const configured = channel.baseUrls?.length ? channel.baseUrls : (channel.baseUrl ? [channel.baseUrl] : [])
+  const configured = channel.baseUrls?.length ? channel.baseUrls : channel.baseUrl ? [channel.baseUrl] : []
   const disabled = new Set((channel.disabledBaseUrls ?? []).map(url => url.trim()))
   const result: string[] = []
   const seen = new Set<string>()

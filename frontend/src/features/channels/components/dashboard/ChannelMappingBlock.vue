@@ -1,5 +1,11 @@
 <template>
-  <button v-if="channelType === 'chat'" type="button" class="meta-block" :title="defaultModel || '沿用客户端请求模型'" @click.stop="emit('edit')">
+  <button
+    v-if="channelType === 'chat'"
+    type="button"
+    class="meta-block"
+    :title="defaultModel || '沿用客户端请求模型'"
+    @click.stop="emit('edit')"
+  >
     <span class="meta-block-label">上游模型</span>
     <span class="meta-block-value">{{ defaultModel || '沿用请求模型' }}</span>
   </button>
@@ -133,12 +139,26 @@ const fullLines = computed<string[]>(() => {
 .meta-block {
   @apply inline-flex max-w-full items-center gap-1.25 rounded-control border border-border bg-muted/25 px-2 py-0.75 text-left text-xs leading-normal transition-colors;
 }
-.meta-block-icon, .meta-block-label, .meta-block-badge { @apply shrink-0; }
-.meta-block-label { @apply text-[10px] font-extrabold tracking-wide; }
-.meta-block-value { @apply truncate font-mono font-semibold; }
-.meta-block-badge { @apply rounded-badge bg-muted px-1.25 text-[10px] font-bold; }
-.meta-block--muted { @apply border-dashed text-muted-foreground; }
-.meta-block--muted .meta-block-value { @apply font-medium; }
+.meta-block-icon,
+.meta-block-label,
+.meta-block-badge {
+  @apply shrink-0;
+}
+.meta-block-label {
+  @apply text-[10px] font-extrabold tracking-wide;
+}
+.meta-block-value {
+  @apply truncate font-mono font-semibold;
+}
+.meta-block-badge {
+  @apply rounded-badge bg-muted px-1.25 text-[10px] font-bold;
+}
+.meta-block--muted {
+  @apply border-dashed text-muted-foreground;
+}
+.meta-block--muted .meta-block-value {
+  @apply font-medium;
+}
 .meta-block--mapping {
   @apply [border-color:color-mix(in_srgb,_var(--secondary)_50%,_transparent)] [background:color-mix(in_srgb,_var(--secondary)_10%,_transparent)] text-foreground cursor-pointer;
 }

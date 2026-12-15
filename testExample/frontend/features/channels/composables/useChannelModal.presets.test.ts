@@ -11,10 +11,14 @@ vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, cl
 async function setup(entry: ApiTab, extra: Partial<Parameters<typeof useChannelModal>[0]> = {}) {
   let editor!: ReturnType<typeof useChannelModal>
   const emit = vi.fn()
-  await renderToString(createSSRApp({ setup() {
-    editor = useChannelModal({ show: false, channelType: entry, initialPoolId: 'target-pool', ...extra }, emit)
-    return () => null
-  } }))
+  await renderToString(
+    createSSRApp({
+      setup() {
+        editor = useChannelModal({ show: false, channelType: entry, initialPoolId: 'target-pool', ...extra }, emit)
+        return () => null
+      }
+    })
+  )
   return { editor, emit }
 }
 const preset = (id: string) => {
@@ -36,19 +40,35 @@ describe('官方渠道快捷接入', () => {
     editor.toggleMode()
     await nextTick()
     Object.assign(editor.form, {
-      name: '  详细名称  ', maxConcurrency: 8, maxBranchConcurrency: 4,
-      serviceType: 'claude', modelMapping: { ' alias ': [' model ', 'model'] },
-      description: '  保留说明  ', reasoningEffort: 'high', proxyMode: 'custom', proxyUrl: 'http://localhost:7897'
+      name: '  详细名称  ',
+      maxConcurrency: 8,
+      maxBranchConcurrency: 4,
+      serviceType: 'claude',
+      modelMapping: { ' alias ': [' model ', 'model'] },
+      description: '  保留说明  ',
+      reasoningEffort: 'high',
+      proxyMode: 'custom',
+      proxyUrl: 'http://localhost:7897'
     })
     editor.toggleMode()
     expect(editor.quickInput.value).toBe(input)
     expect(editor.quickServiceType.value).toBe('claude')
     editor.handleQuickSubmit()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      name: '详细名称', maxConcurrency: 8, maxBranchConcurrency: 4, serviceType: 'claude',
-      modelMapping: { alias: ['model'] }, description: '保留说明', reasoningEffort: 'high',
-      proxyMode: 'custom', proxyUrl: 'http://localhost:7897'
-    }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({
+        name: '详细名称',
+        maxConcurrency: 8,
+        maxBranchConcurrency: 4,
+        serviceType: 'claude',
+        modelMapping: { alias: ['model'] },
+        description: '保留说明',
+        reasoningEffort: 'high',
+        proxyMode: 'custom',
+        proxyUrl: 'http://localhost:7897'
+      }),
+      { isQuickAdd: true }
+    )
     // 父级保存失败后草稿与原文仍可重试，提交不会重置编辑会话。
     editor.handleQuickSubmit()
     expect(emit.mock.calls.filter(call => call[0] === 'save')).toHaveLength(2)
@@ -68,12 +88,20 @@ describe('官方渠道快捷接入', () => {
     editor.form.apiKeys = ['sk-fixture-1', 'sk-fixture-2']
     editor.toggleMode()
     expect(editor.quickPreview.value).toEqual({
-      urls: ['https://edited.example.com'], keyCount: 2, name: '新名称'
+      urls: ['https://edited.example.com'],
+      keyCount: 2,
+      name: '新名称'
     })
     editor.handleQuickSubmit()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      baseUrl: 'https://edited.example.com', apiKeys: ['sk-fixture-1', 'sk-fixture-2'], name: '新名称'
-    }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({
+        baseUrl: 'https://edited.example.com',
+        apiKeys: ['sk-fixture-1', 'sk-fixture-2'],
+        name: '新名称'
+      }),
+      { isQuickAdd: true }
+    )
   })
 
   it('快速提交沿用详细参数校验，失败时保留草稿', async () => {
@@ -98,9 +126,17 @@ describe('官方渠道快捷接入', () => {
     editor.applyProviderPreset(preset('deepseek'))
     await nextTick()
     editor.handleQuickSubmit()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      serviceType, baseUrl: url, useFullUrl: true, apiKeys: ['sk-existing-fixture'], poolId: 'target-pool'
-    }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({
+        serviceType,
+        baseUrl: url,
+        useFullUrl: true,
+        apiKeys: ['sk-existing-fixture'],
+        poolId: 'target-pool'
+      }),
+      { isQuickAdd: true }
+    )
   })
 
   it.each([
@@ -114,12 +150,24 @@ describe('官方渠道快捷接入', () => {
     editor.form.clientIdentityMode = mode
     expect(editor.quickServiceType.value).toBe(upstream)
     // 身份选项与上游协议解耦：固定六项，显式身份可跨协议选择。
-    expect(editor.clientIdentityModeItems.value.map(item => item.value)).toEqual(['inherit', 'api', 'claude-code', 'codex', 'antigravity', 'opencode'])
+    expect(editor.clientIdentityModeItems.value.map(item => item.value)).toEqual([
+      'inherit',
+      'api',
+      'claude-code',
+      'codex',
+      'antigravity',
+      'opencode'
+    ])
     expect(editor.clientIdentityModeItems.value.find(item => item.value === mode)?.title).toContain(identity)
     editor.handleQuickSubmit()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      serviceType: upstream, clientIdentityMode: mode
-    }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({
+        serviceType: upstream,
+        clientIdentityMode: mode
+      }),
+      { isQuickAdd: true }
+    )
     editor.toggleMode()
     await nextTick()
     expect(editor.form.serviceType).toBe(upstream)
@@ -129,14 +177,25 @@ describe('官方渠道快捷接入', () => {
   it('详细模式选择渠道商及模式往返保留已有密钥、分组和映射', async () => {
     const { editor } = await setup('responses')
     editor.isQuickMode.value = false
-    Object.assign(editor.form, { name: '自定义名称', apiKeys: ['sk-edited-key'], poolId: 'existing-pool', modelMapping: { alias: ['actual-model'] } })
+    Object.assign(editor.form, {
+      name: '自定义名称',
+      apiKeys: ['sk-edited-key'],
+      poolId: 'existing-pool',
+      modelMapping: { alias: ['actual-model'] }
+    })
     editor.applyProviderPreset(preset('anthropic'))
     await nextTick()
     editor.toggleMode()
     editor.applyProviderPreset(preset('deepseek'))
     editor.toggleMode()
     await nextTick()
-    expect(editor.form).toMatchObject({ name: '自定义名称', apiKeys: ['sk-edited-key'], poolId: 'existing-pool', modelMapping: { alias: ['actual-model'] }, serviceType: 'responses' })
+    expect(editor.form).toMatchObject({
+      name: '自定义名称',
+      apiKeys: ['sk-edited-key'],
+      poolId: 'existing-pool',
+      modelMapping: { alias: ['actual-model'] },
+      serviceType: 'responses'
+    })
   })
 
   it('Gemini 动态模型路径不使用固定完整 URL，继续输入 Key 后保留协议', async () => {
@@ -146,7 +205,9 @@ describe('官方渠道快捷接入', () => {
     editor.quickInput.value += '\nsk-existing-fixture'
     editor.parseQuickInput()
     editor.handleQuickSubmit()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({ serviceType: 'gemini', useFullUrl: false }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({ serviceType: 'gemini', useFullUrl: false }), {
+      isQuickAdd: true
+    })
   })
 
   it('Gemini 入口快速添加默认支持原生图片理解', async () => {
@@ -155,9 +216,15 @@ describe('官方渠道快捷接入', () => {
     editor.quickInput.value += '\nsk-gemini-fixture-1234567890'
     editor.parseQuickInput()
     editor.handleQuickSubmit()
-    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      serviceType: 'gemini', visionCapable: true, visionLayerEnabled: false
-    }), { isQuickAdd: true })
+    expect(emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({
+        serviceType: 'gemini',
+        visionCapable: true,
+        visionLayerEnabled: false
+      }),
+      { isQuickAdd: true }
+    )
   })
 
   it('粘贴整段中文配置时按本次输入解析名称、地址和密钥', async () => {
@@ -174,14 +241,19 @@ describe('官方渠道快捷接入', () => {
     expect(vision.editor.isQuickMode.value).toBe(true)
     expect(vision.editor.form.visionCapable).toBe(true)
     expect(vision.editor.form.excludeFromConversation).toBe(true)
-    vision.editor.parseQuickInput('名称：视觉渠道\nURL：https://vision.example.com/v1\n密钥：sk-vision-fixture-1234567890')
+    vision.editor.parseQuickInput(
+      '名称：视觉渠道\nURL：https://vision.example.com/v1\n密钥：sk-vision-fixture-1234567890'
+    )
     vision.editor.handleQuickSubmit()
-    expect(vision.emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      name: '视觉渠道',
-      visionCapable: true,
-      excludeFromConversation: true
-    }), { isQuickAdd: false })
-
+    expect(vision.emit).toHaveBeenCalledWith(
+      'save',
+      expect.objectContaining({
+        name: '视觉渠道',
+        visionCapable: true,
+        excludeFromConversation: true
+      }),
+      { isQuickAdd: false }
+    )
   })
 
   it('不声明不存在的转换，也不把对话接口用于 Embeddings/Images', () => {

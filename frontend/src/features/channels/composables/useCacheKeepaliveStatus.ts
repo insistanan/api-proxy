@@ -27,13 +27,21 @@ export function useCacheKeepaliveStatus() {
     const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)
     let completed = false
     await reads.run(
-      signal => apiRequest<KeepaliveStatus>('/channels/' + encodeURIComponent(channelId) + '/cache-keepalive', {
-        signal: timeout ? AbortSignal.any([signal, timeout]) : signal
-      }),
-      status => { result.value = status; completed = true },
+      signal =>
+        apiRequest<KeepaliveStatus>('/channels/' + encodeURIComponent(channelId) + '/cache-keepalive', {
+          signal: timeout ? AbortSignal.any([signal, timeout]) : signal
+        }),
+      status => {
+        result.value = status
+        completed = true
+      },
       cause => {
         completed = true
-        error.value = timeout?.aborted ? '读取保活状态超时' : cause instanceof Error ? cause.message : '读取保活状态失败'
+        error.value = timeout?.aborted
+          ? '读取保活状态超时'
+          : cause instanceof Error
+            ? cause.message
+            : '读取保活状态失败'
       }
     )
     return completed

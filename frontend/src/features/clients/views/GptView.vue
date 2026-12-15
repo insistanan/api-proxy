@@ -1,6 +1,18 @@
 <template>
-  <AgentConfigPage title="GPT 配置" tool="codex" prompt-agent="codex" class="gpt-page" :editor="editor" refresh-variant="outlined" @save="saveSettings">
-    <details v-if="settings" class="mb-4" :open="!settings.configExists || !settings.authExists || !settings.modelsExists">
+  <AgentConfigPage
+    title="GPT 配置"
+    tool="codex"
+    prompt-agent="codex"
+    class="gpt-page"
+    :editor="editor"
+    refresh-variant="outlined"
+    @save="saveSettings"
+  >
+    <details
+      v-if="settings"
+      class="mb-4"
+      :open="!settings.configExists || !settings.authExists || !settings.modelsExists"
+    >
       <summary class="py-2 text-sm font-medium">Codex 文件位置 · 配置、凭据、模型目录</summary>
       <AgentConfigLocation
         :label="settings?.configExists ? 'Codex 配置文件' : '首次保存将创建 Codex 配置文件'"
@@ -36,7 +48,8 @@
         <hr class="border-0 border-t border-border my-4" />
 
         <UiSelect
-v-model="provider" searchable
+          v-model="provider"
+          searchable
           creatable
           :items="providerOptions"
           item-title="title"
@@ -46,7 +59,10 @@ v-model="provider" searchable
           placeholder="选择已有 provider，或输入 provider 名称"
         >
           <template #item="{ item }">
-            <span class="min-w-0"><span class="block">{{ item.title }}</span><span v-if="item.subtitle" class="block text-xs text-muted-foreground">{{ item.subtitle }}</span></span>
+            <span class="min-w-0"
+              ><span class="block">{{ item.title }}</span
+              ><span v-if="item.subtitle" class="block text-xs text-muted-foreground">{{ item.subtitle }}</span></span
+            >
           </template>
         </UiSelect>
 
@@ -54,7 +70,9 @@ v-model="provider" searchable
           当前 model_provider：<strong>{{ settings.activeProvider }}</strong>
         </UiAlert>
 
-        <p class="mb-2 text-sm text-muted-foreground">仅更新所选提供商的连接地址，不切换当前提供商。清空地址后保存将移除对应字段。</p>
+        <p class="mb-2 text-sm text-muted-foreground">
+          仅更新所选提供商的连接地址，不切换当前提供商。清空地址后保存将移除对应字段。
+        </p>
         <UiInput
           v-model.trim="baseUrl"
           label="Base URL"
@@ -63,14 +81,28 @@ v-model="provider" searchable
         />
 
         <AgentCredentialInput
-          v-model="apiKey" :present="apiKeyPresent" :action="apiKeyAction" :masked="apiKeyMasked"
-          label="OPENAI_API_KEY" class="mt-4" placeholder="输入 API Key" clear-label="清除已保存 API Key"
-          clearable @update:model-value="updateAPIKey()" @clear="clearAPIKey"
+          v-model="apiKey"
+          :present="apiKeyPresent"
+          :action="apiKeyAction"
+          :masked="apiKeyMasked"
+          label="OPENAI_API_KEY"
+          class="mt-4"
+          placeholder="输入 API Key"
+          clear-label="清除已保存 API Key"
+          clearable
+          @update:model-value="updateAPIKey()"
+          @clear="clearAPIKey"
         />
       </div>
     </UiCard>
 
-    <CodexModelCatalog :blocked="editorBusy || reloadRequired" :settings="settings" class="mb-5" @busy="catalogBusy = $event" @saved="refreshSettings" />
+    <CodexModelCatalog
+      :blocked="editorBusy || reloadRequired"
+      :settings="settings"
+      class="mb-5"
+      @busy="catalogBusy = $event"
+      @saved="refreshSettings"
+    />
   </AgentConfigPage>
 </template>
 
@@ -101,8 +133,13 @@ let connectionRevision: string
 const provider = ref('')
 const baseUrl = ref('')
 const {
-  value: apiKey, masked: apiKeyMasked, present: apiKeyPresent, action: apiKeyAction,
-  load: loadAPIKey, update: updateAPIKey, clear: clearAPIKey
+  value: apiKey,
+  masked: apiKeyMasked,
+  present: apiKeyPresent,
+  action: apiKeyAction,
+  load: loadAPIKey,
+  update: updateAPIKey,
+  clear: clearAPIKey
 } = useCredentialDraft(true)
 
 const { connecting, defaultBaseUrl, preview, connect } = useProxyConnection(url => {
@@ -124,36 +161,47 @@ const editor = useClientConfig({
 })
 const { settings, busy: editorBusy, reloadRequired, refresh: refreshSettings, save } = editor
 
-const providerOptions = computed(() => (settings.value?.providers ?? []).map(item => ({
-  title: item.name ? `${item.id}（${item.name}）` : item.id,
-  value: item.id,
-  subtitle: item.baseUrl || '未配置 Base URL'
-})))
+const providerOptions = computed(() =>
+  (settings.value?.providers ?? []).map(item => ({
+    title: item.name ? `${item.id}（${item.name}）` : item.id,
+    value: item.id,
+    subtitle: item.baseUrl || '未配置 Base URL'
+  }))
+)
 
 // 只在切换 provider 时带出其 Base URL；模型目录写入后的静默刷新不覆盖正在编辑的地址。
-watch(provider, id => {
-  baseUrl.value = settings.value?.providers.find(item => item.id === id)?.baseUrl ?? ''
-}, { flush: 'sync' })
+watch(
+  provider,
+  id => {
+    baseUrl.value = settings.value?.providers.find(item => item.id === id)?.baseUrl ?? ''
+  },
+  { flush: 'sync' }
+)
 
 const connectToProxy = () => {
   if (!editorBusy.value && !reloadRequired.value) return connect()
 }
 
-const applyDirectChannel = useDirectChannelFill('codex', () => editorBusy.value || reloadRequired.value, ({ baseUrl: rawUrl, apiKey: key }) => {
-  baseUrl.value = rawUrl
-  updateAPIKey(key)
-})
+const applyDirectChannel = useDirectChannelFill(
+  'codex',
+  () => editorBusy.value || reloadRequired.value,
+  ({ baseUrl: rawUrl, apiKey: key }) => {
+    baseUrl.value = rawUrl
+    updateAPIKey(key)
+  }
+)
 
-const saveSettings = () => save(async () => {
-  const providerID = provider.value.trim()
-  if (!providerID) throw new Error('请选择或输入 Model Provider')
-  const response = await clientConfigApi.saveCodexSettings({
-    revision: connectionRevision,
-    provider: providerID,
-    baseUrl: baseUrl.value,
-    apiKeyAction: apiKeyAction.value,
-    apiKey: apiKey.value
+const saveSettings = () =>
+  save(async () => {
+    const providerID = provider.value.trim()
+    if (!providerID) throw new Error('请选择或输入 Model Provider')
+    const response = await clientConfigApi.saveCodexSettings({
+      revision: connectionRevision,
+      provider: providerID,
+      baseUrl: baseUrl.value,
+      apiKeyAction: apiKeyAction.value,
+      apiKey: apiKey.value
+    })
+    return `GPT 配置已保存到 ${response.configPath}`
   })
-  return `GPT 配置已保存到 ${response.configPath}`
-})
 </script>

@@ -20,36 +20,54 @@
   --texture-wash: color-mix(in srgb, var(--primary) 10%, transparent);
 }
 .theme-texture[data-texture='ink'] {
-  --texture-pattern: radial-gradient(circle, var(--texture-line) .75px, transparent 1.25px);
+  --texture-pattern: radial-gradient(circle, var(--texture-line) 0.75px, transparent 1.25px);
   --texture-repeat: 20px 20px;
 }
 .theme-texture[data-texture='breeze'] {
-  --texture-pattern: repeating-linear-gradient(162deg, transparent 0 14px, var(--texture-line) 15px, transparent 16px 29px);
+  --texture-pattern: repeating-linear-gradient(
+    162deg,
+    transparent 0 14px,
+    var(--texture-line) 15px,
+    transparent 16px 29px
+  );
   --texture-repeat: auto;
 }
 .theme-texture[data-texture='pop'] {
-  --texture-pattern: radial-gradient(circle at 8px 8px, var(--texture-line) 1px, transparent 1.6px),
+  --texture-pattern:
+    radial-gradient(circle at 8px 8px, var(--texture-line) 1px, transparent 1.6px),
     radial-gradient(circle at 24px 24px, color-mix(in srgb, var(--accent) 20%, transparent) 1.5px, transparent 2px);
   --texture-repeat: 32px 32px, 32px 32px;
 }
 .theme-texture[data-texture='ocean'] {
-  --texture-pattern: repeating-radial-gradient(ellipse 140% 110% at 72% 108%, transparent 0 15px, var(--texture-line) 16px, transparent 17px 29px);
+  --texture-pattern: repeating-radial-gradient(
+    ellipse 140% 110% at 72% 108%,
+    transparent 0 15px,
+    var(--texture-line) 16px,
+    transparent 17px 29px
+  );
   --texture-repeat: auto;
 }
 .theme-texture[data-texture='forest'] {
-  --texture-pattern: linear-gradient(34deg, transparent 47%, var(--texture-line) 50%, transparent 53%),
+  --texture-pattern:
+    linear-gradient(34deg, transparent 47%, var(--texture-line) 50%, transparent 53%),
     linear-gradient(146deg, transparent 47%, var(--texture-line) 50%, transparent 53%);
   --texture-repeat: 24px 34px, 24px 34px;
 }
 .theme-texture[data-texture='sunset'] {
-  --texture-pattern: repeating-linear-gradient(0deg, transparent 0 9px, var(--texture-line) 10px, transparent 11px 32px);
+  --texture-pattern: repeating-linear-gradient(
+    0deg,
+    transparent 0 9px,
+    var(--texture-line) 10px,
+    transparent 11px 32px
+  );
   --texture-repeat: auto;
 }
 .theme-texture[data-texture='rose'] {
   /* 方正工作台网格透明度减半，减少表格页莫尔纹干扰 */
   --rose-line: color-mix(in srgb, var(--primary) 7%, transparent);
   --rose-faint: color-mix(in srgb, var(--primary) 3.5%, transparent);
-  --texture-pattern: linear-gradient(var(--rose-faint) 1px, transparent 1px),
+  --texture-pattern:
+    linear-gradient(var(--rose-faint) 1px, transparent 1px),
     linear-gradient(90deg, var(--rose-faint) 1px, transparent 1px),
     linear-gradient(var(--rose-line) 1px, transparent 1px),
     linear-gradient(90deg, var(--rose-line) 1px, transparent 1px);
@@ -60,23 +78,68 @@
   --texture-repeat: auto;
 }
 .theme-texture[data-texture='glass'] {
-  --texture-pattern: radial-gradient(circle, var(--texture-line) .6px, transparent 1.2px),
+  --texture-pattern:
+    radial-gradient(circle, var(--texture-line) 0.6px, transparent 1.2px),
     repeating-linear-gradient(130deg, transparent 0 26px, var(--texture-faint) 27px, transparent 28px 50px);
   --texture-repeat: 8px 8px, auto;
 }
 
-[data-palette='pop'] { --page-motion: theme-page-pop; --page-duration: 260ms; }
-[data-palette='breeze'] { --page-motion: theme-page-calm; --page-duration: 200ms; }
-[data-palette='ocean'], [data-palette='sunset'] { --page-motion: theme-page-tide; --page-duration: 260ms; }
-[data-radius='square'] { --page-motion: theme-page-calm; --page-duration: 120ms; }
-
-@keyframes app-page-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@keyframes theme-page-pop {
-  from { opacity: 0; transform: translateY(6px) scale(.996); }
-  to { opacity: 1; transform: none; }
+[data-palette='pop'] {
+  --page-motion: theme-page-pop;
+  --page-duration: 260ms;
 }
-@keyframes theme-page-calm { from { opacity: 0; } to { opacity: 1; } }
-@keyframes theme-page-tide { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+[data-palette='breeze'] {
+  --page-motion: theme-page-calm;
+  --page-duration: 200ms;
+}
+[data-palette='ocean'],
+[data-palette='sunset'] {
+  --page-motion: theme-page-tide;
+  --page-duration: 260ms;
+}
+[data-radius='square'] {
+  --page-motion: theme-page-calm;
+  --page-duration: 120ms;
+}
+
+@keyframes app-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes theme-page-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes theme-page-calm {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes theme-page-tide {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 
 /* 交互反馈随主题变化，不移动表单或表格，避免点击目标漂移。 */
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {

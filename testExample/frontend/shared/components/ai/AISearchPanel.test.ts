@@ -39,18 +39,24 @@ it('只提供智能搜索与关键词，智能搜索不满 10 条自动 AI 补�
   })
   const host = document.createElement('div')
   const app = createApp({
-    render: () => h(AISearchPanel, {
-      scope: 'Skills',
-      items,
-      searcher,
-      selectedIds: selected.value,
-      'onUpdate:selectedIds': (ids: string[] | null) => { selected.value = ids }
-    })
+    render: () =>
+      h(AISearchPanel, {
+        scope: 'Skills',
+        items,
+        searcher,
+        selectedIds: selected.value,
+        'onUpdate:selectedIds': (ids: string[] | null) => {
+          selected.value = ids
+        }
+      })
   })
   app.use(createPinia())
   app.mount(host)
   const buttonTexts = () => Array.from(host.querySelectorAll('button')).map(b => b.textContent?.trim())
-  const click = (text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === text)!.click()
+  const click = (text: string) =>
+    Array.from(host.querySelectorAll('button'))
+      .find(b => b.textContent?.trim() === text)!
+      .click()
   try {
     expect(buttonTexts()).toContain('智能搜索')
     expect(buttonTexts()).toContain('关键词')
@@ -73,7 +79,9 @@ it('只提供智能搜索与关键词，智能搜索不满 10 条自动 AI 补�
     expect(selected.value).toEqual(['item-1'])
 
     click('关键词')
-    await vi.waitFor(() => expect(searcher.mock.calls[searcher.mock.calls.length - 1]?.[0]).toMatchObject({ mode: 'keyword' }))
+    await vi.waitFor(() =>
+      expect(searcher.mock.calls[searcher.mock.calls.length - 1]?.[0]).toMatchObject({ mode: 'keyword' })
+    )
 
     host.querySelector<HTMLButtonElement>('[aria-label="清空"]')!.click()
     await nextTick()

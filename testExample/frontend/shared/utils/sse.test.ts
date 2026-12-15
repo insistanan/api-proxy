@@ -4,12 +4,14 @@ import { readSSEStream } from '@/shared/utils/sse'
 describe('SSE 事件与资源生命周期', () => {
   it('支持多 data 行以及逐字节拆开的中文和 CRLF', async () => {
     const bytes = new TextEncoder().encode(': heartbeat\r\ndata: {"text":\r\ndata: "中文"}\r\n\r\ndata: [DONE]\r\n\r\n')
-    const response = new Response(new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const byte of bytes) controller.enqueue(new Uint8Array([byte]))
-        controller.close()
-      }
-    }))
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of bytes) controller.enqueue(new Uint8Array([byte]))
+          controller.close()
+        }
+      })
+    )
     const receive = vi.fn()
     await expect(readSSEStream(response, receive)).resolves.toEqual({ doneMarker: true })
     expect(receive).toHaveBeenCalledExactlyOnceWith({ text: '中文' })
@@ -34,12 +36,19 @@ describe('SSE 事件与资源生命周期', () => {
 
   it('解析与取消同时失败时保留两个原因，并释放读取锁', async () => {
     const cleanupError = new Error('取消失败')
-    const response = new Response(new ReadableStream({
-      start(controller) { controller.enqueue(new TextEncoder().encode('data: bad-json\n\n')) },
-      cancel() { return Promise.reject(cleanupError) }
-    }))
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: bad-json\n\n'))
+        },
+        cancel() {
+          return Promise.reject(cleanupError)
+        }
+      })
+    )
     await expect(readSSEStream(response, vi.fn())).rejects.toMatchObject({
-      cause: expect.objectContaining({ message: 'SSE 事件不是有效的 JSON' }), cleanupError
+      cause: expect.objectContaining({ message: 'SSE 事件不是有效的 JSON' }),
+      cleanupError
     })
     expect(response.body?.locked).toBe(false)
   })

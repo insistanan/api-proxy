@@ -8,7 +8,8 @@
     :title="`打开 ${channel.name} 的网站`"
     :aria-label="`在新标签页打开 ${channel.name} 的网站`"
     @click.stop
-  ><UiIcon size="14">mdi-open-in-new</UiIcon></a>
+    ><UiIcon size="14">mdi-open-in-new</UiIcon></a
+  >
 </template>
 
 <script setup lang="ts">

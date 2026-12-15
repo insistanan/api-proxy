@@ -41,7 +41,12 @@ export interface AIChannelOption {
 }
 
 export interface ScheduleSettings {
-  fingerprint: { enabled: boolean; intervalMinutes: number; topN: number; protocols: Array<'messages' | 'responses' | 'gemini' | 'chat'> }
+  fingerprint: {
+    enabled: boolean
+    intervalMinutes: number
+    topN: number
+    protocols: Array<'messages' | 'responses' | 'gemini' | 'chat'>
+  }
   extractionMinutes: number
   insightsPollSeconds: number
   reviewIdleMinutes: number

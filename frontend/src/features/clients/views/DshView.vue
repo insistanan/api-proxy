@@ -1,9 +1,15 @@
 <template>
-  <AgentConfigPage title="DSH 配置" tool="dsh" prompt-agent="dsh" class="dsh-page" :editor="editor" :save-blocked="!settings?.writable" :extra-dirty="routeIdDraft !== selectedProviderKey" @save="saveSettings">
-    <AgentConfigLocation
-      :label="settings?.exists ? '当前配置文件' : '首次保存将创建配置文件'"
-      :path="settings?.path"
-    >
+  <AgentConfigPage
+    title="DSH 配置"
+    tool="dsh"
+    prompt-agent="dsh"
+    class="dsh-page"
+    :editor="editor"
+    :save-blocked="!settings?.writable"
+    :extra-dirty="routeIdDraft !== selectedProviderKey"
+    @save="saveSettings"
+  >
+    <AgentConfigLocation :label="settings?.exists ? '当前配置文件' : '首次保存将创建配置文件'" :path="settings?.path">
       <UiBadge v-if="settings?.writable" size="x-small" color="success" label>可写</UiBadge>
       <UiBadge v-else size="x-small" color="error" label>不可写</UiBadge>
     </AgentConfigLocation>
@@ -13,9 +19,26 @@
       <div class="agent-config-panel-header">
         <div>
           <h2 class="agent-config-panel-title">默认模型</h2>
-          <p class="agent-config-panel-subtitle">已保存 · {{ settings?.defaultModel ? settings.defaultModel.provider + ' / ' + settings.defaultModel.model : '未指定' }}</p>
-          <p v-if="(settings?.defaultModel?.provider || '') !== defaultModelProvider || (settings?.defaultModel?.model || '') !== defaultModelModel" class="text-sm text-warning" role="status">
-            待保存 · {{ defaultModelProvider && defaultModelModel ? defaultModelProvider + ' / ' + defaultModelModel : '清除默认模型' }}
+          <p class="agent-config-panel-subtitle">
+            已保存 ·
+            {{
+              settings?.defaultModel ? settings.defaultModel.provider + ' / ' + settings.defaultModel.model : '未指定'
+            }}
+          </p>
+          <p
+            v-if="
+              (settings?.defaultModel?.provider || '') !== defaultModelProvider ||
+              (settings?.defaultModel?.model || '') !== defaultModelModel
+            "
+            class="text-sm text-warning"
+            role="status"
+          >
+            待保存 ·
+            {{
+              defaultModelProvider && defaultModelModel
+                ? defaultModelProvider + ' / ' + defaultModelModel
+                : '清除默认模型'
+            }}
           </p>
           <!-- 写入 settings.yaml 的 agent-default-model 字段；DSH 启动时自动选择该模型 -->
         </div>
@@ -24,14 +47,14 @@
       <div class="p-4 p-5">
         <div class="grid grid-cols-12 gap-4">
           <UiSelect
-v-model="defaultModelProvider"
+            v-model="defaultModelProvider"
             class="min-w-0 col-span-12 sm:col-span-6"
             label="默认提供商"
             :items="providerKeys"
             clearable
           />
           <UiSelect
-v-model="defaultModelModel"
+            v-model="defaultModelModel"
             class="min-w-0 col-span-12 sm:col-span-6"
             label="默认模型"
             :items="defaultModelOptions"
@@ -44,9 +67,24 @@ v-model="defaultModelModel"
       </div>
     </UiCard>
 
-    <AgentProviderLayout :selected="selectedProviderKey" :providers="providerList" :inert="editorBusy || reloadRequired" :editing="!!selectedProvider" @select="selectedProviderKey = $event" @add="addProvider">
-      <AgentProviderCard v-if="selectedProvider" :title="selectedProvider.displayName || selectedProviderKey || '新提供商'" @remove="removeProvider(selectedProviderKey)">
-        <p v-if="routeIdDraft !== selectedProviderKey || !settings?.providers?.[selectedProviderKey]" role="status" class="mb-2 text-sm text-warning">
+    <AgentProviderLayout
+      :selected="selectedProviderKey"
+      :providers="providerList"
+      :inert="editorBusy || reloadRequired"
+      :editing="!!selectedProvider"
+      @select="selectedProviderKey = $event"
+      @add="addProvider"
+    >
+      <AgentProviderCard
+        v-if="selectedProvider"
+        :title="selectedProvider.displayName || selectedProviderKey || '新提供商'"
+        @remove="removeProvider(selectedProviderKey)"
+      >
+        <p
+          v-if="routeIdDraft !== selectedProviderKey || !settings?.providers?.[selectedProviderKey]"
+          role="status"
+          class="mb-2 text-sm text-warning"
+        >
           待保存路由 · {{ routeIdDraft || selectedProviderKey }}
         </p>
         <ProxyProtocolPicker
@@ -59,35 +97,53 @@ v-model="defaultModelModel"
 
         <div class="grid grid-cols-12 gap-4">
           <UiInput
-v-model.trim="routeIdDraft"
+            v-model.trim="routeIdDraft"
             class="min-w-0 col-span-12 sm:col-span-6"
             label="路由标识 (route id)"
             density="comfortable"
             @blur="commitRouteId"
             @keyup.enter="commitRouteId"
           />
-          <UiInput v-model.trim="selectedProvider.displayName" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 Local Proxy" />
+          <UiInput
+            v-model.trim="selectedProvider.displayName"
+            class="min-w-0 col-span-12 sm:col-span-6"
+            label="显示名称"
+            density="comfortable"
+            placeholder="例如 Local Proxy"
+          />
           <UiSelect
-v-model="selectedProvider.api"
+            v-model="selectedProvider.api"
             class="min-w-0 col-span-12 sm:col-span-6"
             label="API 协议"
             :items="dshProtocols.options"
             item-title="title"
             item-value="value"
           />
-          <UiInput v-model.trim="selectedProvider.baseURL" class="min-w-0 col-span-12 sm:col-span-6" label="Base URL" density="comfortable" placeholder="例如 http://127.0.0.1:9996" />
           <UiInput
-v-model.trim="selectedProvider.apiKeyEnv"
+            v-model.trim="selectedProvider.baseURL"
+            class="min-w-0 col-span-12 sm:col-span-6"
+            label="Base URL"
+            density="comfortable"
+            placeholder="例如 http://127.0.0.1:9996"
+          />
+          <UiInput
+            v-model.trim="selectedProvider.apiKeyEnv"
             class="min-w-0 col-span-12"
             label="凭据引用名 (apiKeyEnv，可自动生成)"
             density="comfortable"
             placeholder="留空自动生成，例如 LOCAL_API_KEY"
           />
           <AgentCredentialInput
-v-model="selectedProvider.apiKey"
-            class="min-w-0 col-span-12" :present="selectedProvider.apiKeyPresent" :action="selectedProvider.apiKeyAction" :masked="selectedProvider.apiKeyMasked"
-            autocomplete="new-password" placeholder="填写 API Key"
-            clearable @update:model-value="onAPIKeyInput(selectedProvider)" @clear="clearAPIKey(selectedProvider)"
+            v-model="selectedProvider.apiKey"
+            class="min-w-0 col-span-12"
+            :present="selectedProvider.apiKeyPresent"
+            :action="selectedProvider.apiKeyAction"
+            :masked="selectedProvider.apiKeyMasked"
+            autocomplete="new-password"
+            placeholder="填写 API Key"
+            clearable
+            @update:model-value="onAPIKeyInput(selectedProvider)"
+            @clear="clearAPIKey(selectedProvider)"
           />
         </div>
 
@@ -105,15 +161,39 @@ v-model="selectedProvider.apiKey"
         >
           <template #default="{ model }">
             <div class="grid grid-cols-12 gap-4">
-              <UiInput v-model.trim="model.id" class="min-w-0 col-span-12 sm:col-span-6" label="模型 ID" density="comfortable" placeholder="例如 opus、deepseek" />
-              <UiInput v-model.trim="model.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 Claude Opus" />
+              <UiInput
+                v-model.trim="model.id"
+                class="min-w-0 col-span-12 sm:col-span-6"
+                label="模型 ID"
+                density="comfortable"
+                placeholder="例如 opus、deepseek"
+              />
+              <UiInput
+                v-model.trim="model.name"
+                class="min-w-0 col-span-12 sm:col-span-6"
+                label="显示名称"
+                density="comfortable"
+                placeholder="例如 Claude Opus"
+              />
             </div>
 
             <!-- 输入模态 -->
             <div class="flex items-center gap-4 mt-3 mb-3">
               <span class="text-sm font-medium font-bold">输入模态</span>
-              <UiCheckbox :model-value="model.input?.includes('text') ?? false" label="文本" density="compact" hide-details @update:model-value="setModelInput(model, 'text', !!$event)" />
-              <UiCheckbox :model-value="model.input?.includes('image') ?? false" label="图片" density="compact" hide-details @update:model-value="setModelInput(model, 'image', !!$event)" />
+              <UiCheckbox
+                :model-value="model.input?.includes('text') ?? false"
+                label="文本"
+                density="compact"
+                hide-details
+                @update:model-value="setModelInput(model, 'text', !!$event)"
+              />
+              <UiCheckbox
+                :model-value="model.input?.includes('image') ?? false"
+                label="图片"
+                density="compact"
+                hide-details
+                @update:model-value="setModelInput(model, 'image', !!$event)"
+              />
             </div>
 
             <!-- 推理等级 -->
@@ -122,12 +202,26 @@ v-model="selectedProvider.apiKey"
                 <div>
                   <div class="text-sm font-medium font-bold">推理等级 (Reasoning Efforts)</div>
                 </div>
-                <UiSwitch :model-value="!!model.reasoningEfforts" :label="model.reasoningEfforts ? '支持' : '不支持'" @update:model-value="setModelReasoning(model, !!$event)" />
+                <UiSwitch
+                  :model-value="!!model.reasoningEfforts"
+                  :label="model.reasoningEfforts ? '支持' : '不支持'"
+                  @update:model-value="setModelReasoning(model, !!$event)"
+                />
               </div>
               <Transition name="ui-expand">
                 <div v-show="!!model.reasoningEfforts" class="reasoning-levels pl-1">
-                  <div v-for="level in reasoningLevels" :key="level.value" class="reasoning-row flex items-center gap-2 mb-2">
-                    <UiCheckbox :model-value="!!model.reasoningEfforts && level.value in model.reasoningEfforts" density="compact" hide-details class="grow-0" @update:model-value="setReasoningLevel(model, level.value, !!$event)" />
+                  <div
+                    v-for="level in reasoningLevels"
+                    :key="level.value"
+                    class="reasoning-row flex items-center gap-2 mb-2"
+                  >
+                    <UiCheckbox
+                      :model-value="!!model.reasoningEfforts && level.value in model.reasoningEfforts"
+                      density="compact"
+                      hide-details
+                      class="grow-0"
+                      @update:model-value="setReasoningLevel(model, level.value, !!$event)"
+                    />
                     <UiBadge :color="level.color" size="small" label>{{ level.title }}</UiBadge>
                     <span class="text-xs text-muted-foreground">{{ level.description }}</span>
                   </div>
@@ -138,7 +232,7 @@ v-model="selectedProvider.apiKey"
             <!-- 上下文与输出限制（对应 DSH settings.yaml 的 contextWindow / maxTokens 字段） -->
             <div class="grid grid-cols-12 gap-4 mt-4">
               <UiInput
-v-model.number="model.contextWindow"
+                v-model.number="model.contextWindow"
                 class="min-w-0 col-span-12 sm:col-span-6"
                 label="最大上下文 (contextWindow)"
                 density="comfortable"
@@ -147,7 +241,7 @@ v-model.number="model.contextWindow"
                 placeholder="例如 131072"
               />
               <UiInput
-v-model.number="model.maxTokens"
+                v-model.number="model.maxTokens"
                 class="min-w-0 col-span-12 sm:col-span-6"
                 label="最大输出长度 (maxTokens)"
                 density="comfortable"
@@ -213,14 +307,18 @@ const { importing, importModels } = useProxyModelImport()
 const providers = ref<Record<string, DSHProvider>>({})
 const providerKeys = ref<string[]>([])
 const selectedProviderKey = ref('')
-const providerList = computed(() => providerKeys.value.map(key => {
-  const provider = providers.value[key]
-  const api = provider?.api
-  return {
-    key, id: key, title: provider?.displayName || key,
-    badge: api ? { color: dshProtocols.color(api), text: dshProtocols.label(api) } : undefined
-  }
-}))
+const providerList = computed(() =>
+  providerKeys.value.map(key => {
+    const provider = providers.value[key]
+    const api = provider?.api
+    return {
+      key,
+      id: key,
+      title: provider?.displayName || key,
+      badge: api ? { color: dshProtocols.color(api), text: dshProtocols.label(api) } : undefined
+    }
+  })
+)
 const defaultModelProvider = ref('')
 const defaultModelModel = ref('')
 
@@ -246,7 +344,10 @@ const defaultModelOptions = computed(() => {
 // DSH 的 apiKeyEnv 是凭据引用名。用户只填 API Key 时，为它生成一个稳定、
 // 符合 DSH 引用格式的名称，避免把环境变量配置暴露成必填步骤。
 const generatedAPIKeyReference = (routeId: string) => {
-  let normalized = routeId.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_')
+  let normalized = routeId
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]/g, '_')
   if (!normalized) normalized = 'PROVIDER'
   if (/^[0-9]/.test(normalized)) normalized = `_${normalized}`
   return `${normalized}_API_KEY`
@@ -270,15 +371,22 @@ const currentConversationProtocol = computed<ConversationProtocol | null>(() =>
   dshProtocols.conversationFor(selectedProvider.value?.api)
 )
 
-const applyDirectChannel = useDirectChannelFill('dsh', () => !selectedProvider.value || editorBusy.value || reloadRequired.value, ({ protocol, baseUrl, apiKey }) => {
-  const provider = selectedProvider.value!
-  provider.api = dshProtocols.apiFor(protocol)
-  provider.baseURL = baseUrl
-  provider.apiKey = apiKey
-  onAPIKeyInput(provider)
-})
+const applyDirectChannel = useDirectChannelFill(
+  'dsh',
+  () => !selectedProvider.value || editorBusy.value || reloadRequired.value,
+  ({ protocol, baseUrl, apiKey }) => {
+    const provider = selectedProvider.value!
+    provider.api = dshProtocols.apiFor(protocol)
+    provider.baseURL = baseUrl
+    provider.apiKey = apiKey
+    onAPIKeyInput(provider)
+  }
+)
 
-const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderKey, applyProtocol)
+const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(
+  selectedProviderKey,
+  applyProtocol
+)
 
 // ---- 侦听器 ----
 
@@ -295,7 +403,9 @@ const importProxyModelsToProvider = () => {
   const provider = selectedProvider.value
   const type = quickPickType.value
   if (!provider || !type) return
-  return importModels(type, buildDSHModel, models => { provider.models = models })
+  return importModels(type, buildDSHModel, models => {
+    provider.models = models
+  })
 }
 
 // 直接编辑所属模型的草稿，避免同名模型跨提供商共享临时状态。
@@ -337,21 +447,24 @@ const editor = useClientConfig({
   reloadOnCommitted: true,
   apply(loaded) {
     const { providerMap, providerKeys: orderedKeys, credentials } = normalizeDSHSettings(loaded)
-    providers.value = Object.fromEntries(Object.entries(providerMap).map(([key, provider]) => {
-      const credential = credentials[key]
-      return [key, {
-        ...provider,
-        models: provider.models ? structuredClone(provider.models) : [],
-        apiKey: '',
-        apiKeyMasked: credential?.apiKeyMasked ?? '',
-        apiKeyPresent: credential?.apiKeyPresent ?? false,
-        apiKeyAction: 'keep'
-      }]
-    }))
+    providers.value = Object.fromEntries(
+      Object.entries(providerMap).map(([key, provider]) => {
+        const credential = credentials[key]
+        return [
+          key,
+          {
+            ...provider,
+            models: provider.models ? structuredClone(provider.models) : [],
+            apiKey: '',
+            apiKeyMasked: credential?.apiKeyMasked ?? '',
+            apiKeyPresent: credential?.apiKeyPresent ?? false,
+            apiKeyAction: 'keep'
+          }
+        ]
+      })
+    )
     // 后端给的顺序缺失时从 map key 补齐，保持"文件顺序优先、字母序兜底"的约定。
-    providerKeys.value = orderedKeys.length
-      ? orderedKeys
-      : Object.keys(providerMap).sort()
+    providerKeys.value = orderedKeys.length ? orderedKeys : Object.keys(providerMap).sort()
     defaultModelProvider.value = loaded.defaultModel?.provider ?? ''
     defaultModelModel.value = loaded.defaultModel?.model ?? ''
     if (!providerKeys.value.includes(selectedProviderKey.value)) selectedProviderKey.value = providerKeys.value[0] ?? ''
@@ -450,58 +563,63 @@ const collectModelConfig = (model: DSHModel): DSHModel => ({
   contextWindow: optionalModelLimit(model.contextWindow, '模型 ' + model.id + ' 的上下文窗口'),
   maxTokens: optionalModelLimit(model.maxTokens, '模型 ' + model.id + ' 的最大输出')
 })
-const saveSettings = () => save(async current => {
-  commitRouteId()
-  // 收集所有 provider 的模型配置。按 providerKeys 顺序构建，保证写出的
-  // settings.yaml 中 provider 排列与列表一致（后端也按此顺序落盘）。
-  const providersPayload: Record<string, DSHProvider> = {}
-  const orderedKeys: string[] = []
-  const credentialUpdates: NonNullable<SaveDSHSettings['credentialUpdates']> = {}
-  for (const key of providerKeys.value) {
-    if (typeof key !== 'string' || !key || key in providersPayload) continue
-    const provider = providers.value[key]
-    if (!provider) continue
-    if (provider.apiKeyAction === 'replace' && provider.apiKey?.trim()) {
-      ensureAPIKeyReference(provider, key)
-    }
-    providersPayload[key] = {
-      apiKeyEnv: provider.apiKeyEnv || undefined,
-      api: provider.api || undefined,
-      baseURL: provider.baseURL || undefined,
-      displayName: provider.displayName || undefined,
-      models: (provider.models ?? []).map(m => collectModelConfig(m))
-    }
-    orderedKeys.push(key)
-    if (provider.apiKeyAction && provider.apiKeyAction !== 'keep') {
-      credentialUpdates[key] = {
-        action: provider.apiKeyAction,
-        apiKey: provider.apiKeyAction === 'replace' ? provider.apiKey : undefined
+const saveSettings = () =>
+  save(async current => {
+    commitRouteId()
+    // 收集所有 provider 的模型配置。按 providerKeys 顺序构建，保证写出的
+    // settings.yaml 中 provider 排列与列表一致（后端也按此顺序落盘）。
+    const providersPayload: Record<string, DSHProvider> = {}
+    const orderedKeys: string[] = []
+    const credentialUpdates: NonNullable<SaveDSHSettings['credentialUpdates']> = {}
+    for (const key of providerKeys.value) {
+      if (typeof key !== 'string' || !key || key in providersPayload) continue
+      const provider = providers.value[key]
+      if (!provider) continue
+      if (provider.apiKeyAction === 'replace' && provider.apiKey?.trim()) {
+        ensureAPIKeyReference(provider, key)
+      }
+      providersPayload[key] = {
+        apiKeyEnv: provider.apiKeyEnv || undefined,
+        api: provider.api || undefined,
+        baseURL: provider.baseURL || undefined,
+        displayName: provider.displayName || undefined,
+        models: (provider.models ?? []).map(m => collectModelConfig(m))
+      }
+      orderedKeys.push(key)
+      if (provider.apiKeyAction && provider.apiKeyAction !== 'keep') {
+        credentialUpdates[key] = {
+          action: provider.apiKeyAction,
+          apiKey: provider.apiKeyAction === 'replace' ? provider.apiKey : undefined
+        }
       }
     }
-  }
 
-  const defaultModel = (defaultModelProvider.value && defaultModelModel.value)
-    ? { provider: defaultModelProvider.value, model: defaultModelModel.value }
-    : null
-  const hasCredentialUpdates = Object.keys(credentialUpdates).length > 0
+    const defaultModel =
+      defaultModelProvider.value && defaultModelModel.value
+        ? { provider: defaultModelProvider.value, model: defaultModelModel.value }
+        : null
+    const hasCredentialUpdates = Object.keys(credentialUpdates).length > 0
 
-  const response = await clientConfigApi.saveDSHSettings({
-    revision: current.revision,
-    providers: providersPayload,
-    providerKeys: orderedKeys,
-    defaultModel,
-    credentialUpdates: hasCredentialUpdates ? credentialUpdates : undefined
+    const response = await clientConfigApi.saveDSHSettings({
+      revision: current.revision,
+      providers: providersPayload,
+      providerKeys: orderedKeys,
+      defaultModel,
+      credentialUpdates: hasCredentialUpdates ? credentialUpdates : undefined
+    })
+    return hasCredentialUpdates
+      ? `DSH 配置已保存，凭据已更新到 ${response.credentialsPath}`
+      : `DSH 配置已保存到 ${response.path}`
   })
-  return hasCredentialUpdates
-    ? `DSH 配置已保存，凭据已更新到 ${response.credentialsPath}`
-    : `DSH 配置已保存到 ${response.path}`
-})
-
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
-.reasoning-section { @apply [border:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)] rounded-control [padding:12px_16px]; }
-.reasoning-row { @apply flex-nowrap; }
+.reasoning-section {
+  @apply [border:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)] rounded-control [padding:12px_16px];
+}
+.reasoning-row {
+  @apply flex-nowrap;
+}
 </style>

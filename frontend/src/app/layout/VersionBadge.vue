@@ -1,14 +1,19 @@
 <template>
   <div class="version-anchor">
     <button
-      ref="trigger" :aria-expanded="bubbleVisible"
+      ref="trigger"
+      :aria-expanded="bubbleVisible"
       type="button"
       class="version-badge"
       data-header-hit
-      :class="{ 'version-clickable': canOpenRelease || versionInfo.status === 'error' || versionInfo.status === 'unavailable', 'version-update': versionInfo.status === 'update-available' }"
+      :class="{
+        'version-clickable': canOpenRelease || versionInfo.status === 'error' || versionInfo.status === 'unavailable',
+        'version-update': versionInfo.status === 'update-available'
+      }"
       :aria-label="downloadHint"
       :title="downloadHint"
-      @click="toggleVersion" @keydown.esc="hideBubble"
+      @click="toggleVersion"
+      @keydown.esc="hideBubble"
     >
       <UiIcon v-if="statusIcon" size="14" class="mr-1" :color="statusIcon.color">{{ statusIcon.icon }}</UiIcon>
       <span>{{ versionInfo.currentVersion || '版本' }}</span>
@@ -19,7 +24,15 @@
     </button>
 
     <transition name="update-bubble">
-      <div v-if="bubbleVisible && versionInfo.latestVersion" class="update-bubble" role="region" aria-label="版本信息" @focusin="pauseReminder" @pointerenter="pauseReminder" @keydown.esc="dismiss">
+      <div
+        v-if="bubbleVisible && versionInfo.latestVersion"
+        class="update-bubble"
+        role="region"
+        aria-label="版本信息"
+        @focusin="pauseReminder"
+        @pointerenter="pauseReminder"
+        @keydown.esc="dismiss"
+      >
         <button type="button" class="update-bubble__close" aria-label="关闭提醒" @click="dismiss">
           <UiIcon size="14">mdi-close</UiIcon>
         </button>
@@ -33,7 +46,9 @@
           <span class="version-latest">{{ versionInfo.latestVersion }}</span>
         </div>
         <p class="text-xs">{{ downloadHint }}</p>
-        <UiButton size="x-small" variant="flat" color="primary" :disabled="!canDownload" @click="downloadLatest">下载 {{ downloadTarget?.label }}</UiButton>
+        <UiButton size="x-small" variant="flat" color="primary" :disabled="!canDownload" @click="downloadLatest"
+          >下载 {{ downloadTarget?.label }}</UiButton
+        >
         <UiButton size="x-small" variant="text" @click="openRelease">更新说明</UiButton>
       </div>
     </transition>
@@ -62,31 +77,52 @@ const { versionInfo } = storeToRefs(systemStore)
 
 const statusIcon = computed(() => {
   switch (versionInfo.value.status) {
-    case 'checking': return { icon: 'mdi-clock-outline', color: undefined }
-    case 'latest': return { icon: 'mdi-check-circle', color: 'success' }
-    case 'update-available': return { icon: 'mdi-alert', color: 'warning' }
-    default: return null
+    case 'checking':
+      return { icon: 'mdi-clock-outline', color: undefined }
+    case 'latest':
+      return { icon: 'mdi-check-circle', color: 'success' }
+    case 'update-available':
+      return { icon: 'mdi-alert', color: 'warning' }
+    default:
+      return null
   }
 })
 
-const canOpenRelease = computed(() =>
-  (versionInfo.value.status === 'update-available' || versionInfo.value.status === 'latest') && !!versionInfo.value.releaseUrl
+const canOpenRelease = computed(
+  () =>
+    (versionInfo.value.status === 'update-available' || versionInfo.value.status === 'latest') &&
+    !!versionInfo.value.releaseUrl
 )
-const canDownload = computed(() => canOpenRelease.value && !!downloadTarget.value && !!versionInfo.value.assets?.includes(downloadTarget.value.asset) && !!versionInfo.value.latestVersion && compareVersions(versionInfo.value.currentVersion, versionInfo.value.latestVersion) <= 0)
+const canDownload = computed(
+  () =>
+    canOpenRelease.value &&
+    !!downloadTarget.value &&
+    !!versionInfo.value.assets?.includes(downloadTarget.value.asset) &&
+    !!versionInfo.value.latestVersion &&
+    compareVersions(versionInfo.value.currentVersion, versionInfo.value.latestVersion) <= 0
+)
 const downloadHint = computed(() => {
   if (versionInfo.value.status === 'unavailable') return '当前仓库暂无公开发布版本；点击重新检查'
   if (versionInfo.value.status === 'error') return `${versionInfo.value.error || '版本检查失败'}；点击重试`
   if (platformError.value) return platformError.value
   if (!downloadTarget.value || versionInfo.value.status === 'checking') return '正在读取网关平台与最新版本'
-  if (!versionInfo.value.assets?.includes(downloadTarget.value.asset)) return `最新正式版尚无 ${downloadTarget.value.label} 附件，请查看更新说明`
+  if (!versionInfo.value.assets?.includes(downloadTarget.value.asset))
+    return `最新正式版尚无 ${downloadTarget.value.label} 附件，请查看更新说明`
   if (!canDownload.value) return '当前网关版本领先于最新正式版，点击查看更新说明'
   return `下载最新正式版 · 网关平台 ${downloadTarget.value.label}；文件保存到浏览器所在电脑，需自行替换并重启网关`
 })
 function downloadLatest() {
   hideBubble()
-  if (versionInfo.value.status === 'error' || versionInfo.value.status === 'unavailable') { versionService.clearCache(); void checkVersion(true); return }
+  if (versionInfo.value.status === 'error' || versionInfo.value.status === 'unavailable') {
+    versionService.clearCache()
+    void checkVersion(true)
+    return
+  }
   if (canDownload.value && downloadTarget.value) window.location.assign(downloadTarget.value.url)
-  else if (canOpenRelease.value) { showToast(downloadHint.value, 'info'); openRelease() }
+  else if (canOpenRelease.value) {
+    showToast(downloadHint.value, 'info')
+    openRelease()
+  }
 }
 
 const openRelease = () => {
@@ -103,7 +139,9 @@ const checkVersion = async (forceRemote = false) => {
     try {
       if (!health.platform) throw new Error('当前后端未返回平台信息，请从更新说明选择安装包')
       downloadTarget.value = releaseDownload(health.platform)
-    } catch (error) { platformError.value = error instanceof Error ? error.message : String(error) }
+    } catch (error) {
+      platformError.value = error instanceof Error ? error.message : String(error)
+    }
     if (!currentVersion) {
       systemStore.setVersionInfo({ ...versionInfo.value, status: 'error', error: '当前网关未返回版本号' })
       return
@@ -124,7 +162,11 @@ const checkVersion = async (forceRemote = false) => {
     }
     systemStore.setVersionInfo(await versionService.checkForUpdates())
   } catch (error) {
-    systemStore.setVersionInfo({ ...versionInfo.value, status: 'error', error: error instanceof Error ? error.message : String(error) })
+    systemStore.setVersionInfo({
+      ...versionInfo.value,
+      status: 'error',
+      error: error instanceof Error ? error.message : String(error)
+    })
   }
 }
 
@@ -135,7 +177,9 @@ const BUBBLE_REMIND_INTERVAL_MS = 60 * 60 * 1000
 
 const bubbleVisible = ref(false)
 const trigger = ref<HTMLButtonElement>()
-function pauseReminder() { clearTimeout(hideTimer) }
+function pauseReminder() {
+  clearTimeout(hideTimer)
+}
 function toggleVersion() {
   pauseReminder()
   if (!canOpenRelease.value) return downloadLatest()
@@ -159,7 +203,16 @@ const maybeShowBubble = () => {
   if (Date.now() - lastShownAt < BUBBLE_REMIND_INTERVAL_MS) return
   lastShownAt = Date.now()
   bubbleVisible.value = true
-  notifications.addMessage(`发现新版本：${versionInfo.value.currentVersion} → ${versionInfo.value.latestVersion}`, 'info', { level: 'notice', source: '版本更新', key: `version:${versionInfo.value.latestVersion}`, link: versionInfo.value.releaseUrl ?? undefined })
+  notifications.addMessage(
+    `发现新版本：${versionInfo.value.currentVersion} → ${versionInfo.value.latestVersion}`,
+    'info',
+    {
+      level: 'notice',
+      source: '版本更新',
+      key: `version:${versionInfo.value.latestVersion}`,
+      link: versionInfo.value.releaseUrl ?? undefined
+    }
+  )
   clearTimeout(hideTimer)
   hideTimer = setTimeout(hideBubble, BUBBLE_VISIBLE_MS)
 }
@@ -169,7 +222,10 @@ watch(() => versionInfo.value.status, maybeShowBubble)
 onMounted(() => {
   void checkVersion()
   maybeShowBubble()
-  remindTimer = setInterval(() => { void checkVersion(); maybeShowBubble() }, BUBBLE_REMIND_INTERVAL_MS)
+  remindTimer = setInterval(() => {
+    void checkVersion()
+    maybeShowBubble()
+  }, BUBBLE_REMIND_INTERVAL_MS)
 })
 onBeforeUnmount(() => {
   clearInterval(remindTimer)
@@ -180,19 +236,53 @@ onBeforeUnmount(() => {
 <style scoped>
 @reference "@/styles/index.css";
 
-.version-anchor { @apply relative shrink-0 mr-1.5; }
-.version-badge { @apply flex items-center [padding:4px_8px] [font-size:0.75rem] tabular-nums rounded-badge [border:1px_solid_color-mix(in_srgb,_var(--outline)_25%,_transparent)] [background:color-mix(in_srgb,_var(--surface-variant)_30%,_transparent)] cursor-default; }
-.version-clickable { @apply cursor-pointer; }
-.version-clickable:hover { @apply border-primary; }
-.version-update { @apply [border-color:color-mix(in_srgb,_var(--warning)_50%,_transparent)]; }
-.version-latest { @apply text-warning; }
-.update-bubble { @apply menu-surface fixed [top:calc(var(--app-header-height,_56px)_+_12px)] right-4 [z-index:1200] max-w-[calc(100vw_-_2rem)] max-h-[calc(100dvh_-_var(--app-header-height)_-_2rem)] overflow-y-auto w-64 p-4 rounded-card [border:1px_solid_color-mix(in_srgb,_var(--outline)_30%,_transparent)] shadow-popover; }
-.update-bubble__close { @apply absolute top-1 right-1 p-1.5 rounded-badge; }
-.update-bubble__close:hover { @apply [background:color-mix(in_srgb,_var(--foreground)_6%,_transparent)]; }
-.update-bubble__row { @apply flex items-center gap-1.5 [font-size:0.8125rem] mb-2.5; }
-.update-bubble__title { @apply [font-weight:650]; }
-.update-bubble__versions { @apply font-mono; }
-.update-bubble-enter-active, .update-bubble-leave-active { @apply [transition:opacity_160ms_ease,_transform_160ms_ease]; }
-.update-bubble-enter-from, .update-bubble-leave-to { @apply opacity-0 [transform:translateY(-4px)]; }
-@media (max-width: 600px) { .version-anchor { @apply hidden; } }
+.version-anchor {
+  @apply relative shrink-0 mr-1.5;
+}
+.version-badge {
+  @apply flex items-center [padding:4px_8px] [font-size:0.75rem] tabular-nums rounded-badge [border:1px_solid_color-mix(in_srgb,_var(--outline)_25%,_transparent)] [background:color-mix(in_srgb,_var(--surface-variant)_30%,_transparent)] cursor-default;
+}
+.version-clickable {
+  @apply cursor-pointer;
+}
+.version-clickable:hover {
+  @apply border-primary;
+}
+.version-update {
+  @apply [border-color:color-mix(in_srgb,_var(--warning)_50%,_transparent)];
+}
+.version-latest {
+  @apply text-warning;
+}
+.update-bubble {
+  @apply menu-surface fixed [top:calc(var(--app-header-height,_56px)_+_12px)] right-4 [z-index:1200] max-w-[calc(100vw_-_2rem)] max-h-[calc(100dvh_-_var(--app-header-height)_-_2rem)] overflow-y-auto w-64 p-4 rounded-card [border:1px_solid_color-mix(in_srgb,_var(--outline)_30%,_transparent)] shadow-popover;
+}
+.update-bubble__close {
+  @apply absolute top-1 right-1 p-1.5 rounded-badge;
+}
+.update-bubble__close:hover {
+  @apply [background:color-mix(in_srgb,_var(--foreground)_6%,_transparent)];
+}
+.update-bubble__row {
+  @apply flex items-center gap-1.5 [font-size:0.8125rem] mb-2.5;
+}
+.update-bubble__title {
+  @apply [font-weight:650];
+}
+.update-bubble__versions {
+  @apply font-mono;
+}
+.update-bubble-enter-active,
+.update-bubble-leave-active {
+  @apply [transition:opacity_160ms_ease,_transform_160ms_ease];
+}
+.update-bubble-enter-from,
+.update-bubble-leave-to {
+  @apply opacity-0 [transform:translateY(-4px)];
+}
+@media (max-width: 600px) {
+  .version-anchor {
+    @apply hidden;
+  }
+}
 </style>

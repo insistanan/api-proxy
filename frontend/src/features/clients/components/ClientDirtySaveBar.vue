@@ -30,18 +30,21 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 
-withDefaults(defineProps<{
-  dirty: boolean
-  target: string
-  discardDisabled?: boolean
-  saving?: boolean
-  disabled?: boolean
-  saveLabel?: string
-}>(), {
-  saving: false,
-  disabled: false,
-  saveLabel: '保存配置'
-})
+withDefaults(
+  defineProps<{
+    dirty: boolean
+    target: string
+    discardDisabled?: boolean
+    saving?: boolean
+    disabled?: boolean
+    saveLabel?: string
+  }>(),
+  {
+    saving: false,
+    disabled: false,
+    saveLabel: '保存配置'
+  }
+)
 
 defineEmits<{
   save: []
@@ -59,10 +62,14 @@ defineEmits<{
   @apply flex flex-wrap items-center justify-between gap-3 rounded-card border border-warning/40 bg-popover/95 px-4 py-2.5 shadow-popover;
   backdrop-filter: blur(10px);
 }
-.dirty-bar-slide-enter-active, .dirty-bar-slide-leave-active {
-  transition: opacity 160ms ease, transform 160ms ease;
+.dirty-bar-slide-enter-active,
+.dirty-bar-slide-leave-active {
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
 }
-.dirty-bar-slide-enter-from, .dirty-bar-slide-leave-to {
+.dirty-bar-slide-enter-from,
+.dirty-bar-slide-leave-to {
   opacity: 0;
   transform: translateY(10px);
 }

@@ -1,7 +1,15 @@
 <template>
-  <AppDialog :model-value="modelValue" title="分享提示词" :description="`已选择 ${prompts.length} 条，保留标题、正文和标签。`" size="lg" @update:model-value="$emit('update:modelValue', $event)">
+  <AppDialog
+    :model-value="modelValue"
+    title="分享提示词"
+    :description="`已选择 ${prompts.length} 条，保留标题、正文和标签。`"
+    size="lg"
+    @update:model-value="$emit('update:modelValue', $event)"
+  >
     <div class="space-y-4">
-      <p class="text-sm text-muted-foreground">分享前请确认内容不含密钥或隐私。接收方可在提示词库中粘贴分享码或导入文件。</p>
+      <p class="text-sm text-muted-foreground">
+        分享前请确认内容不含密钥或隐私。接收方可在提示词库中粘贴分享码或导入文件。
+      </p>
       <details class="text-sm">
         <summary class="text-primary">核对分享内容（{{ prompts.length }} 条）</summary>
         <div class="max-h-64 divide-y divide-border overflow-auto">
@@ -18,7 +26,9 @@
     </div>
     <template #actions>
       <UiButton :disabled="!json" @click="download">下载 JSON 文件</UiButton>
-      <UiButton color="primary" :disabled="!code" :loading="generating" @click="copyText(code, '分享码已复制')">复制分享码</UiButton>
+      <UiButton color="primary" :disabled="!code" :loading="generating" @click="copyText(code, '分享码已复制')"
+        >复制分享码</UiButton
+      >
     </template>
   </AppDialog>
 </template>
@@ -34,24 +44,46 @@ import { prepareShare } from '@/features/extensions/prompts/utils/promptShare'
 import type { SharedPrompt } from '@/types/prompt-library'
 const props = defineProps<{ modelValue: boolean; prompts: SharedPrompt[] }>()
 defineEmits<{ 'update:modelValue': [value: boolean] }>()
-const json = ref(''), code = ref(''), error = ref(''), generating = ref(false)
+const json = ref(''),
+  code = ref(''),
+  error = ref(''),
+  generating = ref(false)
 const { copyText } = useClipboard()
-watch(() => props.modelValue, async (open, _, onCleanup) => {
-  let active = true
-  onCleanup(() => { active = false })
-  json.value = ''; code.value = ''; error.value = ''; generating.value = false
-  if (!open) return
-  generating.value = true
-  try {
-    const packet = prepareShare(props.prompts)
-    json.value = packet.json
-    const result = await packet.encode()
-    if (active) code.value = result
-  } catch (cause) { if (active) error.value = cause instanceof Error ? cause.message : String(cause) }
-  finally { if (active) generating.value = false }
-}, { immediate: true })
+watch(
+  () => props.modelValue,
+  async (open, _, onCleanup) => {
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    json.value = ''
+    code.value = ''
+    error.value = ''
+    generating.value = false
+    if (!open) return
+    generating.value = true
+    try {
+      const packet = prepareShare(props.prompts)
+      json.value = packet.json
+      const result = await packet.encode()
+      if (active) code.value = result
+    } catch (cause) {
+      if (active) error.value = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      if (active) generating.value = false
+    }
+  },
+  { immediate: true }
+)
 function download() {
-  const title = props.prompts.length === 1 ? [...props.prompts[0].title].map(char => char.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(char) ? '_' : char).join('').slice(0, 80).replace(/[. ]+$/, '') : `prompts-${new Date().toISOString().slice(0, 10)}`
+  const title =
+    props.prompts.length === 1
+      ? [...props.prompts[0].title]
+          .map(char => (char.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(char) ? '_' : char))
+          .join('')
+          .slice(0, 80)
+          .replace(/[. ]+$/, '')
+      : `prompts-${new Date().toISOString().slice(0, 10)}`
   downloadBlob(`${title || 'prompt'}.json`, new Blob([json.value], { type: 'application/json;charset=utf-8' }))
 }
 </script>

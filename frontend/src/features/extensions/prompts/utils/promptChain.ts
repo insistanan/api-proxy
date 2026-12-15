@@ -22,7 +22,9 @@ export function emptyCard(x = 0, y = 0) {
 
 export function link({ source, target }: Pick<Edge, 'source' | 'target'>): Edge {
   return {
-    id: `${source}:${target}`, source, target,
+    id: `${source}:${target}`,
+    source,
+    target,
     markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--primary)', width: 18, height: 18 },
     interactionWidth: 24
   }
@@ -32,7 +34,11 @@ export function toChain(name: string, nodes: CardNode[], edges: Edge[]): PromptC
   return {
     name,
     nodes: nodes.map(({ id, data, position, width, height }) => ({
-      id, x: position.x, y: position.y, title: data.title, content: data.content,
+      id,
+      x: position.x,
+      y: position.y,
+      title: data.title,
+      content: data.content,
       width: width && width !== cardWidth ? Math.round(width) : undefined,
       height: height && height !== cardHeight ? Math.round(height) : undefined
     })),

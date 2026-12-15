@@ -1,27 +1,43 @@
 <template>
-  <AppDialog :model-value="!!member" :title="member ? (member.nickname || member.displayName) : '成员资料'" :busy="busy" @update:model-value="close">
+  <AppDialog
+    :model-value="!!member"
+    :title="member ? member.nickname || member.displayName : '成员资料'"
+    :busy="busy"
+    @update:model-value="close"
+  >
     <fieldset v-if="member" :disabled="busy" class="space-y-4">
       <div class="flex items-center gap-3">
         <MemberAvatar :member="member" />
         <div>
           <p class="font-medium">{{ member.displayName }} · {{ member.topModel }}</p>
           <p class="text-xs text-muted-foreground">
-            {{ member.summaryCount }} 篇日记 · {{ formatDateTimeOr(member.joinedAt) }} 入群 · 最近发言 {{ formatDateTimeOr(member.lastSpokeAt) }}
+            {{ member.summaryCount }} 篇日记 · {{ formatDateTimeOr(member.joinedAt) }} 入群 · 最近发言
+            {{ formatDateTimeOr(member.lastSpokeAt) }}
           </p>
         </div>
       </div>
       <p v-if="member.offlineReason" class="text-sm text-destructive">最近掉线：{{ member.offlineReason }}</p>
       <UiInput v-model="draft.nickname" label="昵称" maxlength="40" />
-      <MemberRoutingFields :key="member.key" v-model="draft.routing" :history-model="member.topModel" :disabled="busy" @valid="routingValid = $event" />
+      <MemberRoutingFields
+        :key="member.key"
+        v-model="draft.routing"
+        :history-model="member.topModel"
+        :disabled="busy"
+        @valid="routingValid = $event"
+      />
       <UiTextarea v-model="draft.persona" label="人设" :rows="12" maxlength="2000" />
-      <label class="flex items-center gap-2 text-sm"><input v-model="draft.locked" type="checkbox" class="size-4 accent-primary" /> 锁定人设，保留我的修改</label>
+      <label class="flex items-center gap-2 text-sm"
+        ><input v-model="draft.locked" type="checkbox" class="size-4 accent-primary" /> 锁定人设，保留我的修改</label
+      >
       <p class="text-xs text-muted-foreground">锁定后停止自动更新；取消锁定后，人设会随工作日记更新。</p>
       <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     </fieldset>
     <template #actions>
       <UiButton variant="outlined" :disabled="busy || !enabled" @click="avatar">生成头像</UiButton>
       <UiButton variant="text" :disabled="busy" @click="close(false)">取消</UiButton>
-      <UiButton :disabled="!dirty || !draft.persona.trim() || !routingValid" :loading="busy" @click="save">保存成员资料</UiButton>
+      <UiButton :disabled="!dirty || !draft.persona.trim() || !routingValid" :loading="busy" @click="save"
+        >保存成员资料</UiButton
+      >
     </template>
   </AppDialog>
   <ConfirmDialog v-bind="confirmDialog" />
@@ -58,21 +74,34 @@ const routingValid = ref(false)
 const { dirty, markSaved } = useDraftSnapshot(() => draft)
 const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { showToast } = useToast()
-watch(() => props.member?.key, () => {
-  writes.invalidate()
-  cancelConfirm()
-  Object.assign(draft, { nickname: props.member?.nickname || '', persona: props.member?.persona || '', locked: props.member?.personaLocked || false, routing: { ...emptyRouting(), ...props.member?.routing } })
-  error.value = ''
-  markSaved()
-}, { immediate: true, flush: 'sync' })
-watch(() => auth.generation, () => {
-  writes.invalidate()
-  Object.assign(draft, { nickname: '', persona: '', locked: false, routing: emptyRouting() })
-  markSaved()
-  error.value = ''
-  cancelConfirm()
-  emit('close')
-}, { flush: 'sync' })
+watch(
+  () => props.member?.key,
+  () => {
+    writes.invalidate()
+    cancelConfirm()
+    Object.assign(draft, {
+      nickname: props.member?.nickname || '',
+      persona: props.member?.persona || '',
+      locked: props.member?.personaLocked || false,
+      routing: { ...emptyRouting(), ...props.member?.routing }
+    })
+    error.value = ''
+    markSaved()
+  },
+  { immediate: true, flush: 'sync' }
+)
+watch(
+  () => auth.generation,
+  () => {
+    writes.invalidate()
+    Object.assign(draft, { nickname: '', persona: '', locked: false, routing: emptyRouting() })
+    markSaved()
+    error.value = ''
+    cancelConfirm()
+    emit('close')
+  },
+  { flush: 'sync' }
+)
 function close(open: boolean) {
   if (open) return
   if (!dirty.value) emit('close')
@@ -80,17 +109,29 @@ function close(open: boolean) {
 }
 function run(action: (signal: AbortSignal) => Promise<void>, onSuccess: () => void) {
   error.value = ''
-  return writes.run(action, () => { onSuccess(); emit('changed') }, err => { error.value = apiErrorText(err) })
+  return writes.run(
+    action,
+    () => {
+      onSuccess()
+      emit('changed')
+    },
+    err => {
+      error.value = apiErrorText(err)
+    }
+  )
 }
 function save() {
   if (busy.value) return
   const key = props.member?.key
   if (!key) return
   if (!routingValid.value) return
-  return run(signal => groupchat.edit(key, { ...draft, routing: { ...draft.routing } }, signal), () => {
-    markSaved()
-    showToast('成员资料已保存', 'success')
-  })
+  return run(
+    signal => groupchat.edit(key, { ...draft, routing: { ...draft.routing } }, signal),
+    () => {
+      markSaved()
+      showToast('成员资料已保存', 'success')
+    }
+  )
 }
 function avatar() {
   const key = props.member?.key
@@ -98,7 +139,13 @@ function avatar() {
   askConfirm({
     message: '将根据当前已保存的人设调用模型生成头像，产生文本与生图用量。继续吗？',
     confirmText: '生成头像',
-    action: () => run(signal => groupchat.avatar(key, signal), () => { showToast('头像任务已排队', 'success') })
+    action: () =>
+      run(
+        signal => groupchat.avatar(key, signal),
+        () => {
+          showToast('头像任务已排队', 'success')
+        }
+      )
   })
 }
 </script>

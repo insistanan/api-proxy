@@ -1,6 +1,16 @@
 <template>
-  <AppDialog v-model="open" :title="selectedLog && isDangerousCmdType(selectedLog.blockType) ? '命令审批历史' : '内容安全记录'" size="lg">
-    <UiBadge v-if="selectedLog" size="small" :color="blockTypeColor(selectedLog.blockType)" variant="tonal" class="mb-3">
+  <AppDialog
+    v-model="open"
+    :title="selectedLog && isDangerousCmdType(selectedLog.blockType) ? '命令审批历史' : '内容安全记录'"
+    size="lg"
+  >
+    <UiBadge
+      v-if="selectedLog"
+      size="small"
+      :color="blockTypeColor(selectedLog.blockType)"
+      variant="tonal"
+      class="mb-3"
+    >
       {{ blockTypeLabel(selectedLog.blockType) }}
     </UiBadge>
     <UiProgress v-if="loading" indeterminate color="primary" />
@@ -39,7 +49,9 @@
           <dt>内容来源</dt>
           <dd>{{ snippet.source }}</dd>
           <dt>命中位置</dt>
-          <dd class="break-text"><code>{{ snippet.path }}</code></dd>
+          <dd class="break-text">
+            <code>{{ snippet.path }}</code>
+          </dd>
         </template>
       </template>
       <dt>模型</dt>
@@ -66,14 +78,18 @@
             size="small"
             variant="tonal"
             :to="{ path: '/logs', query: { tab: 'system', id: selectedLog.aiReview.requestId } }"
-          >查看复核请求与响应</UiButton>
+            >查看复核请求与响应</UiButton
+          >
         </dd>
       </template>
       <template v-if="isDangerousCmdType(selectedLog.blockType)">
-        <dt>记录状态</dt><dd>历史记录，不能在此重新处理当次请求</dd>
+        <dt>记录状态</dt>
+        <dd>历史记录，不能在此重新处理当次请求</dd>
         <dt>命中的命令</dt>
         <dd>
-          <pre class="snippet-detail">{{ selectedLog.command || blockedLogSnippetPreview(selectedLog.promptSnippet) || '--' }}</pre>
+          <pre class="snippet-detail">{{
+            selectedLog.command || blockedLogSnippetPreview(selectedLog.promptSnippet) || '--'
+          }}</pre>
         </dd>
       </template>
       <template v-if="revealError">
@@ -82,17 +98,15 @@
       </template>
       <dt>命中片段</dt>
       <dd>
-        <JsonPreviewTrigger :data="selectedLog.promptSnippet || ''" title="拦截记录内容"><pre class="snippet-detail">{{ selectedLog.promptSnippet || '--' }}</pre></JsonPreviewTrigger>
+        <JsonPreviewTrigger :data="selectedLog.promptSnippet || ''" title="拦截记录内容">
+          <pre class="snippet-detail">{{ selectedLog.promptSnippet || '--' }}</pre>
+        </JsonPreviewTrigger>
       </dd>
     </dl>
     <template #actions>
-      <UiButton
-        v-if="selectedLog?.canReveal"
-        variant="tonal"
-        color="primary"
-        :loading="revealing"
-        @click="reveal"
-      >查看脱敏原文</UiButton>
+      <UiButton v-if="selectedLog?.canReveal" variant="tonal" color="primary" :loading="revealing" @click="reveal"
+        >查看脱敏原文</UiButton
+      >
       <UiButton variant="text" @click="open = false">关闭</UiButton>
     </template>
   </AppDialog>

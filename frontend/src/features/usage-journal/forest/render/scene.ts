@@ -18,7 +18,9 @@ export interface RenderOptions {
   now: number
   reducedMotion: boolean
 }
-type SceneDrawable = { y: number; id: number; tree: ForestTree } | { y: number; id: number; landmark: ForestScene['terrain']['landmarks'][number] }
+type SceneDrawable =
+  | { y: number; id: number; tree: ForestTree }
+  | { y: number; id: number; landmark: ForestScene['terrain']['landmarks'][number] }
 
 export class SceneRenderer {
   private ground = new GroundCache()
@@ -30,7 +32,10 @@ export class SceneRenderer {
   private cachedObjects: SceneDrawable[] = []
   index: TreeIndex
   visible: ForestTree[] = []
-  constructor(public scene: ForestScene, readonly atlas: Atlas) {
+  constructor(
+    public scene: ForestScene,
+    readonly atlas: Atlas
+  ) {
     this.index = new TreeIndex(scene.trees)
     this.update(scene, 0, true)
   }
@@ -39,7 +44,8 @@ export class SceneRenderer {
       const old = new Set(this.scene.trees.map(tree => tree.id))
       for (const tree of scene.trees) if (!old.has(tree.id)) this.entrants.set(tree.id, now)
     }
-    this.scene = scene; this.index = new TreeIndex(scene.trees)
+    this.scene = scene
+    this.index = new TreeIndex(scene.trees)
     this.frameKey = ''
     this.far.clear()
     this.companions.clear()
@@ -60,8 +66,14 @@ export class SceneRenderer {
   private resolveView(camera: Camera, size: ViewSize, preview?: ForestTree) {
     const key = preview ? '' : `${camera.x},${camera.y},${camera.zoom},${size.width},${size.height}`
     if (key && key === this.frameKey) return { trees: this.cachedVisible, objects: this.cachedObjects }
-    const halfWidth = size.width / camera.zoom / 2, halfHeight = size.height / camera.zoom / 2
-    let trees = this.index.visible(camera.x - halfWidth - 90, camera.y - halfHeight - 10, camera.x + halfWidth + 90, camera.y + halfHeight + 150)
+    const halfWidth = size.width / camera.zoom / 2,
+      halfHeight = size.height / camera.zoom / 2
+    let trees = this.index.visible(
+      camera.x - halfWidth - 90,
+      camera.y - halfHeight - 10,
+      camera.x + halfWidth + 90,
+      camera.y + halfHeight + 150
+    )
     if (preview) {
       trees = trees.filter(tree => tree.id !== preview.id)
       trees.push(preview)
@@ -77,7 +89,9 @@ export class SceneRenderer {
   private paintFar = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
     const trees = this.index.visible(x - 90, y - 10, x + 1024 + 90, y + 1024 + 150)
     drawTerrain(ctx, this.atlas, this.scene.terrain, 2)
-    for (const tree of trees) for (const c of this.companions.get(tree.id) ?? []) if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, 2, false, this.scene.bounds.treeHeight)
+    for (const tree of trees)
+      for (const c of this.companions.get(tree.id) ?? [])
+        if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, 2, false, this.scene.bounds.treeHeight)
     for (const object of this.objects(trees)) {
       if ('landmark' in object) drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, 2)
       else drawTree(ctx, this.atlas, object.tree, 2, false, this.scene.bounds.treeHeight)
@@ -85,54 +99,90 @@ export class SceneRenderer {
   }
   /** Build far tiles during scene loading; ordinary camera frames reuse them. */
   prepare(camera: Camera, size: ViewSize) {
-    if (size.width > 0 && size.height > 0 && camera.zoom < .35) this.far.draw(null, camera, size, this.paintFar)
+    if (size.width > 0 && size.height > 0 && camera.zoom < 0.35) this.far.draw(null, camera, size, this.paintFar)
   }
   draw(ctx: CanvasRenderingContext2D, camera: Camera, size: ViewSize, options: RenderOptions): boolean {
     this.ground.draw(ctx, this.atlas, camera, size, options.dark)
-    ctx.save(); ctx.translate(size.width / 2, size.height / 2); ctx.scale(camera.zoom, camera.zoom); ctx.translate(-camera.x, -camera.y)
-    const lod = camera.zoom >= 1.2 ? 0 : camera.zoom >= .35 ? 1 : 2
+    ctx.save()
+    ctx.translate(size.width / 2, size.height / 2)
+    ctx.scale(camera.zoom, camera.zoom)
+    ctx.translate(-camera.x, -camera.y)
+    const lod = camera.zoom >= 1.2 ? 0 : camera.zoom >= 0.35 ? 1 : 2
     const view = this.resolveView(camera, size, options.preview)
     const trees = view.trees
     this.visible = trees
     // Expire offscreen entrants too, so they cannot permanently disable the cache.
-    for (const [id, started] of this.entrants) if (options.reducedMotion || options.now - started >= 420) this.entrants.delete(id)
+    for (const [id, started] of this.entrants)
+      if (options.reducedMotion || options.now - started >= 420) this.entrants.delete(id)
     let animating = false
     if (lod === 2 && !options.preview && !this.entrants.size) {
       this.far.draw(ctx, camera, size, this.paintFar)
-      for (const tree of trees) if (tree.id === options.selected || tree.id === options.hover) {
-        ctx.strokeStyle = '#577955'; ctx.lineWidth = 1.5
-        ctx.beginPath(); ctx.ellipse(tree.x, tree.y, 21, 8, 0, 0, Math.PI * 2); ctx.stroke()
-      }
+      for (const tree of trees)
+        if (tree.id === options.selected || tree.id === options.hover) {
+          ctx.strokeStyle = '#577955'
+          ctx.lineWidth = 1.5
+          ctx.beginPath()
+          ctx.ellipse(tree.x, tree.y, 21, 8, 0, 0, Math.PI * 2)
+          ctx.stroke()
+        }
     } else {
       drawTerrain(ctx, this.atlas, this.scene.terrain, lod)
-      for (const tree of trees) for (const c of this.companions.get(tree.id) ?? []) if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
+      for (const tree of trees)
+        for (const c of this.companions.get(tree.id) ?? [])
+          if (isGroundCompanion(c.type))
+            drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
       for (const object of view.objects) {
-        if ('landmark' in object) { drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, lod); continue }
+        if ('landmark' in object) {
+          drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, lod)
+          continue
+        }
         const tree = object.tree
         const started = this.entrants.get(tree.id)
         ctx.save()
         if (started !== undefined) {
           const progress = Math.max(0, Math.min(1, (options.now - started) / 420))
           animating = true
-          const scale = .6 + .4 * (1 - (1 - progress) ** 3)
-          ctx.globalAlpha = progress; ctx.translate(tree.x, tree.y); ctx.scale(scale, scale); ctx.translate(-tree.x, -tree.y)
+          const scale = 0.6 + 0.4 * (1 - (1 - progress) ** 3)
+          ctx.globalAlpha = progress
+          ctx.translate(tree.x, tree.y)
+          ctx.scale(scale, scale)
+          ctx.translate(-tree.x, -tree.y)
         }
-        drawTree(ctx, this.atlas, tree, lod, tree.id === options.selected || tree.id === options.hover, this.scene.bounds.treeHeight)
-        for (const c of this.companions.get(tree.id) ?? []) if (!isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
+        drawTree(
+          ctx,
+          this.atlas,
+          tree,
+          lod,
+          tree.id === options.selected || tree.id === options.hover,
+          this.scene.bounds.treeHeight
+        )
+        for (const c of this.companions.get(tree.id) ?? [])
+          if (!isGroundCompanion(c.type))
+            drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
         ctx.restore()
       }
     }
-    for (const tree of trees) if (tree.condition !== 'healthy' && lod < 2) drawCareMarker(ctx, this.atlas, tree, camera.zoom, this.scene.bounds.treeHeight)
+    for (const tree of trees)
+      if (tree.condition !== 'healthy' && lod < 2)
+        drawCareMarker(ctx, this.atlas, tree, camera.zoom, this.scene.bounds.treeHeight)
     if (options.placing) {
-      ctx.strokeStyle = options.placing.valid ? '#3d8055' : '#b65245'; ctx.lineWidth = 2 / camera.zoom
-      ctx.beginPath(); ctx.ellipse(options.placing.x, options.placing.y, 24, 10, 0, 0, Math.PI * 2); ctx.stroke()
+      ctx.strokeStyle = options.placing.valid ? '#3d8055' : '#b65245'
+      ctx.lineWidth = 2 / camera.zoom
+      ctx.beginPath()
+      ctx.ellipse(options.placing.x, options.placing.y, 24, 10, 0, 0, Math.PI * 2)
+      ctx.stroke()
     }
     ctx.restore()
     if (options.dark) {
       drawNight(ctx, size.width, size.height)
       if (lod === 0) {
-        ctx.save(); ctx.translate(size.width / 2, size.height / 2); ctx.scale(camera.zoom, camera.zoom); ctx.translate(-camera.x, -camera.y)
-        for (const tree of trees) if (tree.accessory === 'fireflies' || this.companions.get(tree.id)?.some(c => c.type === 'fireflies')) drawGlow(ctx, this.atlas, tree, this.scene.bounds.treeHeight)
+        ctx.save()
+        ctx.translate(size.width / 2, size.height / 2)
+        ctx.scale(camera.zoom, camera.zoom)
+        ctx.translate(-camera.x, -camera.y)
+        for (const tree of trees)
+          if (tree.accessory === 'fireflies' || this.companions.get(tree.id)?.some(c => c.type === 'fireflies'))
+            drawGlow(ctx, this.atlas, tree, this.scene.bounds.treeHeight)
         ctx.restore()
       }
     }

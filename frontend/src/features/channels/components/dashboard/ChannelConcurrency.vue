@@ -26,9 +26,18 @@
       :title="`${title} 点击设置分支并发上限${channel.builtinProvider ? '（同步到四个协议）' : ''}。`"
       :aria-label="`设置渠道分支并发上限，当前 ${limit}`"
       @click="edit"
-    ><strong>{{ active ?? '—' }} / {{ limit }}</strong></button>
-    <span v-for="state in sharedBadges" :key="state.key" class="rounded px-1 text-xs" :class="state.cooling ? 'bg-warning/10 text-warning' : 'text-muted-foreground'" :title="state.title">
-      上游 {{ state.running }}/{{ state.limit }}<template v-if="state.queued"> · 排队 {{ state.queued }}</template><template v-if="state.cooling"> · 上游 429 冷却 {{ state.remainingSeconds }}s</template>
+    >
+      <strong>{{ active ?? '—' }} / {{ limit }}</strong>
+    </button>
+    <span
+      v-for="state in sharedBadges"
+      :key="state.key"
+      class="rounded px-1 text-xs"
+      :class="state.cooling ? 'bg-warning/10 text-warning' : 'text-muted-foreground'"
+      :title="state.title"
+    >
+      上游 {{ state.running }}/{{ state.limit }}<template v-if="state.queued"> · 排队 {{ state.queued }}</template
+      ><template v-if="state.cooling"> · 上游 429 冷却 {{ state.remainingSeconds }}s</template>
     </span>
   </div>
 </template>
@@ -43,7 +52,13 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
 
-const props = defineProps<{ channel: Channel; kind: ApiTab; active?: number; title: string; shared?: NonNullable<Channel['metrics']>['sharedConcurrency'] }>()
+const props = defineProps<{
+  channel: Channel
+  kind: ApiTab
+  active?: number
+  title: string
+  shared?: NonNullable<Channel['metrics']>['sharedConcurrency']
+}>()
 const emit = defineEmits<{ refresh: []; success: [message: string]; error: [message: string] }>()
 const free = useFreeChannelsStore()
 const root = ref<HTMLElement>()
@@ -85,23 +100,28 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', updateCooldownClock)
 })
 
-const sharedBadges = computed(() => (props.shared ?? []).map(state => {
-  const remainingSeconds = Math.max(0, Math.ceil(((state.cooldownUntil ?? 0) - now.value) / 1000))
-  const cooling = remainingSeconds > 0
-  return {
-    key: `${state.baseUrl}:${state.protocol}:${state.keyIndex}`,
-    running: state.running,
-    limit: state.limit,
-    queued: state.queued,
-    cooling,
-    remainingSeconds,
-    title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；本地共享并发，包含同上游其他渠道及辅助调用，不代表服务商剩余容量。配置上限 ${props.channel.maxConcurrency ?? 5}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 上游返回 HTTP 429，并发未满也需等待；冷却至 ${formatDateTime(state.cooldownUntil)}。` : ''}`
-  }
-}))
+const sharedBadges = computed(() =>
+  (props.shared ?? []).map(state => {
+    const remainingSeconds = Math.max(0, Math.ceil(((state.cooldownUntil ?? 0) - now.value) / 1000))
+    const cooling = remainingSeconds > 0
+    return {
+      key: `${state.baseUrl}:${state.protocol}:${state.keyIndex}`,
+      running: state.running,
+      limit: state.limit,
+      queued: state.queued,
+      cooling,
+      remainingSeconds,
+      title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；本地共享并发，包含同上游其他渠道及辅助调用，不代表服务商剩余容量。配置上限 ${props.channel.maxConcurrency ?? 5}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 上游返回 HTTP 429，并发未满也需等待；冷却至 ${formatDateTime(state.cooldownUntil)}。` : ''}`
+    }
+  })
+)
 
-watch(() => props.channel.maxBranchConcurrency, value => {
-  limit.value = value ?? DEFAULT_BRANCH_CONCURRENCY
-})
+watch(
+  () => props.channel.maxBranchConcurrency,
+  value => {
+    limit.value = value ?? DEFAULT_BRANCH_CONCURRENCY
+  }
+)
 
 async function edit() {
   draft.value = limit.value
@@ -138,7 +158,11 @@ async function save(explicit: boolean) {
     if (props.channel.builtinProvider) await free.setBranchConcurrency(value)
     else {
       if (!props.channel.id) throw new Error('操作目标缺少稳定渠道 ID，请刷新后重试')
-      await channelApiByType(props.kind).updateChannel(props.channel.index, { maxBranchConcurrency: value }, props.channel.id)
+      await channelApiByType(props.kind).updateChannel(
+        props.channel.index,
+        { maxBranchConcurrency: value },
+        props.channel.id
+      )
     }
     limit.value = value
     editing.value = false

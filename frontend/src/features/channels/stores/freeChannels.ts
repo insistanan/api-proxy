@@ -9,11 +9,15 @@ export const useFreeChannelsStore = defineStore('freeChannels', () => {
   const busy = ref(false)
   let revision = 0
   const auth = useAuthStore()
-  watch(() => auth.generation, () => {
-    revision++
-    config.value = null
-    busy.value = false
-  }, { flush: 'sync' })
+  watch(
+    () => auth.generation,
+    () => {
+      revision++
+      config.value = null
+      busy.value = false
+    },
+    { flush: 'sync' }
+  )
 
   async function refresh() {
     const current = ++revision
@@ -37,7 +41,9 @@ export const useFreeChannelsStore = defineStore('freeChannels', () => {
   }
 
   return {
-    config, busy, refresh,
+    config,
+    busy,
+    refresh,
     setBranchConcurrency: (limit: number) => update(() => freeChannelsApi.setBranchConcurrency(limit)),
     setEnabled: (enabled: boolean) => update(() => freeChannelsApi.setEnabled(enabled)),
     syncModels: () => update(freeChannelsApi.syncModels)

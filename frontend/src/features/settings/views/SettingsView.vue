@@ -7,7 +7,9 @@
       <UiButton :disabled="saving || loading" @click="requestReload">重新加载</UiButton>
     </UiAlert>
     <PageHeader title="设置">
-      <span v-if="!loading && dirtyNames.length" class="text-sm text-warning" role="status">未保存 · {{ dirtyNames.join('、') }}</span>
+      <span v-if="!loading && dirtyNames.length" class="text-sm text-warning" role="status"
+        >未保存 · {{ dirtyNames.join('、') }}</span
+      >
     </PageHeader>
     <UiAlert v-if="configReloadError" type="warning" class="mb-4">
       配置文件未能重新加载，网关仍使用上一次有效配置：{{ configReloadError }}
@@ -18,12 +20,27 @@
         <label class="settings-mobile-nav">
           <span class="sr-only">设置分类</span>
           <select class="field-surface w-full min-h-10 px-3 text-sm" :value="activeSection" @change="selectSection">
-            <option v-for="section in settingsSections" :key="section.key" :value="section.key">{{ section.label }}{{ !loading && dirtySections[section.key] ? ' · 未保存' : '' }}</option>
+            <option v-for="section in settingsSections" :key="section.key" :value="section.key">
+              {{ section.label }}{{ !loading && dirtySections[section.key] ? ' · 未保存' : '' }}
+            </option>
           </select>
         </label>
         <UiList v-model:selected="selectedSections" class="settings-desktop-nav" nav>
-          <UiListItem v-for="section in settingsSections" :key="section.key" :value="section.key" :prepend-icon="section.icon" :title="section.label" :aria-current="activeSection === section.key ? 'page' : undefined">
-            <template #append><span v-if="!loading && dirtySections[section.key]" class="settings-dirty-dot" aria-label="有未保存的修改"></span></template>
+          <UiListItem
+            v-for="section in settingsSections"
+            :key="section.key"
+            :value="section.key"
+            :prepend-icon="section.icon"
+            :title="section.label"
+            :aria-current="activeSection === section.key ? 'page' : undefined"
+          >
+            <template #append
+              ><span
+                v-if="!loading && dirtySections[section.key]"
+                class="settings-dirty-dot"
+                aria-label="有未保存的修改"
+              ></span
+            ></template>
           </UiListItem>
         </UiList>
       </nav>
@@ -35,85 +52,122 @@
         </section>
         <section v-else-if="activeSection === 'export'" aria-labelledby="export-title">
           <h2 id="export-title" class="mb-5 text-lg font-semibold">导出配置</h2>
-          <UiAlert type="warning" class="mb-4">文件包含渠道密钥和服务地址。请保存在受信任的位置，不要公开分享。</UiAlert>
-          <p>下载网关当前生效的 config.json，包含所有协议的渠道、分组，以及网络、请求与日志、内容安全、客户端伪装、通用提示词和 Skills 目录设置。页面上未保存的修改不会导出。</p>
-          <p class="mt-2 text-sm text-muted-foreground">导出时会移除已退役的意图匹配、语义检测、旧压缩配置和临时调度状态。此文件不包含外观偏好、模型建议、MCP / Skills 内容、客户端配置、启动环境变量或数据库；完整迁移需另行备份。</p>
-          <p class="mt-2 text-sm text-muted-foreground">将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。</p>
+          <UiAlert type="warning" class="mb-4"
+            >文件包含渠道密钥和服务地址。请保存在受信任的位置，不要公开分享。</UiAlert
+          >
+          <p>
+            下载网关当前生效的
+            config.json，包含所有协议的渠道、分组，以及网络、请求与日志、内容安全、客户端伪装、通用提示词和 Skills
+            目录设置。页面上未保存的修改不会导出。
+          </p>
+          <p class="mt-2 text-sm text-muted-foreground">
+            导出时会移除已退役的意图匹配、语义检测、旧压缩配置和临时调度状态。此文件不包含外观偏好、模型建议、MCP /
+            Skills 内容、客户端配置、启动环境变量或数据库；完整迁移需另行备份。
+          </p>
+          <p class="mt-2 text-sm text-muted-foreground">
+            将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。
+          </p>
           <UiAlert v-if="exportNotice" :type="exportNotice.type" class="mt-5">
             {{ exportNotice.message }}
           </UiAlert>
           <div class="settings-actions">
-            <UiButton color="primary" prepend-icon="mdi-download" :loading="exporting" @click="downloadConfig">下载 config.json</UiButton>
+            <UiButton color="primary" prepend-icon="mdi-download" :loading="exporting" @click="downloadConfig"
+              >下载 config.json</UiButton
+            >
           </div>
         </section>
         <template v-else>
-        <UiAlert v-if="loadError && !reloadRequired" type="error" class="mb-5">
-          {{ loadError }}
-        </UiAlert>
+          <UiAlert v-if="loadError && !reloadRequired" type="error" class="mb-5">
+            {{ loadError }}
+          </UiAlert>
 
-        <div v-if="loading" class="min-h-28 animate-pulse rounded-card bg-muted"  ></div>
-        <UiButton v-else-if="loadError" v-show="!reloadRequired" variant="tonal" prepend-icon="mdi-refresh" @click="requestReload">重新加载设置</UiButton>
+          <div v-if="loading" class="min-h-28 animate-pulse rounded-card bg-muted"></div>
+          <UiButton
+            v-else-if="loadError"
+            v-show="!reloadRequired"
+            variant="tonal"
+            prepend-icon="mdi-refresh"
+            @click="requestReload"
+            >重新加载设置</UiButton
+          >
 
-        <section v-else-if="activeSection === 'network'" aria-labelledby="network-settings-title">
-          <div class="section-heading">
-            <div>
-              <h2 id="network-settings-title" class="text-lg font-bold">网络连接</h2>
-            </div>
-          </div>
-
-          <UiForm ref="formRef" @submit.prevent="saveNetworkSettings">
-            <SettingRow v-model="proxyEnabled" title="全局上游代理" description="用于网关访问上游服务；单个渠道可选择继承、直连或独立代理。" description-class="mt-1" switch-label="启用全局上游代理" @update:model-value="notice = null" />
-
-            <Transition name="ui-expand">
-              <div v-if="proxyEnabled" class="proxy-editor">
-                <UiInput
-                  v-model="proxyUrl"
-                  label="代理地址"
-                  placeholder="http://127.0.0.1:7897"
-                  prepend-inner-icon="mdi-web"
-                  density="comfortable"
-                  autocomplete="off"
-                  spellcheck="false"
-                  :rules="[validateProxyUrl]"
-                  :error-messages="notice?.type === 'error' ? notice.message : undefined"
-                  class="font-mono"
-                  @update:model-value="notice = null"
-                />
+          <section v-else-if="activeSection === 'network'" aria-labelledby="network-settings-title">
+            <div class="section-heading">
+              <div>
+                <h2 id="network-settings-title" class="text-lg font-bold">网络连接</h2>
               </div>
-            </Transition>
+            </div>
 
-            <UiAlert v-if="notice && (!proxyEnabled || notice.type !== 'error')" :type="notice.type" class="mt-5">
-              {{ notice.message }}
-            </UiAlert>
+            <UiForm ref="formRef" @submit.prevent="saveNetworkSettings">
+              <SettingRow
+                v-model="proxyEnabled"
+                title="全局上游代理"
+                description="用于网关访问上游服务；单个渠道可选择继承、直连或独立代理。"
+                description-class="mt-1"
+                switch-label="启用全局上游代理"
+                @update:model-value="notice = null"
+              />
 
-            <SettingsSaveAction type="submit" :loading="saving" :disabled="!networkDirty">保存网络设置</SettingsSaveAction>
-          </UiForm>
-        </section>
+              <Transition name="ui-expand">
+                <div v-if="proxyEnabled" class="proxy-editor">
+                  <UiInput
+                    v-model="proxyUrl"
+                    label="代理地址"
+                    placeholder="http://127.0.0.1:7897"
+                    prepend-inner-icon="mdi-web"
+                    density="comfortable"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :rules="[validateProxyUrl]"
+                    :error-messages="notice?.type === 'error' ? notice.message : undefined"
+                    class="font-mono"
+                    @update:model-value="notice = null"
+                  />
+                </div>
+              </Transition>
 
-        <GatewaySettingsSection v-else-if="activeSection === 'gateway'" :editor="gatewayEditor" />
+              <UiAlert v-if="notice && (!proxyEnabled || notice.type !== 'error')" :type="notice.type" class="mt-5">
+                {{ notice.message }}
+              </UiAlert>
 
-        <GlobalAISettingsSection v-else-if="activeSection === 'ai'" :editor="globalAIEditor" :saving="saving" />
-        <SearchSettingsSection v-else-if="activeSection === 'search'" :editor="searchEditor" :saving="saving" />
-        <OfficialSkillsSection v-else-if="activeSection === 'official-skills'" :skills="officialEditors" :saving="saving" />
+              <SettingsSaveAction type="submit" :loading="saving" :disabled="!networkDirty"
+                >保存网络设置</SettingsSaveAction
+              >
+            </UiForm>
+          </section>
 
-        <DisguiseSettingsSection v-else-if="activeSection === 'disguise'" :editor="disguiseEditor" />
+          <GatewaySettingsSection v-else-if="activeSection === 'gateway'" :editor="gatewayEditor" />
 
-        <PromptSettingsSection v-else-if="activeSection === 'prompts'" :editor="promptsEditor" />
+          <GlobalAISettingsSection v-else-if="activeSection === 'ai'" :editor="globalAIEditor" :saving="saving" />
+          <SearchSettingsSection v-else-if="activeSection === 'search'" :editor="searchEditor" :saving="saving" />
+          <OfficialSkillsSection
+            v-else-if="activeSection === 'official-skills'"
+            :skills="officialEditors"
+            :saving="saving"
+          />
 
-        <ModelSuggestionsSection v-else-if="activeSection === 'model-suggestions'" :editor="modelSuggestionsEditor" />
+          <DisguiseSettingsSection v-else-if="activeSection === 'disguise'" :editor="disguiseEditor" />
 
-        <SchedulesSettingsSection v-else-if="activeSection === 'schedules'" :editor="scheduleEditor" :saving="saving" />
+          <PromptSettingsSection v-else-if="activeSection === 'prompts'" :editor="promptsEditor" />
 
-        <ExtensionsSettingsSection v-else-if="activeSection === 'extensions'" :editor="extensionsEditor" />
+          <ModelSuggestionsSection v-else-if="activeSection === 'model-suggestions'" :editor="modelSuggestionsEditor" />
 
-        <ContentSafetySettingsSection
-          v-else
-          v-model="contentSafety"
-          :saving="saving"
-          :dirty="contentSafetyDirty"
-          :notice="safetyNotice"
-          @save="saveContentSafetySettings"
-        />
+          <SchedulesSettingsSection
+            v-else-if="activeSection === 'schedules'"
+            :editor="scheduleEditor"
+            :saving="saving"
+          />
+
+          <ExtensionsSettingsSection v-else-if="activeSection === 'extensions'" :editor="extensionsEditor" />
+
+          <ContentSafetySettingsSection
+            v-else
+            v-model="contentSafety"
+            :saving="saving"
+            :dirty="contentSafetyDirty"
+            :notice="safetyNotice"
+            @save="saveContentSafetySettings"
+          />
         </template>
       </div>
     </div>
@@ -159,7 +213,11 @@ import { useScheduleSettings } from '@/features/settings/composables/useSchedule
 import ExtensionsSettingsSection from '@/features/settings/components/ExtensionsSettingsSection.vue'
 import { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 import ContentSafetySettingsSection from '@/features/settings/components/ContentSafetySettingsSection.vue'
-import { defaultContentSafety, normalizeContentSafety, validateContentSafetyForSave } from '@/features/settings/utils/contentSafetyForm'
+import {
+  defaultContentSafety,
+  normalizeContentSafety,
+  validateContentSafetyForSave
+} from '@/features/settings/utils/contentSafetyForm'
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
@@ -183,7 +241,9 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
 ]
 const route = useRoute()
 const router = useRouter()
-const activeSection = computed<SettingsSection>(() => settingsSections.find(section => section.key === route.query.section)?.key ?? settingsSections[0].key)
+const activeSection = computed<SettingsSection>(
+  () => settingsSections.find(section => section.key === route.query.section)?.key ?? settingsSections[0].key
+)
 const selectedSections = computed({
   get: () => [activeSection.value],
   set: (sections: SettingsSection[]) => {
@@ -206,19 +266,26 @@ const gatewayEditor = useGatewaySettings(saving, reloadRequired)
 const globalAIEditor = useGlobalAISettings(saving, reloadRequired)
 const searchEditor = useSearchSettings(saving, reloadRequired)
 // 官方 Skill 统一在「官方 Skill 设置」下管理，新增技能只改 officialSkills 注册表。
-const officialEditors = officialSkills.map(skill => ({ ...skill, editor: useOfficialSettings(skill.id, saving, reloadRequired) }))
+const officialEditors = officialSkills.map(skill => ({
+  ...skill,
+  editor: useOfficialSettings(skill.id, saving, reloadRequired)
+}))
 const disguiseEditor = useDisguiseSettings(saving, reloadRequired, activeSection)
 const promptsEditor = usePromptSettings(saving, reloadRequired)
 const modelSuggestionsEditor = useModelSuggestions(saving)
 const scheduleEditor = useScheduleSettings(saving, reloadRequired)
 const extensionsEditor = useExtensionsSettings(saving, reloadRequired)
 
-watch(activeSection, section => {
-  if (section === 'model-suggestions') void modelSuggestionsEditor.load()
-  if (section === 'search') void searchEditor.load()
-  if (section === 'official-skills') for (const { editor } of officialEditors) void editor.load()
-  if (section === 'schedules') void scheduleEditor.load()
-}, { immediate: true })
+watch(
+  activeSection,
+  section => {
+    if (section === 'model-suggestions') void modelSuggestionsEditor.load()
+    if (section === 'search') void searchEditor.load()
+    if (section === 'official-skills') for (const { editor } of officialEditors) void editor.load()
+    if (section === 'schedules') void scheduleEditor.load()
+  },
+  { immediate: true }
+)
 
 const proxyEnabled = ref(false)
 const proxyUrl = ref('')
@@ -251,8 +318,8 @@ const normalizedProxyUrl = computed(() => {
   // 关闭开关时保留有效地址；草稿无效时回退到已保存地址，避免隐藏输入框阻塞保存
   return trimmed === '' || validateProxyUrl(trimmed) === true ? trimmed : savedProxyUrl.value
 })
-const networkDirty = computed(() =>
-  proxyEnabled.value !== savedProxyEnabled.value || normalizedProxyUrl.value !== savedProxyUrl.value
+const networkDirty = computed(
+  () => proxyEnabled.value !== savedProxyEnabled.value || normalizedProxyUrl.value !== savedProxyUrl.value
 )
 const contentSafetyDirty = computed(() => JSON.stringify(contentSafety.value) !== savedContentSafety.value)
 const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
@@ -271,12 +338,18 @@ const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   ai: globalAIEditor.dirty.value
 }))
 
-const dirtyNames = computed(() => settingsSections.filter(({ key }) => dirtySections.value[key]).map(({ label }) => label))
+const dirtyNames = computed(() =>
+  settingsSections.filter(({ key }) => dirtySections.value[key]).map(({ label }) => label)
+)
 const reloadSection = ref<SettingsSection>()
 const reloadScope = computed(() => settingsSections.find(item => item.key === reloadSection.value)?.label)
-watch(reloadRequired, required => {
-  if (required) reloadSection.value = activeSection.value
-}, { flush: 'sync' })
+watch(
+  reloadRequired,
+  required => {
+    if (required) reloadSection.value = activeSection.value
+  },
+  { flush: 'sync' }
+)
 
 function requestReload() {
   if (!dirtyNames.value.length) return loadSettings()
@@ -342,36 +415,58 @@ const loadSettings = async () => {
   }
 }
 
-const saveNetworkSettings = settingsSaver(saving, reloadRequired, notice)(async () => {
-  if (proxyEnabled.value) {
-    const { valid } = await formRef.value.validate()
-    if (!valid) return
-  }
-  const saved = await updateSettingsSection('network', {
-    // 关闭开关时保留已配置的代理地址，后端依据 upstreamProxyEnabled 决定是否生效
-    upstreamProxyUrl: normalizedProxyUrl.value,
-    upstreamProxyEnabled: proxyEnabled.value
-  }, '网络')
-  applyNetwork(saved.upstreamProxyUrl.trim(), saved.upstreamProxyEnabled)
-  notice.value = { type: 'success', message: '网络设置已保存' }
-}, () => loading.value)
+const saveNetworkSettings = settingsSaver(
+  saving,
+  reloadRequired,
+  notice
+)(
+  async () => {
+    if (proxyEnabled.value) {
+      const { valid } = await formRef.value.validate()
+      if (!valid) return
+    }
+    const saved = await updateSettingsSection(
+      'network',
+      {
+        // 关闭开关时保留已配置的代理地址，后端依据 upstreamProxyEnabled 决定是否生效
+        upstreamProxyUrl: normalizedProxyUrl.value,
+        upstreamProxyEnabled: proxyEnabled.value
+      },
+      '网络'
+    )
+    applyNetwork(saved.upstreamProxyUrl.trim(), saved.upstreamProxyEnabled)
+    notice.value = { type: 'success', message: '网络设置已保存' }
+  },
+  () => loading.value
+)
 
-const saveContentSafetySettings = settingsSaver(saving, reloadRequired, safetyNotice)(async () => {
-  const settingsToSave = normalizeContentSafety(contentSafety.value)
-  settingsToSave.dangerousCmd.aiGate.model = settingsToSave.dangerousCmd.aiGate.model?.trim() ?? ''
-  if (settingsToSave.enabled) settingsToSave.sensitiveWord.enabled = false
-  const validationError = validateContentSafetyForSave(settingsToSave)
-  if (validationError) {
-    safetyNotice.value = { type: 'error', message: validationError }
-    return
-  }
-  const saved = await updateSettingsSection('contentSafety', settingsToSave, '内容安全')
-  applyContentSafety(saved)
-  window.dispatchEvent(new CustomEvent('gate-config-changed', {
-    detail: { enabled: Boolean(saved.enabled && saved.dangerousCmd?.enabled && saved.dangerousCmd?.aiGate?.enabled) }
-  }))
-  safetyNotice.value = { type: 'success', message: '内容安全设置已保存' }
-}, () => loading.value)
+const saveContentSafetySettings = settingsSaver(
+  saving,
+  reloadRequired,
+  safetyNotice
+)(
+  async () => {
+    const settingsToSave = normalizeContentSafety(contentSafety.value)
+    settingsToSave.dangerousCmd.aiGate.model = settingsToSave.dangerousCmd.aiGate.model?.trim() ?? ''
+    if (settingsToSave.enabled) settingsToSave.sensitiveWord.enabled = false
+    const validationError = validateContentSafetyForSave(settingsToSave)
+    if (validationError) {
+      safetyNotice.value = { type: 'error', message: validationError }
+      return
+    }
+    const saved = await updateSettingsSection('contentSafety', settingsToSave, '内容安全')
+    applyContentSafety(saved)
+    window.dispatchEvent(
+      new CustomEvent('gate-config-changed', {
+        detail: {
+          enabled: Boolean(saved.enabled && saved.dangerousCmd?.enabled && saved.dangerousCmd?.aiGate?.enabled)
+        }
+      })
+    )
+    safetyNotice.value = { type: 'success', message: '内容安全设置已保存' }
+  },
+  () => loading.value
+)
 
 onMounted(() => {
   loadSettings()

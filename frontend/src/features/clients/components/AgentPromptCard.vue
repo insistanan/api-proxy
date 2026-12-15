@@ -15,7 +15,14 @@
         </div>
       </div>
       <div class="agent-config-panel-actions flex gap-1">
-        <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="busy || editing" @click="load()">刷新</UiButton>
+        <UiButton
+          variant="text"
+          prepend-icon="mdi-refresh"
+          :loading="loading"
+          :disabled="busy || editing"
+          @click="load()"
+          >刷新</UiButton
+        >
         <UiButton
           v-if="!editing"
           variant="text"
@@ -34,13 +41,18 @@
       <div class="prompt-file-path mb-4">
         <code>{{ info?.path || '路径不可用' }}</code>
         <span v-if="info" class="text-xs text-muted-foreground ml-2">
-          {{ info.exists ? `${formatBytes(info.sizeBytes)} · 更新于 ${formatTime(info.updatedAt)}` : '尚未创建，保存后将创建该文件' }}
+          {{
+            info.exists
+              ? `${formatBytes(info.sizeBytes)} · 更新于 ${formatTime(info.updatedAt)}`
+              : '尚未创建，保存后将创建该文件'
+          }}
         </span>
       </div>
 
       <template v-if="editing">
         <UiTextarea
-          v-model="draft" :label="`编辑 ${info?.displayName} 提示词`"
+          v-model="draft"
+          :label="`编辑 ${info?.displayName} 提示词`"
           :disabled="busy"
           auto-grow
           rows="10"
@@ -52,14 +64,23 @@
           {{ saveError }}
         </div>
         <div class="flex gap-2">
-          <UiButton color="primary" prepend-icon="mdi-content-save" :loading="activeWrite === 'edit'" :disabled="loading || activeWrite === 'version'" @click="save">保存提示词</UiButton>
+          <UiButton
+            color="primary"
+            prepend-icon="mdi-content-save"
+            :loading="activeWrite === 'edit'"
+            :disabled="loading || activeWrite === 'version'"
+            @click="save"
+            >保存提示词</UiButton
+          >
           <UiButton variant="text" :disabled="activeWrite === 'edit'" @click="cancelEdit">取消</UiButton>
         </div>
       </template>
 
       <template v-else>
         <div v-if="info?.readError" class="text-xs text-destructive mb-3">{{ info.readError }}</div>
-        <pre v-else-if="info && !loadError" class="prompt-preview">{{ info?.content || '（提示词文件为空或尚未创建）' }}</pre>
+        <pre v-else-if="info && !loadError" class="prompt-preview">{{
+          info?.content || '（提示词文件为空或尚未创建）'
+        }}</pre>
       </template>
 
       <template v-if="!editing && info && !loadError">
@@ -70,9 +91,12 @@
           <UiIcon size="18">mdi-lightning-bolt</UiIcon>
           <span class="text-sm font-medium font-bold">从通用提示词写入文件</span>
         </div>
-        <UiAlert v-if="versionsError" type="error">{{ versionsError }}<UiButton variant="text" @click="loadPromptVersions">重新读取版本</UiButton></UiAlert>
+        <UiAlert v-if="versionsError" type="error"
+          >{{ versionsError }}<UiButton variant="text" @click="loadPromptVersions">重新读取版本</UiButton></UiAlert
+        >
         <div v-else-if="promptEntries.length === 0" class="text-sm text-muted-foreground">
-          尚未维护通用提示词版本，请先前往 <router-link to="/settings?section=prompts">设置 · 通用提示词</router-link> 创建。
+          尚未维护通用提示词版本，请先前往
+          <router-link to="/settings?section=prompts">设置 · 通用提示词</router-link> 创建。
         </div>
         <template v-else>
           <div class="flex flex-wrap items-center gap-3">
@@ -162,7 +186,11 @@ const versionsError = ref('')
 const busy = computed(() => loading.value || activeWrite.value !== undefined)
 const promptReads = useLatestLoad(loading)
 const versionReads = useLatestLoad()
-watch(() => ({ dirty: editing.value && draft.value !== originalDraft.value, busy: busy.value }), state => emit('draft-state', state), { immediate: true })
+watch(
+  () => ({ dirty: editing.value && draft.value !== originalDraft.value, busy: busy.value }),
+  state => emit('draft-state', state),
+  { immediate: true }
+)
 
 const statusChip = computed(() => {
   if (!info.value || loadError.value) return null
@@ -197,26 +225,35 @@ const formatTime = (millis: number): string => formatDateTimeOr(millis, '未知'
 const load = async (afterWrite = false) => {
   if (loading.value || (!afterWrite && (busy.value || editing.value))) return
   loadError.value = ''
-  return promptReads.run(signal => clientConfigApi.getAgentPrompt(props.agent, signal), loaded => {
-    info.value = loaded
-  }, error => {
-    loadError.value = (afterWrite ? '提示词已写入，但刷新失败，请刷新核对：' : '') + apiErrorText(error)
-  })
+  return promptReads.run(
+    signal => clientConfigApi.getAgentPrompt(props.agent, signal),
+    loaded => {
+      info.value = loaded
+    },
+    error => {
+      loadError.value = (afterWrite ? '提示词已写入，但刷新失败，请刷新核对：' : '') + apiErrorText(error)
+    }
+  )
 }
 
 // 通用提示词版本库懒加载：与提示词文件并行拉取，失败不阻断卡片（一键写入区就地提示）
-const loadPromptVersions = () => versionReads.run(() => settingsApi.getSettings(), settings => {
-  versionsError.value = ''
-  const prompts = settings.prompts
-  promptEntries.value = prompts?.entries ?? []
-  // 默认选中当前生效版本；未指定生效版本时退化为第一个版本
-  activeVersion.value = prompts?.activeVersion || ''
-  selectedVersion.value = activeVersion.value || promptEntries.value[0]?.version || ''
-}, error => {
-  versionsError.value = '读取通用提示词版本失败：' + apiErrorText(error)
-  promptEntries.value = []
-  activeVersion.value = ''
-})
+const loadPromptVersions = () =>
+  versionReads.run(
+    () => settingsApi.getSettings(),
+    settings => {
+      versionsError.value = ''
+      const prompts = settings.prompts
+      promptEntries.value = prompts?.entries ?? []
+      // 默认选中当前生效版本；未指定生效版本时退化为第一个版本
+      activeVersion.value = prompts?.activeVersion || ''
+      selectedVersion.value = activeVersion.value || promptEntries.value[0]?.version || ''
+    },
+    error => {
+      versionsError.value = '读取通用提示词版本失败：' + apiErrorText(error)
+      promptEntries.value = []
+      activeVersion.value = ''
+    }
+  )
 
 const startEdit = () => {
   // 未加载完成或不可写时不进入编辑，避免把未知内容当作空草稿保存覆盖原文件
@@ -265,7 +302,8 @@ const applyPromptVersion = () => {
   if (busy.value || editing.value || loadError.value || !info.value?.writable || info.value.readError) return
   const entry = promptEntries.value.find(item => item.version === selectedVersion.value)
   if (!entry) return
-  const content = entry.content, revision = info.value.revision
+  const content = entry.content,
+    revision = info.value.revision
   if (info.value?.exists && info.value.content) {
     askConfirm({
       message: `将用通用提示词「${entry.version}」整体替换 ${info.value.path}，原内容会自动保存 .bak 备份。继续？`,

@@ -1,9 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import type { SystemLogSummary, TrafficLog } from '@/types/logs'
-import { getLogAttempts, getRequestDelta, groupLogConversations, latestStreamOutput, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
+import {
+  getLogAttempts,
+  getRequestDelta,
+  groupLogConversations,
+  latestStreamOutput,
+  logStatus,
+  requestInputLog
+} from '@/features/observability/utils/logConversation'
 
-const traffic = (body: unknown, extra: Partial<TrafficLog> = {}): TrafficLog => ({ requestId: 'request', timestamp: '', phase: 'client_request', body: JSON.stringify(body), ...extra })
-const summary = (requestId: string, conversationId?: string, unixMilli = 1): SystemLogSummary => ({ requestId, conversationId, unixMilli, timestamp: '', apiType: 'messages', phases: [], stream: false, truncated: false })
+const traffic = (body: unknown, extra: Partial<TrafficLog> = {}): TrafficLog => ({
+  requestId: 'request',
+  timestamp: '',
+  phase: 'client_request',
+  body: JSON.stringify(body),
+  ...extra
+})
+const summary = (requestId: string, conversationId?: string, unixMilli = 1): SystemLogSummary => ({
+  requestId,
+  conversationId,
+  unixMilli,
+  timestamp: '',
+  apiType: 'messages',
+  phases: [],
+  stream: false,
+  truncated: false
+})
 const user = (content: string) => ({ role: 'user', content })
 
 describe('日志会话与请求摘要', () => {
@@ -29,7 +51,10 @@ describe('日志会话与请求摘要', () => {
     expect(JSON.parse(delta.body).messages).toEqual([user('二')])
     expect(delta.sharedCount).toBe(1)
 
-    const repeated = getRequestDelta(traffic({ messages: [user('重复')] }), traffic({ messages: [user('重复')] }, { requestId: 'another-request' }))
+    const repeated = getRequestDelta(
+      traffic({ messages: [user('重复')] }),
+      traffic({ messages: [user('重复')] }, { requestId: 'another-request' })
+    )
     expect(repeated.repeated).toBe(true)
     expect(repeated.notice).toContain('客户端重发')
     expect(JSON.parse(repeated.body).messages).toEqual([])
@@ -42,24 +67,37 @@ describe('日志会话与请求摘要', () => {
     expect(JSON.parse(changed.body).messages).toEqual([user('新摘要')])
     expect(changed.notice).toContain('历史')
 
-    const shortened = getRequestDelta(traffic({ messages: [user('一'), user('二')] }), traffic({ messages: [user('一')] }))
+    const shortened = getRequestDelta(
+      traffic({ messages: [user('一'), user('二')] }),
+      traffic({ messages: [user('一')] })
+    )
     expect(shortened.repeated).toBe(false)
     expect(shortened.notice).toContain('发生变化')
 
     const top = getRequestDelta(
-      traffic({ system: '系统', tools: [{ name: 'tool' }], max_tokens: 100, previous_response_id: 'old', messages: [user('一')] }),
+      traffic({
+        system: '系统',
+        tools: [{ name: 'tool' }],
+        max_tokens: 100,
+        previous_response_id: 'old',
+        messages: [user('一')]
+      }),
       traffic({ system: '系统', tools: [{ name: 'tool' }], max_tokens: 200, messages: [user('一'), user('二')] })
     )
     expect(JSON.parse(top.top)).toEqual({ max_tokens: 200 })
     expect(top.removedTopFields).toEqual(['previous_response_id'])
 
-    expect(getRequestDelta(
-      traffic({ tools: [{ name: 'tool', description: '工具' }], messages: [{ role: 'user', content: '一' }] }),
-      traffic({ messages: [{ content: '一', role: 'user' }], tools: [{ description: '工具', name: 'tool' }] })
-    ).repeated).toBe(true)
+    expect(
+      getRequestDelta(
+        traffic({ tools: [{ name: 'tool', description: '工具' }], messages: [{ role: 'user', content: '一' }] }),
+        traffic({ messages: [{ content: '一', role: 'user' }], tools: [{ description: '工具', name: 'tool' }] })
+      ).repeated
+    ).toBe(true)
 
     for (const field of ['input', 'contents'] as const) {
-      const body = JSON.parse(getRequestDelta(traffic({ [field]: [user('一')] }), traffic({ [field]: [user('一'), user('二')] })).body)
+      const body = JSON.parse(
+        getRequestDelta(traffic({ [field]: [user('一')] }), traffic({ [field]: [user('一'), user('二')] })).body
+      )
       expect(body[field]).toEqual([user('二')])
     }
 
@@ -71,12 +109,27 @@ describe('日志会话与请求摘要', () => {
 
   it('使用结构化摘要处理大请求并优先选择未省略正文', () => {
     const hash = (number: number) => number.toString(16).padStart(64, '0')
-    const snapshot = (offset: number, contents: string[], requestHash: string) => traffic({
-      model: 'test', input: contents.map(user),
-      _log: { messageOffset: offset, originalMessages: offset + contents.length, messageHashes: contents.map((_, index) => hash(offset + index)), topHash: hash(100), requestHash, notice: '原始正文已省略，展示有界摘要' }
-    }, { phase: 'client_input' })
+    const snapshot = (offset: number, contents: string[], requestHash: string) =>
+      traffic(
+        {
+          model: 'test',
+          input: contents.map(user),
+          _log: {
+            messageOffset: offset,
+            originalMessages: offset + contents.length,
+            messageHashes: contents.map((_, index) => hash(offset + index)),
+            topHash: hash(100),
+            requestHash,
+            notice: '原始正文已省略，展示有界摘要'
+          }
+        },
+        { phase: 'client_input' }
+      )
 
-    const delta = getRequestDelta(snapshot(10, ['十', '十一', '十二'], hash(200)), snapshot(11, ['十一', '十二', '十三'], hash(201)))
+    const delta = getRequestDelta(
+      snapshot(10, ['十', '十一', '十二'], hash(200)),
+      snapshot(11, ['十一', '十二', '十三'], hash(201))
+    )
     expect(JSON.parse(delta.body).input).toEqual([user('十三')])
     expect(delta.notice).toContain('有界摘要')
     expect(delta.repeated).toBe(false)
@@ -118,7 +171,9 @@ describe('日志会话与请求摘要', () => {
     expect(unknown.every(attempt => !(attempt.request && attempt.response))).toBe(true)
     expect(unknown[2]!.label).toContain('关联未知')
 
-    expect(logStatus({ ...summary('active'), status: 'processing', missingPhases: ['upstream_response'] }).label).toBe('处理中')
+    expect(logStatus({ ...summary('active'), status: 'processing', missingPhases: ['upstream_response'] }).label).toBe(
+      '处理中'
+    )
     expect(logStatus({ ...summary('cancelled'), status: 'cancelled', statusCode: 200 }).label).toBe('已取消')
     expect(logStatus(summary('legacy')).label).toBe('结束状态未知')
   })

@@ -15,31 +15,41 @@ import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 
 const disguiseVersionRule = (value: string) => {
   const version = value.trim()
-  return !version || (version.length <= 64 && /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/.test(version)) || '请输入版本号，例如 2.1.238 或 0.150.1-beta.1'
+  return (
+    !version ||
+    (version.length <= 64 &&
+      /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/.test(
+        version
+      )) ||
+    '请输入版本号，例如 2.1.238 或 0.150.1-beta.1'
+  )
 }
 const formatSyncTime = (timestamp?: number) => formatDateTimeOr(timestamp, '尚未成功查询')
 
 // 仅在指定设置页刷新后台状态，离开页面或卸载时释放定时器。须在 setup 中同步调用。
 function pollWhileActive(activeSection: Ref<SettingsSection>, section: SettingsSection, load: () => Promise<void>) {
   let timer: ReturnType<typeof setInterval> | undefined
-  watch(activeSection, current => {
-    if (timer) clearInterval(timer)
-    timer = undefined
-    if (current === section) {
-      void load()
-      timer = setInterval(() => { void load() }, 5000)
-    }
-  }, { immediate: true })
+  watch(
+    activeSection,
+    current => {
+      if (timer) clearInterval(timer)
+      timer = undefined
+      if (current === section) {
+        void load()
+        timer = setInterval(() => {
+          void load()
+        }, 5000)
+      }
+    },
+    { immediate: true }
+  )
   onUnmounted(() => {
     if (timer) clearInterval(timer)
   })
 }
 
 // 把后端返回的伪装身份镜像到 preferences store，保持设置页与渠道页顶部快捷开关同步。
-function syncDisguisePreferences(
-  preferencesStore: ReturnType<typeof usePreferencesStore>,
-  info: ClientDisguiseStatus
-) {
+function syncDisguisePreferences(preferencesStore: ReturnType<typeof usePreferencesStore>, info: ClientDisguiseStatus) {
   const identities = info.identitiesByProtocol
   if (DISGUISE_PROTOCOLS.some(protocol => !identities?.[protocol])) {
     throw new Error('服务端未返回完整的协议身份状态')
@@ -49,7 +59,11 @@ function syncDisguisePreferences(
   }
 }
 
-export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
+export function useDisguiseSettings(
+  saving: Ref<boolean>,
+  reloadRequired: Ref<boolean>,
+  activeSection: Ref<SettingsSection>
+) {
   // 全局伪装开关与渠道页顶部快捷开关共用同一 Pinia 状态，任一处切换后另一处即时同步。
   const preferencesStore = usePreferencesStore()
   const disguiseFormRef = ref()
@@ -161,7 +175,11 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     markSaved()
   }
 
-  const saveDisguiseSettings = settingsSaver(saving, reloadRequired, disguiseNotice)(async () => {
+  const saveDisguiseSettings = settingsSaver(
+    saving,
+    reloadRequired,
+    disguiseNotice
+  )(async () => {
     const { valid } = await disguiseFormRef.value.validate()
     if (!valid) return
     applySaved(await updateSettingsSection('disguise', disguiseDraft.value, '伪装'))

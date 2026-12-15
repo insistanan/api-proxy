@@ -20,14 +20,38 @@ afterEach(() => {
 })
 
 function mountCooldown(duration?: number) {
-  const shared = reactive([{ baseUrl: 'https://example.com', protocol: 'responses', keyIndex: 0,
-    running: 0, limit: 9, queued: 0, cooldownUntil: duration === undefined ? undefined : Date.now() + duration }])
-  const channel: Channel = { id: 'channel', index: 0, name: '测试', serviceType: 'responses', baseUrl: 'https://example.com', apiKeys: [], maxConcurrency: 9 }
+  const shared = reactive([
+    {
+      baseUrl: 'https://example.com',
+      protocol: 'responses',
+      keyIndex: 0,
+      running: 0,
+      limit: 9,
+      queued: 0,
+      cooldownUntil: duration === undefined ? undefined : Date.now() + duration
+    }
+  ])
+  const channel: Channel = {
+    id: 'channel',
+    index: 0,
+    name: '测试',
+    serviceType: 'responses',
+    baseUrl: 'https://example.com',
+    apiKeys: [],
+    maxConcurrency: 9
+  }
   const root = document.createElement('div')
-  const app = createApp({ render: () => h(ChannelConcurrency, { channel, kind: 'responses', title: '分支统计', active: 0, shared }) })
+  const app = createApp({
+    render: () => h(ChannelConcurrency, { channel, kind: 'responses', title: '分支统计', active: 0, shared })
+  })
   app.mount(root)
   let mounted = true
-  const unmount = () => { if (mounted) { app.unmount(); mounted = false } }
+  const unmount = () => {
+    if (mounted) {
+      app.unmount()
+      mounted = false
+    }
+  }
   cleanups.push(unmount)
   return { root, shared, unmount }
 }

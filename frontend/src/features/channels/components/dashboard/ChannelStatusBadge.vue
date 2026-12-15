@@ -20,10 +20,26 @@
               <div class="border-b border-border px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
                 切换渠道状态
               </div>
-              <ChannelActionItem v-if="canResume" icon="mdi-play-circle" icon-color="success" label="恢复活跃（重置熔断）" @click="emit('action', 'resume')" />
-              <ChannelActionItem v-else icon="mdi-pause-circle" icon-color="warning" label="暂停调度" @click="emit('action', 'suspend')" />
+              <ChannelActionItem
+                v-if="canResume"
+                icon="mdi-play-circle"
+                icon-color="success"
+                label="恢复活跃（重置熔断）"
+                @click="emit('action', 'resume')"
+              />
+              <ChannelActionItem
+                v-else
+                icon="mdi-pause-circle"
+                icon-color="warning"
+                label="暂停调度"
+                @click="emit('action', 'suspend')"
+              />
               <ChannelActionItem icon="mdi-stop-circle" label="禁用（移至备用池）" @click="emit('action', 'disable')" />
-              <ChannelActionItem icon="mdi-archive-clock-outline" label="弃用（移至弃用池）" @click="emit('action', 'deprecate')" />
+              <ChannelActionItem
+                icon="mdi-archive-clock-outline"
+                label="弃用（移至弃用池）"
+                @click="emit('action', 'deprecate')"
+              />
             </UiList>
           </UiMenu>
         </span>
@@ -35,13 +51,20 @@
       <div class="tooltip-content">
         <div class="font-bold mb-1">{{ statusLabel }}</div>
         <template v-if="metrics">
-          <div class="text-xs" style="line-height: 1.6;">
+          <div class="text-xs" style="line-height: 1.6">
             <div>请求数: {{ metrics.requestCount }}</div>
-            <div>成功率: {{ !metrics.requestCount || metrics.successRate === undefined ? '—' : metrics.successRate.toFixed(1) + '%' }}</div>
+            <div>
+              成功率:
+              {{
+                !metrics.requestCount || metrics.successRate === undefined ? '—' : metrics.successRate.toFixed(1) + '%'
+              }}
+            </div>
             <div>连续失败: {{ metrics.consecutiveFailures }}</div>
             <div v-if="metrics.circuitState && metrics.circuitState !== 'closed'">
               熔断状态: {{ metrics.circuitState === 'open' ? '熔断中' : '半开探测' }}
-              <template v-if="metrics.circuitConsecutiveFailures">（连续失败 {{ metrics.circuitConsecutiveFailures }}）</template>
+              <template v-if="metrics.circuitConsecutiveFailures"
+                >（连续失败 {{ metrics.circuitConsecutiveFailures }}）</template
+              >
             </div>
             <div v-if="metrics.lastSuccessAt">最后成功: {{ formatTime(metrics.lastSuccessAt) }}</div>
             <div v-if="metrics.lastFailureAt">最后失败: {{ formatTime(metrics.lastFailureAt) }}</div>
@@ -68,13 +91,16 @@ import { formatRelativeTime } from '@/shared/utils/datetime'
 
 export type StatusQuickAction = 'resume' | 'suspend' | 'disable' | 'deprecate'
 
-const props = withDefaults(defineProps<{
-  status: ChannelStatus | 'healthy' | 'error' | 'unknown'
-  metrics?: ChannelMetrics
-  showLabel?: boolean
-  size?: 'small' | 'default' | 'large'
-  interactive?: boolean
-}>(), { showLabel: true, size: 'default', interactive: false })
+const props = withDefaults(
+  defineProps<{
+    status: ChannelStatus | 'healthy' | 'error' | 'unknown'
+    metrics?: ChannelMetrics
+    showLabel?: boolean
+    size?: 'small' | 'default' | 'large'
+    interactive?: boolean
+  }>(),
+  { showLabel: true, size: 'default', interactive: false }
+)
 
 const emit = defineEmits<{ action: [action: StatusQuickAction] }>()
 
@@ -86,19 +112,19 @@ const canResume = computed(() => {
 
 type StatusPresentation = { icon: string; label: string; class: string }
 const STATUS_CONFIG: Record<string, StatusPresentation> = {
-  active:     { icon: 'mdi-check-circle', label: '活跃', class: 'status-active' },
-  healthy:    { icon: 'mdi-check-circle', label: '健康', class: 'status-active' },
-  suspended:  { icon: 'mdi-pause-circle', label: '暂停', class: 'status-suspended' },
-  disabled:   { icon: 'mdi-close-circle', label: '禁用', class: 'status-disabled' },
+  active: { icon: 'mdi-check-circle', label: '活跃', class: 'status-active' },
+  healthy: { icon: 'mdi-check-circle', label: '健康', class: 'status-active' },
+  suspended: { icon: 'mdi-pause-circle', label: '暂停', class: 'status-suspended' },
+  disabled: { icon: 'mdi-close-circle', label: '禁用', class: 'status-disabled' },
   deprecated: { icon: 'mdi-archive-clock-outline', label: '弃用', class: 'status-deprecated' },
-  error:      { icon: 'mdi-alert-circle', label: '错误', class: 'status-error' },
-  unknown:    { icon: 'mdi-help-circle', label: '未知', class: 'status-unknown' }
+  error: { icon: 'mdi-alert-circle', label: '错误', class: 'status-error' },
+  unknown: { icon: 'mdi-help-circle', label: '未知', class: 'status-unknown' }
 }
 
 // 渠道级熔断器运行时态（dashboard API 的 circuitState）：覆盖 active 渠道的展示。
 // open=熔断（红）、half_open=探测中（黄）；closed 不覆盖原状态。
 const CIRCUIT_CONFIG: Record<string, StatusPresentation> = {
-  open:      { icon: 'mdi-flash-alert', label: '熔断', class: 'status-circuit-open' },
+  open: { icon: 'mdi-flash-alert', label: '熔断', class: 'status-circuit-open' },
   half_open: { icon: 'mdi-check-underline-circle', label: '探测中', class: 'status-circuit-half-open' }
 }
 
@@ -116,9 +142,12 @@ const statusClass = computed(() => statusConfig.value.class)
 
 const iconSize = computed(() => {
   switch (props.size) {
-    case 'small': return 14
-    case 'large': return 22
-    default: return 18
+    case 'small':
+      return 14
+    case 'large':
+      return 22
+    default:
+      return 18
   }
 })
 
@@ -128,18 +157,40 @@ const formatTime = (dateStr: string): string => formatRelativeTime(dateStr)
 <style scoped>
 @reference "@/styles/index.css";
 
-.status-badge { --status-color: var(--muted-foreground); @apply inline-flex items-center; }
-.status-active { --status-color: var(--success); }
-.status-suspended, .status-circuit-half-open { --status-color: var(--warning); }
-.status-disabled, .status-error, .status-circuit-open { --status-color: var(--destructive); }
-.badge-content { @apply inline-flex items-center gap-1 [padding:4px_8px] rounded-badge [border:1px_solid_color-mix(in_srgb,_var(--status-color)_22%,_transparent)] [background:color-mix(in_srgb,_var(--status-color)_8%,_transparent)] [color:var(--status-color)] [font-size:0.75rem] cursor-help whitespace-nowrap transition-[border-color,background-color]; }
-.badge-content.is-interactive { @apply cursor-pointer; }
+.status-badge {
+  --status-color: var(--muted-foreground);
+  @apply inline-flex items-center;
+}
+.status-active {
+  --status-color: var(--success);
+}
+.status-suspended,
+.status-circuit-half-open {
+  --status-color: var(--warning);
+}
+.status-disabled,
+.status-error,
+.status-circuit-open {
+  --status-color: var(--destructive);
+}
+.badge-content {
+  @apply inline-flex items-center gap-1 [padding:4px_8px] rounded-badge [border:1px_solid_color-mix(in_srgb,_var(--status-color)_22%,_transparent)] [background:color-mix(in_srgb,_var(--status-color)_8%,_transparent)] [color:var(--status-color)] [font-size:0.75rem] cursor-help whitespace-nowrap transition-[border-color,background-color];
+}
+.badge-content.is-interactive {
+  @apply cursor-pointer;
+}
 .badge-content.is-interactive:hover,
 .badge-content.is-interactive:focus-visible {
   border-color: color-mix(in srgb, var(--status-color) 52%, transparent);
   background: color-mix(in srgb, var(--status-color) 16%, transparent);
 }
-.status-chevron { @apply opacity-70 -mr-0.5; }
-.status-label { @apply [font-size:0.75rem] font-medium; }
-.tooltip-content { @apply max-w-65; }
+.status-chevron {
+  @apply opacity-70 -mr-0.5;
+}
+.status-label {
+  @apply [font-size:0.75rem] font-medium;
+}
+.tooltip-content {
+  @apply max-w-65;
+}
 </style>

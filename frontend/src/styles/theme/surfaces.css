@@ -1,5 +1,6 @@
 /* 跨主题、全元素可调表面通透度与材质派生引擎 */
-:root, .theme-preview {
+:root,
+.theme-preview {
   --surface-opacity: 100%;
   --opacity-factor: 1;
   --translucency: 0;
@@ -9,31 +10,72 @@
   --frost-dialog-blur: 24px;
   --surface-saturation: 1.12;
 }
-:root, [data-opacity='100'] { --surface-opacity: 100%; --opacity-factor: 1; --translucency: 0; }
-[data-opacity='92'] { --surface-opacity: 92%; --opacity-factor: 0.92; --translucency: 0.08; }
-[data-opacity='85'] { --surface-opacity: 85%; --opacity-factor: 0.85; --translucency: 0.15; }
-[data-opacity='70'] { --surface-opacity: 70%; --opacity-factor: 0.70; --translucency: 0.30; }
-[data-opacity='60'] { --surface-opacity: 60%; --opacity-factor: 0.60; --translucency: 0.40; }
+:root,
+[data-opacity='100'] {
+  --surface-opacity: 100%;
+  --opacity-factor: 1;
+  --translucency: 0;
+}
+[data-opacity='92'] {
+  --surface-opacity: 92%;
+  --opacity-factor: 0.92;
+  --translucency: 0.08;
+}
+[data-opacity='85'] {
+  --surface-opacity: 85%;
+  --opacity-factor: 0.85;
+  --translucency: 0.15;
+}
+[data-opacity='70'] {
+  --surface-opacity: 70%;
+  --opacity-factor: 0.7;
+  --translucency: 0.3;
+}
+[data-opacity='60'] {
+  --surface-opacity: 60%;
+  --opacity-factor: 0.6;
+  --translucency: 0.4;
+}
 
 /* 全材质通用分层派生令牌：卡片 / 分组 / 嵌套 / 弹窗 / 菜单 / 控件 / 顶栏同步联动 */
-:root, .theme-preview, [data-surface='soft'] {
+:root,
+.theme-preview,
+[data-surface='soft'] {
   --surface-base-opacity: 94%;
   --surface-min-opacity: 60%;
-  --card-opacity-resolved: clamp(var(--surface-min-opacity), calc(var(--surface-base-opacity) * var(--opacity-factor)), 100%);
+  --card-opacity-resolved: clamp(
+    var(--surface-min-opacity),
+    calc(var(--surface-base-opacity) * var(--opacity-factor)),
+    100%
+  );
   --card: color-mix(in srgb, var(--surface) var(--card-opacity-resolved), transparent);
   --group-card-solid: var(--group-surface, color-mix(in srgb, var(--surface-variant) 68%, var(--background)));
-  --group-card: color-mix(in srgb, var(--group-card-solid) clamp(42%, calc(82% * var(--opacity-factor)), 94%), transparent);
-  --nested-card: color-mix(in srgb, var(--surface-variant) clamp(44%, calc(78% * var(--opacity-factor)), 92%), transparent);
+  --group-card: color-mix(
+    in srgb,
+    var(--group-card-solid) clamp(42%, calc(82% * var(--opacity-factor)), 94%),
+    transparent
+  );
+  --nested-card: color-mix(
+    in srgb,
+    var(--surface-variant) clamp(44%, calc(78% * var(--opacity-factor)), 92%),
+    transparent
+  );
   --dialog-surface: color-mix(in srgb, var(--popover) clamp(72%, calc(96% * var(--opacity-factor)), 98%), transparent);
   --menu-surface: color-mix(in srgb, var(--popover) clamp(82%, calc(97% * var(--opacity-factor)), 99%), transparent);
   --field-surface: color-mix(in srgb, var(--popover) clamp(52%, calc(88% * var(--opacity-factor)), 96%), transparent);
   --header-surface: color-mix(in srgb, var(--popover) clamp(74%, calc(95% * var(--opacity-factor)), 98%), transparent);
   --control-surface: color-mix(in srgb, var(--popover) clamp(54%, calc(92% * var(--opacity-factor)), 98%), transparent);
-  --control-muted-surface: color-mix(in srgb, var(--muted) clamp(44%, calc(80% * var(--opacity-factor)), 92%), transparent);
+  --control-muted-surface: color-mix(
+    in srgb,
+    var(--muted) clamp(44%, calc(80% * var(--opacity-factor)), 92%),
+    transparent
+  );
   --surface-blur: calc(10px + var(--translucency) * 32px);
   --frost-dialog-blur: calc(18px + var(--translucency) * 28px);
   --surface-border-width: 1px;
-  --shadow-card: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent), 0 4px 14px color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  --shadow-card:
+    0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent),
+    0 4px 14px color-mix(in srgb, var(--foreground) 2.5%, transparent);
   --shadow-popover: 0 4px 10px #0001, 0 12px 36px #0002;
   --shadow-dialog: 0 8px 24px #0002, 0 28px 80px #0004;
   --border-card: var(--border);
@@ -80,7 +122,9 @@
   --frost-dialog-blur: calc(28px + var(--translucency) * 28px);
   --surface-saturation: 1.24;
   --surface-border-width: 1px;
-  --shadow-card: inset 0 1px 0 color-mix(in srgb, var(--surface-bright) 58%, transparent), 0 6px 24px color-mix(in srgb, var(--primary) 7%, #0001);
+  --shadow-card:
+    inset 0 1px 0 color-mix(in srgb, var(--surface-bright) 58%, transparent),
+    0 6px 24px color-mix(in srgb, var(--primary) 7%, #0001);
 }
 [data-theme-mode='dark'][data-surface='glass'] {
   --border: color-mix(in srgb, var(--surface-bright) 62%, var(--outline));
@@ -103,7 +147,8 @@
 }
 
 /* 控件全面接入材质参数：按钮、分段控件、输入框随材质同步演变 */
-[data-surface='bold'] .ui-button[data-color='primary']:is([data-variant='solid'], [data-variant='flat'], [data-variant='elevated']) {
+[data-surface='bold']
+  .ui-button[data-color='primary']:is([data-variant='solid'], [data-variant='flat'], [data-variant='elevated']) {
   border: 2px solid color-mix(in srgb, var(--foreground) 72%, var(--primary));
   box-shadow: 2px 2px 0 var(--bold-shadow-color);
 }
@@ -122,7 +167,9 @@
 }
 
 @supports not (backdrop-filter: blur(1px)) {
-  :root, .theme-preview, [data-surface] {
+  :root,
+  .theme-preview,
+  [data-surface] {
     --card: var(--surface);
     --dialog-surface: var(--popover);
     --menu-surface: var(--popover);
@@ -143,9 +190,16 @@
 .ui-dialog .panel-surface {
   backdrop-filter: none;
 }
-.theme-preview .panel-surface { backdrop-filter: none; }
+.theme-preview .panel-surface {
+  backdrop-filter: none;
+}
 @media (max-width: 640px), (prefers-reduced-motion: reduce) {
-  :root, .theme-preview, [data-surface] { --surface-blur: 14px; --frost-dialog-blur: 20px; }
+  :root,
+  .theme-preview,
+  [data-surface] {
+    --surface-blur: 14px;
+    --frost-dialog-blur: 20px;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   /* 系统开启“降低透明度”时仅收紧默认 100% 档位的余量透光；用户显式选择 60%~92% 时保留应用内通透度设置 */
@@ -167,10 +221,13 @@
 }
 
 /* 透明度仍作用于外层，阅读区和输入区保留独立底色。 */
-:root, .theme-preview {
+:root,
+.theme-preview {
   --reading-surface: color-mix(in srgb, var(--surface) 94%, var(--background));
 }
-:is(.ui-table, .ui-table-scroll, .drawer-content, .markdown-body, [role="alert"], .panel-surface canvas) {
+:is(.ui-table, .ui-table-scroll, .drawer-content, .markdown-body, [role='alert'], .panel-surface canvas) {
   background-color: var(--reading-surface);
 }
-.field-surface { background-color: color-mix(in srgb, var(--field-surface) 25%, var(--popover)); }
+.field-surface {
+  background-color: color-mix(in srgb, var(--field-surface) 25%, var(--popover));
+}

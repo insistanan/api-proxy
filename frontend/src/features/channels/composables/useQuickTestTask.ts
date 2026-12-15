@@ -5,7 +5,12 @@ import { latestQuickTest, startQuickTest, stopQuickTest } from '@/features/chann
 import type { ApiTab } from '@/types/channel'
 import type { QuickTestInput, QuickTestPlan, QuickTestTask } from '@/types/quick-test'
 
-export function useQuickTestTask(channelId: () => string | undefined, protocol: () => ApiTab, mode: QuickTestPlan['mode'], enabled: () => boolean = () => true) {
+export function useQuickTestTask(
+  channelId: () => string | undefined,
+  protocol: () => ApiTab,
+  mode: QuickTestPlan['mode'],
+  enabled: () => boolean = () => true
+) {
   const auth = useAuthStore()
   const task = ref<QuickTestTask | null>(null)
   const pending = ref(false)
@@ -16,18 +21,29 @@ export function useQuickTestTask(channelId: () => string | undefined, protocol: 
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
-  function stopViewing() { clearTimeout(timer); requests.invalidate(false) }
+  function stopViewing() {
+    clearTimeout(timer)
+    requests.invalidate(false)
+  }
   function apply(value: QuickTestTask | null) {
     task.value = value
-    if (value?.status === 'running' && enabled() && !disposed) timer = setTimeout(() => { void refresh() }, 1000)
+    if (value?.status === 'running' && enabled() && !disposed)
+      timer = setTimeout(() => {
+        void refresh()
+      }, 1000)
   }
   function request(action: (signal: AbortSignal) => Promise<QuickTestTask | null>) {
     clearTimeout(timer)
     const generation = auth.generation
     error.value = ''
-    return requests.run(action,
-      result => { if (generation === auth.generation) apply(result) },
-      cause => { if (generation === auth.generation) error.value = cause instanceof Error ? cause.message : String(cause) }
+    return requests.run(
+      action,
+      result => {
+        if (generation === auth.generation) apply(result)
+      },
+      cause => {
+        if (generation === auth.generation) error.value = cause instanceof Error ? cause.message : String(cause)
+      }
     )
   }
   async function refresh() {
@@ -45,13 +61,20 @@ export function useQuickTestTask(channelId: () => string | undefined, protocol: 
     if (!current || pending.value) return
     await request(signal => stopQuickTest(current, signal))
   }
-  watch([channelId, protocol, enabled, () => auth.generation], () => {
+  watch(
+    [channelId, protocol, enabled, () => auth.generation],
+    () => {
+      stopViewing()
+      task.value = null
+      pending.value = false
+      error.value = ''
+      if (enabled()) void refresh()
+    },
+    { immediate: true }
+  )
+  onBeforeUnmount(() => {
+    disposed = true
     stopViewing()
-    task.value = null
-    pending.value = false
-    error.value = ''
-    if (enabled()) void refresh()
-  }, { immediate: true })
-  onBeforeUnmount(() => { disposed = true; stopViewing() })
+  })
   return { task, running, pending, busy, error, start, stop, refresh }
 }

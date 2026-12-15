@@ -1,6 +1,12 @@
 <template>
   <div class="min-w-0 col-span-12">
-    <DisclosureSection v-model="detailedSections.compatibility" title="图片理解与对话" :description="compatibilitySummary" icon="mdi-image-search-outline" data-form-section="compatibility">
+    <DisclosureSection
+      v-model="detailedSections.compatibility"
+      title="图片理解与对话"
+      :description="compatibilitySummary"
+      icon="mdi-image-search-outline"
+      data-form-section="compatibility"
+    >
       <div class="grid grid-cols-12 gap-4 pt-3">
         <!-- 图片理解能力与图片理解层 -->
         <div class="min-w-0 col-span-12">
@@ -23,7 +29,9 @@
               <div class="flex items-center justify-between">
                 <div>
                   <div class="text-base font-medium">指定图片理解渠道</div>
-                  <div class="text-sm text-muted-foreground mt-1">默认使用公共池；指定后优先使用该渠道，再按公共池和当前分组回退。</div>
+                  <div class="text-sm text-muted-foreground mt-1">
+                    默认使用公共池；指定后优先使用该渠道，再按公共池和当前分组回退。
+                  </div>
                 </div>
                 <UiSwitch v-model="form.visionLayerEnabled" aria-label="指定图片理解渠道" />
               </div>
@@ -91,7 +99,11 @@
                   true-value="hide"
                   false-value="preserve"
                   label="隐藏思考"
-                  :hint="form.reasoningOutputMode === 'hide' ? '隐藏后客户端无法保存思考；缓存失效时，严格上游可能无法续接历史。' : undefined"
+                  :hint="
+                    form.reasoningOutputMode === 'hide'
+                      ? '隐藏后客户端无法保存思考；缓存失效时，严格上游可能无法续接历史。'
+                      : undefined
+                  "
                   :persistent-hint="form.reasoningOutputMode === 'hide'"
                 />
                 <UiSwitch
@@ -120,14 +132,8 @@ import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'
 import type { useChannelModal } from '@/features/channels/composables/useChannelModal'
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
-const {
-  detailedSections,
-  form,
-  channelType,
-  visionChannelsLoading,
-  visionChannelOptions,
-  visionLayerChannelError
-} = props.editor
+const { detailedSections, form, channelType, visionChannelsLoading, visionChannelOptions, visionLayerChannelError } =
+  props.editor
 
 const compatibilitySummary = computed(() => {
   const items = [form.excludeFromConversation ? '不参与对话调度' : '参与对话调度']

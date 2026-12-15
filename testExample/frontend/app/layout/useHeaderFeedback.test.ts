@@ -17,7 +17,10 @@ function setupFeedback(reduced = false) {
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   const frames = new Map<number, (timestamp: number) => void>()
   let frameId = 0
-  const requestFrame = vi.fn((callback: (timestamp: number) => void) => { frames.set(++frameId, callback); return frameId })
+  const requestFrame = vi.fn((callback: (timestamp: number) => void) => {
+    frames.set(++frameId, callback)
+    return frameId
+  })
   vi.stubGlobal('requestAnimationFrame', requestFrame)
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
   const header = document.createElement('header')
@@ -25,22 +28,36 @@ function setupFeedback(reduced = false) {
   target.setAttribute('data-header-hit', '')
   header.append(target)
   document.body.append(header)
-  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 100, height: 40 } as ReturnType<HTMLElement['getBoundingClientRect']>)
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 100, height: 40 } as ReturnType<
+    HTMLElement['getBoundingClientRect']
+  >)
   const host = document.createElement('div')
   document.body.append(host)
   const pinia = createPinia()
   let feedback!: ReturnType<typeof useHeaderFeedback>
-  const app = createApp({ setup() {
-    feedback = useHeaderFeedback(ref(header))
-    return () => null
-  } })
+  const app = createApp({
+    setup() {
+      feedback = useHeaderFeedback(ref(header))
+      return () => null
+    }
+  })
   app.use(pinia)
   app.mount(host)
-  const stop = () => { app.unmount(); header.remove(); host.remove() }
+  const stop = () => {
+    app.unmount()
+    header.remove()
+    host.remove()
+  }
   cleanups.push(stop)
-  const pointer = (x: number, time: number) => ({
-    target, pointerType: 'mouse', buttons: 0, clientX: x, clientY: 20, timeStamp: time
-  }) as unknown as PointerEvent
+  const pointer = (x: number, time: number) =>
+    ({
+      target,
+      pointerType: 'mouse',
+      buttons: 0,
+      clientX: x,
+      clientY: 20,
+      timeStamp: time
+    }) as unknown as PointerEvent
   const flushFrame = () => {
     const pending = [...frames.values()]
     frames.clear()
@@ -82,19 +99,29 @@ describe('顶栏交互资源与偏好', () => {
     let now = 1000
     vi.spyOn(performance, 'now').mockImplementation(() => now)
     const audio = {
-      state: 'running', currentTime: 0,
-      destination: {}, resume: vi.fn().mockResolvedValue(undefined),
-      suspend: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined),
+      state: 'running',
+      currentTime: 0,
+      destination: {},
+      resume: vi.fn().mockResolvedValue(undefined),
+      suspend: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined),
       createOscillator: vi.fn(() => ({
         frequency: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
-        connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), onended: null
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+        onended: null
       })),
       createGain: vi.fn(() => ({
         gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
-        connect: vi.fn(), disconnect: vi.fn()
+        connect: vi.fn(),
+        disconnect: vi.fn()
       }))
     }
-    const AudioMock = vi.fn(function () { return audio })
+    const AudioMock = vi.fn(function () {
+      return audio
+    })
     vi.stubGlobal('AudioContext', AudioMock)
     env.feedback.pointerOver(env.pointer(20, 10))
     expect(AudioMock).not.toHaveBeenCalled()

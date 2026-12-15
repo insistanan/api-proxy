@@ -27,7 +27,12 @@ export function totalInputTokens(input?: number, cacheRead?: number, cacheCreati
  * 注意：汇总一个时间窗口时不能先加总原始 inputTokens 再调用本函数——同一窗口常混有两种
  * 上游，应先对每条记录调用 totalInputTokens 再求和（见各图表的分桶累加）。
  */
-export function cacheHitRate(input?: number, cacheRead?: number, cacheCreation?: number, inputTotal?: number): number | undefined {
+export function cacheHitRate(
+  input?: number,
+  cacheRead?: number,
+  cacheCreation?: number,
+  inputTotal?: number
+): number | undefined {
   const total = inputTotal ?? totalInputTokens(input, cacheRead, cacheCreation)
   if (total <= 0) return undefined
   const readTokens = Math.max(0, cacheRead ?? 0)

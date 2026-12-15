@@ -14,7 +14,10 @@ import {
 const original: CandyCounts = {
   shapes: ['圆形', '五角星'],
   flavors: ['苹果', '桃子', '西瓜'],
-  counts: [[7, 9, 8], [7, 6, 4]],
+  counts: [
+    [7, 9, 8],
+    [7, 6, 4]
+  ],
   shapeOrder: [0, 1],
   flavorOrder: [0, 1, 2]
 }
@@ -37,8 +40,18 @@ describe('糖果推理题求解器', () => {
   })
 
   it('所有数量集中在一个形状时无法组成异形配对', () => {
-    expect(solveShapeSelectable([[0, 0, 0], [3, 4, 5]])).toBeNull()
-    expect(solveRandomDraw([[0, 0, 0], [3, 4, 5]])).toBeNull()
+    expect(
+      solveShapeSelectable([
+        [0, 0, 0],
+        [3, 4, 5]
+      ])
+    ).toBeNull()
+    expect(
+      solveRandomDraw([
+        [0, 0, 0],
+        [3, 4, 5]
+      ])
+    ).toBeNull()
   })
 
   it('小规模枚举与公式一致', () => {
@@ -47,7 +60,8 @@ describe('糖果推理题求解器', () => {
     const bruteSelectable = (counts: number[][]) => {
       const start = [...(counts[0] as number[]), ...(counts[1] as number[])]
       const seen = new Map<string, number>()
-      const won = (flags: number) => ((flags & 1) !== 0 && (flags & 8) !== 0) || ((flags & 2) !== 0 && (flags & 4) !== 0)
+      const won = (flags: number) =>
+        ((flags & 1) !== 0 && (flags & 8) !== 0) || ((flags & 2) !== 0 && (flags & 4) !== 0)
       const walk = (remaining: number[], flags: number): number => {
         if (won(flags)) return 0
         if (remaining.every(value => value === 0)) return Infinity
@@ -63,7 +77,8 @@ describe('糖果推理题求解器', () => {
             if (remaining[base + flavor] === 0) continue
             const next = remaining.slice()
             next[base + flavor]!--
-            const nextFlags = flavor === 0 ? flags | (shape === 0 ? 1 : 4) : flavor === 1 ? flags | (shape === 0 ? 2 : 8) : flags
+            const nextFlags =
+              flavor === 0 ? flags | (shape === 0 ? 1 : 4) : flavor === 1 ? flags | (shape === 0 ? 2 : 8) : flags
             worst = Math.max(worst, walk(next, nextFlags))
           }
           best = Math.min(best, 1 + worst)

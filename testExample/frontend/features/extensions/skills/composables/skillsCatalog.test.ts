@@ -6,10 +6,38 @@ import { createSkillsCatalog } from '@/features/extensions/skills/composables/sk
 import type { ManagedSkill, SkillLocation } from '@/types'
 
 const locations: SkillLocation[] = [
-  { key: 'project', agent: '项目 Skills 目录', path: '/app/skills', sourceType: 'project', readOnly: false, exists: true },
-  { key: 'claude-code', agent: 'Claude Code 用户目录', path: '/home/.claude/skills', sourceType: 'user', readOnly: false, exists: true },
-  { key: 'codex', agent: 'Codex 用户目录', path: '/home/.codex/skills', sourceType: 'user', readOnly: false, exists: true },
-  { key: 'codex-system', agent: 'Codex 内置 Skill', path: '/home/.codex/skills/.system', sourceType: 'codex-system', readOnly: true, exists: true }
+  {
+    key: 'project',
+    agent: '项目 Skills 目录',
+    path: '/app/skills',
+    sourceType: 'project',
+    readOnly: false,
+    exists: true
+  },
+  {
+    key: 'claude-code',
+    agent: 'Claude Code 用户目录',
+    path: '/home/.claude/skills',
+    sourceType: 'user',
+    readOnly: false,
+    exists: true
+  },
+  {
+    key: 'codex',
+    agent: 'Codex 用户目录',
+    path: '/home/.codex/skills',
+    sourceType: 'user',
+    readOnly: false,
+    exists: true
+  },
+  {
+    key: 'codex-system',
+    agent: 'Codex 内置 Skill',
+    path: '/home/.codex/skills/.system',
+    sourceType: 'codex-system',
+    readOnly: true,
+    exists: true
+  }
 ]
 
 const makeSkill = (locationKey: string, name: string, overrides: Partial<ManagedSkill> = {}): ManagedSkill => {
@@ -52,9 +80,20 @@ describe('createSkillsCatalog', () => {
       makeSkill('claude-code', 'skill-34'),
       ...names.map(name => makeSkill('project', name))
     ]
-    const getSkills = vi.spyOn(skillsApi, 'getSkills')
-      .mockResolvedValueOnce({ locations, skills: initialSkills, manifest: { 'skill-01': ['claude-code'] }, managedAgents: ['claude-code', 'codex'] })
-      .mockResolvedValueOnce({ locations, skills: updatedSkills, manifest: { 'skill-01': ['claude-code'], 'skill-34': ['claude-code'] }, managedAgents: ['claude-code', 'codex'] })
+    const getSkills = vi
+      .spyOn(skillsApi, 'getSkills')
+      .mockResolvedValueOnce({
+        locations,
+        skills: initialSkills,
+        manifest: { 'skill-01': ['claude-code'] },
+        managedAgents: ['claude-code', 'codex']
+      })
+      .mockResolvedValueOnce({
+        locations,
+        skills: updatedSkills,
+        manifest: { 'skill-01': ['claude-code'], 'skill-34': ['claude-code'] },
+        managedAgents: ['claude-code', 'codex']
+      })
     const toggle = vi.spyOn(skillsApi, 'toggleSkillAgent').mockResolvedValue({
       success: true,
       manifest: { 'skill-01': ['claude-code'], 'skill-34': ['claude-code'] }
@@ -94,8 +133,18 @@ describe('createSkillsCatalog', () => {
       makeSkill('codex', 'local-only')
     ]
     vi.spyOn(skillsApi, 'getSkills')
-      .mockResolvedValueOnce({ locations, skills: initialSkills, manifest: {}, managedAgents: ['claude-code', 'codex'] })
-      .mockResolvedValueOnce({ locations, skills: afterArchiveSkills, manifest: { 'local-only': ['codex'] }, managedAgents: ['claude-code', 'codex'] })
+      .mockResolvedValueOnce({
+        locations,
+        skills: initialSkills,
+        manifest: {},
+        managedAgents: ['claude-code', 'codex']
+      })
+      .mockResolvedValueOnce({
+        locations,
+        skills: afterArchiveSkills,
+        manifest: { 'local-only': ['codex'] },
+        managedAgents: ['claude-code', 'codex']
+      })
     const archive = vi.spyOn(skillsApi, 'archiveSkill').mockResolvedValue({ archived: true })
     const toggle = vi.spyOn(skillsApi, 'toggleSkillAgent').mockResolvedValue({
       success: true,
@@ -124,7 +173,11 @@ describe('createSkillsCatalog', () => {
       expect(archive).toHaveBeenCalledWith('claude-code', 'local-only')
       expect(toggle).toHaveBeenCalledWith('local-only', 'codex', true)
       expect(catalog.searchIndexSkills.value).toBe(snapshotRef)
-      expect(catalog.aiSelectedIds.value).toEqual(['claude-code:tavily-search', 'claude-code:local-only', 'codex-system:builtin-only'])
+      expect(catalog.aiSelectedIds.value).toEqual([
+        'claude-code:tavily-search',
+        'claude-code:local-only',
+        'codex-system:builtin-only'
+      ])
       expect(catalog.filteredSkills.value[1]).toMatchObject({ locationKey: 'project', name: 'local-only' })
     } finally {
       scope.stop()

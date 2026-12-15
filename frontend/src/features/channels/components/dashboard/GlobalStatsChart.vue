@@ -32,8 +32,14 @@ function openLogs(filters: RequestStatsDrill) {
   void router.push({ path: '/logs', query })
 }
 
-async function refreshData(silent = false) { await panel.value?.refreshData(silent) }
-function startAutoRefresh() { panel.value?.startAutoRefresh() }
-function stopAutoRefresh() { panel.value?.stopAutoRefresh() }
+async function refreshData(silent = false) {
+  await panel.value?.refreshData(silent)
+}
+function startAutoRefresh() {
+  panel.value?.startAutoRefresh()
+}
+function stopAutoRefresh() {
+  panel.value?.stopAutoRefresh()
+}
 defineExpose({ refreshData, startAutoRefresh, stopAutoRefresh })
 </script>

@@ -15,7 +15,13 @@
       ><slot></slot>
     </div>
     <slot name="append"></slot
-    ><button v-if="closable" type="button" aria-label="关闭提示" class="grid size-8 place-items-center" @click="emit('click:close')">
+    ><button
+      v-if="closable"
+      type="button"
+      aria-label="关闭提示"
+      class="grid size-8 place-items-center"
+      @click="emit('click:close')"
+    >
       <Icon icon="mdi-close" :size="16" />
     </button>
   </div>

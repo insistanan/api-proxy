@@ -40,7 +40,12 @@ export function discoverRows(
       if (seenNames.has(name)) conflicts.add(name)
       seenNames.add(name)
       groups.set(key, {
-        key, name, sources: [agent], error, warning, conflict: false,
+        key,
+        name,
+        sources: [agent],
+        error,
+        warning,
+        conflict: false,
         server: server ? toPayload({ ...server, agentConfigs: { [agent]: connectionOf(server) } }) : undefined
       })
       continue

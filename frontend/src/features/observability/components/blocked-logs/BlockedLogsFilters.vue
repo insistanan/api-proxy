@@ -2,20 +2,11 @@
   <section class="filters panel-surface" aria-label="拦截记录筛选">
     <UiSelect v-model="apiType" :items="apiTypeItems" label="API 类型" />
     <UiSelect v-model="blockType" :items="blockTypeItems" label="记录类型" />
-    <UiSelect
-      v-model="category"
-      :items="categoryItems"
-      label="类别"
-      :disabled="Boolean(blockType)"
-    />
+    <UiSelect v-model="category" :items="categoryItems" label="类别" :disabled="Boolean(blockType)" />
     <UiInput v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
     <UiInput v-model="toTime" type="datetime-local" label="结束时间" density="compact" hide-details />
     <div class="filters-tail">
-      <UiSwitch
-        v-model="activeOnly"
-        label="仅活跃会话"
-        class="filter-switch"
-      />
+      <UiSwitch v-model="activeOnly" label="仅活跃会话" class="filter-switch" />
       <UiButton
         variant="outlined"
         size="small"

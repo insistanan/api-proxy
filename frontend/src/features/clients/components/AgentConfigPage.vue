@@ -3,17 +3,42 @@
     <DraftGuard :dirty="draftDirty || promptState.dirty" :busy="busy || promptState.busy" />
     <UiAlert v-if="reloadRequired" type="warning" class="mb-4">{{ clientSettingsReloadNotice }}</UiAlert>
     <AgentConfigHeader :title="title">
-      <UiButton :variant="refreshVariant" prepend-icon="mdi-refresh" :loading="loading" :disabled="busy" @click="requestLoad">刷新</UiButton>
-      <UiButton variant="outlined" prepend-icon="mdi-content-save" :loading="saving" :disabled="saveDisabled" @click="emit('save')">保存{{ title }}</UiButton>
+      <UiButton
+        :variant="refreshVariant"
+        prepend-icon="mdi-refresh"
+        :loading="loading"
+        :disabled="busy"
+        @click="requestLoad"
+        >刷新</UiButton
+      >
+      <UiButton
+        variant="outlined"
+        prepend-icon="mdi-content-save"
+        :loading="saving"
+        :disabled="saveDisabled"
+        @click="emit('save')"
+        >保存{{ title }}</UiButton
+      >
     </AgentConfigHeader>
 
-    <UiAlert v-if="error" type="error" class="mb-5" :closable="Boolean(promptAgent)" @click:close="error = ''">{{ error }}</UiAlert>
+    <UiAlert v-if="error" type="error" class="mb-5" :closable="Boolean(promptAgent)" @click:close="error = ''">{{
+      error
+    }}</UiAlert>
     <ToolInstallBanner :tool="tool" />
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-5" />
     <slot v-if="settings"></slot>
 
     <AgentPromptCard v-if="promptAgent" :agent="promptAgent" class="mt-5" @draft-state="promptState = $event" />
-    <ClientDirtySaveBar v-if="promptAgent" :target="title" :discard-disabled="busy" :dirty="draftDirty" :saving="saving" :disabled="saveDisabled" @save="emit('save')" @discard="requestLoad" />
+    <ClientDirtySaveBar
+      v-if="promptAgent"
+      :target="title"
+      :discard-disabled="busy"
+      :dirty="draftDirty"
+      :saving="saving"
+      :disabled="saveDisabled"
+      @save="emit('save')"
+      @discard="requestLoad"
+    />
     <ConfirmDialog v-bind="confirmDialog" />
     <slot name="dialogs"></slot>
   </div>
@@ -34,15 +59,18 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import type { AgentPromptAgent } from '@/types'
 
-const props = withDefaults(defineProps<{
-  title: string
-  tool: string
-  editor: ReturnType<typeof useClientConfig>
-  promptAgent?: AgentPromptAgent
-  refreshVariant?: 'text' | 'outlined'
-  extraDirty?: boolean
-  saveBlocked?: boolean
-}>(), { refreshVariant: 'text' })
+const props = withDefaults(
+  defineProps<{
+    title: string
+    tool: string
+    editor: ReturnType<typeof useClientConfig>
+    promptAgent?: AgentPromptAgent
+    refreshVariant?: 'text' | 'outlined'
+    extraDirty?: boolean
+    saveBlocked?: boolean
+  }>(),
+  { refreshVariant: 'text' }
+)
 const emit = defineEmits<{ save: [] }>()
 const { settings, busy, loading, saving, dirty, error, reloadRequired, load } = props.editor
 const promptState = ref({ dirty: false, busy: false })
