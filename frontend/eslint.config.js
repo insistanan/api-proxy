@@ -224,13 +224,22 @@ export default [
   {
     files: ['src/**/*.{ts,vue,js}'],
     rules: {
-      'no-restricted-globals': ['error',
-        ...['confirm', 'alert', 'prompt'].map(name => ({ name, message: '使用 useConfirm + ConfirmDialog 或 useToast，禁止浏览器原生弹窗。' }))
+      'no-restricted-globals': [
+        'error',
+        ...['confirm', 'alert', 'prompt'].map(name => ({
+          name,
+          message: '使用 useConfirm + ConfirmDialog 或 useToast，禁止浏览器原生弹窗。'
+        }))
       ],
-      'no-restricted-properties': ['error',
-        ...['window', 'globalThis', 'self'].flatMap(object => ['confirm', 'alert', 'prompt'].map(property => ({
-          object, property, message: '使用 useConfirm + ConfirmDialog 或 useToast，禁止浏览器原生弹窗。'
-        })))
+      'no-restricted-properties': [
+        'error',
+        ...['window', 'globalThis', 'self'].flatMap(object =>
+          ['confirm', 'alert', 'prompt'].map(property => ({
+            object,
+            property,
+            message: '使用 useConfirm + ConfirmDialog 或 useToast，禁止浏览器原生弹窗。'
+          }))
+        )
       ]
     }
   },

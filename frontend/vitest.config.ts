@@ -20,18 +20,27 @@ function resolveBareImportsFromSrc(): Plugin {
     name: 'test-example-resolve-from-src',
     enforce: 'pre',
     async resolveId(source, importer, options) {
-      if (!importer || source.startsWith('.') || source.startsWith('/') || source.startsWith('@/') || source.startsWith('\0')) return null
+      if (
+        !importer ||
+        source.startsWith('.') ||
+        source.startsWith('/') ||
+        source.startsWith('@/') ||
+        source.startsWith('\0')
+      )
+        return null
       if (!isInside(testExampleRoot, importer.split('?')[0])) return null
       return this.resolve(source, srcEntry, { ...options, skipSelf: true })
     }
   }
 }
 
-export default defineConfig(env => mergeConfig(viteConfig(env), {
-  plugins: [resolveBareImportsFromSrc()],
-  server: { fs: { allow: [__dirname, testExampleRoot] } },
-  test: {
-    dir: testRoot,
-    include: ['**/*.test.ts']
-  }
-}))
+export default defineConfig(env =>
+  mergeConfig(viteConfig(env), {
+    plugins: [resolveBareImportsFromSrc()],
+    server: { fs: { allow: [__dirname, testExampleRoot] } },
+    test: {
+      dir: testRoot,
+      include: ['**/*.test.ts']
+    }
+  })
+)

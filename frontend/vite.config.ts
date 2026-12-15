@@ -41,28 +41,32 @@ export default defineConfig(({ mode }) => {
         }
       }
     },
-	build: {
-	  outDir: '../backend-go/frontend/dist',
-	  emptyOutDir: true,
-	  // ApexCharts 单独拆包，页面继续按路由懒加载。
-	  chunkSizeWarningLimit: 600,
+    build: {
+      outDir: '../backend-go/frontend/dist',
+      emptyOutDir: true,
+      // ApexCharts 单独拆包，页面继续按路由懒加载。
+      chunkSizeWarningLimit: 600,
       // 确保资源路径正确
       assetsDir: 'assets',
       // 优化代码分割
       rollupOptions: {
-		output: {
-		  manualChunks(id) {
-			if (id.includes('/node_modules/apexcharts/') || id.includes('/node_modules/vue3-apexcharts/')) {
-			  return 'charts-vendor'
-			}
-			if (id.includes('/node_modules/@mdi/js/')) {
-			  return 'mdi-icons'
-			}
-			if (id.includes('/node_modules/vue/') || id.includes('/node_modules/vue-router/') || id.includes('/node_modules/pinia/')) {
-			  return 'vue-vendor'
-			}
-			return undefined
-		  }
+        output: {
+          manualChunks(id) {
+            if (id.includes('/node_modules/apexcharts/') || id.includes('/node_modules/vue3-apexcharts/')) {
+              return 'charts-vendor'
+            }
+            if (id.includes('/node_modules/@mdi/js/')) {
+              return 'mdi-icons'
+            }
+            if (
+              id.includes('/node_modules/vue/') ||
+              id.includes('/node_modules/vue-router/') ||
+              id.includes('/node_modules/pinia/')
+            ) {
+              return 'vue-vendor'
+            }
+            return undefined
+          }
         }
       }
     }
