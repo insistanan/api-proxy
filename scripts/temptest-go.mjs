@@ -1,7 +1,7 @@
 // 运行 testExample/temptest/go 下的临时 Go 测试，不把文件放进 backend-go。
 // 目录镜像 backend-go 的包路径，例如 testExample/temptest/go/internal/proxycore/foo_test.go
 // 会通过 go test -overlay 作为 internal/proxycore 包内的测试编译，可访问未导出标识符。
-// 用法：node scripts/scratch-go-test.mjs [包相对路径前缀...] [-- go test 参数...]
+// 用法：node scripts/temptest-go.mjs [包相对路径前缀...] [-- go test 参数...]
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -36,7 +36,7 @@ for (const file of collect(tempRoot)) {
     console.error(`[temptest] ${path.relative(repoRoot, file)} 对应的包目录 backend-go/${relDir} 不存在`);
     process.exit(1);
   }
-  const virtual = path.join(targetDir, "zz_scratch_" + path.basename(file));
+  const virtual = path.join(targetDir, "zz_temptest_" + path.basename(file));
   if (fs.existsSync(virtual)) {
     console.error(`[temptest] ${path.relative(repoRoot, virtual)} 已真实存在，拒绝覆盖`);
     process.exit(1);
@@ -50,7 +50,7 @@ if (!packages.size) {
   process.exit(1);
 }
 
-const overlay = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "scratch-go-")), "overlay.json");
+const overlay = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "temptest-go-")), "overlay.json");
 fs.writeFileSync(overlay, JSON.stringify({ Replace: replace }));
 try {
   const args = ["test", "-count=1", "-overlay", overlay, ...goArgs, ...packages];
