@@ -227,7 +227,6 @@ vite.config.ts.timestamp-*
 
 # 临时探索测试，测完即删；需要保留的回归用例提炼到 testExample/frontend 或对应 Go 包。
 /testExample/temptest/
-/testExample/scratch/
 
 .aider*
 *.log

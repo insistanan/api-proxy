@@ -150,7 +150,7 @@ function checkDirectoryAndDocRegistries() {
   const problems = [];
   for (const file of paths) {
     if (file.includes("/")) roots.add(file.split("/")[0]);
-    if (/(^|\/)\.(?:config|ccb_config)\//i.test(file) || /^testExample\/(?:temptest|scratch)\//i.test(file)) {
+    if (/(^|\/)\.(?:config|ccb_config)\//i.test(file) || /^testExample\/temptest\//i.test(file)) {
       problems.push(`禁止跟踪运行数据或一次性测试：${file}`);
     }
   }
