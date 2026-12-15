@@ -1,34 +1,13 @@
-# Bun lockfile - 配置 Git 以显示可读的差异
-# bun.lockb (二进制格式) - 需要 textconv 转换
-*.lockb binary diff=lockb
-# bun.lock (文本格式) - 直接作为文本处理
+# 所有平台的文本文件统一使用 LF。
+* text=auto eol=lf
+
+*.go text diff=golang
 bun.lock text diff
-
-# 跨平台行尾：Windows 工作区统一 CRLF，Go 与 shell 例外（工具链要求 LF）
-* text=auto eol=crlf
-
-# 明确标记文本文件
-*.go text eol=lf diff=golang
-*.js text
-*.ts text
-*.vue text
-*.json text
-*.md text
-*.yaml text
-*.yml text
-*.toml text
-*.sh text eol=lf
-
-# git hook 脚本无后缀，bash 执行需 LF，显式排除
-/.githooks/* text eol=lf
-
-# 行尾守卫与门禁脚本本身保持 LF，避免 node 在极端环境下误解析
-/scripts/eol.mjs text eol=lf
-/scripts/check.mjs text eol=lf
-/scripts/*.mjs text eol=lf
+*.lockb binary diff=lockb
 
 # 明确标记二进制文件
 *.png binary
+*.webp binary
 *.jpg binary
 *.jpeg binary
 *.gif binary

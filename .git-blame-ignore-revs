@@ -5,3 +5,4 @@
 # 每笔纯排版提交追加一行完整 40 位 commit SHA。
 
 e8b5ce27d3613bc8b43e932f663458b3a29864f5  # style: 全量套用 Prettier 排版
+005115dc77aa229809bf85a62bf2db9c60b36f45  # style: 统一仓库脚本、前端配置和文档契约测试的排版

@@ -1,4 +1,4 @@
-// 执行门禁：先检查行尾和嵌套 dist，再校验目录登记和文档引用，
+// 执行门禁：先检查源码跟踪和行尾，再校验目录登记和文档引用，
 // 然后并行运行格式、lint、架构边界与测试。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
 // 避免本地每次验证都重复做一次完整前端与 Go 构建。
 // 测试分两层：默认（日常与 PR）跑核心护栏 + 增量测试，并跳过 testing.Short() 标记的慢测试；
@@ -123,7 +123,10 @@ runValidated(
   { warnOnly: !runIsolatedBuild }
 )
 
-runValidated('工作区换行校验', 'node', ['scripts/eol.mjs', '--check'], '.', out => null)
+runValidated('工作区 LF 校验', 'git', ['ls-files', '--eol', '-z'], '.', out => {
+  const invalid = out.split('\0').filter(entry => /^i\/\S+\s+w\/(crlf|mixed)\s/.test(entry))
+  if (invalid.length) return `请将以下文件的行尾转换为 LF：\n${invalid.map(entry => entry.split('\t')[1]).join('\n')}`
+})
 
 // 登记范围与架构分层分开。前者限制新目录，后者检查包之间的导入。
 const directoryRegistry = {

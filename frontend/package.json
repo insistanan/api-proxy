@@ -14,8 +14,8 @@
     "check:icons": "node scripts/check-icons.mjs",
     "check": "npm run type-check && node scripts/check-icons.mjs && node scripts/check-template-syntax.mjs",
     "test": "vitest run",
-    "format": "prettier --write \"src/**/*.{js,ts,vue,css,scss}\" \"scripts/**/*.mjs\" \"../testExample/frontend/**/*.{js,ts}\"",
-    "format:check": "prettier --check \"src/**/*.{js,ts,vue,css,scss}\" \"scripts/**/*.mjs\" \"../testExample/frontend/**/*.{js,ts}\""
+    "format": "prettier --write \"src/**/*.{js,ts,vue,css,scss}\" \"scripts/**/*.mjs\" \"*.{js,ts}\" \"../scripts/**/*.mjs\" \"../testExample/*.mjs\" \"../testExample/frontend/**/*.{js,ts,mjs}\"",
+    "format:check": "prettier --check \"src/**/*.{js,ts,vue,css,scss}\" \"scripts/**/*.mjs\" \"*.{js,ts}\" \"../scripts/**/*.mjs\" \"../testExample/*.mjs\" \"../testExample/frontend/**/*.{js,ts,mjs}\""
   },
   "dependencies": {
     "@mdi/js": "^7.4.47",
