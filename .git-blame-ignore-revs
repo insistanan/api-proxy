@@ -1,0 +1,7 @@
+# 在 `git blame` 中忽略纯排版重排提交，避免历史责任归属被格式化噪声覆盖。
+# 本地启用：git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub 的 Blame 视图会自动读取根目录的此文件。
+#
+# 每笔纯排版提交追加一行完整 40 位 commit SHA。
+
+e8b5ce27d3613bc8b43e932f663458b3a29864f5  # style: 全量套用 Prettier 排版

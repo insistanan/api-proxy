@@ -1,6 +1,27 @@
 root = true
 
+# 换行以 .gitattributes 为准：Go、shell、钩子和根 scripts 走 LF，其余源码与文档走 CRLF。
+# 这里若写成与 Git 相反的值，编辑器保存后会被提交钩子反复改写。
 [*]
-end_of_line = lf
 charset = utf-8
+end_of_line = crlf
 insert_final_newline = true
+indent_style = space
+indent_size = 2
+trim_trailing_whitespace = true
+
+[*.go]
+indent_style = tab
+end_of_line = lf
+
+[*.sh]
+end_of_line = lf
+
+[.githooks/*]
+end_of_line = lf
+
+[scripts/*.mjs]
+end_of_line = lf
+
+[{Makefile,*.mk}]
+indent_style = tab

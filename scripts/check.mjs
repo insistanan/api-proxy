@@ -1,5 +1,5 @@
 // 执行门禁：先检查行尾和嵌套 dist，再校验目录登记和文档引用，
-// 然后并行运行 lint、架构边界与测试。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
+// 然后并行运行格式、lint、架构边界与测试。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
 // 避免本地每次验证都重复做一次完整前端与 Go 构建。
 // 测试分两层：默认（日常与 PR）跑核心护栏 + 增量测试，并跳过 testing.Short() 标记的慢测试；
 // --full（本地全量、发版）跑全量回归。--base <ref> 让增量判定额外包含 <ref>...HEAD 的提交差异。
@@ -269,6 +269,7 @@ const backendLane = () =>
 const frontendLane = () =>
   settleLane([
     npmRunTask("前端 type-check（含 testExample）+ 图标扫描", "check"),
+    npmRunTask("前端 Prettier 格式校验", "format:check"),
     fullGate
       ? npmRunTask(`前端单元测试（${testTier}）`, "test")
       : affectedTask(`前端单元测试（${testTier}）`, "frontend"),

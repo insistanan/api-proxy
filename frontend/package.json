@@ -12,9 +12,10 @@
     "lint": "eslint . --ext .vue,.js,.ts && cd ../testExample/frontend && eslint . --ext .js,.ts",
     "lint:fix": "eslint . --ext .vue,.js,.ts --fix && cd ../testExample/frontend && eslint . --ext .js,.ts --fix",
     "check:icons": "node scripts/check-icons.mjs",
-    "check": "npm run type-check && node scripts/check-icons.mjs",
+    "check": "npm run type-check && node scripts/check-icons.mjs && node scripts/check-template-syntax.mjs",
     "test": "vitest run",
-    "format": "prettier --write \"src/**/*.{js,ts,vue,json,css,scss,md}\""
+    "format": "prettier --write \"src/**/*.{js,ts,vue,css,scss}\" \"scripts/**/*.mjs\" \"../testExample/frontend/**/*.{js,ts}\"",
+    "format:check": "prettier --check \"src/**/*.{js,ts,vue,css,scss}\" \"scripts/**/*.mjs\" \"../testExample/frontend/**/*.{js,ts}\""
   },
   "dependencies": {
     "@mdi/js": "^7.4.47",
@@ -42,6 +43,7 @@
     "eslint-plugin-prettier": "^5.5.5",
     "eslint-plugin-vue": "^10.7.0",
     "jsdom": "^31.0.1",
+    "prettier": "^3.8.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
     "vite": "^7.3.1",

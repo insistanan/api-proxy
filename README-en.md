@@ -123,6 +123,7 @@ Detailed docs under `docs/` are in Simplified Chinese and reflect the current br
 | [Channels and protocols](docs/渠道与协议.md) | Concurrency, protocol parameters, cache keepalive, fingerprints, and search |
 | [Content safety](docs/内容安全.md) | Redaction, command review, and coverage limits |
 | [Rules and invariants](docs/规范与不变量.md) | Coding rules, test tiers, and performance baselines |
+| [Code style](docs/代码风格.md) | Formatting, naming, language style, and commit message conventions |
 | [AGENTS.md](AGENTS.md) | Repository collaboration guidelines |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 
