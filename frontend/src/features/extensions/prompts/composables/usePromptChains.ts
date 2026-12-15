@@ -109,7 +109,7 @@ export function usePromptChains() {
   }
 
   const { save, discard, remove, removeTemplate } = useChainMutations({
-    graph, name, error, saveAs, store, editor, write, markSaved, open, showToast
+    graph, name, error, saveAs, store, editor, write, markSaved, open, showToast, askConfirm
   })
 
   watch(() => auth.generation, () => {

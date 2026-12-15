@@ -131,6 +131,47 @@ describe('提示词链记录与模板', () => {
     expect(state.drafts.value[0].graph.nodes[0].content).toBe('编辑中')
   })
 
+  it('确认删除套用模板生成的记录时只删除当前副本', async () => {
+    vi.mocked(promptChainsApi.list).mockResolvedValue([template])
+    vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: 11 }))
+    const remove = vi.spyOn(promptChainsApi, 'remove').mockResolvedValue(null)
+    const discard = vi.spyOn(promptChainsApi, 'discardDraft').mockResolvedValue(null)
+    const { state } = await mount()
+    await state.applyTemplate(template.id)
+    await state.sync()
+    const [draft] = state.drafts.value
+    state.remove()
+    expect(state.dialog.value).toMatchObject({ modelValue: true, confirmText: '删除记录' })
+    expect(discard).not.toHaveBeenCalled()
+    await state.dialog.value.onConfirm()
+    expect(discard).toHaveBeenCalledWith({ id: draft.id, updatedAt: 11 })
+    expect(remove).not.toHaveBeenCalled()
+    expect(state.store.templates).toEqual([template])
+    expect(state.drafts.value).toEqual([])
+    expect(state.hasDraft.value).toBe(false)
+  })
+
+  it('删除已保存记录时一并提交草稿修订，失败后保留画布和记录', async () => {
+    vi.mocked(promptChainsApi.list).mockResolvedValue([record])
+    vi.spyOn(promptChainsApi, 'saveDraft').mockImplementation(async input => ({ id: input.id, updatedAt: 11 }))
+    const remove = vi.spyOn(promptChainsApi, 'remove').mockRejectedValueOnce(new ApiError('记录已更改', 409)).mockResolvedValue(null)
+    const { state } = await mount()
+    state.name.value = '修改中'
+    await state.sync()
+    const [draft] = state.drafts.value
+    state.remove()
+    await state.dialog.value.onConfirm()
+    expect(remove).toHaveBeenCalledWith(record, { id: draft.id, updatedAt: 11 })
+    expect(state.error.value).toContain('记录已更改')
+    expect(state.name.value).toBe('修改中')
+    expect(state.store.records).toEqual([record])
+    expect(state.drafts.value).toEqual([draft])
+    state.remove()
+    await state.dialog.value.onConfirm()
+    expect(state.store.records).toEqual([])
+    expect(state.drafts.value).toEqual([])
+  })
+
   it('草稿同步失败时不切走画布', async () => {
     vi.mocked(promptChainsApi.list).mockResolvedValue([template])
     vi.spyOn(promptChainsApi, 'saveDraft').mockRejectedValue(new TypeError('网络中断'))

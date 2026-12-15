@@ -57,6 +57,7 @@
             <template #overview>
               <ContextTrend :group-key="logs.selectedKey" :version="conversationVersion(logs.selectedConversation)" :fullscreen="fullscreen" @locate="emit('select', $event)">
                 <template #heading-actions>
+                  <ConversationExportButton :group-key="logs.selectedKey" :disabled="!logs.requests.length" />
                   <UiButton v-show="!fullscreen" size="small" variant="tonal" prepend-icon="mdi-fullscreen" @click="openFullscreen">全屏查看</UiButton>
                 </template>
               </ContextTrend>
@@ -91,6 +92,7 @@ import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 // 页面只编排选择、筛选和可见期间的刷新；日志状态由 store 统一持有。
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
+import ConversationExportButton from '@/features/observability/components/conversation/ConversationExportButton.vue'
 import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'

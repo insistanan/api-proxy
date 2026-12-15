@@ -1,7 +1,7 @@
 import type { Ref } from 'vue'
 import { promptChainsApi } from '@/api/prompts'
 import { usePromptChainsStore } from '@/features/extensions/prompts/stores/promptChains'
-import { useConfirm } from '@/shared/composables/useConfirm'
+import type { ConfirmRequest } from '@/shared/composables/useConfirm'
 import type { ToastType } from '@/shared/composables/useToast'
 import type { PromptChainInput } from '@/types/prompt-library'
 import type { useChainDrafts } from './useChainDrafts'
@@ -21,12 +21,12 @@ export interface ChainMutationsHost {
   markSaved: () => void
   open: (key?: string, initial?: PromptChainInput) => void
   showToast: (message: string, type?: ToastType) => void
+  askConfirm: (request: ConfirmRequest) => void
 }
 
 // 保存、删除等会改动服务端数据的操作集中在此，宿主只提供状态与写入通道。
 export function useChainMutations(host: ChainMutationsHost) {
-  const { askConfirm } = useConfirm()
-  const { graph, name, error, saveAs, store, editor, write, markSaved, open, showToast } = host
+  const { graph, name, error, saveAs, store, editor, write, markSaved, open, showToast, askConfirm } = host
 
   function save() {
     const template = saveAs.value ? saveAs.value.kind === 'template' : editor.current.value?.isTemplate
@@ -61,32 +61,38 @@ export function useChainMutations(host: ChainMutationsHost) {
   }
 
   function discard() {
+    const entry = editor.current.value
+    if (!entry || !editor.hasDraft.value) return
     askConfirm({
-      message: '放弃当前草稿及其未同步的修改？已保存的内容会保留。', confirmText: '放弃草稿',
+      message: `将「${entry.name}」还原到上次保存的版本？当前草稿及未同步的修改将被删除。`, confirmText: '还原已保存版本',
       action: () => write(async () => {
         await editor.settle(false)
         const draft = editor.draftRef()
         if (draft) await promptChainsApi.discardDraft(draft)
       }, () => {
         editor.forget()
-        open(editor.current.value?.id)
+        open(entry.id)
+        showToast('已还原到上次保存的版本', 'success')
       })
     })
   }
 
   function remove() {
     const entry = editor.current.value
-    if (!entry) return
-    const kind = entry.isTemplate ? '模板' : '记录'
+    if (!entry && !editor.hasDraft.value) return
+    const kind = entry?.isTemplate ? '模板' : '记录'
+    const title = entry?.name ?? (name.value.trim() || '未命名')
     askConfirm({
-      message: `删除${kind}「${entry.name}」及其全部节点和连线？${editor.hasDraft.value ? '当前草稿也将删除。' : ''}此操作不可恢复。`,
+      message: `删除${kind}「${title}」及其全部节点和连线？${entry && editor.hasDraft.value ? '当前草稿也将删除。' : ''}此操作不可恢复。`,
       confirmText: `删除${kind}`,
       action: () => write(async () => {
         await editor.settle(false)
-        return promptChainsApi.remove(entry, editor.draftRef())
+        const draft = editor.draftRef()
+        if (entry) await promptChainsApi.remove(entry, draft)
+        else if (draft) await promptChainsApi.discardDraft(draft)
       }, () => {
         editor.forget()
-        store.remove(entry.id)
+        if (entry) store.remove(entry.id)
         open(store.records[0]?.id)
         showToast(`${kind}已删除`, 'success')
       })

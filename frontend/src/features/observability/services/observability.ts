@@ -78,8 +78,8 @@ export const observabilityApi = {
     return apiRequest(`/system-logs${querySuffix(search)}`)
   },
 
-  async getSystemLog(requestId: string): Promise<SystemLogDetail> {
-    return apiRequest(`/system-logs/${encodeURIComponent(requestId)}`)
+  async getSystemLog(requestId: string, signal?: AbortSignal): Promise<SystemLogDetail> {
+    return apiRequest(`/system-logs/${encodeURIComponent(requestId)}`, { signal })
   },
 
   async getLogConversations(params: { type?: LogAPIType | ''; cursor?: string; limit?: number; q?: string; status?: string; from?: string; to?: string } = {}, signal?: AbortSignal): Promise<LogConversationsResponse> {

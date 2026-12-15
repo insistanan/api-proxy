@@ -84,6 +84,16 @@ export function getLogAttempts(logs: TrafficLog[]): LogUpstreamAttempt[] {
   return [...groups.values()]
 }
 
+export function traceContent(logs: TrafficLog[]) {
+  const attempts = getLogAttempts(logs)
+  const last = attempts[attempts.length - 1]
+  return {
+    input: requestInputLog(logs),
+    attempts,
+    output: latestStreamOutput(logs, last?.request?.attemptId) || last?.response
+  }
+}
+
 function stableJSON(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => {
     if (item && typeof item === 'object' && !Array.isArray(item)) return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))

@@ -18,8 +18,8 @@
           <UiButton variant="text" prepend-icon="mdi-view-grid-outline" :disabled="busy" @click="openPicker">套用模板</UiButton>
           <UiButton v-if="!current?.isTemplate" variant="text" :disabled="busy || !nodes.length" @click="startCopy('template')">存为模板</UiButton>
           <TooltipButton v-if="current && !current.isTemplate" text="另存为新记录" aria-label="另存为新记录" icon="mdi-content-copy" :disabled="busy" @click="startCopy('record')" />
-          <TooltipButton v-if="current" :text="`删除${kind}`" :aria-label="`删除${kind}`" color="error" icon="mdi-delete" :disabled="busy" @click="remove" />
-          <UiButton v-if="hasDraft" variant="text" :disabled="busy" @click="discard">放弃草稿</UiButton>
+          <UiButton v-if="current && hasDraft" variant="text" :disabled="busy" @click="discard">还原已保存版本</UiButton>
+          <UiButton v-if="current || hasDraft" variant="text" color="error" prepend-icon="mdi-delete" :disabled="busy" @click="remove">删除{{ kind }}</UiButton>
           <UiButton color="primary" prepend-icon="mdi-content-save" :disabled="busy || !dirty" @click="save">保存{{ kind }}</UiButton>
         </div>
       </div>

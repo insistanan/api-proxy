@@ -85,7 +85,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { conversationVersion, summaryVersion } from '@/features/observability/stores/logs'
 import { useLogSession } from '@/features/observability/composables/useLogSession'
 import type { SystemLogSummary } from '@/types/logs'
-import { getLogAttempts, getRequestDelta, latestStreamOutput, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
+import { getRequestDelta, logStatus, requestInputLog, traceContent } from '@/features/observability/utils/logConversation'
 import JsonBodyPane from '@/features/observability/components/common/JsonBodyPane.vue'
 import SessionInspector from '@/features/observability/components/conversation/SessionInspector.vue'
 import ContextSnapshotPanel from '@/features/observability/components/context/ContextSnapshotPanel.vue'
@@ -120,10 +120,7 @@ const rows = computed(() => visible.value.map(summary => {
   const current = isRequestActive(summary) && detail && detailEnded ? detail.summary : summary
   const index = requestIndexes.value.get(summary.requestId)!
   const previous = index > 0 ? logs.details[props.requests[index - 1]!.requestId] : undefined
-  const input = detail ? requestInputLog(detail.trafficLogs) : undefined
-  const attempts = getLogAttempts(detail?.trafficLogs || [])
-  const finalAttempt = attempts[attempts.length - 1]
-  const synthesized = detail && latestStreamOutput(detail.trafficLogs, finalAttempt?.request?.attemptId)
+  const { input, attempts, output } = traceContent(detail?.trafficLogs || [])
   return {
     summary: current,
     round: summary.conversationRound,
@@ -132,7 +129,7 @@ const rows = computed(() => visible.value.map(summary => {
     input,
     context: detail?.contexts?.find(snapshot => snapshot.phase === 'client_input' || snapshot.phase === 'client_request'),
     attempts,
-    output: synthesized || finalAttempt?.response,
+    output,
     delta: opened.value.has(summary.requestId) && input ? getRequestDelta(previous ? requestInputLog(previous.trafficLogs) : undefined, input) : undefined,
     status: logStatus(current)
   }

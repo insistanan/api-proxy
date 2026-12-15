@@ -6,6 +6,7 @@
     <div class="flex items-center flex-wrap gap-2 mb-4">
       <code class="trace-key">{{ groupKey }}</code>
       <span class="flex-1" ></span>
+      <ConversationExportButton :group-key="groupKey" :disabled="!logs.requests.length" />
       <UiButton variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="logs.roundsLoading" @click="refresh">刷新</UiButton>
     </div>
     <UiAlert v-if="logs.roundsError" type="error" class="mb-4">{{ logs.roundsError }}</UiAlert>
@@ -26,6 +27,7 @@ import type { ConversationEntry } from '@/types/conversation'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import ContextTrend from '@/features/observability/components/context/ContextTrend.vue'
+import ConversationExportButton from '@/features/observability/components/conversation/ConversationExportButton.vue'
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
 import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
 import { provideLogSession } from '@/features/observability/composables/useLogSession'
