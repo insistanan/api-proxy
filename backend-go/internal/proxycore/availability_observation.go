@@ -1,13 +1,15 @@
 package proxycore
 
 import (
+	"net/http"
+	"time"
+
 	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/logger"
-	"net/http"
-	"time"
 )
 
 // 每次构建分配独立观测，兼容重试也不能覆盖上一次 HTTP 失败。
@@ -19,6 +21,8 @@ type availabilityObservation struct {
 	apiKey             string
 	kind               string
 	model              string
+	sentModel          string
+	responseModel      *codec.ResponseModelObserver
 	sent               bool
 	responseHeadersMs  *int64
 	upstreamStatusCode int
@@ -61,6 +65,9 @@ func (a UpstreamAttempt) observeAvailabilityRequest(req *http.Request) *http.Req
 	}
 	ctx := httpclient.WithSendObserver(req.Context(), func() {
 		observation.sent = true
+		if a.observesModels() {
+			observation.sentModel = sentUpstreamModel(req, observation.upstream.ServiceType)
+		}
 		a.captureCacheKeepalive(req, observation)
 	})
 	ctx = httpclient.WithResponseHeadersObserver(ctx, func(elapsed time.Duration) {

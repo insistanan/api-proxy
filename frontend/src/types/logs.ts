@@ -69,6 +69,9 @@ export interface RequestLogEntry extends ChannelLogEntry {
     | InternalLogAPIType
   firstTokenMs?: number
   resolvedModel?: string
+  sentUpstreamModel?: string
+  upstreamResponseModel?: string
+  upstreamResponseModelConflict?: boolean
   transform?: string
   cacheTTL?: string
   tpm?: number

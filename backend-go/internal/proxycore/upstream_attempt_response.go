@@ -165,6 +165,7 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) candidateOutco
 	startedDelivery := time.Now()
 	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
 	sse := strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream")
+	a.observeResponseModel(resp)
 	err := adaptUpstreamStreamMode(c.Request.Context(), resp, upstreamCopy, a.IsStream, int64(a.EnvConfig.Current().MaxRequestBodySize))
 	if err == nil {
 		usage, err = a.HandleSuccess(c, resp, upstreamCopy, apiKey)

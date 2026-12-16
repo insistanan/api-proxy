@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/streammode"
 )
 
@@ -106,7 +108,11 @@ func TestUpstreamStreamMode_AdaptsCompressedBodyAndClosesOriginal(t *testing.T) 
 			resp := &http.Response{Body: original, Request: req, Header: http.Header{"Content-Encoding": {"gzip"}, "Content-Length": {"999"}}, ContentLength: 999}
 			up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude", StreamMode: mode}}
 			requested := mode == "non_stream"
-			require.NoError(t, adaptUpstreamStreamMode(context.Background(), resp, up, requested, 1<<20))
+			ctx, observer := codec.WithResponseModelObserver(t.Context(), up.ServiceType, mode == "stream")
+			require.NoError(t, adaptUpstreamStreamMode(ctx, resp, up, requested, 1<<20))
+			model, conflict := observer.Snapshot()
+			require.Equal(t, "m", model)
+			require.False(t, conflict)
 			require.True(t, original.closed)
 			require.Empty(t, resp.Header.Get("Content-Encoding"))
 			require.Empty(t, resp.Header.Get("Content-Length"))

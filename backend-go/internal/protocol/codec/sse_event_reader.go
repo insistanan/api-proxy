@@ -270,9 +270,14 @@ func ReadSSEEvent(ctx context.Context, reader *bufio.Reader) (SSEEvent, error) {
 		if nameEnd > nameStart {
 			event.Name = rawStr[nameStart:nameEnd]
 		}
-		return event, err
+	} else {
+		parseMultilineEvent(&event)
 	}
+	observeUpstreamEvent(ctx, event)
+	return event, err
+}
 
+func parseMultilineEvent(event *SSEEvent) {
 	var data []string
 	for field := range strings.SplitSeq(event.Raw, "\n") {
 		field = strings.TrimSuffix(field, "\r")
@@ -283,7 +288,6 @@ func ReadSSEEvent(ctx context.Context, reader *bufio.Reader) (SSEEvent, error) {
 		}
 	}
 	event.Data = strings.Join(data, "\n")
-	return event, err
 }
 
 func trimLineEndingBytes(b []byte) []byte {

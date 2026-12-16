@@ -122,6 +122,7 @@ func finishCompactResponse(c *gin.Context, resp *http.Response, requestBody []by
 		return nil, fmt.Errorf("读取 compact 响应失败: %w", err)
 	}
 	respBody = codec.DecompressGzipIfNeeded(resp, respBody)
+	codec.ObserveUpstreamJSON(c.Request.Context(), respBody)
 	usage := tokenusage.ExtractJSONUsage(respBody)
 	if err := c.Request.Context().Err(); err != nil {
 		return usage, err

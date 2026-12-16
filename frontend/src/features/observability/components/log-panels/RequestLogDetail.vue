@@ -63,9 +63,11 @@
                   <time>{{ formatAttemptTime(attempt.timestamp) }}</time>
                 </span>
                 <span class="attempt-timeline__meta"
-                  >{{ attempt.channelName || '无渠道' }} · {{ attempt.resolvedModel || attempt.model || '--' }} · 上游
-                  {{ formatDuration(attempt.durationMs) }} · 首字 {{ formatDuration(attempt.firstTokenMs) }}</span
+                  >{{ attempt.channelName || '无渠道' }} · {{ attempt.resolvedModel ? '映射目标' : '请求模型' }}
+                  {{ attempt.resolvedModel || attempt.model || '--' }} · 上游 {{ formatDuration(attempt.durationMs) }} ·
+                  首字 {{ formatDuration(attempt.firstTokenMs) }}</span
                 >
+                <ResponseModelLine :log="attempt" />
                 <span class="attempt-timeline__tokens"
                   >输入 {{ attempt.inputTokens || 0 }} · 输出 {{ attempt.outputTokens || 0 }} · 缓存读取
                   {{ attempt.cacheReadTokens || 0 }}</span
@@ -109,7 +111,8 @@
         :input="requestInputLog(detail.trafficLogs)?.thinking"
         :sent="currentAttempt?.request?.thinking"
         :output="currentAttempt?.response?.thinking"
-        :repair="callAttempts.find(item => item.attemptId === currentAttempt?.key)?.thinkingRepair"
+        :repair="trafficAttempt?.thinkingRepair"
+        :hide-models="!!(trafficAttempt?.sentUpstreamModel || trafficAttempt?.upstreamResponseModel)"
       />
       <UiTabs v-model="phase" aria-label="请求阶段">
         <UiButton role="tab" variant="text" value="client">入口输入</UiButton>
@@ -184,6 +187,7 @@ import SessionInspector from '@/features/observability/components/conversation/S
 import JsonBodyPane from '@/features/observability/components/common/JsonBodyPane.vue'
 import ContextSnapshotPanel from '@/features/observability/components/context/ContextSnapshotPanel.vue'
 import ThinkingSummaryPanel from '@/features/observability/components/log-panels/ThinkingSummaryPanel.vue'
+import ResponseModelLine from '@/features/observability/components/log-panels/ResponseModelLine.vue'
 import ToolTraceLinks from '@/features/observability/components/conversation/ToolTraceLinks.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { formatDuration } from '@/shared/utils/format'
@@ -205,6 +209,7 @@ const attempts = computed(() => getLogAttempts(detail.value?.trafficLogs || []))
 const attemptItems = computed(() => attempts.value.map((attempt, index) => ({ title: attempt.label, value: index })))
 const currentAttempt = computed(() => attempts.value[selectedAttempt.value])
 const callAttempts = computed(() => detail.value?.requestLogs || [])
+const trafficAttempt = computed(() => callAttempts.value.find(item => item.attemptId === currentAttempt.value?.key))
 const currentCallAttempt = computed(
   () =>
     callAttempts.value.find(attempt => attempt.attemptId === selectedCallAttemptId.value) ||

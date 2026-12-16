@@ -77,7 +77,7 @@
         </summary>
         <div class="advanced-filters__grid">
           <UiInput v-model="dimensions.channel" label="渠道名称（精确）" density="compact" hide-details clearable />
-          <UiInput v-model="dimensions.model" label="实际模型（精确）" density="compact" hide-details clearable />
+          <UiInput v-model="dimensions.model" label="映射目标（精确）" density="compact" hide-details clearable />
           <UiInput v-model="dimensions.errorType" label="错误类型" density="compact" hide-details clearable />
           <UiInput v-model="dimensions.upstream" label="上游地址" density="compact" hide-details clearable />
           <UiInput v-model="dimensions.keyMask" label="密钥掩码" density="compact" hide-details clearable />
@@ -173,10 +173,9 @@
                 </UiBadge>
                 <div class="text-xs text-muted-foreground">{{ formatStatusMeta(log) }}</div>
               </td>
-              <td class="model-cell">
-                <div class="truncate" :title="log.transform || log.resolvedModel || log.model || '--'">
-                  {{ log.transform || log.resolvedModel || log.model || '--' }}
-                </div>
+              <td class="model-cell" :title="modelSummary(log)">
+                <div class="truncate">{{ log.transform || log.resolvedModel || log.model || '--' }}</div>
+                <ResponseModelLine :log="log" compact />
                 <div v-if="log.keyMask" class="text-xs text-muted-foreground truncate" :title="log.keyMask">
                   {{ log.keyMask }}
                 </div>
@@ -352,6 +351,8 @@ import {
   requestDimensions
 } from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
+import ResponseModelLine from '@/features/observability/components/log-panels/ResponseModelLine.vue'
+import { modelSummary, responseModelNotice } from '@/features/observability/utils/responseModel'
 import { useLogsStore } from '@/features/observability/stores/logs'
 import { formatDateTimeOr, toDateTimeLocal } from '@/shared/utils/datetime'
 import { formatDuration, formatTokenCount } from '@/shared/utils/format'
@@ -410,7 +411,7 @@ const streamFilter = ref('')
 const advancedSummary = computed(() =>
   [
     dimensions.channel && `渠道 ${dimensions.channel}`,
-    dimensions.model && `模型 ${dimensions.model}`,
+    dimensions.model && `映射目标 ${dimensions.model}`,
     dimensions.upstream && `上游 ${dimensions.upstream}`,
     dimensions.errorType,
     dimensions.keyMask,
@@ -629,7 +630,10 @@ function exportCurrentPage() {
       '状态',
       '渠道',
       '请求模型',
-      '实际模型',
+      '映射目标',
+      '发往上游',
+      '上游响应模型',
+      '模型差异',
       '总耗时(ms)',
       '首字(ms)',
       '输入 Token（未缓存）',
@@ -650,6 +654,9 @@ function exportCurrentPage() {
       log.channelName || '',
       log.model,
       log.resolvedModel || '',
+      log.sentUpstreamModel || '',
+      log.upstreamResponseModel || '',
+      responseModelNotice(log),
       log.durationMs || '',
       log.firstTokenMs || '',
       log.inputTokens || 0,
@@ -982,9 +989,11 @@ onMounted(() => {
 }
 
 .channel-cell,
-.model-cell,
 .error-cell {
   @apply min-w-36 max-w-56;
+}
+.model-cell {
+  @apply min-w-52 max-w-80;
 }
 
 .dialog-title {

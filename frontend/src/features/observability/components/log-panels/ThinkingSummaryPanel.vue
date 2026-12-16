@@ -3,10 +3,12 @@
     <div class="flex flex-wrap items-center gap-x-3">
       <strong class="text-sm">思考与历史</strong>
       <span v-if="repair" class="text-primary">{{ repair }}重试</span>
-      <span v-if="input?.model || sent?.model" class="[overflow-wrap:anywhere]"
-        >{{ input?.model || '未知' }} → {{ sent?.model || '未知' }}</span
-      >
-      <span v-if="output?.model && output.model !== sent?.model">响应模型 {{ output.model }}</span>
+      <template v-if="!hideModels">
+        <span v-if="input?.model || sent?.model" class="[overflow-wrap:anywhere]"
+          >{{ input?.model || '未知' }} → {{ sent?.model || '未知' }}</span
+        >
+        <span v-if="output?.model && output.model !== sent?.model">响应模型 {{ output.model }}</span>
+      </template>
     </div>
     <dl class="grid grid-cols-[auto_1fr] gap-x-4">
       <template v-for="row in rows" :key="row.label">
@@ -29,6 +31,7 @@ const props = defineProps<{
   sent?: ThinkingSummary
   output?: ThinkingSummary
   repair?: string
+  hideModels?: boolean
 }>()
 
 function summarize(stats?: ThinkingSummary) {

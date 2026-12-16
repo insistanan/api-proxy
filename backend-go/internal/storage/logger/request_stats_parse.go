@@ -24,6 +24,8 @@ type parsedRequestStatRow struct {
 	hasChannelIndex     bool
 	model               string
 	resolvedModel       string
+	sentUpstreamModel   string
+	responseModel       string
 	status              string
 	errorType           string
 	errorMessage        string
@@ -78,6 +80,14 @@ func parseRequestStatPayload(payload string) parsedRequestStatRow {
 		case "resolvedModel":
 			if value.Type == gjson.String {
 				r.resolvedModel = value.Str
+			}
+		case "sentUpstreamModel":
+			if value.Type == gjson.String {
+				r.sentUpstreamModel = value.Str
+			}
+		case "upstreamResponseModel":
+			if value.Type == gjson.String {
+				r.responseModel = value.Str
 			}
 		case "status":
 			if value.Type == gjson.String {
@@ -237,7 +247,8 @@ func (f *preparedStatsFilter) matches(requestID string, r *parsedRequestStatRow,
 	if f.searchLower != "" {
 		haystack := strings.ToLower(
 			requestID + " " + r.attemptID + " " + r.conversationID + " " +
-				r.channelName + " " + r.model + " " + r.resolvedModel + " " + r.errorMessage,
+				r.channelName + " " + r.model + " " + r.resolvedModel + " " +
+				r.sentUpstreamModel + " " + r.responseModel + " " + r.errorMessage,
 		)
 		if !strings.Contains(haystack, f.searchLower) {
 			return false

@@ -6,6 +6,11 @@ package proxycore
 
 import (
 	"fmt"
+	"math"
+	"strings"
+	"sync/atomic"
+	"time"
+
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/utils"
@@ -13,10 +18,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/storage/metrics"
-	"math"
-	"strings"
-	"sync/atomic"
-	"time"
 )
 
 var attemptLogCounter uint64
@@ -96,7 +97,8 @@ func (a UpstreamAttempt) recordAttemptLog(
 	var responseHeadersMs *int64
 	upstreamStatusCode := 0
 	var thinkingRepair string
-	if observation := currentAvailabilityObservation(c); observation != nil {
+	observation := currentAvailabilityObservation(c)
+	if observation != nil {
 		thinkingRepair = observation.thinkingRepair
 		value := observation.sent
 		sent, responseHeadersMs = &value, observation.responseHeadersMs
@@ -141,7 +143,7 @@ func (a UpstreamAttempt) recordAttemptLog(
 		logCtx.LogStore.Record(&metrics.ChannelLog{AttemptLog: attempt, BaseURL: baseURL, KeyMask: keyMask})
 	}
 	if logCtx.RequestLogStore != nil {
-		logCtx.RequestLogStore.Record(metrics.RequestLogEntry{
+		entry := metrics.RequestLogEntry{
 			AttemptLog:         attempt,
 			ThinkingRepair:     thinkingRepair,
 			Availability:       sample,
@@ -157,7 +159,11 @@ func (a UpstreamAttempt) recordAttemptLog(
 			BaseURL:            baseURL,
 			KeyMask:            keyMask,
 			ConversationID:     logCtx.ConversationID,
-		})
+		}
+		if observation != nil {
+			entry.SentUpstreamModel, entry.UpstreamResponseModel, entry.UpstreamResponseModelConflict = observation.modelsForLog()
+		}
+		logCtx.RequestLogStore.Record(entry)
 	}
 }
 

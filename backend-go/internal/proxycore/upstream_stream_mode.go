@@ -75,6 +75,7 @@ func adaptUpstreamStreamMode(ctx context.Context, resp *http.Response, up *confi
 	if requested {
 		body, err = codec.ReadWithOutputLimit(reader, maximum)
 		if err == nil {
+			codec.ObserveUpstreamJSON(ctx, body)
 			body, err = streammode.ResponseJSONToSSE(up.ServiceType, body)
 		}
 	} else {

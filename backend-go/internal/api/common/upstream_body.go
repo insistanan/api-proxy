@@ -34,6 +34,7 @@ func ReadProxyJSON(c *gin.Context, resp *http.Response, env *config.EnvConfig, s
 		}
 		return nil, err
 	}
+	codec.ObserveUpstreamJSON(c.Request.Context(), body)
 	if env.Current().EnableResponseLogs {
 		log.Printf("[%s-Timing] 响应完成: %dms, 状态: %d", protocol, time.Since(start).Milliseconds(), resp.StatusCode)
 		if protocol != "Gemini" {

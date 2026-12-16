@@ -36,6 +36,10 @@ type RequestLogEntry struct {
 	ConversationID     string             `json:"conversationId,omitempty"`
 	ParentRequestID    string             `json:"parentRequestId,omitempty"`
 
+	SentUpstreamModel             string `json:"sentUpstreamModel,omitempty"`
+	UpstreamResponseModel         string `json:"upstreamResponseModel,omitempty"`
+	UpstreamResponseModelConflict bool   `json:"upstreamResponseModelConflict,omitempty"`
+
 	Availability *availability.Sample `json:"availability,omitempty"`
 }
 

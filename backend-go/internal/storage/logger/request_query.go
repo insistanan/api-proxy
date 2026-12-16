@@ -73,6 +73,8 @@ func requestLogWhere(filter RequestLogPageOptions) (string, []any) {
 			COALESCE(json_extract(payload_json, '$.channelName'), '') || ' ' ||
 			COALESCE(json_extract(payload_json, '$.model'), '') || ' ' ||
 			COALESCE(json_extract(payload_json, '$.resolvedModel'), '') || ' ' ||
+			COALESCE(json_extract(payload_json, '$.sentUpstreamModel'), '') || ' ' ||
+			COALESCE(json_extract(payload_json, '$.upstreamResponseModel'), '') || ' ' ||
 			COALESCE(json_extract(payload_json, '$.errorMessage'), '')), lower(?)) > 0`
 		args = append(args, value)
 	}
