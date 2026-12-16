@@ -24,57 +24,7 @@
       <UiButton v-if="highlightRequestId" variant="text" @click="emit('back')">返回请求日志</UiButton>
     </UiAlert>
     <div class="system-layout">
-      <aside class="system-list" aria-label="日志会话列表">
-        <div class="system-list-heading">
-          <strong>历史会话</strong><span>{{ logs.conversations.length }} / {{ logs.totalConversations ?? '—' }}</span>
-        </div>
-        <div class="system-list-scroll">
-          <EmptyState
-            v-if="logs.listLoading && !logs.conversations.length"
-            variant="inline"
-            icon="mdi-progress-clock"
-            title="正在加载会话…"
-          />
-          <EmptyState
-            v-else-if="!logs.conversations.length"
-            variant="inline"
-            icon="mdi-history"
-            title="暂无会话日志"
-            description="当前筛选条件下没有会话记录，可放宽筛选或稍后刷新。"
-          />
-          <button
-            v-for="group in logs.conversations"
-            :key="group.key"
-            type="button"
-            class="conversation-entry"
-            :class="{ selected: group.key === logs.selectedKey }"
-            :aria-pressed="group.key === logs.selectedKey"
-            @click="logs.selectConversation(group)"
-          >
-            <div class="entry-heading">
-              <span :title="group.name || group.title || group.key">{{ conversationTitle(group) }}</span>
-              <span class="entry-time">{{ formatClockTime(group.latest.timestamp) }}</span>
-            </div>
-            <div class="entry-model">
-              {{ clientLabel(group.latest.clientFamily || group.latest.client) }} ·
-              {{ group.latest.model || entryLabel(group.latest.apiType) }}
-            </div>
-            <div class="entry-channel">{{ group.latest.channelName || '渠道未知' }} · {{ group.key.slice(-12) }}</div>
-            <div class="entry-meta">
-              <span>{{ group.requestCount }} 次调用</span>
-              <span :class="`text-${logStatus(group.latest).color}`">最近：{{ logStatus(group.latest).label }}</span>
-            </div>
-          </button>
-          <UiButton
-            v-if="logs.nextConversationCursor"
-            block
-            variant="text"
-            :loading="logs.listLoading"
-            @click="logs.loadConversations(true)"
-            >加载更多会话</UiButton
-          >
-        </div>
-      </aside>
+      <LogConversationList />
       <Teleport :to="fullscreenHost || 'body'" :disabled="!fullscreen || !fullscreenHost">
         <main
           ref="detailScroller"
@@ -98,7 +48,7 @@
               :requests="logs.requests"
               :highlight-request-id="highlightRequestId || requestId"
               docked
-              @inspect="inspectRequest"
+              @inspect="inspectedRequestId = $event"
             >
               <template #heading>
                 <div class="conversation-heading">
@@ -194,9 +144,7 @@
         <div ref="fullscreenHost" class="system-fullscreen-body"></div>
       </section>
     </UiDialog>
-    <AppDialog v-model="detailOpen" title="请求流量详情" size="xl">
-      <RequestLogDetail v-if="detailOpen" :request-id="inspectedRequestId" @locate="locateRelated" />
-    </AppDialog>
+    <RequestLogDialog v-model="inspectedRequestId" @locate="locateRelated" />
   </div>
 </template>
 
@@ -211,15 +159,14 @@ import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
 import ConversationExportButton from '@/features/observability/components/conversation/ConversationExportButton.vue'
-import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
-import AppDialog from '@/shared/components/overlay/AppDialog.vue'
+import LogConversationList from '@/features/observability/components/log-panels/LogConversationList.vue'
+import RequestLogDialog from '@/features/observability/components/log-panels/RequestLogDialog.vue'
+import { conversationTitle, clientLabel, entryLabel } from '@/features/observability/utils/conversationLabels'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import ContextTrend from '@/features/observability/components/context/ContextTrend.vue'
 import { conversationVersion, useLogsStore } from '@/features/observability/stores/logs'
 import { logStatus } from '@/features/observability/utils/logConversation'
-import { formatClockTime } from '@/shared/utils/datetime'
 import { logProtocolOptions } from '@/features/observability/utils/logFilters'
-import type { LogConversationSummary } from '@/types/logs'
 import { useRouter } from 'vue-router'
 import { insightsReview } from '@/features/insights'
 import { ApiError, apiErrorText } from '@/shared/services/http'
@@ -262,7 +209,6 @@ watch(
 const search = ref(logs.searchFilter)
 const days = ref(0)
 const locateError = ref('')
-const detailOpen = ref(false)
 const inspectedRequestId = ref('')
 const detailScroller = ref<HTMLElement | null>(null)
 const compactHeading = ref(false)
@@ -275,8 +221,6 @@ let locateRevision = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
 const typeItems = logProtocolOptions()
-const entryLabel = (kind?: string) =>
-  typeItems.find(item => item.value === kind?.toLowerCase())?.title || kind || '未知协议'
 const statusItems = [
   { title: '全部状态', value: '' },
   { title: '有失败调用', value: 'failed' },
@@ -292,8 +236,6 @@ const dateItems = [
   { title: '最近 24 小时', value: 1 },
   { title: '最近 7 天', value: 7 }
 ]
-const conversationTitle = (group: LogConversationSummary) =>
-  group.name || group.title || group.latest.promptPreview || `会话 ${group.key.slice(-12)}`
 const identityLabels: Record<string, string> = {
   conversation_header: '会话请求头',
   claude_code_session: 'Claude Code 会话',
@@ -309,13 +251,6 @@ const identityLabels: Record<string, string> = {
 }
 const identityLabel = (source?: string) =>
   source ? `会话标识来源：${identityLabels[source] || source}` : '会话标识来源未记录'
-const clientLabel = (client?: string) => {
-  if (!client) return '未知客户端'
-  if (/codex/i.test(client)) return 'Codex'
-  if (/claude-cli|claude-code/i.test(client)) return 'Claude Code'
-  if (/opencode/i.test(client)) return 'OpenCode'
-  return client
-}
 
 function updateCompactHeading() {
   const top = detailScroller.value?.scrollTop || 0
@@ -379,12 +314,8 @@ async function locate(id?: string) {
       locateError.value = error instanceof Error ? error.message : '定位请求失败'
   }
 }
-function inspectRequest(id: string) {
-  inspectedRequestId.value = id
-  detailOpen.value = true
-}
 function locateRelated(id: string) {
-  detailOpen.value = false
+  inspectedRequestId.value = ''
   emit('select', id)
 }
 function scheduleRefresh() {
@@ -464,28 +395,8 @@ onBeforeUnmount(() => {
 .system-layout {
   @apply grid [grid-template-columns:260px_minmax(0,_1fr)] gap-4 [flex:1] min-h-0;
 }
-.system-list,
 .system-detail {
-  @apply min-w-0 min-h-0;
-}
-.system-list {
-  @apply flex flex-col border-r border-border pr-3;
-}
-.system-list-heading {
-  @apply flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground shrink-0;
-}
-.system-list-heading strong {
-  @apply font-medium;
-}
-.system-list-heading span {
-  @apply tabular-nums;
-}
-.system-list-scroll {
-  @apply flex-1 min-h-0 overflow-auto;
-  scrollbar-gutter: stable;
-}
-.system-detail {
-  @apply overflow-auto;
+  @apply min-w-0 min-h-0 overflow-auto;
   scrollbar-gutter: stable;
 }
 .system-fullscreen {
@@ -504,46 +415,6 @@ onBeforeUnmount(() => {
 .system-detail--fullscreen {
   @apply w-full overscroll-contain px-3 sm:px-6;
   padding-bottom: env(safe-area-inset-bottom);
-}
-.conversation-entry {
-  @apply block w-full text-left text-foreground [padding:12px] mb-1 rounded-control [background:transparent] border border-transparent cursor-pointer;
-  transition:
-    background-color 160ms var(--ease-out),
-    border-color 160ms var(--ease-out);
-}
-.conversation-entry:hover {
-  @apply [background:color-mix(in_srgb,_var(--primary)_5%,_transparent)];
-}
-.conversation-entry.selected {
-  @apply bg-primary/8 border-primary/20;
-}
-.conversation-entry:focus-visible {
-  @apply [outline:2px_solid_var(--primary)] [outline-offset:-2px];
-}
-.entry-heading,
-.entry-meta {
-  @apply flex justify-between gap-3;
-}
-.entry-heading > span:first-child {
-  @apply overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold;
-}
-.entry-time,
-.entry-meta {
-  @apply [font-size:12px];
-}
-.entry-channel {
-  @apply [font-size:12px] [color:color-mix(in_srgb,_var(--foreground)_55%,_transparent)] mb-2;
-}
-.entry-time {
-  @apply shrink-0;
-}
-.entry-model {
-  @apply [margin:5px_0_6px] text-xs truncate;
-}
-.entry-time,
-.entry-model,
-.entry-meta {
-  @apply [color:color-mix(in_srgb,_var(--foreground)_75%,_transparent)];
 }
 .conversation-heading {
   @apply flex items-center gap-2 py-3;
@@ -607,21 +478,6 @@ onBeforeUnmount(() => {
   .system-layout {
     @apply grid-cols-1 [grid-template-rows:120px_minmax(0,_1fr)] gap-2;
   }
-  .system-list {
-    @apply border-r-0 border-b pr-0 pb-2;
-  }
-  .system-list-heading {
-    @apply py-1;
-  }
-  .system-list-scroll {
-    @apply flex gap-2 overflow-x-auto;
-  }
-  .conversation-entry {
-    @apply [flex:0_0_220px] mb-0 py-2;
-  }
-  .entry-channel {
-    @apply hidden;
-  }
   .conversation-heading {
     @apply flex-wrap;
   }
@@ -641,7 +497,6 @@ onBeforeUnmount(() => {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .conversation-entry,
   .conversation-heading,
   .conversation-title-row strong,
   .conversation-identity,

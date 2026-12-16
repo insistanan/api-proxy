@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-4">
-    <PageHeader v-if="!embedded" title="插件" description="查看已安装插件、浏览推荐及管理市场源。">
+    <PageHeader :compact="embedded" title="插件" description="查看已安装插件、浏览推荐及管理市场源。">
       <UiButton
         variant="outlined"
         size="small"
@@ -11,18 +11,6 @@
         >刷新</UiButton
       >
     </PageHeader>
-    <div v-else class="flex flex-wrap items-center justify-between gap-2">
-      <p class="m-0 text-xs text-muted-foreground">查看已安装插件、浏览推荐及管理市场源。</p>
-      <UiButton
-        variant="outlined"
-        size="small"
-        prepend-icon="mdi-refresh"
-        :loading="loading"
-        :disabled="starting"
-        @click="refresh"
-        >刷新</UiButton
-      >
-    </div>
     <div class="flex flex-wrap items-end gap-3 border-b border-border pb-3">
       <UiSelect v-model="agent" :items="agentOptions" label="客户端" class="min-w-44" :disabled="busy" />
       <UiToggleGroup v-if="agent === 'dsh'" v-model="dshMode" :disabled="busy"
@@ -72,59 +60,16 @@
         >修复 profile 依赖</UiButton
       >
     </div>
-    <section v-if="runtimeMode" class="space-y-3 rounded-card border border-border p-4">
-      <div class="flex flex-wrap items-center gap-3">
-        <strong class="flex-1">{{
-          listing?.runtime?.connected ? `已连接 · ${listing.runtime.address}` : '连接运行中的 DSH'
-        }}</strong
-        ><UiButton
-          v-if="listing?.runtime?.connected"
-          size="small"
-          variant="text"
-          :disabled="busy"
-          @click="disconnectRuntime"
-          >断开连接</UiButton
-        >
-      </div>
-      <p class="text-xs text-muted-foreground">
-        连接后读取实时加载状态，并使用原生兼容性检查和更新恢复。实例未提供 profile 标识，此处与磁盘 profile 独立管理。
-      </p>
-      <form v-if="!listing?.runtime?.connected" class="flex flex-wrap items-end gap-3" @submit.prevent="connectRuntime">
-        <UiInput
-          v-model.trim="runtimeAddress"
-          label="后端机器上的 DSH 地址"
-          placeholder="http://127.0.0.1:端口"
-          autocomplete="off"
-          class="min-w-60 flex-1"
-          :disabled="busy"
-        />
-        <UiInput
-          v-model="runtimeToken"
-          type="password"
-          label="DSH 启动连接凭据（token）"
-          autocomplete="off"
-          class="min-w-60 flex-1"
-          :disabled="busy"
-        />
-        <UiButton
-          type="submit"
-          variant="tonal"
-          :loading="connecting"
-          :disabled="busy || !runtimeAddress || !runtimeToken"
-          >连接</UiButton
-        >
-      </form>
-      <p class="text-xs text-muted-foreground">
-        从 DSH 启动时的本机连接链接取得地址与 token。凭据仅用于当前后端内存连接，闲置 30 分钟失效；DSH 重启后重新连接。
-      </p>
-      <UiAlert v-if="listing?.runtime?.error" type="error"
-        >{{ listing.runtime.error }}。请核对实例是否仍在运行；重启后断开并重新连接。</UiAlert
-      >
-      <UiAlert v-if="listing?.runtime?.unconfirmed" type="error"
-        >原生请求 {{ listing.runtime.unconfirmed }} 的最终结果未确认，后续变更已暂停。请在原生端核对并停止、重新启动
-        DSH，再断开并重新连接。</UiAlert
-      >
-    </section>
+    <PluginRuntimeConnection
+      v-if="runtimeMode"
+      v-model:address="runtimeAddress"
+      v-model:token="runtimeToken"
+      :runtime="listing?.runtime"
+      :busy="busy"
+      :connecting="connecting"
+      @connect="connectRuntime"
+      @disconnect="disconnectRuntime"
+    />
     <p class="text-sm font-medium [overflow-wrap:anywhere]" role="status">当前目标 · {{ targetLabel }}</p>
     <section v-if="agent === 'opencode'" class="space-y-3 rounded-card border border-border p-4">
       <form class="flex flex-wrap items-center gap-3" @submit.prevent="addOpenCode">
@@ -190,161 +135,36 @@
         >后一批</UiButton
       >
     </form>
-    <section v-if="task" class="rounded-card border border-border p-4 text-sm" aria-live="polite">
-      <div class="flex flex-wrap items-center gap-3">
-        <strong
-          >{{ operationLabel(task.operation) }} ·
-          {{
-            task.state === 'running'
-              ? '进行中'
-              : task.state === 'complete'
-                ? '已完成'
-                : task.state === 'cancelled'
-                  ? '已取消'
-                  : '失败'
-          }}</strong
-        ><span v-if="task.profile">profile: {{ task.profile }}</span
-        ><span class="text-xs text-muted-foreground">{{ formatShortDateTime(task.started) }}</span
-        ><UiButton v-if="task.state === 'running'" size="small" variant="text" @click="cancelTask">停止此任务</UiButton>
-      </div>
-      <p v-if="task.message" class="mt-2 whitespace-pre-wrap break-words">{{ task.message }}</p>
-      <p v-if="task.runtime" class="mt-2 text-xs text-muted-foreground">操作目标：运行实例（profile 未核实）</p>
-      <p v-if="task.nativeRequestId" class="mt-2 break-all text-xs text-muted-foreground">
-        原生安装请求：{{ task.nativeRequestId }}
-      </p>
-      <p v-if="task.error" class="mt-2 whitespace-pre-wrap break-words text-destructive">{{ task.error }}</p>
-      <p
-        v-if="(task.state === 'failed' || task.state === 'cancelled') && task.committed"
-        class="mt-2 text-muted-foreground"
-      >
-        操作可能已改变原生状态；请刷新核对，失败不会自动重试。
-      </p>
-    </section>
-    <section v-if="versionTarget" class="space-y-3 rounded-card border border-border p-4" aria-live="polite">
-      <div class="flex items-center gap-3">
-        <strong class="flex-1">{{ versionTarget.name }} · 检查更新</strong
-        ><UiButton size="small" variant="text" @click="closeVersions">关闭</UiButton>
-      </div>
-      <p v-if="versionLoading" class="text-sm text-muted-foreground">正在由原生管理器检查版本与兼容性…</p>
-      <p v-if="versions?.status === 'refused'" class="text-sm text-destructive">{{ versions.reason }}</p>
-      <p v-if="versions?.status === 'listed' && !versions.versions.length" class="text-sm text-muted-foreground">
-        原生管理器没有列出更新版本。
-      </p>
-      <div
-        v-for="version in versions?.versions"
-        :key="version.version"
-        class="flex flex-wrap items-center gap-3 border-t border-border pt-3 text-sm"
-      >
-        <div class="min-w-0 flex-1">
-          <strong>{{ version.version }}</strong
-          ><span v-if="version.prerelease" class="ml-2 text-xs text-warning">预发布</span
-          ><span v-if="version.publishedAt" class="ml-2 text-xs text-muted-foreground">{{
-            formatShortDateTime(version.publishedAt)
-          }}</span>
-          <p v-if="version.incompatible" class="mt-1 break-words text-destructive">
-            与 DSH {{ version.incompatible.runtimeVersion }} 不兼容：{{
-              requirementText(version.incompatible.requirements)
-            }}
-          </p>
-          <p v-if="!version.bundle" class="mt-1 text-destructive">目标版本未声明 DSH 组合包</p>
-          <p v-if="version.deprecated" class="mt-1 text-warning">已弃用：{{ version.deprecated }}</p>
-        </div>
-        <UiButton
-          size="small"
-          variant="tonal"
-          :disabled="changesBlocked || !version.bundle || Boolean(version.incompatible)"
-          @click="updateVersion(version.version)"
-          >更新到此版本</UiButton
-        >
-      </div>
-      <p v-if="versions?.omitted" class="text-xs text-muted-foreground">
-        原生列表另省略 {{ versions.omitted }} 个版本。
-      </p>
-    </section>
-    <section v-if="tab === 'markets' && hasMarketTab" class="space-y-4" aria-labelledby="plugin-markets-heading">
-      <div class="border-b border-border pb-3">
-        <h3 id="plugin-markets-heading" class="font-semibold">市场源</h3>
-        <p class="mt-1 text-sm text-muted-foreground">市场源决定当前客户端能发现和安装哪些插件。</p>
-      </div>
-      <ul v-if="listing?.markets.length" class="divide-y divide-border">
-        <li v-for="market in listing?.markets" :key="market.name" class="flex flex-wrap items-center gap-3 py-3">
-          <div class="min-w-0 flex-1 break-all text-sm">
-            <div class="flex flex-wrap items-center gap-2">
-              <strong>{{ market.name }}</strong>
-              <UiBadge v-if="market.bundled" size="x-small" color="info">客户端捆绑</UiBadge>
-            </div>
-            <p v-if="market.source !== market.name" class="mt-1 text-xs text-muted-foreground">{{ market.source }}</p>
-          </div>
-          <UiButton
-            v-if="market.removable"
-            size="small"
-            variant="text"
-            color="error"
-            :disabled="changesBlocked"
-            @click="changeMarket('remove', agent === 'dsh' ? market.source : market.name)"
-            >移除</UiButton
-          >
-        </li>
-      </ul>
-      <p v-else-if="!loading && !error" class="text-sm text-muted-foreground">当前目录没有返回市场源。</p>
-      <form class="flex flex-wrap items-end gap-3" @submit.prevent="changeMarket('add', marketSource)">
-        <UiInput
-          v-model.trim="marketSource"
-          :label="agent === 'dsh' ? 'HTTPS 插件索引地址' : '市场仓库或地址'"
-          class="min-w-0 flex-1"
-          density="compact"
-          hide-details
-        />
-        <UiButton
-          type="submit"
-          variant="tonal"
-          :disabled="changesBlocked || !marketSource || (agent === 'dsh' && !profile)"
-          >添加市场源</UiButton
-        >
-      </form>
-    </section>
-    <section
+    <PluginTaskStatus v-if="task" :task="task" @cancel="cancelTask" />
+    <PluginVersionsPanel
+      v-if="versionTarget"
+      :version-target="versionTarget"
+      :versions="versions"
+      :version-loading="versionLoading"
+      :changes-blocked="changesBlocked"
+      @close="closeVersions"
+      @update="updateVersion"
+    />
+    <PluginMarkets
+      v-if="tab === 'markets' && hasMarketTab"
+      v-model="marketSource"
+      :markets="listing?.markets"
+      :agent="agent"
+      :profile="profile"
+      :loading="loading"
+      :error="error"
+      :changes-blocked="changesBlocked"
+      @change="changeMarket"
+    />
+    <PluginRecommendations
       v-if="tab === 'discover' && recommendations.length"
-      class="space-y-3"
-      aria-labelledby="plugin-recommendations-heading"
-    >
-      <div>
-        <h3 id="plugin-recommendations-heading" class="font-semibold">推荐插件</h3>
-        <p class="mt-1 text-sm text-muted-foreground">按用途挑选；能否安装以当前客户端目录为准。</p>
-      </div>
-      <ul class="grid border-y border-border md:grid-cols-3 md:divide-x md:divide-border">
-        <li
-          v-for="{ pick, installed, available } in recommendations"
-          :key="pick.name"
-          class="flex min-w-0 flex-col items-start gap-2 border-b border-border px-3 py-4 last:border-b-0 md:border-b-0"
-        >
-          <span class="text-xs text-muted-foreground">{{ pick.category }}</span>
-          <strong class="break-all">{{ pick.name }}</strong>
-          <p class="flex-1 text-sm text-muted-foreground">{{ pick.description }}</p>
-          <UiBadge v-if="installed?.scope === 'user'" size="x-small" color="success">已安装</UiBadge>
-          <UiButton
-            v-else-if="available?.installable"
-            size="small"
-            variant="tonal"
-            :disabled="changesBlocked || !discoverReady"
-            @click="available && operate('install', available)"
-            >安装</UiButton
-          >
-          <UiBadge v-else-if="installed" size="x-small">已在其他范围安装</UiBadge>
-          <UiButton
-            v-else-if="agent === 'pi' && discoverReady"
-            size="small"
-            variant="text"
-            :disabled="changesBlocked"
-            @click="searchPickedPackage(pick.name)"
-            >在 npm 中查找</UiButton
-          >
-          <UiButton v-else size="small" variant="text" :href="pick.href" target="_blank" rel="noreferrer"
-            >查看来源</UiButton
-          >
-        </li>
-      </ul>
-    </section>
+      :recommendations="recommendations"
+      :agent="agent"
+      :changes-blocked="changesBlocked"
+      :discover-ready="discoverReady"
+      @install="operate('install', $event)"
+      @search="searchPickedPackage"
+    />
     <div v-if="tab !== 'markets'" class="overflow-hidden rounded-card border border-border">
       <div v-if="!entries.length" class="space-y-2 p-8 text-center text-sm text-muted-foreground">
         <p>{{ emptyMessage }}</p>
@@ -372,111 +192,24 @@
           >浏览 npm 上的 pi 插件</UiButton
         >
       </div>
-      <article
+      <PluginCatalogEntry
         v-for="entry in pageEntries"
         :key="`${entry.id}:${entry.scope}:${entry.marketplace}`"
-        class="flex flex-wrap items-center gap-4 border-b border-border px-4 py-4 last:border-0"
-      >
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <strong class="break-all">{{ entry.name || entry.id }}</strong>
-            <UiBadge v-if="entry.distribution === 'bundled'" size="x-small" color="info">客户端捆绑</UiBadge>
-            <UiBadge v-else-if="entry.distribution === 'runtime'" size="x-small">OpenAI 运行时</UiBadge>
-            <span v-if="entry.version" class="font-mono text-xs text-muted-foreground">{{ entry.version }}</span>
-            <span v-if="entry.scope" class="text-xs text-muted-foreground">{{ scopeLabel(entry.scope) }}</span>
-            <span
-              v-if="entry.installed && (agent !== 'opencode' || entry.manageable)"
-              class="text-xs"
-              :class="entry.enabled ? 'text-success' : 'text-muted-foreground'"
-              >{{ entry.enabled ? '已选中加载' : '未选中加载' }}</span
-            >
-          </div>
-          <p v-if="entry.description" class="mt-1 line-clamp-2 text-sm text-muted-foreground">
-            {{ entry.description }}
-          </p>
-          <p v-if="entry.marketplace" class="mt-1 truncate text-xs text-muted-foreground">{{ entry.marketplace }}</p>
-          <p v-if="entry.reason" class="mt-1 text-xs text-muted-foreground">{{ entry.reason }}</p>
-          <details v-if="runtimeMode && runtimeEntries(entry).length" class="mt-2 text-xs">
-            <summary class="cursor-pointer">实际加载状态 · {{ runtimeEntries(entry).length }} 个组件</summary>
-            <div v-for="component in runtimeEntries(entry)" :key="component.entryId" class="mt-2 break-all">
-              <span
-                :class="
-                  component.fiberPhase === 'failed'
-                    ? 'text-destructive'
-                    : component.fiberPhase === 'active'
-                      ? 'text-success'
-                      : 'text-muted-foreground'
-                "
-                >{{ phaseName(component.fiberPhase) }}</span
-              >
-              · {{ component.moduleName }}
-              <p v-if="component.diagnostic" class="mt-1 whitespace-pre-wrap text-destructive">
-                {{ component.diagnostic }}
-              </p>
-            </div>
-          </details>
-          <p v-else-if="runtimeMode && entry.installed" class="mt-1 text-xs text-muted-foreground">
-            原生 Loader 未提供此组合包的可关联运行条目
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <template v-if="tab === 'installed'">
-            <UiButton
-              v-if="entry.manageable"
-              size="small"
-              variant="tonal"
-              :disabled="changesBlocked"
-              @click="operate('toggle', entry)"
-              >{{ entry.enabled ? '停用' : '启用' }}</UiButton
-            >
-            <UiButton
-              v-if="entry.updateable"
-              size="small"
-              variant="text"
-              :disabled="changesBlocked"
-              @click="runtimeMode ? checkVersions(entry) : operate('update', entry)"
-              >{{ runtimeMode ? '检查更新' : '更新' }}</UiButton
-            >
-            <UiButton
-              v-if="entry.removable && entry.distribution !== 'bundled'"
-              size="small"
-              variant="text"
-              color="error"
-              :disabled="changesBlocked"
-              @click="operate('remove', entry)"
-              >移除</UiButton
-            >
-          </template>
-          <UiButton
-            v-else
-            size="small"
-            variant="tonal"
-            :disabled="changesBlocked || !discoverReady || !entry.installable || userInstalled(entry)"
-            @click="operate('install', entry)"
-            >{{
-              userInstalled(entry)
-                ? agent === 'opencode'
-                  ? '已配置'
-                  : '已安装'
-                : agent === 'opencode'
-                  ? '添加'
-                  : entry.distribution === 'bundled'
-                    ? '客户端管理'
-                    : !entry.installable
-                      ? '不可安装'
-                      : agent === 'dsh' && listing?.installed.some(item => item.name === entry.name)
-                        ? '安装此版本'
-                        : '安装'
-            }}</UiButton
-          >
-        </div>
-      </article>
+        :entry="entry"
+        :agent="agent"
+        :listing="listing"
+        :runtime-mode="runtimeMode"
+        :installed-tab="tab === 'installed'"
+        :installed="tab !== 'installed' && userInstalled(entry)"
+        :changes-blocked="changesBlocked"
+        :discover-ready="discoverReady"
+        @check-versions="checkVersions"
+        @operate="operate"
+      />
     </div>
     <div v-if="pages > 1" class="flex items-center justify-end gap-3 text-sm">
-      <span>共 {{ entries.length }} 项</span
-      ><UiButton size="small" variant="text" :disabled="page <= 1" @click="page--">上一页</UiButton
-      ><span>{{ page }} / {{ pages }}</span
-      ><UiButton size="small" variant="text" :disabled="page >= pages" @click="page++">下一页</UiButton>
+      <span>共 {{ entries.length }} 项</span>
+      <UiPagination v-model="page" :length="pages" aria-label="插件目录分页" />
     </div>
     <ConfirmDialog v-bind="confirmDialog" />
   </div>
@@ -485,46 +218,44 @@
 <script setup lang="ts">
 defineProps<{ embedded?: boolean }>()
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { PluginAgent, PluginEntry, PluginListing, PluginTask, PluginVersions } from '@/types/agent-plugins'
-import { pluginPicks } from '@/features/extensions/plugins/services/pluginPicks'
+import type { PluginAgent, PluginEntry, PluginListing } from '@/types/agent-plugins'
 import { pluginsApi } from '@/features/extensions/plugins/services/plugins'
 import { apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import { formatShortDateTime } from '@/shared/utils/datetime'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
+import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
-import UiBadge from '@/shared/ui/feedback/Badge.vue'
+import PluginTaskStatus from '@/features/extensions/plugins/components/PluginTaskStatus.vue'
+import PluginVersionsPanel from '@/features/extensions/plugins/components/PluginVersionsPanel.vue'
+import PluginCatalogEntry from '@/features/extensions/plugins/components/PluginCatalogEntry.vue'
+import PluginRuntimeConnection from '@/features/extensions/plugins/components/PluginRuntimeConnection.vue'
+import PluginMarkets from '@/features/extensions/plugins/components/PluginMarkets.vue'
+import { usePluginTasks } from '@/features/extensions/plugins/composables/usePluginTasks'
+import PluginRecommendations from '@/features/extensions/plugins/components/PluginRecommendations.vue'
+import { usePluginCatalog } from '@/features/extensions/plugins/composables/usePluginCatalog'
+import { usePluginVersions } from '@/features/extensions/plugins/composables/usePluginVersions'
 
 const auth = useAuthStore(),
   { pending, askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const agent = ref<PluginAgent>('claude'),
   profile = ref(''),
-  tab = ref<'installed' | 'discover' | 'markets'>('installed'),
-  query = ref(''),
   marketSource = ref(''),
   error = ref(''),
-  loading = ref(false),
-  starting = ref(false)
-const bundledOnly = ref(false),
-  discoverReady = ref(false),
+  loading = ref(false)
+const discoverReady = ref(false),
   discoveredCount = ref<number | null>(null)
-const listing = ref<PluginListing>(),
-  task = ref<PluginTask>(),
-  page = ref(1)
+const listing = ref<PluginListing>()
 const dshMode = ref('profile'),
   runtimeAddress = ref(''),
   runtimeToken = ref(''),
   connecting = ref(false)
-const versionTarget = ref<PluginEntry>(),
-  versions = ref<PluginVersions>(),
-  versionLoading = ref(false)
 const npmQuery = ref(''),
   npmSearch = ref(''),
   npmOffset = ref(0)
@@ -532,15 +263,43 @@ const runtimeMode = computed(() => agent.value === 'dsh' && dshMode.value === 'r
 const packageSpec = ref('')
 const npmAgent = computed(() => agent.value === 'pi' || agent.value === 'opencode')
 const hasMarketTab = computed(() => !npmAgent.value && !runtimeMode.value)
-const catalogReads = useLatestLoad(loading),
-  versionReads = useLatestLoad(versionLoading)
-const taskWrites = useLatestLoad(starting),
-  runtimeWrites = useLatestLoad(connecting),
-  cancelWrites = useLatestLoad()
+const catalogReads = useLatestLoad(loading)
+const runtimeWrites = useLatestLoad(connecting)
 const report = (cause: unknown) => {
   error.value = apiErrorText(cause)
 }
-let taskRequest: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
+const {
+  tab,
+  bundledOnly,
+  query,
+  page,
+  entries,
+  pageEntries,
+  pages,
+  bundledCount,
+  emptyMessage,
+  recommendations,
+  userInstalled
+} = usePluginCatalog({ agent, listing, loading, error, runtimeMode, discoverReady })
+const { versionTarget, versions, versionLoading, closeVersions, checkVersions } = usePluginVersions(
+  () => listing.value?.runtime?.id,
+  report
+)
+const { task, starting, poll, startTask, cancelTask } = usePluginTasks({ agent, report, onPoll: refreshAfterPoll })
+async function refreshAfterPoll(finished: boolean) {
+  if (finished) {
+    resetDiscovery()
+    await load()
+  } else if (
+    runtimeMode.value &&
+    listing.value?.runtime?.connected &&
+    !loading.value &&
+    !busy.value &&
+    document.visibilityState === 'visible'
+  )
+    await load()
+}
+
 const agentOptions = [
   { title: 'Claude Code', value: 'claude' },
   { title: 'GPT / Codex', value: 'codex' },
@@ -563,93 +322,6 @@ const changesBlocked = computed(
     loading.value ||
     (runtimeMode.value && Boolean(listing.value?.runtime?.error || listing.value?.runtime?.unconfirmed))
 )
-const bundledCount = computed(
-  () => listing.value?.installed.filter(entry => entry.distribution === 'bundled').length ?? 0
-)
-const searchFilter = computed(() => query.value.trim().toLocaleLowerCase())
-const entries = computed(() => {
-  const source =
-    tab.value === 'installed' ? listing.value?.installed : discoverReady.value ? listing.value?.available : undefined
-  return (
-    source?.filter(
-      entry =>
-        (tab.value !== 'installed' || !bundledOnly.value || entry.distribution === 'bundled') &&
-        [entry.id, entry.name, entry.description, entry.marketplace]
-          .join(' ')
-          .toLocaleLowerCase()
-          .includes(searchFilter.value)
-    ) ?? []
-  )
-})
-const recommendations = computed(() =>
-  (pluginPicks[agent.value] ?? [])
-    .filter(pick =>
-      [pick.name, pick.category, pick.description].join(' ').toLocaleLowerCase().includes(searchFilter.value)
-    )
-    .map(pick => {
-      const matches = (entry: PluginEntry) => pick.ids.includes(packageIdentity(entry.id))
-      const installed = listing.value?.installed.filter(matches) ?? []
-      const available = discoverReady.value ? (listing.value?.available.filter(matches) ?? []) : []
-      return {
-        pick,
-        installed: installed.find(entry => entry.scope === 'user') ?? installed[0],
-        available: available.find(entry => entry.installable)
-      }
-    })
-)
-const emptyMessage = computed(() => {
-  if (loading.value || (!listing.value && !error.value)) return '正在读取原生插件目录…'
-  if (error.value && (!listing.value || (tab.value === 'discover' && !discoverReady.value)))
-    return '未能读取插件目录，请刷新重试。'
-  if (searchFilter.value) return '当前目录没有匹配的插件。'
-  if (agent.value === 'opencode')
-    return tab.value === 'installed'
-      ? '还没有配置插件，可输入 npm 包名或从发现页添加。'
-      : '没有匹配的 OpenCode 插件，也可以直接按包名添加。'
-  if (tab.value === 'installed') return bundledOnly.value ? '没有捆绑插件。' : '当前范围还没有安装插件。'
-  if (agent.value === 'pi') return 'npm 没有返回匹配的 pi 插件，可换一个关键词再搜。'
-  if (runtimeMode.value) return '当前运行实例没有可发现的插件。'
-  return '当前客户端没有返回可发现的插件。'
-})
-const pages = computed(() => Math.max(1, Math.ceil(entries.value.length / 50)))
-const pageEntries = computed(() => entries.value.slice((page.value - 1) * 50, page.value * 50))
-function packageIdentity(id: string) {
-  if (agent.value !== 'pi' || !id.startsWith('npm:')) return id
-  const versionSeparator = id.lastIndexOf('@')
-  return versionSeparator > 'npm:'.length ? id.slice(0, versionSeparator) : id
-}
-
-function userInstalled(entry: PluginEntry) {
-  if (agent.value === 'opencode') return listing.value?.installed.some(item => item.name === entry.name) ?? false
-  return (
-    listing.value?.installed.some(installed =>
-      agent.value === 'dsh'
-        ? installed.name === entry.name && installed.version === entry.version
-        : installed.scope === 'user' && packageIdentity(installed.id) === packageIdentity(entry.id)
-    ) ?? false
-  )
-}
-
-function scopeLabel(scope: string) {
-  const labels: Record<string, string> = { user: '用户级', project: '项目级', local: '本项目本机', managed: '组织管理' }
-  return labels[scope] ?? scope
-}
-
-function operationLabel(operation: string) {
-  const labels: Record<string, string> = {
-    add: '添加插件',
-    install: '安装插件',
-    update: '更新插件',
-    remove: '移除插件',
-    toggle: '切换插件状态',
-    repair: '修复依赖',
-    'market-add': '添加市场源',
-    'market-remove': '移除市场源',
-    'market-refresh': '刷新市场源'
-  }
-  return labels[operation] ?? operation
-}
-
 function load() {
   if (!auth.isAuthenticated) return
   error.value = ''
@@ -676,54 +348,6 @@ function load() {
         profile.value = result.profile
     },
     report
-  )
-}
-function schedulePoll(delay: number) {
-  clearTimeout(timer)
-  timer = setTimeout(poll, delay)
-}
-
-async function poll() {
-  if (!auth.isAuthenticated) return
-  clearTimeout(timer)
-  taskRequest?.abort()
-  const request = new AbortController()
-  taskRequest = request
-  try {
-    const result = await pluginsApi.tasks(agent.value, request.signal)
-    if (request.signal.aborted) return
-    const latest = result.tasks.sort((a, b) => b.started - a.started)[0]
-    const wasRunning = task.value?.state === 'running'
-    task.value = latest
-    if (wasRunning && latest?.state !== 'running') {
-      resetDiscovery()
-      await load()
-    } else if (
-      runtimeMode.value &&
-      listing.value?.runtime?.connected &&
-      !loading.value &&
-      !busy.value &&
-      document.visibilityState === 'visible'
-    )
-      await load()
-  } catch (cause) {
-    if (!request.signal.aborted) error.value = `查询插件任务失败：${apiErrorText(cause)}；将继续检查，也可手动刷新。`
-  } finally {
-    if (!request.signal.aborted) schedulePoll(task.value?.state === 'running' ? 1000 : 5000)
-  }
-}
-
-function startTask(write: (signal: AbortSignal) => Promise<PluginTask>, afterStart?: () => void, onError = report) {
-  if (starting.value) return
-  return taskWrites.run(
-    write,
-    result => {
-      taskRequest?.abort()
-      task.value = result
-      schedulePoll(500)
-      afterStart?.()
-    },
-    onError
   )
 }
 function addOpenCode() {
@@ -861,15 +485,6 @@ function changeMarket(operation: 'add' | 'remove', source: string) {
       )
   })
 }
-function cancelTask() {
-  const id = task.value?.id
-  if (!id || cancelWrites.inFlight()) return
-  return cancelWrites.run(
-    signal => pluginsApi.cancel(id, signal),
-    () => {},
-    report
-  )
-}
 function resetDiscovery() {
   discoverReady.value = false
   discoveredCount.value = null
@@ -881,14 +496,11 @@ watch(agent, () => {
   npmOffset.value = 0
   profile.value = ''
   listing.value = undefined
-  task.value = undefined
   bundledOnly.value = false
   query.value = ''
   marketSource.value = ''
   resetDiscovery()
   closeVersions()
-  clearTimeout(timer)
-  void poll()
 })
 watch(profile, resetDiscovery)
 watch(hasMarketTab, available => {
@@ -904,18 +516,6 @@ watch([agent, profile, tab, runtimeMode], () => {
   void load()
 })
 watch(
-  () => listing.value?.runtime?.id,
-  (value, previous) => {
-    if (value !== previous) closeVersions()
-  }
-)
-watch([query, bundledOnly], () => {
-  page.value = 1
-})
-watch(pages, value => {
-  page.value = Math.min(page.value, value)
-})
-watch(
   () => auth.requestSignal,
   () => {
     packageSpec.value = ''
@@ -923,13 +523,8 @@ watch(
     npmSearch.value = ''
     npmOffset.value = 0
     catalogReads.invalidate()
-    taskWrites.invalidate()
     runtimeWrites.invalidate()
-    cancelWrites.invalidate()
-    taskRequest?.abort()
-    clearTimeout(timer)
     listing.value = undefined
-    task.value = undefined
     runtimeToken.value = ''
     error.value = ''
     resetDiscovery()
@@ -942,40 +537,9 @@ onMounted(() => {
   void poll()
 })
 onUnmounted(() => {
-  taskRequest?.abort()
   runtimeToken.value = ''
-  clearTimeout(timer)
 })
 
-function runtimeEntries(entry: PluginEntry) {
-  const ids = new Set(
-    listing.value?.runtime?.bundles
-      .find(bundle => bundle.name === entry.name)
-      ?.rows.map(row => row.entryId)
-      .filter(Boolean)
-  )
-  return listing.value?.runtime?.entries.filter(component => ids.has(component.entryId)) ?? []
-}
-function phaseName(phase: string | null) {
-  const names: Record<string, string> = {
-    pending: '等待中',
-    loading: '加载中',
-    active: '运行中',
-    failed: '加载失败',
-    unloading: '卸载中'
-  }
-  return phase ? (names[phase] ?? phase) : '未运行'
-}
-function requirementText(requirements: Record<string, string>) {
-  return Object.entries(requirements)
-    .map(([name, range]) => `${name} ${range}`)
-    .join('；')
-}
-function closeVersions() {
-  versionReads.invalidate()
-  versionTarget.value = undefined
-  versions.value = undefined
-}
 function updateVersion(version: string) {
   if (versionTarget.value) operate('update', versionTarget.value, version)
 }
@@ -995,17 +559,6 @@ function repairProfile() {
         )
       )
   })
-}
-function checkVersions(entry: PluginEntry) {
-  closeVersions()
-  versionTarget.value = entry
-  return versionReads.run(
-    signal => pluginsApi.versions(entry.name, listing.value?.runtime?.id ?? '', signal),
-    result => {
-      versions.value = result
-    },
-    report
-  )
 }
 function changeRuntime(write: (signal: AbortSignal) => Promise<unknown>, afterWrite?: () => void) {
   if (connecting.value) return

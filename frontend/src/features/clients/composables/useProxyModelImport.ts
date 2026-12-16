@@ -18,16 +18,19 @@ export function useProxyModelImport(
   const importing = ref(false)
 
   async function importModels<T>(
-    kind: ApiTab,
-    buildModel: (id: string, defaults: ProtocolDefaults) => T,
-    replaceModels: (models: T[]) => void
+    provider: { models?: T[] } | null,
+    kind: ApiTab | null,
+    buildModel: (id: string, defaults: ProtocolDefaults) => T
   ) {
-    if (importing.value) return
+    if (importing.value || !provider || !kind) return
     return runWithBusy(
       importing,
       async () => {
         const modelIds = await fetchProxyModelIds(kind)
-        const count = importProxyModels(kind, modelIds, buildModel, replaceModels)
+        // 写回发起导入时的草稿，避免请求期间切换选择后覆盖另一家供应商。
+        const count = importProxyModels(kind, modelIds, buildModel, models => {
+          provider.models = models
+        })
         reportSuccess('已导入本代理 ' + kind + ' 分组的 ' + count + ' 个模型（已替换原有模型）')
       },
       error => {

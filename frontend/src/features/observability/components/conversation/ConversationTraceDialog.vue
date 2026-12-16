@@ -38,9 +38,7 @@
       :highlight-request-id="highlightRequestId"
       @inspect="inspect"
     />
-    <AppDialog v-model="detailOpen" title="请求流量详情" size="xl">
-      <RequestLogDetail v-if="detailOpen" :request-id="inspectedRequestId" @locate="inspect" />
-    </AppDialog>
+    <RequestLogDialog v-model="inspectedRequestId" @locate="inspect" />
   </AppDialog>
 </template>
 
@@ -54,7 +52,7 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import ContextTrend from '@/features/observability/components/context/ContextTrend.vue'
 import ConversationExportButton from '@/features/observability/components/conversation/ConversationExportButton.vue'
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
-import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
+import RequestLogDialog from '@/features/observability/components/log-panels/RequestLogDialog.vue'
 import { provideLogSession } from '@/features/observability/composables/useLogSession'
 import { summaryVersion } from '@/features/observability/stores/logs'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
@@ -66,7 +64,6 @@ const groupKey = computed(() => `${props.conversation.apiKind.toLowerCase()}:${p
 const version = ref(0)
 const highlightRequestId = ref('')
 const fullscreen = ref(false)
-const detailOpen = ref(false)
 const inspectedRequestId = ref('')
 
 async function refresh() {
@@ -79,7 +76,7 @@ const { start: startAutoRefresh } = useAutoRefresh(
     // 定位历史时暂停刷新，普通刷新保留已加载的分页。
     await logs.loadRounds()
   },
-  computed(() => !visible.value || detailOpen.value || logs.roundsLoading || logs.anchored),
+  computed(() => !visible.value || !!inspectedRequestId.value || logs.roundsLoading || logs.anchored),
   3000
 )
 onMounted(startAutoRefresh)
@@ -89,9 +86,8 @@ async function locate(requestId: string) {
   highlightRequestId.value = requestId
 }
 function inspect(requestId: string) {
-  if (!detailOpen.value) highlightRequestId.value = requestId
+  if (!inspectedRequestId.value) highlightRequestId.value = requestId
   inspectedRequestId.value = requestId
-  detailOpen.value = true
 }
 watch(
   () => logs.requests,
@@ -111,7 +107,7 @@ watch(
   () => {
     logs.reset()
     highlightRequestId.value = ''
-    detailOpen.value = false
+    inspectedRequestId.value = ''
     fullscreen.value = false
     void refresh()
   },

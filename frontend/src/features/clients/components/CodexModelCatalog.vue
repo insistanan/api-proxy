@@ -22,7 +22,7 @@
           variant="tonal"
           prepend-icon="mdi-plus"
           :disabled="catalogBusy"
-          @click="openModelForm()"
+          @click="editor?.openModelForm()"
           >新增模型</UiButton
         >
       </div>
@@ -41,58 +41,14 @@
         项与模型目录不一致。同步后未定制的内置模型更新为官方版本，已定制和自定义的模型保持不变。
       </UiAlert>
 
-      <section class="agent-config-callout mb-4">
-        <div class="agent-config-callout__title">
-          <UiIcon size="18">mdi-lightning-bolt</UiIcon>
-          默认模型
-        </div>
-        <div class="grid grid-cols-12 gap-4">
-          <UiSelect
-            v-model="defaultModel"
-            searchable
-            class="min-w-0 col-span-12 sm:col-span-5"
-            :items="modelOptions"
-            item-title="title"
-            item-value="value"
-            label="model"
-            :disabled="catalogBusy || !selectableModels.length"
-          />
-          <UiSelect
-            v-model="defaultEffort"
-            class="min-w-0 col-span-12 sm:col-span-4"
-            :items="effortOptions"
-            label="推理强度"
-            :hint="defaultPersistentMode ? 'Persistent 模式已接管推理强度' : undefined"
-            :disabled="catalogBusy || !defaultModel || defaultPersistentMode"
-          />
-          <div class="min-w-0 col-span-12 sm:col-span-3 flex items-end">
-            <UiButton
-              color="primary"
-              prepend-icon="mdi-content-save"
-              :loading="activeWrite?.type === 'setDefault'"
-              :disabled="!defaultModel || !defaultDirty || (catalogBusy && activeWrite?.type !== 'setDefault')"
-              block
-              @click="saveDefault"
-            >
-              {{ defaultDirty ? '写入 config.toml' : '已是当前默认' }}
-            </UiButton>
-          </div>
-          <div class="min-w-0 col-span-12 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border/60 pt-3">
-            <UiSwitch
-              v-model="defaultFastMode"
-              label="Fast 模式"
-              :hint="defaultFastHint"
-              :disabled="defaultModeDisabled"
-            />
-            <UiSwitch
-              v-model="defaultPersistentMode"
-              label="Persistent 模式"
-              :hint="defaultPersistentHint"
-              :disabled="defaultModeDisabled"
-            />
-          </div>
-        </div>
-      </section>
+      <CodexDefaultModel
+        ref="defaultEditor"
+        :saved="savedDefault"
+        :models="selectableModels"
+        :busy="catalogBusy"
+        :saving="activeWrite?.type === 'setDefault'"
+        @save="writeDefault"
+      />
 
       <template v-if="models.length">
         <div class="mb-3 flex flex-wrap items-center gap-3">
@@ -223,7 +179,7 @@
                   variant="text"
                   title="编辑"
                   :disabled="catalogBusy"
-                  @click="openModelForm(model)"
+                  @click="editor?.openModelForm(model)"
                 />
                 <UiButton
                   v-if="!model.builtin"
@@ -246,112 +202,39 @@
       </template>
       <UiAlert v-else type="info">尚未登记自定义模型。</UiAlert>
 
-      <AppDialog
-        v-model="form.visible"
-        :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'"
-        size="lg"
-        :confirm="{
-          text: form.editing ? '保存修改' : '新增模型',
-          icon: 'mdi-content-save',
-          loading: activeWrite?.type === 'upsert',
-          disabled: !formValid
-        }"
-        :cancel-action="requestCloseForm"
-        @confirm="saveModel"
-      >
-        <UiAlert v-if="editingBuiltin && !editingBuiltin.builtinModified" type="info" class="mb-4">
-          这是 Codex 内置模型。保存修改后将保留你的设置，不再随 Codex 官方更新；之后可在列表中恢复官方版本。
-        </UiAlert>
-        <div class="grid grid-cols-12 gap-4">
-          <div class="min-w-0 col-span-12 sm:col-span-6">
-            <UiInput
-              v-if="!form.editing"
-              v-model.trim="form.slug"
-              label="Slug"
-              density="comfortable"
-              placeholder="例如 my-deepseek"
-              :error-messages="slugError"
-            />
-            <UiInput v-else v-model="form.slug" label="Slug" density="comfortable" disabled />
-          </div>
-          <UiInput
-            v-model.trim="form.displayName"
-            class="min-w-0 col-span-12 sm:col-span-6"
-            label="显示名称"
-            density="comfortable"
-            placeholder="留空则使用 slug"
-          />
-          <UiInput v-model.trim="form.description" class="min-w-0 col-span-12" label="描述" density="comfortable" />
-          <div class="min-w-0 col-span-12 sm:col-span-6">
-            <UiInput
-              v-model.number="form.contextWindow"
-              type="number"
-              label="上下文窗口（tokens）"
-              density="comfortable"
-              min="1"
-            />
-            <div class="mt-2 flex flex-wrap gap-1">
-              <UiButton
-                v-for="preset in CONTEXT_PRESETS"
-                :key="preset"
-                size="x-small"
-                variant="outlined"
-                :active="form.contextWindow === preset"
-                @click="form.contextWindow = preset"
-              >
-                {{ formatContextWindow(preset) }}
-              </UiButton>
-            </div>
-          </div>
-          <UiSelect
-            v-model="form.defaultReasoningLevel"
-            class="min-w-0 col-span-12 sm:col-span-6"
-            :items="formReasoningLevels"
-            label="默认推理档位"
-            :disabled="!formReasoningLevels.length"
-          />
-          <div class="min-w-0 col-span-12 flex flex-wrap items-center gap-x-6 gap-y-2">
-            <UiSwitch v-model="form.supportsImage" label="图片输入" />
-            <UiSwitch v-model="form.supportsFast" label="Fast 模式" hint="开放 /fast 与 service_tier = fast" />
-            <UiSwitch v-model="form.supportsPersistent" label="Persistent 模式" hint="支持长任务持续运行档位" />
-          </div>
-        </div>
-      </AppDialog>
+      <CodexModelEditor ref="editor" :settings="settings" :saving="activeWrite?.type === 'upsert'" @save="saveModel" />
     </div>
   </UiCard>
-  <DraftGuard :dirty="(form.visible && formDirty) || defaultDirty" :busy="writing" />
+  <DraftGuard :dirty="!!defaultEditor?.dirty || !!editor?.dirty" :busy="writing" />
   <ConfirmDialog v-bind="confirmDialog" />
 </template>
 
 <script setup lang="ts">
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
-import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiTable from '@/shared/ui/data/Table.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiSelect from '@/shared/ui/select/Select.vue'
-// 模型目录（models.json）管理面板。
-// 数据来源：
-// - catalogModels：models.json 的全部条目（内置复制品 builtin=true + 自定义条目）
-// - builtinModels：动态获取的 Codex 内置清单（codex debug models，visibility=list 才在 Codex /models 中可见）
-// 默认模型下拉 = 内置清单（list）+ 自定义条目；内置清单获取失败时退回 catalog 全量。
-// 新增表单默认值（图片=开、上下文=200000、默认档位=high），
-// 其余元数据由后端固定骨架生成（推理档位 low/high/max、priority=99、search_tool=false），
-// 指令模板（model_messages）由后端从内置清单复制，满足 Codex 0.144+ 的硬性校验。
-// 写入成功后父页面静默刷新 settings，本组件不重建，列表展开、筛选与未写入的默认模型选择保持不变。
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { CodexCatalogModel, CodexSettings, SaveCodexModelCatalog } from '@/types'
 import { clientConfigApi } from '@/api/clients'
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useToast } from '@/shared/composables/useToast'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
-import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
-import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import {
+  PERSISTENT_EFFORT,
+  formatContextWindow,
+  type CodexDefaultSelection
+} from '@/features/clients/utils/codexCatalog'
+import CodexModelEditor from '@/features/clients/components/CodexModelEditor.vue'
+import CodexDefaultModel from '@/features/clients/components/CodexDefaultModel.vue'
+
+const editor = ref<InstanceType<typeof CodexModelEditor>>()
+const defaultEditor = ref<InstanceType<typeof CodexDefaultModel>>()
 
 const { showToast } = useToast()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
@@ -361,17 +244,11 @@ const emit = defineEmits<{ saved: []; busy: [busy: boolean] }>()
 
 const models = computed(() => props.settings?.catalogModels ?? [])
 
-const PERSISTENT_EFFORT = 'persistent'
 const isFastServiceTier = (tier?: string) => {
   const normalized = (tier ?? '').trim().toLowerCase()
   return normalized === 'fast' || normalized === 'priority'
 }
 
-const defaultModel = ref('')
-const defaultEffort = ref('')
-const defaultFastMode = ref(false)
-const defaultPersistentMode = ref(false)
-const savedDefault = reactive({ model: '', effort: '', fastMode: false, persistentMode: false })
 type CatalogRowAction = 'setDefault' | 'resetBuiltin' | 'delete'
 type CatalogWrite =
   | { type: 'upsert' | 'setDefault' | 'syncBuiltin' }
@@ -384,7 +261,7 @@ const catalogBusy = computed(() => writing.value || props.blocked)
 function reportWriteError(error: unknown, operation: string) {
   const committed = error instanceof ApiError && error.committed
   if (committed) {
-    closeForm()
+    editor.value?.closeForm()
     emit('saved')
   }
   showToast(
@@ -402,30 +279,6 @@ const KIND_FILTERS = [
   { title: '内置', value: 'builtin' },
   { title: '自定义', value: 'custom' }
 ] as const
-
-// 新增模型时后端骨架固定支持的常规推理档位（与后端 codexDefaultReasoningLevels 一致）。
-const CREATE_REASONING_LEVELS = ['low', 'high', 'max']
-// 新增表单默认值。
-const CREATE_DEFAULTS = {
-  slug: '',
-  displayName: '',
-  description: '',
-  supportsImage: true,
-  supportsFast: false,
-  supportsPersistent: false,
-  contextWindow: 200000,
-  defaultReasoningLevel: 'high'
-}
-const CONTEXT_PRESETS = [128000, 200000, 272000, 400000, 500000, 1000000]
-
-const form = reactive({
-  revision: '',
-  visible: false,
-  editing: false,
-  ...CREATE_DEFAULTS
-})
-
-const slugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 const filteredModels = computed(() => {
   const keyword = query.value.trim().toLowerCase()
@@ -451,158 +304,19 @@ const selectableModels = computed<CodexCatalogModel[]>(() => {
   return [...builtinList, ...extra].sort((a, b) => a.slug.localeCompare(b.slug))
 })
 
-const modelOptions = computed(() =>
-  selectableModels.value.map(model => ({
-    title: model.displayName ? `${model.slug}（${model.displayName}）` : model.slug,
-    value: model.slug
-  }))
-)
-
-const selectedDefaultModel = computed(() => selectableModels.value.find(model => model.slug === defaultModel.value))
-
-const effortOptions = computed(() => [
-  { title: '跟随模型默认', value: '' },
-  ...(selectedDefaultModel.value?.reasoningLevels ?? [])
-    .filter(level => level !== PERSISTENT_EFFORT)
-    .map(level => ({ title: level, value: level }))
-])
-
-const defaultFastSupported = computed(() => !!selectedDefaultModel.value?.supportsFast)
-const defaultPersistentSupported = computed(() => !!selectedDefaultModel.value?.supportsPersistent)
-const defaultModeDisabled = computed(() => catalogBusy.value || !defaultModel.value)
-const defaultFastHint = computed(() => {
-  if (!defaultModel.value) return ''
-  if (defaultFastMode.value && !defaultFastSupported.value) return '保存时同步为该模型启用 Fast'
-  return 'service_tier = fast'
-})
-const defaultPersistentHint = computed(() => {
-  if (!defaultModel.value) return ''
-  if (defaultPersistentMode.value && !defaultPersistentSupported.value) return '保存时同步为该模型启用 Persistent'
-  return 'model_reasoning_effort = persistent'
-})
-
-const defaultDirty = computed(
-  () =>
-    defaultModel.value !== savedDefault.model ||
-    defaultFastMode.value !== savedDefault.fastMode ||
-    defaultPersistentMode.value !== savedDefault.persistentMode ||
-    (!defaultPersistentMode.value && defaultEffort.value !== savedDefault.effort)
-)
-
-const editingBuiltin = computed(() =>
-  form.editing ? models.value.find(model => model.slug === form.slug && model.builtin) : undefined
-)
-
-const formReasoningLevels = computed(() => {
-  const base = form.editing
-    ? (models.value.find(model => model.slug === form.slug)?.reasoningLevels ?? []).filter(
-        level => level !== PERSISTENT_EFFORT
-      )
-    : CREATE_REASONING_LEVELS
-  return form.supportsPersistent ? [...base, PERSISTENT_EFFORT] : base
-})
-
-const slugError = computed(() => {
-  if (!form.slug) return ''
-  if (!slugPattern.test(form.slug)) return '仅支持字母、数字、点、下划线和连字符，且以字母或数字开头'
-  if (props.settings?.builtinModels.some(model => model.slug === form.slug))
-    return '该 slug 属于 Codex 内置模型，请换一个'
-  if (models.value.some(model => model.slug === form.slug)) return '该 slug 已存在，请直接编辑'
-  return ''
-})
-
-const formValid = computed(() => {
-  if (!slugPattern.test(form.slug)) return false
-  if (!form.editing && slugError.value) return false
-  if (!form.contextWindow || form.contextWindow <= 0) return false
-  return form.defaultReasoningLevel !== ''
-})
-
-watch(
-  () => form.supportsPersistent,
-  enabled => {
-    if (!enabled && form.defaultReasoningLevel === PERSISTENT_EFFORT) {
-      form.defaultReasoningLevel = formReasoningLevels.value.includes('high')
-        ? 'high'
-        : (formReasoningLevels.value[0] ?? '')
-    }
-  }
-)
-
-watch(defaultModel, slug => {
-  const model = selectableModels.value.find(item => item.slug === slug)
-  if (!model) return
-  if (defaultEffort.value && !model.reasoningLevels.includes(defaultEffort.value)) {
-    defaultEffort.value = ''
-  }
-  if (!model.supportsFast) {
-    defaultFastMode.value = false
-  }
-  if (!model.supportsPersistent) {
-    defaultPersistentMode.value = false
+const savedDefault = computed<CodexDefaultSelection>(() => {
+  const current = selectableModels.value.find(item => item.slug === props.settings?.model)
+  const effort = props.settings?.modelReasoningEffort ?? ''
+  return {
+    model: current?.slug ?? '',
+    persistentMode: effort === PERSISTENT_EFFORT,
+    effort: effort !== PERSISTENT_EFFORT && current?.reasoningLevels.includes(effort) ? effort : '',
+    fastMode: isFastServiceTier(props.settings?.serviceTier)
   }
 })
-
-// 只在 config.toml 的默认模型、推理强度或服务层级变化时回填下拉，避免其它写入覆盖尚未写入的选择。
-watch(
-  [
-    () => props.settings?.model ?? '',
-    () => props.settings?.modelReasoningEffort ?? '',
-    () => props.settings?.serviceTier ?? '',
-    selectableModels
-  ],
-  ([model, effort, serviceTier]) => {
-    if (!props.settings) return
-    const preserveDraft = defaultDirty.value
-    const current = selectableModels.value.find(item => item.slug === model)
-    savedDefault.model = current ? model : ''
-    savedDefault.persistentMode = effort === PERSISTENT_EFFORT
-    savedDefault.effort = effort !== PERSISTENT_EFFORT && current?.reasoningLevels.includes(effort) ? effort : ''
-    savedDefault.fastMode = isFastServiceTier(serviceTier)
-    if (preserveDraft) return
-    defaultModel.value = savedDefault.model
-    defaultEffort.value = savedDefault.effort
-    defaultFastMode.value = savedDefault.fastMode
-    defaultPersistentMode.value = savedDefault.persistentMode
-  },
-  { immediate: true }
-)
 
 const canSetDefault = (model: CodexCatalogModel) =>
   props.settings?.model !== model.slug && selectableModels.value.some(item => item.slug === model.slug)
-
-const { dirty: formDirty, markSaved: rememberModel } = useDraftSnapshot(() => form)
-function openModelForm(model?: CodexCatalogModel) {
-  const draft = model ?? CREATE_DEFAULTS
-  Object.assign(form, {
-    revision: props.settings?.catalogRevision ?? '',
-    visible: true,
-    editing: model !== undefined,
-    slug: draft.slug,
-    displayName: draft.displayName,
-    description: draft.description,
-    supportsImage: draft.supportsImage,
-    supportsFast: draft.supportsFast,
-    supportsPersistent: draft.supportsPersistent,
-    contextWindow: draft.contextWindow,
-    defaultReasoningLevel: draft.defaultReasoningLevel
-  })
-  rememberModel()
-}
-
-const closeForm = () => {
-  form.visible = false
-}
-
-function requestCloseForm() {
-  if (!formDirty.value) return closeForm()
-  askConfirm({
-    title: '放弃模型修改',
-    message: `放弃“${form.slug || '新模型'}”未保存的修改？默认模型选择会保留。`,
-    confirmText: '放弃修改',
-    action: closeForm
-  })
-}
 
 const writeErrors: Record<SaveCodexModelCatalog['action'], string> = {
   upsert: '保存模型失败',
@@ -630,32 +344,16 @@ async function writeCatalog(
     activeWrite.value = undefined
   }
 }
-const saveModel = () =>
-  writeCatalog(
-    { type: 'upsert' },
-    {
-      revision: form.revision,
-      action: 'upsert',
-      slug: form.slug,
-      displayName: form.displayName,
-      description: form.description,
-      supportsImage: form.supportsImage,
-      supportsFast: form.supportsFast,
-      supportsPersistent: form.supportsPersistent,
-      contextWindow: form.contextWindow,
-      defaultReasoningLevel: form.defaultReasoningLevel
-    },
-    form.editing ? `已保存 ${form.slug}` : `已新增 ${form.slug}`,
-    closeForm
-  )
+
+function saveModel(payload: SaveCodexModelCatalog, message: string) {
+  return writeCatalog({ type: 'upsert' }, payload, message, () => editor.value?.closeForm())
+}
 
 const writeDefault = (
-  slug: string,
-  effort: string,
-  fastMode: boolean,
-  persistentMode: boolean,
+  { model: slug, effort, fastMode, persistentMode }: CodexDefaultSelection,
   operation: CatalogWrite = { type: 'setDefault' }
 ) => {
+  if (!slug) return
   const payload: SaveCodexModelCatalog = {
     action: 'setDefault',
     slug,
@@ -675,26 +373,21 @@ const writeDefault = (
   return writeCatalog(operation, payload, `默认模型已设为 ${slug}`)
 }
 
-const saveDefault = () => {
-  if (defaultModel.value) {
-    return writeDefault(defaultModel.value, defaultEffort.value, defaultFastMode.value, defaultPersistentMode.value)
-  }
-}
-
 function rowBusy(model: CodexCatalogModel, action: CatalogRowAction) {
   const current = activeWrite.value
   return current?.type === 'row' && current.slug === model.slug && current.action === action
 }
 
 const setDefaultTo = (model: CodexCatalogModel) => {
-  const persistentMode = savedDefault.persistentMode && model.supportsPersistent
-  const effort = !persistentMode && model.reasoningLevels.includes(savedDefault.effort) ? savedDefault.effort : ''
-  const fastMode = savedDefault.fastMode && model.supportsFast
-  return writeDefault(model.slug, effort, fastMode, persistentMode, {
-    type: 'row',
-    slug: model.slug,
-    action: 'setDefault'
-  })
+  // 列表快捷操作只继承已保存的选项，不能顺带写入上方的未保存草稿。
+  const saved = savedDefault.value
+  const persistentMode = saved.persistentMode && model.supportsPersistent
+  const effort = !persistentMode && model.reasoningLevels.includes(saved.effort) ? saved.effort : ''
+  const fastMode = saved.fastMode && model.supportsFast
+  return writeDefault(
+    { model: model.slug, effort, fastMode, persistentMode },
+    { type: 'row', slug: model.slug, action: 'setDefault' }
+  )
 }
 
 const resetBuiltin = (model: CodexCatalogModel) => {
@@ -732,17 +425,8 @@ const deleteModel = (model: CodexCatalogModel) => {
         { type: 'row', slug: model.slug, action: 'delete' },
         { action: 'delete', slug: model.slug, revision },
         `已删除 ${model.slug}`,
-        () => {
-          if (form.visible && form.editing && form.slug === model.slug) closeForm()
-        }
+        () => editor.value?.closeIfEditing(model.slug)
       )
   })
-}
-
-const formatContextWindow = (value: number) => {
-  if (value >= 1048576 && value % 1048576 === 0) return `${value / 1048576}M`
-  if (value >= 1000000 && value % 1000000 === 0) return `${value / 1000000}M`
-  if (value >= 1000 && value % 1000 === 0) return `${value / 1000}K`
-  return value.toLocaleString()
 }
 </script>

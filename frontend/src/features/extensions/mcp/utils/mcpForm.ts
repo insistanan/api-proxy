@@ -9,6 +9,11 @@ export const AGENT_OPTIONS: { key: McpAgentKey; label: string }[] = [
   { key: 'dsh', label: 'DSH' }
 ]
 
+export const sourceLabels = (sources: McpAgentKey[]) =>
+  AGENT_OPTIONS.filter(agent => sources.includes(agent.key))
+    .map(agent => agent.label)
+    .join('、')
+
 export interface McpFormState {
   name: string
   transport: McpTransport

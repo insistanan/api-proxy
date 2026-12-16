@@ -1,117 +1,26 @@
 <template>
   <section class="space-y-4" aria-label="本机会话">
     <UiAlert v-if="deleting" type="info" role="status">正在备份并处理会话，请等待完成后再切换页面。</UiAlert>
-    <template v-if="!selected">
-      <div class="flex flex-wrap items-center gap-3">
-        <UiSelect v-model="project" label="项目目录" :items="projectOptions" class="min-w-60 flex-1" />
-        <UiToggleGroup v-model="grouping"
-          ><UiButton value="project">按项目</UiButton><UiButton value="time">按时间</UiButton></UiToggleGroup
-        >
-        <UiButton variant="tonal" :loading="loading" @click="loadList(true)">刷新</UiButton>
-        <span class="text-sm text-muted-foreground" role="status">共 {{ total }} 个会话 · 每页 50 个</span>
-      </div>
-      <p class="text-xs text-muted-foreground">读取后端所在机器的原生历史，容器需挂载数据目录。</p>
-      <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
-      <details v-if="sources.length" class="rounded-control border border-border p-3 text-sm">
-        <summary class="cursor-pointer">
-          数据来源<span v-if="sourceErrors"> · {{ sourceErrors }} 项问题</span>
-        </summary>
-        <div v-for="source in sources" :key="source.path" class="mt-2 break-all">
-          <span>{{ source.path }} · {{ source.exists ? '已发现' : '不存在或不可读' }}</span>
-          <p v-for="(notice, index) in source.errors" :key="index" class="text-destructive">{{ notice }}</p>
-          <p v-if="source.errorCount > source.errors.length" class="text-muted-foreground">
-            另有 {{ source.errorCount - source.errors.length }} 项问题，详情仅保留前 32 项。
-          </p>
-        </div>
-      </details>
-      <div
-        v-if="loading && !sessions.length"
-        class="rounded-card border border-border bg-card p-8 text-center text-muted-foreground"
-        role="status"
-      >
-        正在读取会话摘要，首次扫描可能需要片刻…
-      </div>
-      <div
-        v-if="!loading && !error && !sessions.length"
-        class="rounded-card border border-border bg-card p-8 text-center text-muted-foreground"
-      >
-        没有匹配的本机会话
-      </div>
-      <div v-if="total > 50" class="flex flex-wrap items-center justify-between gap-3 text-sm">
-        <span
-          >第 {{ listPage }} / {{ listPages }} 页 · {{ listOffset + 1 }}–{{
-            Math.min(listOffset + sessions.length, total)
-          }}
-          / {{ total }}</span
-        >
-        <div class="flex gap-2">
-          <UiButton size="small" variant="outlined" :disabled="loading || listPage <= 1" @click="changePage(-1)"
-            >上一页</UiButton
-          ><UiButton size="small" variant="outlined" :disabled="loading || listPage >= listPages" @click="changePage(1)"
-            >下一页</UiButton
-          >
-        </div>
-      </div>
-      <div v-for="group in groups" :key="group.name" class="overflow-hidden rounded-card border border-border">
-        <details :open="groupOpen(group.name)" class="group/history" @toggle="rememberGroup(group.name, $event)">
-          <summary class="flex cursor-pointer items-center justify-between gap-3 bg-muted/50 px-4 py-3 font-medium">
-            <span class="min-w-0 truncate" :title="group.name">{{ group.name }}</span
-            ><span class="shrink-0 text-sm text-muted-foreground"
-              >本页 {{ group.items.length }} 个<span v-if="grouping === 'project'">
-                · 项目共 {{ projects[group.project] ?? group.items.length }} 个</span
-              ></span
-            >
-          </summary>
-          <article
-            v-for="session in group.items"
-            :key="session.key"
-            class="flex flex-wrap items-center gap-3 border-t border-border bg-card px-4 py-3 hover:bg-muted/30"
-          >
-            <button
-              type="button"
-              class="min-w-40 flex-1 rounded-control text-left focus-visible:outline-2 focus-visible:outline-ring"
-              :data-session-key="session.key"
-              @click="open(session)"
-            >
-              <strong class="block truncate">{{ session.title }}</strong
-              ><span class="mt-1 block truncate text-sm text-muted-foreground">{{
-                session.summary || session.project || session.id
-              }}</span
-              ><span class="mt-2 block font-mono text-xs text-muted-foreground"
-                >{{ session.id }} · {{ formatShortDateTime(session.updated) }}</span
-              >
-            </button>
-            <div class="flex shrink-0 flex-wrap items-center gap-1">
-              <UiButton
-                v-if="session.resume"
-                size="small"
-                variant="text"
-                @click="copyText(session.resume, '恢复命令已复制')"
-                >复制恢复命令</UiButton
-              ><UiButton
-                v-else
-                size="small"
-                variant="text"
-                :title="session.resumeReason"
-                @click="copyText(session.id, '会话 ID 已复制')"
-                >复制会话 ID</UiButton
-              ><UiButton size="small" variant="text" @click="open(session)">阅读</UiButton
-              ><UiButton size="small" variant="text" color="error" :disabled="deleting" @click="removeSession(session)"
-                >安全删除</UiButton
-              >
-            </div>
-          </article>
-        </details>
-      </div>
-      <div v-if="total > 50" class="flex items-center justify-end gap-3 text-sm">
-        <UiButton size="small" variant="outlined" :disabled="loading || listPage <= 1" @click="changePage(-1)"
-          >上一页</UiButton
-        ><span>{{ listPage }} / {{ listPages }}</span
-        ><UiButton size="small" variant="outlined" :disabled="loading || listPage >= listPages" @click="changePage(1)"
-          >下一页</UiButton
-        >
-      </div>
-    </template>
+    <HistorySessionList
+      v-if="!selected"
+      v-model:project="project"
+      v-model:grouping="grouping"
+      v-model:opened-groups="openedGroups"
+      :sessions="sessions"
+      :sources="sources"
+      :projects="projects"
+      :error="error"
+      :loading="loading"
+      :deleting="deleting"
+      :total="total"
+      :offset="listOffset"
+      :page="listPage"
+      :pages="listPages"
+      @refresh="loadList(true)"
+      @open="open"
+      @remove="removeSession"
+      @update:page="changePage"
+    />
     <template v-else>
       <div class="flex flex-wrap items-center gap-3">
         <UiButton variant="text" @click="close(true)">返回列表</UiButton>
@@ -226,13 +135,13 @@
             {{ turn.ordinal }}. {{ turn.title }}
           </button>
           <p v-if="!filteredTurns.length" class="text-sm text-muted-foreground">没有匹配的目录项</p>
-          <div v-if="turnPages > 1" class="mt-3 flex flex-wrap items-center justify-between gap-1 text-xs">
-            <UiButton size="x-small" variant="text" :disabled="turnPage <= 1" @click="turnPage--">上一页</UiButton
-            ><span>{{ turnPage }} / {{ turnPages }}</span
-            ><UiButton size="x-small" variant="text" :disabled="turnPage >= turnPages" @click="turnPage++"
-              >下一页</UiButton
-            >
-          </div>
+          <UiPagination
+            v-if="turnPages > 1"
+            v-model="turnPage"
+            :length="turnPages"
+            class="mt-3"
+            aria-label="对话目录分页"
+          />
         </aside>
       </div>
     </template>
@@ -258,17 +167,18 @@ import type {
   LocalAgent,
   LocalSession
 } from '@/types/agent-history'
-import { localHistory } from '@/features/clients/history/service'
+import { HISTORY_LIST_PAGE_SIZE, localHistory } from '@/features/clients/history/service'
 import HistoryContent from '@/features/clients/history/components/HistoryContent.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
+import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
-import UiSelect from '@/shared/ui/select/Select.vue'
+import HistorySessionList from '@/features/clients/history/components/HistorySessionList.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { ApiError, apiErrorText } from '@/shared/services/http'
-import { formatDateTime, formatShortDateTime } from '@/shared/utils/datetime'
+import { formatShortDateTime } from '@/shared/utils/datetime'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useAuthStore } from '@/shared/stores/auth'
@@ -306,14 +216,8 @@ const openedGroups = ref<Record<string, boolean>>({}),
   project = ref(''),
   total = ref(0),
   listOffset = ref(0)
-const listPage = computed(() => Math.floor(listOffset.value / 50) + 1),
-  listPages = computed(() => Math.max(1, Math.ceil(total.value / 50)))
-const projectOptions = computed(() => [
-  { title: '全部项目', value: '' },
-  ...Object.entries(projects.value)
-    .filter(([path]) => path)
-    .map(([path, count]) => ({ title: `${path} · ${count}`, value: path }))
-])
+const listPage = computed(() => Math.floor(listOffset.value / HISTORY_LIST_PAGE_SIZE) + 1),
+  listPages = computed(() => Math.max(1, Math.ceil(total.value / HISTORY_LIST_PAGE_SIZE)))
 const turnQuery = ref(''),
   turnPage = ref(1)
 const matches = ref<HistoryMatch[]>([]),
@@ -336,28 +240,6 @@ const filteredTurns = computed(() => {
 })
 const turnPages = computed(() => Math.max(1, Math.ceil(filteredTurns.value.length / 100)))
 const visibleTurns = computed(() => filteredTurns.value.slice((turnPage.value - 1) * 100, turnPage.value * 100))
-const sourceErrors = computed(() =>
-  sources.value.reduce((sum, source) => sum + Math.max(source.errorCount, source.errors.length), 0)
-)
-const groups = computed(() => {
-  const result = new Map<string, LocalSession[]>()
-  for (const session of sessions.value) {
-    const name =
-      grouping.value === 'project'
-        ? session.project || '未记录项目目录'
-        : formatDateTime(session.updated).split(' ')[0] || '未知日期'
-    const items = result.get(name) ?? []
-    items.push(session)
-    result.set(name, items)
-  }
-  return [...result].map(([name, items]) => ({ name, items, project: items[0]?.project ?? '' }))
-})
-function groupOpen(name: string) {
-  return openedGroups.value[name] ?? true
-}
-function rememberGroup(name: string, event: Event) {
-  openedGroups.value[name] = (event.target as HTMLDetailsElement).open
-}
 function roleName(role: string) {
   const names: Record<string, string> = { user: '你', assistant: 'Agent', tool: '工具', system: '系统' }
   return names[role] ?? role
@@ -406,15 +288,15 @@ function loadList(refresh = false) {
       total.value = result.total
       if (refresh) emit('changed')
       if (listOffset.value >= result.total && listOffset.value > 0) {
-        listOffset.value = Math.max(0, Math.ceil(result.total / 50) - 1) * 50
+        listOffset.value = (listPages.value - 1) * HISTORY_LIST_PAGE_SIZE
         void loadList()
       }
     },
     report
   )
 }
-function changePage(delta: number) {
-  listOffset.value = Math.max(0, Math.min(listPages.value - 1, listPage.value - 1 + delta)) * 50
+function changePage(pageNumber: number) {
+  listOffset.value = (pageNumber - 1) * HISTORY_LIST_PAGE_SIZE
   void loadList()
   window.scrollTo({ top: 0, behavior: 'instant' })
 }
