@@ -413,10 +413,16 @@ export interface BlockedLogSecret {
   placeholder: string
   found: boolean
   original?: string
+  kind?: 'mask' | 'audit'
 }
 
 export interface BlockedLogSecrets {
   secrets: BlockedLogSecret[]
+}
+
+export interface AddBlockedLogAllowlistResponse {
+  added: boolean
+  entry: string
 }
 
 export interface CommandAIReview {

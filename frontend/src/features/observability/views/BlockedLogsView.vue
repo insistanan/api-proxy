@@ -61,17 +61,12 @@
     </BlockedLogsTable>
 
     <BlockedLogDetailDialog v-model="detailDialog" :selected-log="selectedLog" :loading="detailLoading" />
-    <AppDialog v-model="secretDialog" title="脱敏原文" size="md">
+    <AppDialog v-model="secretDialog" :title="secretDialogTitle" size="md">
       <UiProgress v-if="secretLoading" indeterminate color="primary" />
       <UiAlert v-else-if="secretError" type="error">{{ secretError }}</UiAlert>
-      <ul v-else class="secret-list">
-        <li v-for="item in secretItems" :key="item.placeholder">
-          <code v-if="item.found">{{ item.original }}</code>
-          <span v-else class="text-sm text-muted-foreground">映射已过期或不存在</span>
-        </li>
-      </ul>
+      <BlockedLogSecretList v-else-if="secretItems.length" :items="secretItems" />
       <p v-if="!secretLoading && !secretError && !secretItems.length" class="text-sm text-muted-foreground">
-        这条记录没有可还原的脱敏占位符。
+        这条记录没有可查看的原文。
       </p>
       <template #actions>
         <UiButton variant="text" @click="secretDialog = false">关闭</UiButton>
@@ -117,11 +112,13 @@ import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import BlockedLogsFilters from '@/features/observability/components/blocked-logs/BlockedLogsFilters.vue'
 import BlockedLogsTable from '@/features/observability/components/blocked-logs/BlockedLogsTable.vue'
 import BlockedLogDetailDialog from '@/features/observability/components/blocked-logs/BlockedLogDetailDialog.vue'
+import BlockedLogSecretList from '@/features/observability/components/blocked-logs/BlockedLogSecretList.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import {
   commandDecisionKey,
   parseBlockedLogSnippet,
+  revealSecretFieldLabel,
   type BlockedLogGroupDetailState,
   type DisplayedBlockedLogEntry
 } from '@/features/observability/utils/blockedLogPresentation'
@@ -245,7 +242,9 @@ const resetFilters = () => {
 const secretDialog = ref(false)
 const secretLoading = ref(false)
 const secretError = ref('')
+const secretEntryMode = ref('')
 const secretItems = ref<BlockedLogSecret[]>([])
+const secretDialogTitle = computed(() => revealSecretFieldLabel(secretEntryMode.value))
 const secretReads = useLatestLoad(secretLoading)
 watch(
   secretDialog,
@@ -253,12 +252,14 @@ watch(
     if (!open) {
       secretReads.invalidate()
       secretItems.value = []
+      secretEntryMode.value = ''
     }
   },
   { flush: 'sync' }
 )
 
 const openSecret = (entry: BlockedLogEntry) => {
+  secretEntryMode.value = parseBlockedLogSnippet(entry.promptSnippet).mode
   secretDialog.value = true
   secretItems.value = []
   secretError.value = ''
@@ -266,10 +267,10 @@ const openSecret = (entry: BlockedLogEntry) => {
     signal => observabilityApi.revealBlockedLogSecrets(entry.id, signal),
     response => {
       secretItems.value = response.secrets || []
-      if (!secretItems.value.length) secretError.value = '这条记录没有可还原的脱敏占位符'
+      if (!secretItems.value.length) secretError.value = '这条记录没有可查看的原文'
     },
     cause => {
-      secretError.value = cause instanceof Error ? cause.message : '查看脱敏原文失败'
+      secretError.value = cause instanceof Error ? cause.message : '查看原文失败'
     }
   )
 }

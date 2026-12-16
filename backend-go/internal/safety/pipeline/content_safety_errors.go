@@ -16,8 +16,11 @@ type ContentSafetyError struct {
 	// 非命令类拦截为空）。与 Snippet 中的嵌入展示互补，结构化字段。
 	Command     string
 	CommandHash string
-	AIReview    *sensitive.CommandAIReview
-	audited     bool
+	// MaskRef 是拦截原文在独立加密审计表（或既有脱敏映射表）中的引用标识，
+	// 仅供管理台按需解密查看，不返回给代理客户端。
+	MaskRef  string
+	AIReview *sensitive.CommandAIReview
+	audited  bool
 }
 
 // ContentSafetyHookError 表示内容安全基础设施自身失败，而不是策略命中。

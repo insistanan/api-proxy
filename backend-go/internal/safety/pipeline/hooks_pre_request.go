@@ -228,6 +228,7 @@ type contentSafetySnapshot struct {
 	credential *sensitive.CredentialDetector
 	custom     *sensitive.CustomDetector
 	memo       safetyDetectionMemo
+	knownClean knownCleanMemo
 }
 
 type contentSafetyPreRequestHook struct {
@@ -307,6 +308,11 @@ func (h *contentSafetyPreRequestHook) Run(ctx context.Context, metadata HookCont
 		return result, err
 	}
 	if !changed {
+		result.Prompts = prompts
+		return result, nil
+	}
+	if patched, ok := patchChangedSegments(result.RequestBody, segments); ok {
+		result.RequestBody = patched
 		result.Prompts = prompts
 		return result, nil
 	}

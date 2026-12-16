@@ -56,6 +56,61 @@ func (p *segmentSafetyPass) recordMasks() error {
 	return nil
 }
 
+const maxAuditRefsPerEvent = 16
+
+// recordAuditSecretRefs 将阻断或审计命中的原文批量写入独立加密审计表，返回换行分隔的引用串。
+// 该引用仅用于管理台按需解密查看，绝不写入 redaction_mappings 或授予会话还原权限。
+func recordAuditSecretRefs(ctx context.Context, store *sensitive.MappingStore, matches []sensitive.RedactionMatch) (string, error) {
+	if store == nil || len(matches) == 0 {
+		return "", nil
+	}
+	seen := make(map[string]struct{}, min(len(matches), maxAuditRefsPerEvent))
+	refs := make([]string, 0, min(len(matches), maxAuditRefsPerEvent))
+	for _, match := range matches {
+		if match.Original == "" {
+			continue
+		}
+		if _, dup := seen[match.Original]; dup {
+			continue
+		}
+		seen[match.Original] = struct{}{}
+		ref, err := store.PutAuditSecret(ctx, match.Original, match.Type)
+		if err != nil {
+			return "", err
+		}
+		if ref != "" {
+			refs = append(refs, ref)
+			if len(refs) >= maxAuditRefsPerEvent {
+				break
+			}
+		}
+	}
+	return strings.Join(refs, "\n"), nil
+}
+
+func collectMaskAuditRefs(vault *sensitive.Vault, matches []sensitive.RedactionMatch) string {
+	if vault == nil || len(matches) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, min(len(matches), maxAuditRefsPerEvent))
+	refs := make([]string, 0, min(len(matches), maxAuditRefsPerEvent))
+	for _, match := range matches {
+		ref := vault.AuditPlaceholder(match.Original)
+		if ref == "" {
+			continue
+		}
+		if _, dup := seen[ref]; dup {
+			continue
+		}
+		seen[ref] = struct{}{}
+		refs = append(refs, ref)
+		if len(refs) >= maxAuditRefsPerEvent {
+			break
+		}
+	}
+	return strings.Join(refs, "\n")
+}
+
 // 同一片段每条规则保留一次命中，审计摘要与映射引用分开处理。
 func recordSafetyMatches(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, matches []sensitive.RedactionMatch, digest *segmentDigest) error {
 	if len(matches) == 0 || mode == "" || mode == config.ContentSafetyModeBlock {
@@ -67,16 +122,20 @@ func recordSafetyMatches(ctx context.Context, metadata HookContext, recorder Blo
 		}
 		return nil
 	}
-	seen := make(map[string]struct{}, len(matches))
+	ruleOrder := make([]string, 0, len(matches))
+	ruleGroups := make(map[string][]sensitive.RedactionMatch, len(matches))
+	for _, detected := range matches {
+		if _, exists := ruleGroups[detected.Rule]; !exists {
+			ruleOrder = append(ruleOrder, detected.Rule)
+		}
+		ruleGroups[detected.Rule] = append(ruleGroups[detected.Rule], detected)
+	}
 	contentHash := digest.hash(sourceText)
 	var safeContext string
 	contextPrepared := false
-	for _, detected := range matches {
-		hit := detectionHit(detected, blockType)
-		if _, exists := seen[hit.rule]; exists {
-			continue
-		}
-		seen[hit.rule] = struct{}{}
+	for _, rule := range ruleOrder {
+		group := ruleGroups[rule]
+		hit := detectionHit(group[0], blockType)
 		eventKey := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%x", blockType, mode, segment.Source, segment.Path, hit.rule, contentHash)
 		if metadata.safetyEventSeen(eventKey) {
 			continue
@@ -99,9 +158,15 @@ func recordSafetyMatches(ctx context.Context, metadata HookContext, recorder Blo
 		}
 		var ref string
 		if mode == config.ContentSafetyModeMask && metadata.auditBatch != nil {
-			ref = metadata.redactionVault.AuditPlaceholder(detected.Original)
+			ref = collectMaskAuditRefs(metadata.redactionVault, group)
 			if blockType == sensitive.BlockTypeSensitiveInfo {
 				hit.reveal = "[个人信息已脱敏]"
+			}
+		} else {
+			var err error
+			ref, err = recordAuditSecretRefs(ctx, metadata.auditStore, group)
+			if err != nil {
+				return fmt.Errorf("写入内容安全%s原文引用失败: %w", mode, err)
 			}
 		}
 		if err := recordSafetyEvent(ctx, metadata, recorder, eventKey, sensitive.BlockedLog{

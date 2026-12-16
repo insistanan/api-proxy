@@ -41,6 +41,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/blocked-logs", adminlogs.GetBlockedLogs(a.blockedStore, a.conversationRegistry))
 	apiGroup.GET("/blocked-logs/:id", adminlogs.GetBlockedLog(a.blockedStore))
 	apiGroup.GET("/blocked-logs/:id/secrets", adminlogs.RevealBlockedLogSecrets(a.blockedStore, a.mappingStore))
+	apiGroup.POST("/blocked-logs/allowlist", adminlogs.AddBlockedLogAllowlist(a.cfgManager))
 	apiGroup.DELETE("/blocked-logs/:id", adminlogs.DeleteBlockedLog(a.blockedStore))
 	apiGroup.DELETE("/blocked-logs", adminlogs.ClearBlockedLogs(a.blockedStore))
 	apiGroup.GET("/logs/dates", adminlogs.ListLogDates(a.logStore))

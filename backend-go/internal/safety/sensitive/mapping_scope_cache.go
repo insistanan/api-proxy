@@ -2,6 +2,7 @@ package sensitive
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -11,8 +12,11 @@ const (
 	scopeCacheTTL     = 5 * time.Minute
 )
 
+var nextScopeSnapshotID atomic.Uint64
+
 // 快照只属于一个映射库与一个授权版本；请求只读共享，增加映射时才复制。
 type scopeMappingSnapshot struct {
+	id            uint64
 	byOriginal    map[string]string
 	byPlaceholder map[string]string
 	bytes         int
@@ -91,6 +95,7 @@ func (c *scopeMappingCache) put(scope string, revision int64, expires time.Time,
 		c.entries = make(map[string]scopeCacheEntry)
 	}
 	snapshot := &scopeMappingSnapshot{
+		id:         nextScopeSnapshotID.Add(1),
 		byOriginal: v.byOriginal, byPlaceholder: v.byPlaceholder,
 		bytes: v.bytes, revision: revision, expires: expires,
 	}

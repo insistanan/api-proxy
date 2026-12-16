@@ -26,11 +26,17 @@ type SafetySegment struct {
 	Source   string
 	Path     string
 	Text     string
+	Original string
 	Mutable  bool
 	ToolName string
 	Field    string
 	// Signed 文本不能改写；命中必须阻断，避免破坏供应商签名。
-	Signed  bool
+	Signed bool
+	// NonPatchable 标记该片段无法安全走外层字节级 JSON 原地补丁（如二次解码的
+	// 嵌套 JSON 字符串，或路径中含 '.'/'['/']' 的对象键），修改后回退全量重编码。
+	NonPatchable bool
+	// Changed 标记本轮检测/脱敏实际修改了该片段的正文。
+	Changed bool
 	replace func(string)
 	commits []func() error
 }
@@ -68,6 +74,7 @@ func appendToolDefinitionSegments(segments *[]SafetySegment, protocol, path stri
 		}
 	case map[string]interface{}:
 		for _, key := range sortedMapKeys(typed) {
+			start := len(*segments)
 			switch key {
 			case "description", "title":
 				if text, ok := typed[key].(string); ok {
@@ -79,6 +86,11 @@ func appendToolDefinitionSegments(segments *[]SafetySegment, protocol, path stri
 				appendImmutableJSONSegment(segments, protocol, safetySourceSystem, path+"."+key, typed[key])
 			default:
 				appendToolDefinitionSegments(segments, protocol, path+"."+key, typed[key])
+			}
+			if strings.ContainsAny(key, ".[]") {
+				for i := start; i < len(*segments); i++ {
+					(*segments)[i].NonPatchable = true
+				}
 			}
 		}
 	}
@@ -199,6 +211,7 @@ func appendSafetySegmentWithTool(segments *[]SafetySegment, protocol, source, pa
 		Source:   source,
 		Path:     path,
 		Text:     value,
+		Original: value,
 		Mutable:  replace != nil,
 		ToolName: toolName,
 		replace:  replace,
@@ -235,6 +248,9 @@ func appendJSONSafetyValue(segments *[]SafetySegment, protocol, source, path, fi
 					setDecoded = func(updated interface{}) { decoded = updated }
 				}
 				appendJSONSafetyValue(segments, protocol, source, path, field, decoded, toolName, setDecoded)
+				for i := start; i < len(*segments); i++ {
+					(*segments)[i].NonPatchable = true
+				}
 				if replace != nil && len(*segments) > start {
 					last := &(*segments)[len(*segments)-1]
 					last.commits = append(last.commits, func() error {
@@ -260,15 +276,21 @@ func appendJSONSafetyValue(segments *[]SafetySegment, protocol, source, path, fi
 	case map[string]interface{}:
 		for _, key := range sortedMapKeys(typed) {
 			field := key
+			start := len(*segments)
 			// 键本身也可能是邮箱或其他已知原值，不能改名破坏工具 schema。
 			appendSafetySegmentWithTool(segments, protocol, source, path+".[key]", key, toolName, nil)
 			if replace == nil {
 				appendJSONSafetyValue(segments, protocol, source, path+"."+field, field, typed[field], toolName, nil)
-				continue
+			} else {
+				appendJSONSafetyValue(segments, protocol, source, path+"."+field, field, typed[field], toolName, func(masked interface{}) {
+					typed[field] = masked
+				})
 			}
-			appendJSONSafetyValue(segments, protocol, source, path+"."+field, field, typed[field], toolName, func(masked interface{}) {
-				typed[field] = masked
-			})
+			if strings.ContainsAny(field, ".[]") {
+				for i := start; i < len(*segments); i++ {
+					(*segments)[i].NonPatchable = true
+				}
+			}
 		}
 	case []interface{}:
 		for index := range typed {

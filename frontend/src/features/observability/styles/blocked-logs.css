@@ -199,10 +199,17 @@
 }
 
 .secret-list {
-  margin: 0;
-  padding-left: 1.1rem;
+  @apply m-0 p-0 list-none flex flex-col gap-2;
 }
-.secret-list code {
-  white-space: pre-wrap;
-  word-break: break-all;
+
+.secret-item {
+  @apply flex flex-wrap items-start justify-between gap-2 p-2.5 [border:1px_solid_var(--border)] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_28%,_transparent)];
+}
+
+.secret-item__code {
+  @apply flex-1 min-w-0 text-xs [font-family:ui-monospace,_SFMono-Regular,_Consolas,_monospace] whitespace-pre-wrap break-all;
+}
+
+.secret-item__actions {
+  @apply flex items-center gap-1 shrink-0;
 }

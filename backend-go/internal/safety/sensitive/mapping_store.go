@@ -192,7 +192,10 @@ func (s *MappingStore) initSchema() error {
 			return fmt.Errorf("初始化持久映射容量保护失败: %w", err)
 		}
 	}
-	return s.initScopeSchema()
+	if err := s.initScopeSchema(); err != nil {
+		return err
+	}
+	return s.initAuditSecretSchema()
 }
 
 func (s *MappingStore) purgeLoop() {
@@ -447,7 +450,7 @@ func (s *MappingStore) Purge() error {
 			return fmt.Errorf("清理超额映射失败: %w", err)
 		}
 	}
-	return nil
+	return s.purgeAuditSecrets(ctx, cutoff)
 }
 
 // RowCount 返回当前行数（测试与运维观测用）。

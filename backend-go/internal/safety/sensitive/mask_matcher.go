@@ -23,12 +23,34 @@ func (e *embeddedOriginalError) Error() string {
 
 // maskMatcher 按最长优先替换已登记原值，并要求原值两端落在标识符边界上。
 // 原值首尾若本身是标点，则该侧不要求边界。
-// 使用扁平数组紧凑 Trie + 根节点直接索引表，消除每节点的 map 哈希与内存开销。
+// 使用扁平数组紧凑 Trie + 根节点直接索引表 + 4-gram Bloom 位图预筛（复用
+// magpie 已知值扫描思想），对绝大多数无命中字节单条位运算直接跳过。
 type maskMatcher struct {
 	root        [256]int32 // 0 表示该首字节无登记原值，>0 直接指向深度 1 节点
 	nodes       []maskNode
 	edgeBytes   []byte
 	edgeTargets []int32
+	minLen      int
+	hasShort    bool
+	bloom       [1 << 11]uint64 // 131,072 bits (16 KiB) 4-gram 预筛位图
+}
+
+const maskBloomMinBytes = 4
+
+func maskFourGram(s string, i int) uint32 {
+	g := uint32(s[i]) | uint32(s[i+1])<<8 | uint32(s[i+2])<<16 | uint32(s[i+3])<<24
+	return (g * 2654435761) >> 15
+}
+
+func (m *maskMatcher) mayMatchAt(text string, index int) bool {
+	if m.hasShort {
+		return true
+	}
+	if index+maskBloomMinBytes > len(text) {
+		return false
+	}
+	g := maskFourGram(text, index)
+	return m.bloom[g>>6]&(1<<(g&63)) != 0
 }
 
 type maskNode struct {
@@ -56,9 +78,21 @@ type maskCandidate struct {
 
 func newMaskMatcher(byOriginal map[string]string) *maskMatcher {
 	buildNodes := make([]maskBuildNode, 1, max(1, len(byOriginal)*8))
+	minLen := 0
+	hasShort := false
+	var bloom [1 << 11]uint64
 	for original, placeholder := range byOriginal {
 		if original == "" {
 			continue
+		}
+		if minLen == 0 || len(original) < minLen {
+			minLen = len(original)
+		}
+		if len(original) < maskBloomMinBytes {
+			hasShort = true
+		} else {
+			g := maskFourGram(original, 0)
+			bloom[g>>6] |= 1 << (g & 63)
 		}
 		node := int32(0)
 		for index := 0; index < len(original); index++ {
@@ -94,6 +128,9 @@ func newMaskMatcher(byOriginal map[string]string) *maskMatcher {
 		nodes:       make([]maskNode, len(buildNodes)),
 		edgeBytes:   make([]byte, 0, totalEdges),
 		edgeTargets: make([]int32, 0, totalEdges),
+		minLen:      minLen,
+		hasShort:    hasShort,
+		bloom:       bloom,
 	}
 	for _, edge := range buildNodes[0].edges {
 		matcher.root[edge.b] = edge.next
@@ -117,9 +154,17 @@ func newMaskMatcher(byOriginal map[string]string) *maskMatcher {
 
 // replace 返回替换后的文本。长原值嵌入更长标识符时交给调用方扩大脱敏范围。
 func (m *maskMatcher) replace(text string) (string, error) {
+	if m.minLen == 0 || len(text) < m.minLen {
+		return text, nil
+	}
 	var out strings.Builder
 	last := 0
-	for index := 0; index < len(text); {
+	limit := len(text) - m.minLen + 1
+	for index := 0; index < limit; {
+		if !m.mayMatchAt(text, index) {
+			index++
+			continue
+		}
 		firstNode := m.root[text[index]]
 		if firstNode == 0 {
 			index++
@@ -134,7 +179,11 @@ func (m *maskMatcher) replace(text string) (string, error) {
 			continue
 		}
 		// 另一个原值可能起于当前命中内部并延伸到外部，交由区间合并保护完整并集。
-		for next := index + 1; next < end; next++ {
+		overlapLimit := min(end, limit)
+		for next := index + 1; next < overlapLimit; next++ {
+			if !m.mayMatchAt(text, next) {
+				continue
+			}
 			nextNode := m.root[text[next]]
 			if nextNode == 0 {
 				continue

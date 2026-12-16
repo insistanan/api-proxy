@@ -185,11 +185,15 @@
               creatable
               :disabled="!contentSafety.allowlist.enabled"
               label="放行字面量"
-              placeholder="例如 10.0.0.5、sk-demo-12345"
+              placeholder="例如 10.0.0.5、sk-demo-*、*@example.com"
               multiple
               closable-chips
               class="mt-3"
             />
+            <p class="mt-2 text-xs text-muted-foreground">
+              支持精确值或 <code>*</code> 通配符（如 <code>sk-demo-*</code>、<code>*@example.com</code>），不能单独填
+              <code>*</code>。
+            </p>
           </div>
 
           <div class="safety-group">

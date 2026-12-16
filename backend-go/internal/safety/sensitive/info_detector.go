@@ -197,6 +197,9 @@ func (d *InfoDetector) findAllWithPrefix(prefix, text string) []RedactionMatch {
 			continue
 		}
 		for _, candidate := range rule.find(prefix, text) {
+			if isInsideIDRun(text, candidate.start, candidate.end) {
+				continue
+			}
 			candidates = append(candidates, detectorHit[infoCandidate]{candidate, rule.name})
 		}
 	}

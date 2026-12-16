@@ -269,7 +269,7 @@ func DefaultContentSafetyConfig() ContentSafetyConfig {
 			Enabled:      false,
 			Mode:         ContentSafetyModeMask,
 			EnabledRules: []string{},
-			IPMaskScope:  SensitiveInfoIPMaskScopeAll,
+			IPMaskScope:  SensitiveInfoIPMaskScopePublic,
 		},
 		Credential: CredentialConfig{Enabled: false, EnabledRules: []string{}},
 		Whitelist: WhitelistConfig{

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -22,6 +23,7 @@ type segmentSafetyPass struct {
 	vault      *sensitive.Vault
 	prompts    *[]string
 	skipped    []bool
+	digests    []segmentDigest
 	matches    []sensitive.RedactionMatch
 	changed    bool
 	digest     segmentDigest
@@ -119,6 +121,7 @@ func newSegmentSafetyPass(
 		vault:    vault,
 		prompts:  prompts,
 		skipped:  make([]bool, len(segments)),
+		digests:  make([]segmentDigest, len(segments)),
 	}
 }
 
@@ -152,6 +155,7 @@ func (p *segmentSafetyPass) processSegment(segment *SafetySegment, index int) er
 	if err := p.applyCustomMatches(segment); err != nil {
 		return err
 	}
+	p.digests[index] = p.digest
 	if infoChecked && len(p.matches) > 0 {
 		if err := p.batch.Add(p.vault, segment.Text, p.matches); err != nil {
 			return err
@@ -241,6 +245,13 @@ func (p *segmentSafetyPass) applyDetection(segment *SafetySegment, kind string, 
 		if !custom {
 			safetyErr.Snippet = safetyHitSnippet("block", *segment, segment.Text, detectionHit(matches[0], kind))
 		}
+		maskRef, err := recordAuditSecretRefs(p.ctx, p.metadata.auditStore, matches)
+		if err != nil {
+			auditErr := fmt.Errorf("记录拦截原文审计引用失败: %w", err)
+			log.Printf("[ContentSafety] %v", auditErr)
+			return errors.Join(safetyErr, auditErr)
+		}
+		safetyErr.MaskRef = maskRef
 		return safetyErr
 	}
 	if mode == config.ContentSafetyModeMask {
@@ -266,8 +277,11 @@ func (p *segmentSafetyPass) maskSegment(segment *SafetySegment) error {
 	if err != nil {
 		return err
 	}
-	segment.Text = masked
-	p.changed = true
+	if masked != segment.Text {
+		segment.Text = masked
+		segment.Changed = true
+		p.changed = true
+	}
 	return nil
 }
 
@@ -295,13 +309,21 @@ func (p *segmentSafetyPass) verifyUnclassifiedRemnants(segment *SafetySegment, i
 }
 
 // applyKnownMask 全部检测结束后再覆盖已知原值，包含出现在较早片段和不同
-// 语境的同值。此步骤不缓存，后续轮次新识别出的秘密也必须重新保护旧历史。
+// 语境的同值。仅当本轮未产生任何新映射（Vault 仍只读共享同一会话快照）时，
+// 允许借助 knownCleanMemo 跳过历史无命中片段；一旦会话映射变化快照 ID 立即改变。
 // 随后回写可变片段并收集 user/system 提示词。
 func (p *segmentSafetyPass) applyKnownMask(segments []SafetySegment, originals []string, redactionEnabled bool) error {
 	if redactionEnabled {
+		if err := p.vault.Err(); err != nil {
+			return err
+		}
+		snapshotID := p.vault.KnownSnapshotID()
 		for index := range segments {
 			segment := &segments[index]
 			if p.skipped[index] {
+				continue
+			}
+			if snapshotID != 0 && segment.Text == originals[index] && p.snapshot.knownClean.isClean(snapshotID, originals[index], &p.digests[index]) {
 				continue
 			}
 			masked := p.vault.MaskKnown(originals[index])
@@ -309,16 +331,29 @@ func (p *segmentSafetyPass) applyKnownMask(segments []SafetySegment, originals [
 				return err
 			}
 			if masked == segment.Text {
+				if snapshotID != 0 && masked == originals[index] {
+					p.snapshot.knownClean.markClean(snapshotID, originals[index], &p.digests[index])
+				}
 				continue
 			}
 			if !segment.Mutable || segment.Signed {
+				var maskRef string
+				if p.metadata.auditStore != nil {
+					tokens := sensitive.AddedPlaceholders(originals[index], masked)
+					if len(tokens) > maxAuditRefsPerEvent {
+						tokens = tokens[:maxAuditRefsPerEvent]
+					}
+					maskRef = strings.Join(tokens, "\n")
+				}
 				return &ContentSafetyError{
 					BlockType: sensitive.BlockTypeSensitiveInfo,
 					RuleName:  "known_sensitive_immutable",
 					Snippet:   knownImmutableSnippet(*segment, originals[index], masked),
+					MaskRef:   maskRef,
 				}
 			}
 			segment.Text = masked
+			segment.Changed = true
 			p.changed = true
 		}
 	}

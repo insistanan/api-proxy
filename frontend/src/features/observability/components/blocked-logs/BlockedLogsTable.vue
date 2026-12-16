@@ -194,9 +194,9 @@
                     variant="tonal"
                     size="x-small"
                     color="primary"
-                    :aria-label="`查看脱敏原文 ${entry.id}`"
+                    :aria-label="`${revealSecretActionLabel(snippet.mode)} ${entry.id}`"
                     @click.stop="emit('reveal-secret', entry)"
-                    >查看脱敏原文</UiButton
+                    >{{ revealSecretActionLabel(snippet.mode) }}</UiButton
                   >
                   <span v-else-if="snippet.mode === 'mask'" class="text-xs text-muted-foreground">原文不可用</span>
                   <UiButton
@@ -271,6 +271,7 @@ import {
   groupAriaLabel,
   groupIdentityLabel,
   isDangerousCmdType,
+  revealSecretActionLabel,
   ruleLabel,
   type BlockedLogGroupDetailState,
   type DisplayedBlockedLogEntry

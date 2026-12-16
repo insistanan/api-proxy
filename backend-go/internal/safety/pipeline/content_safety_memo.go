@@ -26,6 +26,15 @@ func sha256String(text string) [sha256.Size]byte {
 	return sum
 }
 
+const (
+	// safetyMemoMinBytes 下调至 48 字节以覆盖常见短消息与工具参数，避免短字段每轮重复扫描。
+	safetyMemoMinBytes = 48
+	// safetyMemoMaxEntries 扩容至两代 32K 条（仅存 32B 摘要与偏移，不存原文），
+	// 防止长上下文多轮对话与多会话并发时频繁换代失效。
+	safetyMemoMaxEntries = 32768
+	safetyMemoMaxHits    = 131072
+)
+
 // 缓存只保存摘要、规则名和区间，不持有历史正文或原值。
 // 生命周期绑定不可变配置快照；两代容量同时受条目数与命中数约束。
 type safetyDetectionMemo struct {
@@ -33,6 +42,60 @@ type safetyDetectionMemo struct {
 	current  map[[32]byte][]sensitive.RedactionMatch
 	previous map[[32]byte][]sensitive.RedactionMatch
 	hits     int
+}
+
+// knownCleanMemo 缓存特定会话只读映射快照下"已知原值复查无命中且占位符校验通过"的
+// 历史文本摘要（借鉴 magpie sentMemo 思想）。仅在 Vault 只读共享未变更的会话快照
+// （snapshotID != 0）时使用；一旦本轮新识别出任意敏感值，snapshotID 归零自动旁路。
+type knownCleanMemo struct {
+	mu       sync.Mutex
+	current  map[[32]byte]struct{}
+	previous map[[32]byte]struct{}
+}
+
+func knownCleanKey(snapshotID uint64, sum [sha256.Size]byte) [sha256.Size]byte {
+	var buf [8 + sha256.Size]byte
+	binary.LittleEndian.PutUint64(buf[:8], snapshotID)
+	copy(buf[8:], sum[:])
+	return sha256.Sum256(buf[:])
+}
+
+func (m *knownCleanMemo) isClean(snapshotID uint64, text string, digest *segmentDigest) bool {
+	if snapshotID == 0 || len(text) < safetyMemoMinBytes {
+		return false
+	}
+	key := knownCleanKey(snapshotID, digest.hash(text))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.current[key]; ok {
+		return true
+	}
+	if _, ok := m.previous[key]; ok {
+		m.storeLocked(key)
+		return true
+	}
+	return false
+}
+
+func (m *knownCleanMemo) markClean(snapshotID uint64, text string, digest *segmentDigest) {
+	if snapshotID == 0 || len(text) < safetyMemoMinBytes {
+		return
+	}
+	key := knownCleanKey(snapshotID, digest.hash(text))
+	m.mu.Lock()
+	m.storeLocked(key)
+	m.mu.Unlock()
+}
+
+func (m *knownCleanMemo) storeLocked(key [32]byte) {
+	if _, exists := m.current[key]; exists {
+		return
+	}
+	if m.current == nil || len(m.current) >= safetyMemoMaxEntries {
+		m.previous = m.current
+		m.current = make(map[[32]byte]struct{})
+	}
+	m.current[key] = struct{}{}
 }
 
 type segmentDigest struct {
@@ -72,7 +135,7 @@ func memoCacheKey(kind byte, version int64, sum [sha256.Size]byte, field string)
 }
 
 func (m *safetyDetectionMemo) find(kind byte, field, text string, version int64, digest *segmentDigest, detect func() []sensitive.RedactionMatch) []sensitive.RedactionMatch {
-	if len(text) < 256 {
+	if len(text) < safetyMemoMinBytes {
 		return detect()
 	}
 	sum := digest.hash(text)
@@ -118,7 +181,7 @@ func (m *safetyDetectionMemo) storeLocked(key [32]byte, stored []sensitive.Redac
 	if _, exists := m.current[key]; exists {
 		return
 	}
-	if m.current == nil || len(m.current) >= 2048 || m.hits+len(stored) > 8192 {
+	if m.current == nil || len(m.current) >= safetyMemoMaxEntries || m.hits+len(stored) > safetyMemoMaxHits {
 		m.previous = m.current
 		m.current = make(map[[32]byte][]sensitive.RedactionMatch)
 		m.hits = 0

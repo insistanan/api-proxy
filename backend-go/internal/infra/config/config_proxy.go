@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"time"
 )
+
+var errAllowlistNoChange = errors.New("allowlist unchanged")
 
 func proxyConfigErrorf(format string, args ...interface{}) error {
 	return &ConfigError{Message: fmt.Sprintf(format, args...)}
@@ -351,7 +354,41 @@ func validateDangerousCmdAIGate(cmd DangerousCmdConfig) error {
 	return nil
 }
 
-// validateAllowlistConfig 校验字符串级放行字面量。
+// AddContentSafetyAllowlistEntry 将单条放行字面量（支持 '*' 通配符）幂等加入配置，
+// 并自动开启放行字面量开关。若条目已存在且开关已开启，则不触发磁盘写入。
+func (cm *ConfigManager) AddContentSafetyAllowlistEntry(entry string) (bool, error) {
+	if strings.TrimSpace(entry) == "" {
+		return false, proxyConfigErrorf("放行字面量不能为空或纯空白")
+	}
+	if len([]rune(entry)) > 256 {
+		return false, proxyConfigErrorf("单条放行字面量不能超过 256 个字符")
+	}
+	if strings.ContainsRune(entry, '*') && strings.Trim(entry, "*") == "" {
+		return false, proxyConfigErrorf("放行字面量不能仅包含通配符 '*'")
+	}
+	added := false
+	noChange := false
+	err := cm.mutateConfig(func(candidate *Config) error {
+		allow := &candidate.Settings.ContentSafety.Allowlist
+		exists := slices.Contains(allow.Entries, entry)
+		if exists && allow.Enabled {
+			noChange = true
+			return errAllowlistNoChange
+		}
+		allow.Enabled = true
+		if !exists {
+			allow.Entries = append(allow.Entries, entry)
+			added = true
+		}
+		return validateAllowlistConfig(*allow)
+	})
+	if noChange && errors.Is(err, errAllowlistNoChange) {
+		return false, nil
+	}
+	return added, err
+}
+
+// validateAllowlistConfig 校验字符串级放行字面量（支持 '*' 通配符）。
 func validateAllowlistConfig(allowlist AllowlistConfig) error {
 	if !allowlist.Enabled {
 		return nil
@@ -363,6 +400,9 @@ func validateAllowlistConfig(allowlist AllowlistConfig) error {
 		}
 		if len([]rune(entry)) > 256 {
 			return proxyConfigErrorf("单条放行字面量不能超过 256 个字符")
+		}
+		if strings.ContainsRune(entry, '*') && strings.Trim(entry, "*") == "" {
+			return proxyConfigErrorf("放行字面量不能仅包含通配符 '*'")
 		}
 		if _, exists := seen[entry]; exists {
 			return proxyConfigErrorf("放行字面量 %q 重复", entry)

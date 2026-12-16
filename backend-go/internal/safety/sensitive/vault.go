@@ -497,19 +497,32 @@ func (v *Vault) MaskKnown(text string) string {
 	return masked
 }
 
-// AddedPlaceholderTypes 按出现顺序返回 after 相对 before 新增占位符的类型（去重），
-// 审计据此说明命中了哪类已知值，不暴露原文。
-func AddedPlaceholderTypes(before, after string) []string {
+// AddedPlaceholders 按出现顺序返回 after 相对 before 新增的占位符列表（去重）。
+func AddedPlaceholders(before, after string) []string {
 	existing := make(map[string]struct{})
 	for _, token := range reservedPlaceholderPattern.FindAllString(before, -1) {
 		existing[token] = struct{}{}
 	}
 	seen := make(map[string]struct{})
-	var types []string
+	var tokens []string
 	for _, token := range reservedPlaceholderPattern.FindAllString(after, -1) {
 		if _, ok := existing[token]; ok {
 			continue
 		}
+		if _, ok := seen[token]; !ok {
+			seen[token] = struct{}{}
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
+// AddedPlaceholderTypes 按出现顺序返回 after 相对 before 新增占位符的类型（去重），
+// 审计据此说明命中了哪类已知值，不暴露原文。
+func AddedPlaceholderTypes(before, after string) []string {
+	seen := make(map[string]struct{})
+	var types []string
+	for _, token := range AddedPlaceholders(before, after) {
 		body := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(token, "MASKED_"), "_END"), "_PRESERVE_EXACTLY")
 		kind := body[:len(body)-len("_")-13]
 		if _, ok := seen[kind]; !ok {
@@ -547,6 +560,21 @@ func maskKnownText(matcher *maskMatcher, text string) (string, error) {
 	}
 	out.WriteString(piece)
 	return out.String(), nil
+}
+
+// KnownSnapshotID 返回当前 Vault 只读共享的会话映射快照 ID。
+// 一旦本轮新增了映射发生写时复制，或未使用会话快照，均返回 0，
+// 用于控制外层 knownCleanMemo 仅在已知集合完全不变时跳过重扫。
+func (v *Vault) KnownSnapshotID() uint64 {
+	if v == nil {
+		return 0
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if v.scopeSnapshot == nil {
+		return 0
+	}
+	return v.scopeSnapshot.id
 }
 
 // AuditPlaceholder 只返回请求内已建立的持久映射引用，不创建映射或授予恢复权限。

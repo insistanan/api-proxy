@@ -98,6 +98,8 @@ const ruleLabels: Record<string, string> = {
   id_card: '身份证号',
   email: '邮箱',
   ip_address: 'IP 地址',
+  bank_card: '银行卡号',
+  known_sensitive_immutable: '不可改写片段命中已知敏感值',
   destructive: '破坏性命令',
   download_execute: '远程下载执行',
   reverse_shell: '反弹 Shell',
@@ -113,6 +115,18 @@ export const ruleLabel = (value?: string) => (value ? ruleLabels[value] || value
 
 export const isDangerousCmdType = (value: BlockedLogType) =>
   value === 'dangerous_cmd' || value === 'dangerous_cmd_ai' || value === 'dangerous_cmd_allow'
+
+export const revealSecretActionLabel = (mode?: string) => {
+  if (mode === 'mask') return '查看脱敏原文'
+  if (mode === 'block') return '查看拦截原文'
+  return '查看命中原文'
+}
+
+export const revealSecretFieldLabel = (mode?: string) => {
+  if (mode === 'mask') return '脱敏原文'
+  if (mode === 'block') return '拦截原文'
+  return '命中原文'
+}
 
 export const commandDecisionKey = (conversationId: string, commandHash: string) => `${conversationId}\0${commandHash}`
 

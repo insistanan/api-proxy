@@ -31,18 +31,13 @@
           <dd>{{ disposition }}</dd>
         </template>
         <template v-if="snippet.mode === 'mask' && !selectedLog.canReveal">
-          <dt>脱敏原文</dt>
+          <dt>{{ revealFieldLabel }}</dt>
           <dd>此记录未关联原文</dd>
         </template>
         <template v-if="revealedSecrets.length">
-          <dt>脱敏原文</dt>
+          <dt>{{ revealFieldLabel }}</dt>
           <dd>
-            <ul class="secret-list">
-              <li v-for="item in revealedSecrets" :key="item.placeholder">
-                <code v-if="item.found">{{ item.original }}</code>
-                <span v-else class="text-muted-foreground">映射已过期或不存在</span>
-              </li>
-            </ul>
+            <BlockedLogSecretList :items="revealedSecrets" />
           </dd>
         </template>
         <template v-if="snippet.path">
@@ -104,9 +99,9 @@
       </dd>
     </dl>
     <template #actions>
-      <UiButton v-if="selectedLog?.canReveal" variant="tonal" color="primary" :loading="revealing" @click="reveal"
-        >查看脱敏原文</UiButton
-      >
+      <UiButton v-if="selectedLog?.canReveal" variant="tonal" color="primary" :loading="revealing" @click="reveal">{{
+        revealActionLabel
+      }}</UiButton>
       <UiButton variant="text" @click="open = false">关闭</UiButton>
     </template>
   </AppDialog>
@@ -119,6 +114,7 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
+import BlockedLogSecretList from '@/features/observability/components/blocked-logs/BlockedLogSecretList.vue'
 import type { BlockedLogEntry, BlockedLogSecret } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import {
@@ -129,6 +125,8 @@ import {
   formatBlockedLogTime,
   isDangerousCmdType,
   parseBlockedLogSnippet,
+  revealSecretActionLabel,
+  revealSecretFieldLabel,
   ruleLabel
 } from '@/features/observability/utils/blockedLogPresentation'
 
@@ -137,6 +135,8 @@ const props = defineProps<{ selectedLog: BlockedLogEntry | null; loading: boolea
 const snippet = computed(() => parseBlockedLogSnippet(props.selectedLog?.promptSnippet))
 const dispositionLabels: Record<string, string> = { block: '已阻断', mask: '已脱敏', audit: '仅审计' }
 const disposition = computed(() => dispositionLabels[snippet.value.mode])
+const revealActionLabel = computed(() => revealSecretActionLabel(snippet.value.mode))
+const revealFieldLabel = computed(() => revealSecretFieldLabel(snippet.value.mode))
 const revealedSecrets = ref<BlockedLogSecret[]>([])
 const revealing = ref(false)
 const revealError = ref('')
@@ -155,9 +155,9 @@ const reveal = async () => {
     const response = await observabilityApi.revealBlockedLogSecrets(id)
     if (!open.value || id !== props.selectedLog?.id) return
     revealedSecrets.value = response.secrets
-    if (!revealedSecrets.value.length) revealError.value = '这条记录没有可还原的脱敏占位符'
+    if (!revealedSecrets.value.length) revealError.value = '这条记录没有可查看的原文'
   } catch (error) {
-    revealError.value = error instanceof Error ? error.message : '查看脱敏原文失败'
+    revealError.value = error instanceof Error ? error.message : '查看原文失败'
   } finally {
     revealing.value = false
   }

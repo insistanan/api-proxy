@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/conversation"
+	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
@@ -154,8 +156,8 @@ func GetBlockedLog(store *sensitive.BlockedStore) gin.HandlerFunc {
 	}
 }
 
-// RevealBlockedLogSecrets 仅查询本次命中关联的本地映射，片段中的其他占位符不参与还原。
-// 拦截记录本身不保存密钥，只能查仍在本地映射库中的占位符。
+// RevealBlockedLogSecrets 仅查询本次命中关联的本地映射或拦截原文加密表，片段中的其他占位符不参与还原。
+// 拦截记录本身不保存明文，只能按本次落库的引用标识在本地加密库中按需解密。
 func RevealBlockedLogSecrets(store *sensitive.BlockedStore, mappings *sensitive.MappingStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := parseBlockedLogID(c)
@@ -178,18 +180,55 @@ func RevealBlockedLogSecrets(store *sensitive.BlockedStore, mappings *sensitive.
 		c.Header("Cache-Control", "no-store")
 		secrets := make([]gin.H, 0, 1)
 		if entry.CanReveal {
-			lookup, err := mappings.LookupPlaceholder(entry.MaskRef)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "读取脱敏映射失败"})
-				return
+			seen := make(map[string]struct{}, 2)
+			for _, rawRef := range strings.Split(entry.MaskRef, "\n") {
+				ref := strings.TrimSpace(rawRef)
+				if ref == "" {
+					continue
+				}
+				if _, dup := seen[ref]; dup {
+					continue
+				}
+				seen[ref] = struct{}{}
+				lookup, err := mappings.LookupRevealRef(ref)
+				if err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "读取脱敏映射失败"})
+					return
+				}
+				kind := "mask"
+				if strings.HasPrefix(ref, "AUDIT_") {
+					kind = "audit"
+				}
+				item := gin.H{"placeholder": ref, "found": lookup.Found, "kind": kind}
+				if lookup.Found {
+					item["original"] = lookup.Original
+				}
+				secrets = append(secrets, item)
 			}
-			item := gin.H{"placeholder": entry.MaskRef, "found": lookup.Found}
-			if lookup.Found {
-				item["original"] = lookup.Original
-			}
-			secrets = append(secrets, item)
 		}
 		c.JSON(http.StatusOK, gin.H{"secrets": secrets})
+	}
+}
+
+// AddBlockedLogAllowlist 从拦截/脱敏明细页一键将指定原文或通配模式加入内容安全放行列表。
+func AddBlockedLogAllowlist(cfgManager *config.ConfigManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if cfgManager == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "配置管理器未初始化"})
+			return
+		}
+		var req struct {
+			Entry string `json:"entry"`
+		}
+		if !common.BindJSON(c, &req, "无效的放行条目参数") {
+			return
+		}
+		added, err := cfgManager.AddContentSafetyAllowlistEntry(req.Entry)
+		if err != nil {
+			common.WriteSaveError(c, "添加到放行列表失败", err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"added": added, "entry": req.Entry})
 	}
 }
 

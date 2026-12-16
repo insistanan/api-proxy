@@ -4,15 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
+	"log"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
@@ -98,13 +100,21 @@ func scanResponseCredentials(ctx context.Context, metadata HookContext, recorder
 			settings.SensitiveData.Mode, segment, segment.Text, matches, &segmentDigest{})
 	}
 	first := matches[0]
-	return &ContentSafetyError{
+	safetyErr := &ContentSafetyError{
 		BlockType: sensitive.BlockTypeCredential,
 		RuleName:  first.Rule,
 		Snippet: safetyHitSnippet("block", segment, segment.Text, safetyHit{
 			rule: first.Rule, start: first.Start, end: first.End, reveal: "[凭据已隐藏:" + first.Rule + "]",
 		}),
 	}
+	maskRef, err := recordAuditSecretRefs(ctx, metadata.auditStore, matches)
+	if err != nil {
+		auditErr := fmt.Errorf("记录响应拦截原文审计引用失败: %w", err)
+		log.Printf("[ContentSafety] %v", auditErr)
+		return errors.Join(safetyErr, auditErr)
+	}
+	safetyErr.MaskRef = maskRef
+	return safetyErr
 }
 
 // reviewDangerousMatch 对非流式响应中的危险命令命中做闸门审查。

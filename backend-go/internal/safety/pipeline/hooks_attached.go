@@ -175,6 +175,7 @@ func AttachHookPipeline(c requestContextSetter, pipeline *Pipeline, metadata Hoo
 		attached.vault = sensitive.NewVaultWithContext(lifecycleCtx)
 	}
 	attached.metadata.redactionVault = attached.vault
+	attached.metadata.auditStore = pipeline.mappingStore
 	c.Set(contentSafetyPipelineKey, attached)
 }
 
@@ -384,6 +385,7 @@ func (a *attachedHookPipeline) recordContentSafetyError(ctx context.Context, met
 		PromptSnippet:  safetyErr.Snippet,
 		Command:        safetyErr.Command,
 		CommandHash:    safetyErr.CommandHash,
+		MaskRef:        safetyErr.MaskRef,
 		ChannelName:    metadata.ChannelName,
 		Model:          metadata.Model,
 		RequestID:      metadata.RequestID,

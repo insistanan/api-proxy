@@ -162,6 +162,9 @@ func (d *CredentialDetector) FindAll(text string) []RedactionMatch {
 			if isCredentialPlaceholder(text[candidate.start:candidate.end]) {
 				continue
 			}
+			if isFilteredCredentialCandidate(text, candidate.start, candidate.end, rule.name) {
+				continue
+			}
 			candidates = append(candidates, detectorHit[credentialCandidate]{candidate, rule.name})
 		}
 	}
@@ -196,9 +199,11 @@ func (d *CredentialDetector) FindAll(text string) []RedactionMatch {
 	return matches
 }
 
-// FindField 保留结构化键的语境；明确的凭据字段整体覆盖，避免引号、空格截断秘密。
+// FindField 保留结构化键的语境；明确的凭据字段整体覆盖，避免引号、空格截断秘密，
+// 但先排除路径、时间戳、版本号、占位符、UUID 等明显非秘密值，降低结构化 JSON 误报。
 func (d *CredentialDetector) FindField(field, text string) []RedactionMatch {
-	if d != nil && d.enabled && text != "" && isLikelySecretAssignmentName(field) && reservedPlaceholderPattern.FindString(text) != text {
+	if d != nil && d.enabled && text != "" && isLikelySecretAssignmentName(field) &&
+		reservedPlaceholderPattern.FindString(text) != text && !isNonSecretStructuredFieldValue(field, text) {
 		for _, rule := range d.rules {
 			if rule.name == config.CredentialRuleNamedSecret {
 				return []RedactionMatch{{Type: credentialPlaceholderType(rule.name), Rule: rule.name, Original: text, Start: 0, End: len(text)}}
@@ -320,20 +325,22 @@ func findNamedSecretCandidates(text string) []credentialCandidate {
 		return nil
 	}
 	if hasCaseFoldSpecials(text) {
-		return namedSecretCandidatesFromIndices(text, namedSecretPattern.FindAllStringSubmatchIndex(text, -1))
+		result := namedSecretCandidatesFromIndices(text, namedSecretPattern.FindAllStringSubmatchIndex(text, -1))
+		if urlMatches := findURLQuerySecretCandidates(text); len(urlMatches) > 0 {
+			result = append(result, urlMatches...)
+		}
+		return result
 	}
 	spans := scanNamedSecretAssignments(text)
 	if len(spans) == 0 {
-		return nil
+		return findURLQuerySecretCandidates(text)
 	}
 	result := make([]credentialCandidate, 0, len(spans))
 	for _, span := range spans {
-		name := text[span.nameStart:span.nameEnd]
-		value := text[span.valueStart:span.valueEnd]
-		quoted := span.valueStart > 0 && (text[span.valueStart-1] == '"' || text[span.valueStart-1] == '\'')
-		if isLikelyNamedSecretValue(name, value, quoted) {
-			result = append(result, credentialCandidate{start: span.valueStart, end: span.valueEnd})
-		}
+		result = appendFilteredNamedSecret(result, text, span.nameStart, span.nameEnd, span.valueStart, span.valueEnd)
+	}
+	if urlMatches := findURLQuerySecretCandidates(text); len(urlMatches) > 0 {
+		result = append(result, urlMatches...)
 	}
 	return result
 }
@@ -344,12 +351,28 @@ func namedSecretCandidatesFromIndices(text string, indices [][]int) []credential
 		if len(index) < 6 || index[2] < 0 || index[4] < 0 {
 			continue
 		}
-		name := text[index[2]:index[3]]
-		value := text[index[4]:index[5]]
-		quoted := index[4] > 0 && (text[index[4]-1] == '"' || text[index[4]-1] == '\'')
-		if isLikelyNamedSecretValue(name, value, quoted) {
-			result = append(result, credentialCandidate{start: index[4], end: index[5]})
+		result = appendFilteredNamedSecret(result, text, index[2], index[3], index[4], index[5])
+	}
+	return result
+}
+
+func appendFilteredNamedSecret(result []credentialCandidate, text string, nameStart, nameEnd, valueStart, valueEnd int) []credentialCandidate {
+	name := text[nameStart:nameEnd]
+	value := text[valueStart:valueEnd]
+	quoted := valueStart > 0 && (text[valueStart-1] == '"' || text[valueStart-1] == '\'')
+	if !quoted && isNextFieldAssignment(text, valueStart, value) {
+		// 空值紧邻下一字段（如 UI_PASSWORD= UI_TOKEN=realSecret99）时跳过外层，
+		// 仅保留下一字段自身若命中的命名凭据，避免漏检相邻真实凭据。
+		for _, nested := range findNamedSecretCandidates(value) {
+			result = append(result, credentialCandidate{start: valueStart + nested.start, end: valueStart + nested.end})
 		}
+		return result
+	}
+	if isNonSecretAssignmentValue(text, valueStart, valueEnd, quoted) {
+		return result
+	}
+	if isLikelyNamedSecretValue(name, value, quoted) {
+		result = append(result, credentialCandidate{start: valueStart, end: valueEnd})
 	}
 	return result
 }
@@ -377,6 +400,10 @@ func findHighEntropyCandidates(text string) []credentialCandidate {
 	for _, span := range spans {
 		name := text[span.nameStart:span.nameEnd]
 		value := text[span.valueStart:span.valueEnd]
+		quoted := span.valueStart > 0 && (text[span.valueStart-1] == '"' || text[span.valueStart-1] == '\'')
+		if isNonSecretAssignmentValue(text, span.valueStart, span.valueEnd, quoted) {
+			continue
+		}
 		if isLikelySecretAssignmentName(name) && isLikelySecretValue(value) {
 			result = append(result, credentialCandidate{start: span.valueStart, end: span.valueEnd})
 		}
@@ -482,16 +509,20 @@ func isClearlyNonSecretAssignmentName(name string) bool {
 			return true
 		}
 	}
-	return normalized == "sha" || strings.HasPrefix(normalized, "sha_") || strings.HasSuffix(normalized, "_sha")
+	if normalized == "sha" || strings.HasPrefix(normalized, "sha_") || strings.HasSuffix(normalized, "_sha") {
+		return true
+	}
+	return isNonSecretMetadataFieldWords(splitFieldWords(name))
 }
 
 // isLikelySecretAssignmentName 将高熵检测限制在有明确秘密语义的字段。
 // 任意长随机字符串都可能是会话、消息或业务 ID，不能仅凭熵值判定为凭据。
 func isLikelySecretAssignmentName(name string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(name))
-	if normalized == "" || isClearlyNonSecretAssignmentName(normalized) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || isClearlyNonSecretAssignmentName(trimmed) {
 		return false
 	}
+	normalized := strings.ToLower(trimmed)
 	// 统一处理 snake_case、kebab-case、点号和驼峰字段名。
 	compact := secretNameCompactor.Replace(normalized)
 	for _, marker := range secretAssignmentMarkers {

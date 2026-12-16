@@ -31,6 +31,7 @@ type HookContext struct {
 	ChannelName        string
 	eventDeduper       *safetyEventDeduper
 	redactionVault     *sensitive.Vault
+	auditStore         *sensitive.MappingStore
 	preRequestSnapshot *contentSafetySnapshot
 	safetySettings     *config.ContentSafetyConfig
 	safetyRevision     uint64

@@ -20,7 +20,7 @@ export const defaultContentSafety = (): ContentSafetySettings => ({
     enabled: false,
     mode: 'mask',
     enabledRules: [],
-    ipMaskScope: 'all'
+    ipMaskScope: 'public'
   },
   credential: {
     enabled: false,
