@@ -7,6 +7,7 @@ export interface FreeChannelsConfig {
     enabled: boolean
     maxBranchConcurrency?: number
     models: string[]
+    manualOrder?: boolean
     syncedAt?: string
   }
 }
@@ -16,5 +17,9 @@ export const freeChannelsApi = {
   setBranchConcurrency: (maxBranchConcurrency: number) =>
     apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', { maxBranchConcurrency }),
   setEnabled: (enabled: boolean) => apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', { enabled }),
+  setModelOrder: (current: FreeChannelsConfig['kilo'], models: string[], automatic: boolean) =>
+    apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', {
+      modelOrder: { expectedModels: current.models, expectedManualOrder: !!current.manualOrder, models, automatic }
+    }),
   syncModels: () => apiRequest<FreeChannelsConfig>('/free-channels/kilo/models/sync', { method: 'POST' })
 }

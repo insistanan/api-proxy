@@ -174,6 +174,8 @@ async function save(explicit: boolean) {
       editing.value = false
       emit('refresh')
       emit('error', `配置已写入，请刷新核对，勿重复提交：${message}`)
+    } else if (props.channel.builtinProvider && free.reloadRequired) {
+      error.value = `请先刷新免费分组配置，核对分支上限。${message}`
     } else {
       error.value = `保存失败：${message}。可修正数字或按 Enter 重试。`
     }

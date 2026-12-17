@@ -1,6 +1,8 @@
 package config
 
 import (
+	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mar0ls/go-sysproxy"
+	"golang.org/x/net/http/httpproxy"
 )
 
 var errAllowlistNoChange = errors.New("allowlist unchanged")
@@ -103,8 +108,31 @@ func validateUpstreamProxyConfig(upstream *UpstreamConfig) error {
 
 // ResolveUpstreamProxyURL 解析渠道最终使用的代理地址；空字符串表示直连。
 func (cm *ConfigManager) ResolveUpstreamProxyURL(upstream *UpstreamConfig) (string, error) {
+	return cm.resolveUpstreamProxyURL(upstream, sysproxy.GetConfigContext)
+}
+
+func (cm *ConfigManager) resolveUpstreamProxyURL(
+	upstream *UpstreamConfig,
+	readSystemProxy func(context.Context) (sysproxy.ProxyConfig, error),
+) (string, error) {
 	if upstream == nil {
 		return "", proxyConfigErrorf("无法解析空渠道的代理配置")
+	}
+	if upstream.BuiltinProvider == "kilo" {
+		// 在选择连接池前读取，系统代理切换后下一次请求即可使用新地址。
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		settings, err := readSystemProxy(ctx)
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("读取系统代理超时: %w", ctx.Err())
+		}
+		if errors.Is(err, sysproxy.ErrProxyNotEnabled) || errors.Is(err, sysproxy.ErrProxyNotSet) {
+			return "", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("读取系统代理失败: %w", err)
+		}
+		return kiloProxyURL(upstream.BaseURL, settings)
 	}
 
 	switch normalizeProxyMode(upstream.ProxyMode) {
@@ -129,6 +157,29 @@ func (cm *ConfigManager) ResolveUpstreamProxyURL(upstream *UpstreamConfig) (stri
 	default:
 		return "", proxyConfigErrorf("不支持的渠道代理模式 %q", upstream.ProxyMode)
 	}
+}
+
+func kiloProxyURL(rawURL string, settings sysproxy.ProxyConfig) (string, error) {
+	proxy := cmp.Or(settings.HTTPS, settings.SOCKS)
+	if proxy == "" {
+		if settings.PAC != "" {
+			return "", errors.New("Kilo 暂不支持系统 PAC 脚本，请使用手动代理")
+		}
+		return "", nil
+	}
+	if err := ValidateProxyURL(proxy); err != nil {
+		return "", fmt.Errorf("系统代理地址无效: %w", err)
+	}
+	target, err := url.Parse(rawURL)
+	if err != nil {
+		return "", fmt.Errorf("解析 Kilo 地址失败: %w", err)
+	}
+	policy := httpproxy.Config{HTTPSProxy: proxy, NoProxy: strings.ReplaceAll(settings.NoProxy, ";", ",")}
+	selected, err := policy.ProxyFunc()(target)
+	if err != nil || selected == nil {
+		return "", err
+	}
+	return selected.String(), nil
 }
 
 func (cm *ConfigManager) GetSettings() SettingsConfig {

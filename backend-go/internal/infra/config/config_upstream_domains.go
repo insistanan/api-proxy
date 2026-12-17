@@ -53,7 +53,8 @@ type UpstreamScheduling struct {
 
 // UpstreamModelRouting 模型映射、默认模型与 Responses 链开关。
 type UpstreamModelRouting struct {
-	ModelMapping map[string][]string `json:"modelMapping,omitempty"` // 模型重定向：源模型 -> 目标模型列表（支持多个备选）
+	FreeModelManualOrder bool                `json:"-"`                      // 由免费分组共享配置生成
+	ModelMapping         map[string][]string `json:"modelMapping,omitempty"` // 模型重定向：源模型 -> 目标模型列表（支持多个备选）
 	// ModelMappingChannels 是 ModelMapping 的并列覆盖：源模型 -> 目标模型 -> 目标渠道稳定 ID。
 	ModelMappingChannels map[string]map[string]string `json:"modelMappingChannels,omitempty"`
 	// ModelMappingOrder 是 ModelMapping 源键的匹配顺序，越靠前优先级越高。

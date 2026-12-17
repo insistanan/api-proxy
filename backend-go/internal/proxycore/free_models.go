@@ -96,6 +96,10 @@ func rankFreeModels(upstream *config.UpstreamConfig, requested string, aggregate
 		if (left.model == explicit) != (right.model == explicit) {
 			return left.model == explicit
 		}
+		// 手动排序时只将显式指定的模型提前，其余候选保持共享清单的顺序。
+		if upstream.FreeModelManualOrder {
+			return false
+		}
 		// 自动选模由本网关执行；Kilo 的自动入口保留为末位候选或显式请求目标。
 		if (left.model == config.KiloAutoModelID) != (right.model == config.KiloAutoModelID) {
 			return right.model == config.KiloAutoModelID

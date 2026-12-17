@@ -15,7 +15,10 @@
               >
               <slot name="summary"></slot>
             </div>
-            <div class="flex items-center text-xs text-muted-foreground">自动选择：<code>free</code></div>
+            <div class="flex items-center gap-1 text-xs text-muted-foreground">
+              <code>free</code>
+              <span v-if="free.config">{{ free.config.kilo.manualOrder ? '按列表顺序' : '自动选模' }}</span>
+            </div>
           </div>
         </button>
         <div class="free-pool-actions">
@@ -31,8 +34,8 @@
             :variant="showGuide ? 'flat' : 'outlined'"
             color="primary"
             prepend-icon="mdi-refresh"
-            :disabled="loading || !free.config"
-            :loading="free.busy"
+            :disabled="blocked || !free.config || !!orderDraft"
+            :loading="free.busy && !savingOrder"
             @click="syncModels"
             >刷新模型列表</UiButton
           >
@@ -41,8 +44,8 @@
             v-else
             :model-value="free.config.kilo.enabled"
             label="启用"
-            :disabled="free.busy || loading"
-            :loading="free.busy || loading"
+            :disabled="blocked || !!orderDraft"
+            :loading="loading || (free.busy && !savingOrder)"
             @update:model-value="setEnabled"
           />
         </div>
@@ -74,9 +77,9 @@
         <p class="mt-2 text-xs text-muted-foreground">模型可用性与免费政策由 Kilo 决定。</p>
         <UiButton class="mt-3" size="small" variant="outlined" @click="dismissGuide">知道了</UiButton>
       </section>
-      <div v-if="!collapsed || error" class="free-pool-body">
-        <UiAlert v-if="error" type="error" class="mt-3" role="alert">
-          {{ error }}
+      <div v-if="!collapsed || error || free.reloadRequired" class="free-pool-body">
+        <UiAlert v-if="error || free.reloadRequired" type="error" class="mt-3" role="alert">
+          {{ error || '请刷新免费分组配置，核对当前生效的设置。' }}
           <template #append
             ><UiButton size="small" variant="outlined" :loading="loading" :disabled="free.busy" @click="load"
               >刷新配置</UiButton
@@ -85,7 +88,7 @@
         </UiAlert>
         <template v-if="free.config && !collapsed">
           <UiInput
-            v-if="free.config.kilo.models.length > 5"
+            v-if="free.config.kilo.models.length > 5 || filter"
             v-model="search"
             label="搜索免费模型"
             prepend-inner-icon="mdi-magnify"
@@ -94,18 +97,85 @@
             clearable
             class="mt-3"
           />
-          <ul class="free-models" aria-label="免费模型调用名称">
-            <li v-for="model in visibleModels" :key="model">
-              <code>{{ `free/${model}` }}</code>
-              <UiButton
-                icon="mdi-content-copy"
-                size="x-small"
-                variant="text"
-                :aria-label="`复制 free/${model}`"
-                @click="copyModel(model)"
-              />
-            </li>
-          </ul>
+          <div
+            v-if="free.config.kilo.models.length > 1 || free.config.kilo.manualOrder"
+            class="mt-2 flex flex-wrap items-center gap-2"
+          >
+            <span class="flex-1 text-xs text-muted-foreground" role="status">{{ orderHint }}</span>
+            <UiButton
+              v-if="orderDraft && !free.reloadRequired"
+              size="small"
+              variant="outlined"
+              :loading="savingOrder"
+              :disabled="blocked || !!filter"
+              @click="saveOrder(orderDraft)"
+              >保存顺序</UiButton
+            >
+            <UiButton
+              v-else-if="free.config.kilo.manualOrder && !orderDraft"
+              size="small"
+              variant="text"
+              :disabled="blocked"
+              @click="saveOrder(free.config.kilo.models, true)"
+              >恢复自动</UiButton
+            >
+          </div>
+          <draggable
+            tag="ol"
+            class="free-models"
+            aria-label="免费模型列表"
+            :model-value="visibleModels"
+            :item-key="modelKey"
+            :disabled="!canReorder"
+            handle=".free-model-handle"
+            :force-fallback="true"
+            :fallback-on-body="true"
+            :scroll-sensitivity="56"
+            :bubble-scroll="false"
+            ghost-class="opacity-40"
+            @update:model-value="saveOrder"
+          >
+            <template #item="{ element: model, index }">
+              <li class="free-model-row">
+                <span
+                  v-if="!filter && visibleModels.length > 1"
+                  class="free-model-handle"
+                  :class="canReorder ? 'cursor-grab active:cursor-grabbing' : 'opacity-50'"
+                  title="拖拽调整优先级"
+                  aria-hidden="true"
+                >
+                  <UiIcon size="18">mdi-drag-vertical</UiIcon>
+                  <span v-if="free.config?.kilo.manualOrder || orderDraft">{{ index + 1 }}</span>
+                </span>
+                <code>{{ `free/${model}` }}</code>
+                <template v-if="!filter && visibleModels.length > 1">
+                  <UiButton
+                    icon="mdi-chevron-up"
+                    size="x-small"
+                    variant="text"
+                    :aria-label="`上移 ${model}`"
+                    :disabled="!canReorder || index === 0"
+                    @click="moveModel(index, -1)"
+                  />
+                  <UiButton
+                    icon="mdi-chevron-down"
+                    size="x-small"
+                    variant="text"
+                    :aria-label="`下移 ${model}`"
+                    :disabled="!canReorder || index === visibleModels.length - 1"
+                    @click="moveModel(index, 1)"
+                  />
+                </template>
+                <UiButton
+                  icon="mdi-content-copy"
+                  size="x-small"
+                  variant="text"
+                  :aria-label="`复制 free/${model}`"
+                  @click="copyModel(model)"
+                />
+              </li>
+            </template>
+          </draggable>
           <p v-if="!free.config.kilo.models.length" class="py-2 text-xs">暂无免费模型，请刷新模型列表。</p>
           <p v-else-if="!visibleModels.length" class="text-xs text-muted-foreground py-2">没有匹配的模型。</p>
         </template>
@@ -121,7 +191,8 @@ import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import draggable from 'vuedraggable'
 import { ApiError } from '@/shared/services/http'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { useChannelStore } from '@/features/channels/stores/channel'
@@ -147,11 +218,50 @@ function dismissGuide() {
 }
 const error = ref('')
 const search = ref<string | null>('')
-const visibleModels = computed(() =>
-  (free.config?.kilo.models ?? []).filter(model =>
-    model.toLowerCase().includes((search.value ?? '').trim().toLowerCase())
-  )
+const filter = computed(() => (search.value ?? '').trim().toLowerCase())
+const orderDraft = ref<string[] | null>(null)
+const savingOrder = ref(false)
+const blocked = computed(() => loading.value || savingOrder.value || free.busy || free.reloadRequired)
+const visibleModels = computed(() => {
+  const models = orderDraft.value ?? free.config?.kilo.models ?? []
+  return models.filter(model => model.toLowerCase().includes(filter.value))
+})
+const canReorder = computed(() => !filter.value && !blocked.value && visibleModels.value.length > 1)
+const orderHint = computed(() => {
+  if (savingOrder.value) return '正在保存四个协议共用的模型顺序…'
+  if (orderDraft.value) return free.reloadRequired ? '请刷新配置核对生效顺序。' : '当前顺序尚未保存。'
+  if (filter.value) return '清空搜索后可调整优先级。'
+  return free.config?.kilo.manualOrder
+    ? 'free 从上到下尝试可用模型，四个协议共用此顺序。'
+    : 'free 按健康状态选模。拖拽可为四个协议设置优先级。'
+})
+const modelKey = (model: string) => model
+
+watch(
+  () => free.config,
+  () => {
+    orderDraft.value = null
+  }
 )
+
+function moveModel(index: number, direction: -1 | 1) {
+  if (!canReorder.value) return
+  const models = [...visibleModels.value]
+  const [model] = models.splice(index, 1)
+  models.splice(index + direction, 0, model)
+  void saveOrder(models)
+}
+
+async function saveOrder(models: string[], automatic = false) {
+  if (blocked.value || (!automatic && filter.value)) return
+  savingOrder.value = true
+  if (!automatic) orderDraft.value = models
+  try {
+    await update(() => free.setModelOrder(models, automatic), automatic ? '已恢复自动选模' : '模型顺序已同步到四个协议')
+  } finally {
+    savingOrder.value = false
+  }
+}
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 async function load() {
@@ -171,10 +281,15 @@ async function update(action: () => Promise<void>, success: string) {
   try {
     await action()
   } catch (cause) {
-    error.value =
-      cause instanceof ApiError && cause.committed
-        ? `配置已保存，但后续处理失败，请刷新查看实际状态：${cause.message}`
-        : `更新失败，原配置保留：${message(cause)}`
+    if (cause instanceof ApiError && cause.committed) {
+      error.value = `配置已保存，请刷新配置核对生效值。${cause.message}`
+    } else if (cause instanceof ApiError && cause.status === 409) {
+      error.value = cause.message
+    } else if (free.reloadRequired) {
+      error.value = `无法确认保存结果，请刷新配置核对。${message(cause)}`
+    } else {
+      error.value = `更新失败，原配置保留。${message(cause)}`
+    }
     return
   }
   const results = await Promise.allSettled(CONVERSATION_PROTOCOLS.map(type => channelStore.refreshChannels(type)))
@@ -279,18 +394,21 @@ onMounted(() => {
   color: var(--primary);
 }
 .free-models {
-  @apply p-0 mt-2 [list-style:none] max-h-39.5 overflow-auto [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)];
+  @apply p-0 mt-2 list-none max-h-72 overflow-auto border-t border-border/70;
 }
-.free-models li {
-  @apply flex items-center justify-between gap-2 min-h-7.5 py-0.5;
+.free-model-row {
+  @apply flex items-center gap-1 min-h-10 py-0.5;
 }
-.free-models li + li {
+.free-model-handle {
+  @apply inline-flex h-9 min-w-9 items-center justify-center gap-0.5 touch-none select-none text-xs tabular-nums text-muted-foreground hover:text-primary;
+}
+.free-model-row + .free-model-row {
   @apply [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_12%,_transparent)];
 }
-.free-models code {
-  @apply [overflow-wrap:anywhere] [user-select:text] [font-size:0.8125rem];
+.free-model-row code {
+  @apply flex-1 min-w-0 [overflow-wrap:anywhere] select-text [font-size:0.8125rem];
 }
-.free-models .ui-button {
+.free-model-row .ui-button {
   @apply shrink-0;
 }
 @media (max-width: 600px) {

@@ -63,7 +63,7 @@ Select the entry protocol your client speaks. These examples assume a local gate
 2. Map a client model name such as `demo-chat` to an available upstream model and save. To list it in the [model catalog](docs/渠道与协议.md#模型目录与-token-估算), also set the group's model matcher to `demo-chat`.
 3. Enter the base URL, proxy key, and model name in your client. Send a message and check Logs → Model calls for the channel and mapping target. The list flags differences between the model sent and the [model reported by the upstream](docs/管理台使用.md#上游响应模型).
 
-No provider key yet? Try `free` with the [built-in free pool](docs/渠道与协议.md#内置免费池). A third party receives the request and determines availability.
+No provider key yet? Try `free` with the [built-in free pool](docs/渠道与协议.md#内置免费池). Kilo catalog downloads and model calls use the host’s manual system proxy when enabled and connect directly when it’s off. The gateway’s global proxy setting has no effect on Kilo. By default, `free` selects models by health. Drag models in the free pool to set a shared priority order for all four conversation protocols. Refreshing the catalog preserves the order of retained models. The gateway retries an interrupted download once and keeps the previous list if the fetch fails. A third party receives the request and determines availability.
 
 > **Costs:** A URL latency check only tests connectivity. Quick tests call the model. [Model fingerprinting](docs/渠道与协议.md#模型指纹) runs every two hours by default and may incur charges. Turn it off in Settings → Scheduled tasks.
 

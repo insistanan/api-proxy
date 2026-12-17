@@ -23,6 +23,7 @@ type KiloFreeConfig struct {
 	MaxBranchConcurrency int      `json:"maxBranchConcurrency,omitempty"`
 	Enabled              bool     `json:"enabled"`
 	Models               []string `json:"models"`
+	ManualOrder          bool     `json:"manualOrder,omitempty"`
 	SyncedAt             string   `json:"syncedAt,omitempty"`
 }
 
@@ -93,37 +94,75 @@ func (cm *ConfigManager) GetFreeChannels() (FreeChannelsConfig, error) {
 	return result, nil
 }
 
-// UpdateKiloSettings 原子更新共享设置，四个协议入口使用相同的分支上限。
-func (cm *ConfigManager) UpdateKiloSettings(enabled *bool, limit *int) error {
+// KiloOrderUpdate 携带编辑前的快照，防止旧页面覆盖已刷新或已重排的清单。
+type KiloOrderUpdate struct {
+	ExpectedModels      []string `json:"expectedModels"`
+	ExpectedManualOrder bool     `json:"expectedManualOrder"`
+	Models              []string `json:"models"`
+	Automatic           bool     `json:"automatic"`
+}
+
+func (k *KiloFreeConfig) applyOrder(order KiloOrderUpdate) error {
+	if k.ManualOrder != order.ExpectedManualOrder || !slices.Equal(k.Models, order.ExpectedModels) {
+		return fmt.Errorf("免费模型清单或顺序已变化，请刷新配置后重试：%w", ErrConfigConflict)
+	}
+	// 排序接口只能重排已确认免费的模型，不能增删、替换或重复条目。
+	if !slices.Equal(slices.Sorted(slices.Values(k.Models)), slices.Sorted(slices.Values(order.Models))) {
+		return proxyConfigErrorf("排序必须包含全部免费模型，且每个模型只能出现一次")
+	}
+	k.ManualOrder = !order.Automatic
+	k.Models = slices.Clone(order.Models)
+	if order.Automatic {
+		slices.Sort(k.Models)
+	}
+	return nil
+}
+
+// UpdateKiloSettings 原子更新四个协议入口共用的免费分组设置。
+func (cm *ConfigManager) UpdateKiloSettings(enabled *bool, limit *int, order *KiloOrderUpdate) error {
 	if limit != nil {
 		if err := validateBranchConcurrency(*limit); err != nil {
 			return err
 		}
 	}
-	return cm.updateKilo(func(kilo *KiloFreeConfig) {
+	return cm.updateKilo(func(kilo *KiloFreeConfig) error {
 		if enabled != nil {
 			kilo.Enabled = *enabled
 		}
 		if limit != nil {
 			kilo.MaxBranchConcurrency = *limit
 		}
+		if order != nil {
+			return kilo.applyOrder(*order)
+		}
+		return nil
 	})
 }
 
+// SetKiloModels 在提交时合并最新优先级，避免下载期间的排序被覆盖。
 func (cm *ConfigManager) SetKiloModels(models []string, syncedAt string) error {
-	return cm.updateKilo(func(kilo *KiloFreeConfig) {
-		kilo.Models = slices.Clone(models)
+	return cm.updateKilo(func(kilo *KiloFreeConfig) error {
+		next := slices.Clone(models)
+		if kilo.ManualOrder {
+			// 已排序的模型排在新模型前面。新模型的默认权重为 0，保持目录顺序。
+			priority := make(map[string]int, len(kilo.Models))
+			for i, model := range kilo.Models {
+				priority[model] = len(kilo.Models) - i
+			}
+			slices.SortStableFunc(next, func(a, b string) int { return priority[b] - priority[a] })
+		}
+		kilo.Models = next
 		kilo.SyncedAt = syncedAt
+		return nil
 	})
 }
 
-func (cm *ConfigManager) updateKilo(update func(*KiloFreeConfig)) error {
+func (cm *ConfigManager) updateKilo(update func(*KiloFreeConfig) error) error {
 	return cm.mutateConfig(func(candidate *Config) error {
 		if candidate.FreeChannels == nil {
 			return fmt.Errorf("免费分组尚未初始化")
 		}
-		update(&candidate.FreeChannels.Kilo)
-		return nil
+		return update(&candidate.FreeChannels.Kilo)
 	})
 }
 
@@ -198,7 +237,18 @@ func materializeFreeChannels(candidate *Config) error {
 			status = ChannelStatusActive
 		}
 		// 空串是匿名凭据槽位，只参与并发、冷却和统计；不落盘、不发送认证头。
-		upstream := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: id, BuiltinProvider: "kilo", Name: "Kilo 免费池", PoolID: FreeChannelPoolID, ServiceType: "openai", BaseURL: KiloChatURL, UseFullURL: true, APIKeys: []string{""}, Description: "免注册、免 Key；通过 Chat 协议共享给四个入口"}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1, MaxBranchConcurrency: kilo.MaxBranchConcurrency, Priority: 1, Status: status}, UpstreamModelRouting: UpstreamModelRouting{ModelMapping: maps.Clone(mapping)}, UpstreamReasoning: UpstreamReasoning{DisablePromptCacheKey: true}}
+		upstream := UpstreamConfig{
+			UpstreamIdentity: UpstreamIdentity{
+				ID: id, BuiltinProvider: "kilo", Name: "Kilo 免费池", PoolID: FreeChannelPoolID,
+				ServiceType: "openai", BaseURL: KiloChatURL, UseFullURL: true,
+				APIKeys: []string{""}, Description: "免注册、免 Key；通过 Chat 协议共享给四个入口",
+			},
+			UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1, MaxBranchConcurrency: kilo.MaxBranchConcurrency, Priority: 1, Status: status},
+			UpstreamModelRouting: UpstreamModelRouting{
+				ModelMapping: maps.Clone(mapping), FreeModelManualOrder: kilo.ManualOrder,
+			},
+			UpstreamReasoning: UpstreamReasoning{DisablePromptCacheKey: true},
+		}
 		if index < 0 {
 			*cs.upstreams = append(*cs.upstreams, upstream)
 		} else {
