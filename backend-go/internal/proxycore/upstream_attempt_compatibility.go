@@ -2,145 +2,111 @@
 package proxycore
 
 import (
-	"errors"
-	"insistanan/api-proxy/internal/dialogue/prompt/rectifier"
-	"insistanan/api-proxy/internal/infra/upstreamcontrol"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/converters"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/safety/mediasanitizer"
+	"fmt"
 	"log"
 	"net/http"
+
+	"insistanan/api-proxy/internal/dialogue/prompt/rectifier"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/safety/mediasanitizer"
 )
 
-// retryCompatibility 按固定顺序尝试协议自愈；中止时把错误交回主循环决定候选转移。
-func (step candidateAttempt) retryCompatibility(
-	resp *http.Response,
-	respBodyBytes []byte,
-	proxyURL string,
-	capabilities *upstreamCapabilityState,
-) (*http.Response, []byte, bool, *UpstreamAttemptResult) {
-	a := step.attempt
-	c := a.Context
-	cfgManager := a.ConfigManager
-	kind := a.Kind
-	apiType := a.APIType
-	upstream := a.Upstream
-	requestBody := a.RequestBody
-	apiKey := step.apiKey
-	upstreamCopy := step.upstream
-	a.Upstream = upstreamCopy
-
-	retrySucceeded := false
-	// 修改后的请求体只用于本次兼容重试，切换地址或渠道时要恢复原请求。
-	retry := func(body []byte, restoreAfter bool, logs compatRetryLogs) *UpstreamAttemptResult {
-		RestoreRequestBody(c, body)
+// retryCompatibility 只对明确拒绝的响应尝试下一种兼容策略，每种最多一次。
+func (r *allKeysRunner) retryCompatibility(step candidateAttempt, resp *http.Response, body []byte) (*http.Response, []byte, candidateOutcome) {
+	up := step.upstream
+	apiType := r.APIType
+	var outcome candidateOutcome
+	// 成功或已决定候选去留时结束。只有收到新的完整拒绝响应才继续判定。
+	retry := func(requestBody []byte, restoreAfter bool, thinkingRepair string) bool {
+		RestoreRequestBody(r.Context, requestBody)
 		if restoreAfter {
-			defer RestoreRequestBody(c, requestBody)
+			defer RestoreRequestBody(r.Context, r.RequestBody)
 		}
-		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL, logs)
-		if cancelErr := c.Request.Context().Err(); retryResult.Err != nil && cancelErr != nil {
-			step.lifecycle.finalizeClientCancelled()
-			step.finish(attemptResult{status: attemptCancelled, errorType: "client_cancelled", errorMessage: cancelErr.Error()})
-			abort := handledNeutral(cancelErr)
-			return &abort
+		resp, outcome = r.prepareAndSend(&step, thinkingRepair)
+		if outcome.action != candidateContinue || resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return true
 		}
-		var aborted *UpstreamAttemptResult
-		resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, logs, step.finishRetryPreparation)
-		return aborted
+		var err error
+		body, err = readUpstreamErrorBody(resp)
+		if cancelErr := r.Context.Request.Context().Err(); cancelErr != nil {
+			outcome = step.cancelResponse(resp.StatusCode, cancelErr)
+			return true
+		}
+		if err != nil {
+			// 不能用首次拒绝的状态或不完整的重试正文继续判定。
+			err = fmt.Errorf("读取重试响应体失败: %w", err)
+			step.finish(attemptResult{status: attemptFailed, statusCode: upstreamNetworkFailure(err).Status, errorType: "read_body", errorMessage: err.Error(), retried: true})
+			outcome = step.failAddress(err)
+			return true
+		}
+		outcome = r.handleRejection(step, resp, body)
+		return outcome.action != candidateContinue
 	}
 
-	// 兼容部分严格的 OpenAI 协议网关：首次明确拒绝 prompt_cache_key 时，
-	// 使用同一渠道、BaseURL 和 API key 移除该字段后重试一次，并记住能力。
-	if !upstreamCopy.DisablePromptCacheKey && IsPromptCacheKeyUnsupported(resp.StatusCode, respBodyBytes) {
-		log.Printf("[%s-ChannelCapability] 渠道 %s 不支持 prompt_cache_key，移除后使用同一 key 重试一次", apiType, upstream.Name)
-		capabilities.disablePromptCacheKey = true
-		upstreamCopy.DisablePromptCacheKey = true
-		if err := cfgManager.MarkPromptCacheKeyUnsupported(string(kind), upstream.ID); err != nil {
+	if !up.DisablePromptCacheKey && IsPromptCacheKeyUnsupported(resp.StatusCode, body) {
+		log.Printf("[%s-ChannelCapability] 渠道 %s 不支持 prompt_cache_key，移除后使用同一 key 重试一次", apiType, up.Name)
+		r.capabilities.disablePromptCacheKey = true
+		up.DisablePromptCacheKey = true
+		if err := r.ConfigManager.MarkPromptCacheKeyUnsupported(string(r.Kind), up.ID); err != nil {
 			log.Printf("[%s-ChannelCapability] 持久化 prompt_cache_key 能力失败: %v", apiType, err)
 		}
-
-		if aborted := retry(requestBody, false, compatRetryLogs{
-			component: "ChannelCapability",
-			operation: "无 prompt_cache_key",
-		}); aborted != nil {
-			return resp, respBodyBytes, retrySucceeded, aborted
+		if retry(r.RequestBody, false, "") {
+			return resp, nil, outcome
 		}
 	}
 
-	// 部分 DeepSeek 兼容渠道会在 thinking 模式下要求每条 assistant
-	// 历史都带 reasoning_content。Cursor 等客户端可能已将该字段
-	// 隐藏；首次收到明确 400 后，记录严格能力并重建同渠道请求。
-	// 只有原文可恢复时才重试；缺失原文时返回请求错误。
-	if !retrySucceeded && (kind == scheduler.ChannelKindMessages || kind == scheduler.ChannelKindResponses) && upstreamCopy.ServiceType == "openai" && !upstreamCopy.RequireReasoningContent &&
-		IsReasoningContentRequired(resp.StatusCode, respBodyBytes) {
-		log.Printf("[%s-ChannelCapability] 渠道 %s 要求完整 reasoning_content，校验原文后准备同 key 重试", apiType, upstream.Name)
-		capabilities.requireReasoningContent = true
-		upstreamCopy.RequireReasoningContent = true
-		if err := cfgManager.MarkReasoningContentRequired(string(kind), upstream.ID); err != nil {
+	// 只有历史原文可恢复时才重试，历史缺失由准备阶段返回请求错误。
+	if (r.Kind == scheduler.ChannelKindMessages || r.Kind == scheduler.ChannelKindResponses) && up.ServiceType == "openai" && !up.RequireReasoningContent && IsReasoningContentRequired(resp.StatusCode, body) {
+		log.Printf("[%s-ChannelCapability] 渠道 %s 要求完整 reasoning_content，校验原文后准备同 key 重试", apiType, up.Name)
+		r.capabilities.requireReasoningContent = true
+		up.RequireReasoningContent = true
+		if err := r.ConfigManager.MarkReasoningContentRequired(string(r.Kind), up.ID); err != nil {
 			log.Printf("[%s-ChannelCapability] 持久化 reasoning_content 能力失败: %v", apiType, err)
 		}
-
-		if aborted := retry(requestBody, false, compatRetryLogs{
-			component: "ChannelCapability",
-			operation: "reasoning_content 兼容",
-		}); aborted != nil {
-			return resp, respBodyBytes, retrySucceeded, aborted
+		if retry(r.RequestBody, false, "") {
+			return resp, nil, outcome
 		}
 	}
 
-	// 某些 Responses 中转会扫描原始 JSON 字节，中文业务文本或历史中的审核错误码
-	// 可能被稳定误判。保持 JSON 解码值不变，改用 Unicode 转义后重试一次。
-	if !retrySucceeded && kind == scheduler.ChannelKindResponses && upstreamCopy.ServiceType == "responses" && upstreamreq.IsContentPolicyErrorBody(respBodyBytes) {
-		escapedBody, changed, escapeErr := buildContentPolicyCompatibilityBody(requestBody)
-		if escapeErr != nil {
-			log.Printf("[%s-ContentPolicy] 构建等价 JSON 转义请求失败: %v", apiType, escapeErr)
+	// 某些 Responses 中转直接检查原始 JSON 字节，转义时保持解码值不变。
+	if r.Kind == scheduler.ChannelKindResponses && up.ServiceType == "responses" && upstreamreq.IsContentPolicyErrorBody(body) {
+		escaped, changed, err := buildContentPolicyCompatibilityBody(r.RequestBody)
+		if err != nil {
+			log.Printf("[%s-ContentPolicy] 构建等价 JSON 转义请求失败: %v", apiType, err)
 		} else if changed {
 			log.Printf("[%s-ContentPolicy] 使用等价 JSON Unicode 转义在同一渠道重试一次", apiType)
-			if aborted := retry(escapedBody, true, compatRetryLogs{
-				component:     "ContentPolicy",
-				operation:     "转义",
-				successAction: "等价 JSON 转义重试成功",
-			}); aborted != nil {
-				return resp, respBodyBytes, retrySucceeded, aborted
+			if retry(escaped, true, "") {
+				return resp, nil, outcome
 			}
 		}
 	}
 
 	// 只有 Messages 直连的参数拒绝可直接映射回原请求，且每次只修一类错误。
-	if !retrySucceeded && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) &&
-		kind == scheduler.ChannelKindMessages && upstreamCopy.ServiceType == "claude" && !compactionRequest(c).Native() && !converters.HasChannelReasoningOverride(upstreamCopy) {
-		body, operation, err := rectifyThinking(requestBody, respBodyBytes, upstreamCopy.ExtraParams, resp.Request)
+	if (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) &&
+		r.Kind == scheduler.ChannelKindMessages && up.ServiceType == "claude" && !compactionRequest(r.Context).Native() && !converters.HasChannelReasoningOverride(up) {
+		updated, operation, err := rectifyThinking(r.RequestBody, body, up.ExtraParams, resp.Request)
 		if err != nil {
 			log.Printf("[%s-Rectifier] 跳过思考整流，保留上游响应: %v", apiType, err)
 		} else if operation != "" {
 			log.Printf("[%s-Rectifier] %s后在同一渠道重试一次", apiType, operation)
-			if aborted := retry(body, true, compatRetryLogs{component: "Rectifier", operation: operation, successAction: operation + "重试成功"}); aborted != nil {
-				return resp, respBodyBytes, retrySucceeded, aborted
+			if retry(updated, true, operation) {
+				return resp, nil, outcome
 			}
 		}
 	}
 
-	// 模态拒绝与纯文本降级自愈：
-	// 当上游返回 400/415/422/501 且明确表示不支持图片/多模态输入时，
-	// 将请求体内的图片块替换为 "[Unsupported Image]" 纯文本占位符，并在同一渠道就地重试一次。
-	if !retrySucceeded && mediasanitizer.IsUnsupportedImageError(resp.StatusCode, respBodyBytes) {
-		sanitizedBody, modified, count := mediasanitizer.SanitizeImagesWithMarker(requestBody)
+	if mediasanitizer.IsUnsupportedImageError(resp.StatusCode, body) {
+		sanitized, modified, count := mediasanitizer.SanitizeImagesWithMarker(r.RequestBody)
 		if modified {
 			log.Printf("[%s-MediaSanitizer] 捕获模型模态拒绝错误，已将 %d 处图片降级为纯文本占位符并在同一渠道重试", apiType, count)
-			if aborted := retry(sanitizedBody, true, compatRetryLogs{
-				component:     "MediaSanitizer",
-				operation:     "图片降级",
-				successAction: "图片降级重试成功",
-			}); aborted != nil {
-				return resp, respBodyBytes, retrySucceeded, aborted
+			if retry(sanitized, true, "") {
+				return resp, nil, outcome
 			}
 		}
 	}
-
-	return resp, respBodyBytes, retrySucceeded, nil
+	return resp, body, outcome
 }
 
 // 渠道覆盖的预算会在重建时再次生效，不能仅修改入口值后重复发送。
@@ -174,77 +140,4 @@ func rectifyThinking(body, rejection []byte, params map[string]string, sent *htt
 		return updated, "思考预算整流", nil
 	}
 	return body, "", err
-}
-
-type compatRetryLogs struct {
-	component     string // 日志组件名，如 "ChannelCapability"
-	operation     string // 同候选重试操作
-	successAction string // 重试成功文案；为空则不打成功日志
-}
-
-// applyCompatibilityRetryResult 归一化三种同候选兼容性重试
-// （prompt_cache_key / reasoning_content / 内容审核转义）的结果处理：
-//   - content_safety 阶段失败：写协议错误响应并要求主循环终止本次尝试；
-//   - 传输中断：按新故障切换地址，不能沿用首次拒绝的状态码；
-//   - 重试成功：回传新响应并标记 retrySucceeded。
-//
-// abort 非 nil 时终止当前尝试；局部准入错误仍可尝试同渠道其他组合。
-func applyCompatibilityRetryResult(
-	retryResult compatibilityRetryResult,
-	resp *http.Response,
-	respBodyBytes []byte,
-	retrySucceeded bool,
-	apiType string,
-	logs compatRetryLogs,
-	finishRetryContentSafety func(error),
-) (*http.Response, []byte, bool, *UpstreamAttemptResult) {
-	if retryResult.Err != nil {
-		if types.IsUnsupportedProtocol(retryResult.Err) {
-			finishRetryContentSafety(retryResult.Err)
-			body := codec.MustMarshal(map[string]any{"error": map[string]any{"message": retryResult.Err.Error(), "type": "unsupported_protocol"}})
-			abort := UpstreamAttemptResult{
-				FailoverError: &FailoverError{Status: http.StatusBadRequest, Body: body},
-				LastError:     retryResult.Err,
-				Health:        channelHealthNeutral,
-			}
-			return resp, respBodyBytes, retrySucceeded, &abort
-		}
-		var clientErr interface{ ClientRequestError() bool }
-		clientRequest := errors.As(retryResult.Err, &clientErr) && clientErr.ClientRequestError()
-		local := upstreamcontrol.IsLocalError(retryResult.Err)
-		if clientRequest || local || isClientSideError(retryResult.Err) {
-			finishRetryContentSafety(retryResult.Err)
-			abort := UpstreamAttemptResult{Handled: clientRequest || !local, LastError: retryResult.Err, Health: channelHealthNeutral}
-			return resp, respBodyBytes, retrySucceeded, &abort
-		}
-		if retryResult.PreparationStage == "content_safety" {
-			finishRetryContentSafety(retryResult.Err)
-			abort := UpstreamAttemptResult{Handled: true, LastError: retryResult.Err}
-			return resp, respBodyBytes, retrySucceeded, &abort
-		}
-		if retryResult.PreparationStage == "read_body" || (retryResult.PreparationStage == "send_request" && isTransportError(retryResult.Err)) {
-			abort := UpstreamAttemptResult{LastError: retryResult.Err, Health: channelHealthFailure}
-			return nil, nil, false, &abort
-		}
-		switch retryResult.PreparationStage {
-		case "build_request":
-			log.Printf("[%s-%s] 重建%s请求失败: %v", apiType, logs.component, logs.operation, retryResult.Err)
-		case "send_request":
-			log.Printf("[%s-%s] %s重试失败: %v", apiType, logs.component, logs.operation, retryResult.Err)
-		default:
-			log.Printf("[%s-%s] 准备%s请求失败: %v", apiType, logs.component, logs.operation, retryResult.Err)
-		}
-		return resp, respBodyBytes, retrySucceeded, nil
-	}
-
-	resp = retryResult.Response
-	if retryResult.Succeeded {
-		retrySucceeded = true
-		if logs.successAction != "" {
-			log.Printf("[%s-%s] %s", apiType, logs.component, logs.successAction)
-		}
-	} else {
-		respBodyBytes = retryResult.Body
-	}
-	return resp, respBodyBytes, retrySucceeded, nil
 }

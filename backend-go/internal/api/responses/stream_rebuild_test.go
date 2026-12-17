@@ -373,6 +373,80 @@ func TestCorrectUnderreportedInputTokens(t *testing.T) {
 		assert.False(t, clientUsage.InputTokens+clientUsage.CacheReadInputTokens != estimated, "input+cache 应等于估算总量 %d, got %d", estimated, clientUsage.InputTokens+clientUsage.CacheReadInputTokens)
 		assert.False(t, resp.Usage.InputTokens != 100, "原件 InputTokens 不应被改动: got %d, want 100", resp.Usage.InputTokens)
 	})
+
+	// 锁定缓存创建总量与 5m/1h 明细并存时不重复累加（流式与非流式口径一致）。
+	for _, tc := range []struct {
+		name       string
+		read       int
+		creation   int
+		creation5m int
+		creation1h int
+		wantCached int
+	}{
+		{name: "总量与明细并存以总量为准", read: 1000, creation: 600, creation5m: 200, creation1h: 400, wantCached: 1600},
+		{name: "仅明细无总量时用明细补足", read: 1000, creation: 0, creation5m: 200, creation1h: 400, wantCached: 1600},
+		{name: "仅总量无明细", read: 1000, creation: 600, creation5m: 0, creation1h: 0, wantCached: 1600},
+	} {
+		t.Run("缓存总量口径_"+tc.name, func(t *testing.T) {
+			wantInput := estimated - tc.wantCached
+
+			// 1. 非流式少报校正
+			resp := &types.ResponsesResponse{
+				Usage: types.ResponsesUsage{
+					InputTokens:                100,
+					OutputTokens:               188,
+					CacheReadInputTokens:       tc.read,
+					CacheCreationInputTokens:   tc.creation,
+					CacheCreation5mInputTokens: tc.creation5m,
+					CacheCreation1hInputTokens: tc.creation1h,
+				},
+			}
+			clientUsage := correctedResponseUsage(resp, largeBody, envCfg)
+			require.Equal(t, wantInput, clientUsage.InputTokens)
+			require.Equal(t, wantInput+188, clientUsage.TotalTokens)
+			require.Equal(t, 100, resp.Usage.InputTokens, "原始用量副本不应被改写")
+
+			// 2. 流式少报校正
+			event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":100,\"output_tokens\":188," +
+				"\"cache_read_input_tokens\":" + strconv.Itoa(tc.read) +
+				",\"cache_creation_input_tokens\":" + strconv.Itoa(tc.creation) +
+				",\"cache_creation_5m_input_tokens\":" + strconv.Itoa(tc.creation5m) +
+				",\"cache_creation_1h_input_tokens\":" + strconv.Itoa(tc.creation1h) + "}}}\n\n"
+			out := finalizeResponsesCompletedUsage(event, largeBody, 0, nil, true, false, true, envCfg)
+			usage := extractCompletedPayload(t, out)["response"].(map[string]interface{})["usage"].(map[string]interface{})
+			require.Equal(t, wantInput, int(usage["input_tokens"].(float64)))
+			require.Equal(t, wantInput+188, int(usage["total_tokens"].(float64)))
+		})
+	}
+
+	t.Run("总量与明细并存时可信输入不会因重复累加被误判虚报", func(t *testing.T) {
+		// 缓存创建本身接近估算值：若把 5m/1h 再加一遍会超过 2 倍触发误校正。
+		creation := estimated - 1000
+		half := creation / 2
+		rest := creation - half
+
+		resp := &types.ResponsesResponse{
+			Usage: types.ResponsesUsage{
+				InputTokens:                500,
+				OutputTokens:               188,
+				TotalTokens:                688,
+				CacheReadInputTokens:       500,
+				CacheCreationInputTokens:   creation,
+				CacheCreation5mInputTokens: half,
+				CacheCreation1hInputTokens: rest,
+			},
+		}
+		clientUsage := correctedResponseUsage(resp, largeBody, envCfg)
+		require.Equal(t, 500, clientUsage.InputTokens)
+
+		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":500,\"output_tokens\":188,\"total_tokens\":688," +
+			"\"cache_read_input_tokens\":500" +
+			",\"cache_creation_input_tokens\":" + strconv.Itoa(creation) +
+			",\"cache_creation_5m_input_tokens\":" + strconv.Itoa(half) +
+			",\"cache_creation_1h_input_tokens\":" + strconv.Itoa(rest) + "}}}\n\n"
+		out := finalizeResponsesCompletedUsage(event, largeBody, 0, nil, true, false, true, envCfg)
+		require.Equal(t, event, out)
+	})
 }
 
 func TestNormalizeContextDetailsInputTokens(t *testing.T) {

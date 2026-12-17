@@ -74,14 +74,25 @@ func (s *MappingStore) PutAuditSecret(ctx context.Context, original, typeTag str
 // LookupRevealRef 按引用标识解密管理台查看的原文：
 // AUDIT_ 前缀查询拦截原文加密表，其余沿用可逆脱敏映射表。
 func (s *MappingStore) LookupRevealRef(ref string) (MappingLookup, error) {
+	return s.LookupRevealRefContext(context.Background(), ref)
+}
+
+// LookupRevealRefContext 按引用标识解密管理台查看的原文，并尊重调用方取消信号。
+func (s *MappingStore) LookupRevealRefContext(ctx context.Context, ref string) (MappingLookup, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return MappingLookup{}, err
+	}
 	ref = strings.TrimSpace(ref)
 	if s == nil || ref == "" {
 		return MappingLookup{}, nil
 	}
 	if !strings.HasPrefix(ref, auditSecretRefPrefix) {
-		return s.LookupPlaceholder(ref)
+		return s.lookupPlaceholder(ctx, ref)
 	}
-	return s.lookupAuditSecret(context.Background(), ref)
+	return s.lookupAuditSecret(ctx, ref)
 }
 
 func (s *MappingStore) lookupAuditSecret(ctx context.Context, ref string) (MappingLookup, error) {
@@ -90,8 +101,11 @@ func (s *MappingStore) lookupAuditSecret(ctx context.Context, ref string) (Mappi
 	}
 	ioCtx, cancel := context.WithTimeout(ctx, mappingIOTimeout)
 	defer cancel()
-	row := s.db.QueryRowContext(ioCtx, `UPDATE audit_secret_refs SET last_access = ? WHERE ref = ? RETURNING original_ct`,
-		time.Now().UTC().Format(mappingTimeLayout), ref)
+	// 过期与清理之间仍可能查到密文，查看操作不能延长已过期引用的保留期。
+	now := time.Now().UTC()
+	row := s.db.QueryRowContext(ioCtx, `UPDATE audit_secret_refs SET last_access = ?
+		WHERE ref = ? AND last_access > ? RETURNING original_ct`,
+		now.Format(mappingTimeLayout), ref, now.Add(-mappingTTL).Format(mappingTimeLayout))
 	var ciphertext []byte
 	if err := row.Scan(&ciphertext); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -31,15 +32,16 @@ const (
 // Source.Open 只允许持有最终不可变正文，不能捕获请求、Gin Context 或安全管线。
 // 协议构建器和请求前钩子的 GetBody 都满足这一所有权约束。
 type Source struct {
-	Kind           string
-	Open           func() (io.ReadCloser, error)
-	Size           int64
-	Header         http.Header
-	URL            string
-	Upstream       *config.UpstreamConfig
-	APIKey         string
-	ConversationID string
-	AttemptID      string
+	Kind               string
+	Open               func() (io.ReadCloser, error)
+	Size               int64
+	Header             http.Header
+	AntigravityVersion upstreamreq.AntigravityVersion
+	URL                string
+	Upstream           *config.UpstreamConfig
+	APIKey             string
+	ConversationID     string
+	AttemptID          string
 }
 
 type Status struct {
@@ -302,8 +304,9 @@ func (t *Turn) Capture(source Source) {
 		InsecureSkipVerify: u.InsecureSkipVerify, ProxyMode: u.ProxyMode, ProxyURL: u.ProxyURL,
 		ClientIdentityMode: u.ClientIdentityMode,
 	}}
-	if source.Kind != "messages" && source.Kind != "responses" {
-		source.Upstream.ClientIdentityMode = "api"
+	// Chat 和 Gemini 的 Antigravity 正文和 UA 也已在真实请求中一起固化。
+	if source.Kind != "messages" && source.Kind != "responses" && u.ClientIdentityMode != config.ClientIdentityAntigravity {
+		source.Upstream.ClientIdentityMode = config.ClientIdentityAPI
 	}
 	digest := ""
 	if m.targetDigest != nil {

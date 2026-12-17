@@ -5,20 +5,21 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -100,9 +101,14 @@ func buildChatUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, a
 	if err != nil {
 		return nil, fmt.Errorf("创建 Chat 请求失败: %w", err)
 	}
-	upstreamreq.SetReplayableBody(req, bodyBytes)
-
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
+	if enabled, identity := upstream.ResolveClientIdentity(); enabled && identity == upstreamreq.IdentityKindAntigravity {
+		bodyBytes, err = upstreamreq.ApplyDisguisedIdentity(req, bodyBytes, identity, upstreamreq.BodyFormatChat, gjson.GetBytes(bodyBytes, "stream").Bool())
+		if err != nil {
+			return nil, err
+		}
+	}
+	upstreamreq.SetReplayableBody(req, bodyBytes)
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 
 	return req, nil
@@ -235,7 +241,7 @@ func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig
 	if usage == nil {
 		usage = &types.Usage{InputTokens: tokenusage.EstimateTokens(string(originalBody)), Estimated: true}
 	}
-	bodyBytes, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), bodyBytes, resp)
+	bodyBytes, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), bodyBytes)
 	if err != nil {
 		return nil, err
 	}

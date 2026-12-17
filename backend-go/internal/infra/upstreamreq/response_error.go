@@ -49,9 +49,10 @@ func ClassifyResponseError(body []byte) ResponseErrorKind {
 					return ErrorModelUnsupported
 				}
 				return ErrorRequestRejected
-			case "invalid_api_key", "authentication_error", "invalid_key", "insufficient_quota", "quota_exceeded", "account_deactivated", "unauthenticated":
+			case "invalid_api_key", "authentication_error", "invalid_key", "account_deactivated", "unauthenticated",
+				"insufficient_quota", "quota_exceeded", "insufficient_balance", "insufficient_credits", "insufficient_funds", "billing_hard_limit_reached":
 				return ErrorCredential
-			case "context_length_exceeded", "safety_violation":
+			case "context_length_exceeded", "safety_violation", "unsupported_client", "client_not_supported":
 				return ErrorRequestRejected
 			case "rate_limit_exceeded", "rate_limit_error", "resource_exhausted":
 				return ErrorRateLimited

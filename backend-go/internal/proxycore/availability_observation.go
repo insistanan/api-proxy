@@ -1,6 +1,7 @@
 package proxycore
 
 import (
+	"log"
 	"net/http"
 	"time"
 
@@ -65,6 +66,9 @@ func (a UpstreamAttempt) observeAvailabilityRequest(req *http.Request) *http.Req
 	}
 	ctx := httpclient.WithSendObserver(req.Context(), func() {
 		observation.sent = true
+		if a.Context.State.sawRateLimit {
+			log.Printf("[%s-RateLimit] 限流后重新获得准入并发送请求 requestId=%s attemptId=%s", a.APIType, RequestLogID(a.Context), observation.attemptID)
+		}
 		if a.observesModels() {
 			observation.sentModel = sentUpstreamModel(req, observation.upstream.ServiceType)
 		}
@@ -102,6 +106,9 @@ func availabilitySample(c *ProxyContext, success bool, status int, errorType, me
 	identity := observation.upstream.RequestIdentity(observation.apiKey)
 	if observation.evidence != "" {
 		message = observation.evidence
+	} else if observation.status == http.StatusTooManyRequests {
+		// 429 的日志只保留决策摘要，可用性仍按完整的结构化错误分类。
+		message = observation.body
 	}
 	outcome, reason := availability.Classify(success, status, errorType, message)
 	sample := &availability.Sample{Kind: observation.kind, ChannelID: observation.upstream.ID, Model: observation.model, CandidateID: identity.Fingerprint(), Outcome: outcome, Reason: reason}

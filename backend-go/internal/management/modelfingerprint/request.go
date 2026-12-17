@@ -1,7 +1,6 @@
 package modelfingerprint
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 
 	lmfpd "github.com/Ikaleio/dubias/sdk/go"
 	"github.com/google/uuid"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
@@ -74,7 +74,11 @@ func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Req
 		parsed.RawQuery = query.Encode()
 		requestURL = parsed.String()
 	}
-	header := make(http.Header)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("创建采样请求失败：%w", err)
+	}
+	header := req.Header
 	header.Set("Content-Type", "application/json")
 	header.Set("Accept", "text/event-stream")
 	upstreamreq.PrepareTargetIdentity(header, target.Protocol, target.Compatibility, target.IdentityKind)
@@ -91,24 +95,17 @@ func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Req
 	}
 	if target.Compatibility {
 		upstreamreq.SeedDisguiseSession(header, uuid.NewString(), target.IdentityKind)
-		payload = upstreamreq.ApplyDisguisedIdentity(
-			header,
-			payload,
-			target.IdentityKind,
-			upstreamreq.BodyFormatForServiceType(target.Protocol),
-			true,
-		)
+		payload, err = upstreamreq.ApplyDisguisedIdentity(req, payload, target.IdentityKind, upstreamreq.BodyFormatForServiceType(target.Protocol), true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if target.Protocol == "gemini" {
 		upstreamreq.SetGeminiAuthenticationHeader(header, target.apiKey)
 	} else {
 		upstreamreq.SetAuthenticationHeader(header, target.apiKey)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(payload))
-	if err != nil {
-		return nil, fmt.Errorf("创建采样请求失败：%w", err)
-	}
-	req.Header = header
+	upstreamreq.SetReplayableBody(req, payload)
 	return req, nil
 }
 
@@ -126,7 +123,7 @@ func (s *Service) sample(ctx context.Context, target *Target, challenge lmfpd.Ch
 	if err != nil {
 		return fail(err)
 	}
-	ctx = s.cfg.UpstreamRequestContext(upstreamcontrol.WithScope(ctx), target.upstream, target.apiKey)
+	ctx = s.cfg.UpstreamRequestContext(upstreamcontrol.WithScope(req.Context()), target.upstream, target.apiKey)
 	resp, err := httpclient.Send(req.WithContext(ctx), httpclient.SendOptions{
 		IsStream: true, ProxyURL: target.proxyURL, InsecureSkipVerify: target.upstream.InsecureSkipVerify,
 		StreamIdleTimeout: sampleTimeout, StreamLabel: "ModelFingerprint",

@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -156,8 +157,29 @@ func GetBlockedLog(store *sensitive.BlockedStore) gin.HandlerFunc {
 	}
 }
 
+// parseMaskRefs 统一解析单条记录中的单引用或换行分隔多引用并保序去重。
+func parseMaskRefs(raw string) ([]string, bool) {
+	var refs []string
+	seen := make(map[string]struct{})
+	for part := range strings.SplitSeq(raw, "\n") {
+		ref := strings.TrimSpace(part)
+		if ref == "" {
+			continue
+		}
+		if _, dup := seen[ref]; dup {
+			continue
+		}
+		if len(refs) == sensitive.MaxAuditRefsPerEvent {
+			return refs, true
+		}
+		seen[ref] = struct{}{}
+		refs = append(refs, ref)
+	}
+	return refs, false
+}
+
 // RevealBlockedLogSecrets 仅查询本次命中关联的本地映射或拦截原文加密表，片段中的其他占位符不参与还原。
-// 拦截记录本身不保存明文，只能按本次落库的引用标识在本地加密库中按需解密。
+// 旧摘要可能含原值。查看接口只按关联引用解密，引用存在也可能已被清理。
 func RevealBlockedLogSecrets(store *sensitive.BlockedStore, mappings *sensitive.MappingStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := parseBlockedLogID(c)
@@ -168,8 +190,12 @@ func RevealBlockedLogSecrets(store *sensitive.BlockedStore, mappings *sensitive.
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "脱敏映射未初始化"})
 			return
 		}
-		entry, found, err := store.Get(c.Request.Context(), id)
+		ctx := c.Request.Context()
+		entry, found, err := store.Get(ctx, id)
 		if err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return
+			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取拦截记录失败"})
 			return
 		}
@@ -179,38 +205,32 @@ func RevealBlockedLogSecrets(store *sensitive.BlockedStore, mappings *sensitive.
 		}
 		c.Header("Cache-Control", "no-store")
 		secrets := make([]gin.H, 0, 1)
+		refs, overflow := parseMaskRefs(entry.MaskRef)
+		truncated := entry.MaskRefTruncated || overflow
 		if entry.CanReveal {
-			seen := make(map[string]struct{}, 2)
-			for _, rawRef := range strings.Split(entry.MaskRef, "\n") {
-				ref := strings.TrimSpace(rawRef)
-				if ref == "" {
-					continue
-				}
-				if _, dup := seen[ref]; dup {
-					continue
-				}
-				seen[ref] = struct{}{}
-				lookup, err := mappings.LookupRevealRef(ref)
+			for _, ref := range refs {
+				lookup, err := mappings.LookupRevealRefContext(ctx, ref)
 				if err != nil {
+					if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+						return
+					}
 					c.JSON(http.StatusInternalServerError, gin.H{"error": "读取脱敏映射失败"})
 					return
 				}
-				kind := "mask"
-				if strings.HasPrefix(ref, "AUDIT_") {
-					kind = "audit"
-				}
-				item := gin.H{"placeholder": ref, "found": lookup.Found, "kind": kind}
+				item := gin.H{"placeholder": ref, "found": lookup.Found, "kind": sensitive.RevealRefKind(ref)}
 				if lookup.Found {
 					item["original"] = lookup.Original
 				}
 				secrets = append(secrets, item)
 			}
 		}
-		c.JSON(http.StatusOK, gin.H{"secrets": secrets})
+		c.JSON(http.StatusOK, gin.H{"secrets": secrets, "maskRefTruncated": truncated})
 	}
 }
 
 // AddBlockedLogAllowlist 从拦截/脱敏明细页一键将指定原文或通配模式加入内容安全放行列表。
+// 默认按精确字面量保存；列表关闭时，需确认开启整表或选择仅保存。
+// 响应不回显原文，只返回条目新增、开关变化与当前生效状态。
 func AddBlockedLogAllowlist(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if cfgManager == nil {
@@ -218,17 +238,45 @@ func AddBlockedLogAllowlist(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 		var req struct {
-			Entry string `json:"entry"`
+			Entry                         string `json:"entry"`
+			Mode                          string `json:"mode"`
+			SaveOnly                      bool   `json:"saveOnly"`
+			ConfirmEnable                 bool   `json:"confirmEnable"`
+			ExpectedContentSafetyRevision string `json:"expectedContentSafetyRevision"`
 		}
 		if !common.BindJSON(c, &req, "无效的放行条目参数") {
 			return
 		}
-		added, err := cfgManager.AddContentSafetyAllowlistEntry(req.Entry)
+		mode := config.AllowlistRuleMode(strings.TrimSpace(req.Mode))
+		if mode == "" {
+			mode = config.AllowlistModeExact
+		}
+		switch mode {
+		case config.AllowlistModeExact, config.AllowlistModeWildcard:
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "放行模式仅支持 exact 或 wildcard"})
+			return
+		}
+		result, err := cfgManager.AddContentSafetyAllowlistEntryWithOptions(req.Entry, config.AllowlistAddOptions{
+			Mode:                          mode,
+			EnableAllowlist:               !req.SaveOnly,
+			RequireConfirmation:           !req.ConfirmEnable || req.ExpectedContentSafetyRevision == "",
+			ExpectedContentSafetyRevision: req.ExpectedContentSafetyRevision,
+		})
+		if errors.Is(err, config.ErrAllowlistEnableConfirm) {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":                 config.ErrAllowlistEnableConfirm.Error(),
+				"code":                  "ALLOWLIST_ENABLE_CONFIRM",
+				"reenabledEntryCount":   result.ReenabledEntryCount,
+				"contentSafetyRevision": result.ConfirmationRevision,
+			})
+			return
+		}
 		if err != nil {
 			common.WriteSaveError(c, "添加到放行列表失败", err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"added": added, "entry": req.Entry})
+		c.JSON(http.StatusOK, result)
 	}
 }
 

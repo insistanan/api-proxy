@@ -27,10 +27,26 @@ type Service struct {
 	cancel       context.CancelFunc
 	activeID     string
 	activeCancel context.CancelFunc
-	wakes        [3]chan struct{}
+	workers      []workerSpec
+	wakeByTarget map[wakeTarget]chan struct{}
 	wg           sync.WaitGroup
 	started      bool
 	closed       bool
+}
+
+type wakeTarget uint8
+
+const (
+	wakeReview wakeTarget = iota
+	wakeChatJobs
+	wakeChatSpeech
+)
+
+type workerSpec struct {
+	target wakeTarget
+	name   string
+	wake   chan struct{}
+	run    func(context.Context) error
 }
 
 func NewService(store *Store, text TextCaller, image ImageCaller, selector ModelSelector, settings func() config.InsightsSettings, redact func(string) string) (*Service, error) {
@@ -64,7 +80,26 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 		}
 		return result, callErr
 	}
-	return &Service{schedule: config.DefaultScheduleSettings, store: store, text: countedText, image: image, selectModel: selector, settings: settings, redact: redact, random: rand.Float64, wakes: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)}}, nil
+	svc := &Service{
+		schedule:    config.DefaultScheduleSettings,
+		store:       store,
+		text:        countedText,
+		image:       image,
+		selectModel: selector,
+		settings:    settings,
+		redact:      redact,
+		random:      rand.Float64,
+	}
+	svc.workers = []workerSpec{
+		{target: wakeReview, name: "复盘与画像", wake: make(chan struct{}, 1), run: svc.runReviewStep},
+		{target: wakeChatJobs, name: "群聊素材", wake: make(chan struct{}, 1), run: svc.runChatJobs},
+		{target: wakeChatSpeech, name: "群聊发言", wake: make(chan struct{}, 1), run: svc.runChatSpeech},
+	}
+	svc.wakeByTarget = make(map[wakeTarget]chan struct{}, len(svc.workers))
+	for _, worker := range svc.workers {
+		svc.wakeByTarget[worker.target] = worker.wake
+	}
+	return svc, nil
 }
 
 func (s *Service) SetScheduleSettings(settings func() config.ScheduleSettings) { s.schedule = settings }
@@ -79,12 +114,9 @@ func (s *Service) Start() {
 	s.started = true
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
-	for i, step := range []struct {
-		name string
-		run  func(context.Context) error
-	}{{"复盘与画像", s.runReviewStep}, {"群聊素材", s.runChatJobs}, {"群聊发言", s.runChatSpeech}} {
+	for _, worker := range s.workers {
 		s.wg.Add(1)
-		go s.loop(ctx, s.wakes[i], step.name, step.run)
+		go s.loop(ctx, worker.wake, worker.name, worker.run)
 	}
 }
 func (s *Service) Close() error {
@@ -101,22 +133,20 @@ func (s *Service) Close() error {
 	return nil
 }
 
-const (
-	wakeReview = iota
-	wakeChatJobs
-	wakeChatSpeech
-)
-
 // Wake 唤醒所有循环立即检查待办，设置变更和用户操作后调用。
 func (s *Service) Wake() {
-	for i := range s.wakes {
-		s.wake(i)
+	for _, worker := range s.workers {
+		s.wake(worker.target)
 	}
 }
 
-func (s *Service) wake(index int) {
+func (s *Service) wake(target wakeTarget) {
+	ch, ok := s.wakeByTarget[target]
+	if !ok {
+		return
+	}
 	select {
-	case s.wakes[index] <- struct{}{}:
+	case ch <- struct{}{}:
 	default:
 	}
 }

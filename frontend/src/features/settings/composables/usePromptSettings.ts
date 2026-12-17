@@ -1,11 +1,11 @@
 import { ref, type Ref } from 'vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import type { PromptEntry } from '@/types'
+import type { AgentPromptApplyResult, PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { settingsApi } from '@/api/settings'
-import { apiErrorText } from '@/shared/services/http'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 
 export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
   const promptEntries = ref<PromptEntry[]>([])
@@ -15,6 +15,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   const selectedPromptEntry = ref<PromptEntry | null>(null)
   const promptNotice = ref<Notice>(null)
   const applyingAll = ref(false)
+  const lastApplyResults = ref<AgentPromptApplyResult[]>([])
   const { dirty: promptsDirty, markSaved } = useDraftSnapshot(() => [promptEntries.value, promptActiveVersion.value])
 
   const promptEntryTitle = (entry: PromptEntry): string => entry.version + (entry.note ? ` · ${entry.note}` : '')
@@ -73,23 +74,41 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     }
     promptNotice.value = null
     applyingAll.value = true
+    lastApplyResults.value = []
     try {
       const result = await settingsApi.applyPromptToAllAgents({ content: entry.content })
-      const failed = result.results.filter(item => !item.success)
-      if (failed.length === 0) {
+      lastApplyResults.value = result.results
+      const succeeded = result.results.filter(item => item.success)
+      const committedPending = result.results.filter(item => !item.success && item.committed)
+      const failed = result.results.filter(item => !item.success && !item.committed)
+      if (committedPending.length === 0 && failed.length === 0) {
         promptNotice.value = {
           type: 'success',
           message: `已写入全部 ${result.results.length} 个 Agent 的全局提示词文件（原文件已自动备份）`
         }
       } else {
-        const detail = failed.map(item => `${item.displayName}：${item.error || '写入失败'}`).join('；')
+        const parts = [`已完成 ${succeeded.length}/${result.results.length} 个 Agent`]
+        if (committedPending.length > 0) {
+          const detail = committedPending.map(item => `${item.displayName}：${item.error || '收尾失败'}`).join('；')
+          parts.push(`已写入待核对（${committedPending.length} 个，请核对文件勿盲目重试）：${detail}`)
+        }
+        if (failed.length > 0) {
+          const detail = failed.map(item => `${item.displayName}：${item.error || '写入失败'}`).join('；')
+          parts.push(`未写入（${failed.length} 个，可单独处理）：${detail}`)
+        }
         promptNotice.value = {
           type: 'warning',
-          message: `已写入 ${result.results.length - failed.length}/${result.results.length} 个 Agent；失败：${detail}`
+          message: parts.join('；')
         }
       }
     } catch (error) {
-      promptNotice.value = { type: 'error', message: '应用到所有 Agent 失败：' + apiErrorText(error) }
+      promptNotice.value =
+        error instanceof ApiError && error.code !== 'INVALID_RESPONSE' && !error.committed
+          ? { type: 'error', message: '应用到所有 Agent 失败：' + apiErrorText(error) }
+          : {
+              type: 'warning',
+              message: '无法确认各 Agent 的写入结果，请先核对提示词文件，避免重复写入。' + apiErrorText(error)
+            }
     } finally {
       applyingAll.value = false
     }
@@ -129,6 +148,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     setActivePromptVersion,
     applyToAllAgents,
     applyToAllBusy: applyingAll,
+    lastApplyResults,
     savePromptSettings,
     saving
   }

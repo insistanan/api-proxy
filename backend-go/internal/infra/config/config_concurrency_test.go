@@ -231,8 +231,8 @@ func TestEquivalentAddresses_ShareAdmissionAndCooldown(t *testing.T) {
 		lease.Release()
 		acquired := <-queued
 		require.NoError(t, acquired.err)
+		acquired.lease.RecordResponse(http.StatusTooManyRequests, http.Header{"Retry-After": {"60"}})
 		acquired.lease.Release()
-		upstreamcontrol.Record429(firstCtx, http.Header{"Retry-After": {"60"}})
 		cooldowns := manager.UpstreamCooldowns()
 		require.Equal(t, time.Now().Add(time.Minute).UnixMilli(), cooldowns[current.ResponsesUpstream[0].RequestIdentity("key").Fingerprint()])
 		_, waited, _, err := upstreamcontrol.AcquireRequest(secondCtx)

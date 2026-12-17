@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/utils"
 )
 
@@ -22,6 +23,10 @@ func normalizeBlockedLog(entry BlockedLog) (BlockedLog, error) {
 	entry.Model = strings.TrimSpace(entry.Model)
 	entry.RequestID = strings.TrimSpace(entry.RequestID)
 	entry.ConversationID = strings.TrimSpace(entry.ConversationID)
+	entry.ConfigMode = strings.ToLower(strings.TrimSpace(entry.ConfigMode))
+	entry.Stage = strings.ToLower(strings.TrimSpace(entry.Stage))
+	entry.ActualAction = strings.ToLower(strings.TrimSpace(entry.ActualAction))
+	entry.MaskRefKind = strings.ToLower(strings.TrimSpace(entry.MaskRefKind))
 	if !ValidBlockedLogAPIType(entry.APIType) {
 		return BlockedLog{}, fmt.Errorf("不支持的 API 类型 %q", entry.APIType)
 	}
@@ -36,7 +41,43 @@ func normalizeBlockedLog(entry BlockedLog) (BlockedLog, error) {
 			return BlockedLog{}, fmt.Errorf("%s不能超过 256 个字符", label)
 		}
 	}
+	if err := validateBlockedLogDisposition(entry); err != nil {
+		return BlockedLog{}, err
+	}
 	return entry, nil
+}
+
+// validateBlockedLogDisposition 校验配置模式、阶段与实际动作的取值范围；
+// 空值表示旧记录或未提供，保持可读但不再据此推断。
+func validateBlockedLogDisposition(entry BlockedLog) error {
+	switch entry.ConfigMode {
+	case "", config.ContentSafetyModeBlock, config.ContentSafetyModeMask, config.ContentSafetyModeAudit:
+	default:
+		return fmt.Errorf("不支持的配置模式 %q", entry.ConfigMode)
+	}
+	switch entry.Stage {
+	case "", BlockedLogStageRequest, BlockedLogStageResponse:
+	default:
+		return fmt.Errorf("不支持的发生阶段 %q", entry.Stage)
+	}
+	switch entry.ActualAction {
+	case "", BlockedLogActionBlocked, BlockedLogActionMasked, BlockedLogActionAudited, BlockedLogActionAllowed, BlockedLogActionUnmodified:
+	default:
+		return fmt.Errorf("不支持的拦截动作 %q", entry.ActualAction)
+	}
+	switch entry.MaskRefKind {
+	case "", MaskRefKindMask, MaskRefKindAudit:
+	default:
+		return fmt.Errorf("不支持的引用类型 %q", entry.MaskRefKind)
+	}
+	return nil
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 func normalizeBlockedLogListOptions(options BlockedLogListOptions) (BlockedLogListOptions, error) {
@@ -92,7 +133,7 @@ func truncateAuditText(value string, limit int) string {
 // ValidBlockedLogAPIType 校验拦截记录支持的来源协议。
 func ValidBlockedLogAPIType(value string) bool {
 	switch value {
-	case "messages", "responses", "chat", "gemini":
+	case "messages", "responses", "chat", "gemini", "images":
 		return true
 	default:
 		return false

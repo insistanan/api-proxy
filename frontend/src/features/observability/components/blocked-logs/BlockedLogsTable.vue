@@ -86,6 +86,7 @@
                 <div class="text-xs text-muted-foreground">{{ group.latestLog?.channelName || '--' }}</div>
               </td>
               <td class="snippet-cell" :title="group.latestLog?.promptSnippet || ''">
+                <div v-if="group.latestLog" class="text-xs">{{ dispositionLabel(group.latestLog) }}</div>
                 {{ blockedLogSnippetPreview(group.latestLog?.promptSnippet) || '--' }}
               </td>
               <td class="action-cell text-muted-foreground">
@@ -127,17 +128,7 @@
                   <UiBadge size="x-small" :color="blockTypeColor(entry.blockType)" variant="tonal">
                     {{ blockTypeLabel(entry.blockType) }}
                   </UiBadge>
-                  <UiBadge v-if="snippet.mode === 'mask'" size="x-small" color="info" variant="tonal" class="ml-1"
-                    >已脱敏</UiBadge
-                  >
-                  <UiBadge
-                    v-else-if="entry.blockType === 'credential' && snippet.mode === 'block'"
-                    size="x-small"
-                    color="error"
-                    variant="tonal"
-                    class="ml-1"
-                    >已阻断</UiBadge
-                  >
+                  <div class="text-xs mt-1">{{ dispositionLabel(entry) }}</div>
                   <div class="text-xs text-muted-foreground mt-1">{{ ruleLabel(entry.ruleName) }}</div>
                 </td>
                 <td class="metadata-cell">
@@ -194,11 +185,11 @@
                     variant="tonal"
                     size="x-small"
                     color="primary"
-                    :aria-label="`${revealSecretActionLabel(snippet.mode)} ${entry.id}`"
+                    :aria-label="`${revealSecretActionLabel(entry.actualAction)} ${entry.id}`"
                     @click.stop="emit('reveal-secret', entry)"
-                    >{{ revealSecretActionLabel(snippet.mode) }}</UiButton
+                    >{{ revealSecretActionLabel(entry.actualAction) }}</UiButton
                   >
-                  <span v-else-if="snippet.mode === 'mask'" class="text-xs text-muted-foreground">原文不可用</span>
+                  <span v-else-if="hasSensitiveValue(entry)" class="text-xs text-muted-foreground">原文不可用</span>
                   <UiButton
                     v-if="entry.blockType === 'credential' && snippet.path"
                     variant="text"
@@ -267,6 +258,8 @@ import {
   blockTypeLabel,
   blockedLogSnippetPreview,
   commandDecisionKey,
+  dispositionLabel,
+  hasSensitiveValue,
   formatBlockedLogTime,
   groupAriaLabel,
   groupIdentityLabel,

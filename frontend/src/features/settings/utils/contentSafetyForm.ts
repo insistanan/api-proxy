@@ -43,7 +43,8 @@ export const defaultContentSafety = (): ContentSafetySettings => ({
   },
   allowlist: {
     enabled: true,
-    entries: ['127.0.0.1', 'localhost', '0.0.0.0', '::1']
+    entries: ['127.0.0.1', 'localhost', '0.0.0.0', '::1'],
+    patterns: []
   },
   customRules: {
     enabled: false,
@@ -67,7 +68,7 @@ export const normalizeContentSafety = (settings: ContentSafetySettings | null | 
   return {
     enabled: settings.enabled,
     sensitiveData: {
-      mode: legacyAPIKey ? 'mask' : settings.sensitiveData?.mode === 'mask' ? 'mask' : 'block'
+      mode: legacyAPIKey ? 'mask' : (settings.sensitiveData?.mode ?? defaults.sensitiveData.mode)
     },
     sensitiveWord: {
       ...defaults.sensitiveWord,
@@ -79,10 +80,7 @@ export const normalizeContentSafety = (settings: ContentSafetySettings | null | 
       ...(sensitiveInfo || {}),
       enabled: legacyAPIKey && normalizedInfoRules.length === 0 ? false : Boolean(sensitiveInfo?.enabled),
       enabledRules: normalizedInfoRules,
-      ipMaskScope:
-        sensitiveInfo?.ipMaskScope === 'all' || sensitiveInfo?.ipMaskScope === 'public'
-          ? sensitiveInfo.ipMaskScope
-          : defaults.sensitiveInfo.ipMaskScope
+      ipMaskScope: sensitiveInfo?.ipMaskScope ?? defaults.sensitiveInfo.ipMaskScope
     },
     credential: {
       ...defaults.credential,
@@ -124,9 +122,12 @@ export const normalizeContentSafety = (settings: ContentSafetySettings | null | 
       ...defaults.allowlist,
       ...(settings.allowlist || {}),
       enabled: settings.allowlist?.enabled ?? defaults.allowlist.enabled,
-      entries: Array.isArray(settings.allowlist?.entries)
-        ? settings.allowlist.entries.filter(entry => typeof entry === 'string' && entry !== '')
-        : [...defaults.allowlist.entries]
+      entries: settings.allowlist
+        ? (settings.allowlist.entries ?? []).filter(entry => typeof entry === 'string' && entry !== '')
+        : [...defaults.allowlist.entries],
+      patterns: Array.isArray(settings.allowlist?.patterns)
+        ? settings.allowlist.patterns.filter(pattern => typeof pattern === 'string' && pattern !== '')
+        : []
     },
     customRules: {
       ...defaults.customRules,
@@ -163,10 +164,56 @@ const validateCustomRulesForSave = (rules: CustomRuleItem[]): string | null => {
   return null
 }
 
+const ALLOWLIST_MAX_ENTRY_RUNES = 256
+const ALLOWLIST_MAX_TOTAL_ITEMS = 1000
+
+/** 与后端 ValidateAllowlistItem 保持一致的单条放行规则校验。 */
+export function validateAllowlistItem(entry: string, mode: 'exact' | 'wildcard'): string | null {
+  if (!entry.trim()) return '放行条目不能为空或纯空白'
+  if (Array.from(entry).length > ALLOWLIST_MAX_ENTRY_RUNES) {
+    return `单条放行条目不能超过 ${ALLOWLIST_MAX_ENTRY_RUNES} 个字符`
+  }
+  if (mode === 'wildcard') {
+    if (!entry.includes('*')) return '通配模式必须包含 * 通配符'
+    if (entry.replace(/\*/g, '') === '') return "通配模式不能仅包含通配符 '*'"
+  }
+  return null
+}
+
+/** 整表校验：单条入口与整表保存共用同一套规则，报错按条目位置定位且不回显重复值。 */
+export function validateAllowlistForSave(allowlist: ContentSafetySettings['allowlist']): string | null {
+  if (!allowlist.enabled) return null
+  const entries = allowlist.entries ?? []
+  const patterns = allowlist.patterns ?? []
+  const total = entries.length + patterns.length
+  if (total > ALLOWLIST_MAX_TOTAL_ITEMS) {
+    return `放行列表最多 ${ALLOWLIST_MAX_TOTAL_ITEMS} 条（精确值与通配模式合计），当前 ${total} 条`
+  }
+  const seenEntries = new Set<string>()
+  for (let i = 0; i < entries.length; i++) {
+    const error = validateAllowlistItem(entries[i], 'exact')
+    if (error) return `第 ${i + 1} 条精确放行值无效：${error}`
+    if (seenEntries.has(entries[i])) return `第 ${i + 1} 条精确放行值与先前条目重复`
+    seenEntries.add(entries[i])
+  }
+  const seenPatterns = new Set<string>()
+  for (let i = 0; i < patterns.length; i++) {
+    const error = validateAllowlistItem(patterns[i], 'wildcard')
+    if (error) return `第 ${i + 1} 条通配模式无效：${error}`
+    if (seenPatterns.has(patterns[i])) return `第 ${i + 1} 条通配模式与先前条目重复`
+    seenPatterns.add(patterns[i])
+  }
+  return null
+}
+
+export const hasValidIPMaskScope = (value: string) => value === 'public' || value === 'all'
+
 export function validateContentSafetyForSave(settings: ContentSafetySettings): string | null {
   if (!settings.enabled) return null
   const { sensitiveInfo, credential, dangerousCmd, customRules, sensitiveData } = settings
   const gate = dangerousCmd.aiGate
+  if (sensitiveData.mode !== 'mask' && sensitiveData.mode !== 'block') return '请重新选择敏感数据处置模式'
+  if (!hasValidIPMaskScope(sensitiveInfo.ipMaskScope)) return '请重新选择 IP 掩码范围'
 
   for (const [group, label] of [
     [sensitiveInfo, '个人信息保护'],
@@ -182,6 +229,8 @@ export function validateContentSafetyForSave(settings: ContentSafetySettings): s
 
   const customRuleError = validateCustomRulesForSave(customRules.rules)
   if (customRuleError) return customRuleError
+  const allowlistError = validateAllowlistForSave(settings.allowlist)
+  if (allowlistError) return allowlistError
   if (gate.enabled && (gate.waitSeconds < 3 || gate.waitSeconds > 120 || !Number.isInteger(gate.waitSeconds))) {
     return '危险命令 AI 闸门等待秒数必须是 3 到 120 之间的整数'
   }

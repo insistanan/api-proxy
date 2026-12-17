@@ -184,9 +184,43 @@ describe('渠道编辑器草稿与提交', () => {
       reasoningEffort: 'inherit',
       modelMappingChannels: {},
       modelMapping: { '*': ['local-model'], sonnet: ['local-model'] },
-      // 旧渠道没有顺序信息时按映射键补齐，保留副本的匹配顺序
-      modelMappingOrder: ['*', 'sonnet']
+      // 旧渠道没有显式顺序时复制后仍保留隐式默认匹配语义，不自动生成显式顺序
+      modelMappingOrder: []
     })
+  })
+
+  it('旧渠道编辑无关字段时保持 modelMappingOrder 为空，不悄悄切换匹配语义', () => {
+    const legacyChannel: Channel = {
+      id: 'legacy-1',
+      name: '旧渠道',
+      index: 0,
+      serviceType: 'claude',
+      baseUrl: 'https://api.example.com',
+      apiKeys: ['sk-1'],
+      description: '旧描述',
+      modelMapping: { demo: ['A'], 'demo-pro': ['B'] },
+      modelMappingChannels: { 'demo-pro': { B: 'target-ch' } }
+    }
+    const editor = useChannelEditor('messages')
+    editor.loadChannelData(legacyChannel)
+    expect(editor.form.modelMappingOrder).toEqual([])
+
+    // 仅修改无关字段（描述、并发）并保存
+    editor.form.description = '新描述'
+    editor.form.maxConcurrency = 8
+    const payload = editor.buildPayload(true)
+    expect(payload.description).toBe('新描述')
+    expect(payload.modelMapping).toEqual({ demo: ['A'], 'demo-pro': ['B'] })
+    expect(payload.modelMappingOrder).toEqual([])
+    expect(payload.modelMappingChannels).toEqual({ 'demo-pro': { B: 'target-ch' } })
+
+    // 显式指定顺序的渠道编辑后继续保留显式顺序
+    editor.loadChannelData({
+      ...legacyChannel,
+      modelMappingOrder: ['demo-pro', 'demo']
+    })
+    expect(editor.form.modelMappingOrder).toEqual(['demo-pro', 'demo'])
+    expect(editor.buildPayload(true).modelMappingOrder).toEqual(['demo-pro', 'demo'])
   })
 
   it('按协议转换模型字段并为 Images、Embeddings 和 Decisions 清空不适用映射', () => {

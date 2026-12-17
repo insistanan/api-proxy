@@ -19,6 +19,8 @@ export interface AgentPromptApplyResult {
   displayName: string
   path: string
   success: boolean
+  /** 替换已提交但收尾失败（如备份清理报错）时为 true，应核对实际文件而非盲目重试 */
+  committed?: boolean
   /** 失败原因（成功时不返回） */
   error?: string
 }

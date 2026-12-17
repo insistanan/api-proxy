@@ -4,17 +4,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
-	"net"
-	"net/http"
 )
 
-// FailoverError 封装故障转移错误信息
+// FailoverError 封装故障转移错误信息。
 type FailoverError struct {
-	Status int
-	Body   []byte
+	Status  int
+	Body    []byte
+	retryAt time.Time
+}
+
+func (f *FailoverError) isRateLimit() bool {
+	return f != nil && f.Status == http.StatusTooManyRequests
+}
+
+// RetryAfter 在最终交付时计算剩余秒数，避免把后续候选耗时重复计入冷却。
+func (f *FailoverError) RetryAfter() string {
+	if !f.isRateLimit() {
+		return ""
+	}
+	remaining := time.Until(f.retryAt)
+	if remaining <= 0 {
+		return "0"
+	}
+	return strconv.FormatInt(int64((remaining-1)/time.Second)+1, 10)
 }
 
 // 底层地址和系统错误留在请求日志，客户端只接收可操作的故障类型。
@@ -26,9 +46,11 @@ func upstreamNetworkFailure(err error) *FailoverError {
 	return &FailoverError{Status: http.StatusBadGateway, Body: []byte("上游连接失败或响应不完整，请稍后重试")}
 }
 
-// mergeFailoverFailure 保留真实候选失败，避免末尾协议不支持覆盖上游错误。
-// 只有全部有效候选都本地不支持时，最终错误才保持 UnsupportedProtocol。
+// mergeFailoverFailure 保留真实候选失败，避免末尾的本地冷却或协议不支持覆盖上游错误。
 func mergeFailoverFailure(previous *FailoverError, previousError error, current *FailoverError, currentError error) (*FailoverError, error) {
+	if isLocalCooldown(currentError) && previous.isRateLimit() {
+		return previous, previousError
+	}
 	if current != nil && currentError == nil {
 		currentError = fmt.Errorf("上游候选返回错误状态 %d", current.Status)
 	}
@@ -81,6 +103,14 @@ func writeFailoverError(c *ProxyContext, fuzzyMode bool, failure *FailoverError,
 		return true
 	}
 	if fuzzyMode {
+		if failure.isRateLimit() {
+			c.Header("Retry-After", failure.RetryAfter())
+			c.JSON(http.StatusTooManyRequests, map[string]any{
+				"type":  "error",
+				"error": map[string]any{"type": "rate_limit_error", "message": "Upstream rate limit reached"},
+			})
+			return true
+		}
 		c.JSON(503, map[string]any{
 			"type":  "error",
 			"error": map[string]any{"type": "service_unavailable", "message": "All upstream channels are currently unavailable"},
@@ -99,6 +129,9 @@ func writeFailoverError(c *ProxyContext, fuzzyMode bool, failure *FailoverError,
 	if err != nil {
 		c.JSON(500, map[string]any{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
 		return true
+	}
+	if delay := failure.RetryAfter(); delay != "" {
+		c.Header("Retry-After", delay)
 	}
 	var upstreamError map[string]any
 	if err := json.Unmarshal(body, &upstreamError); err != nil {

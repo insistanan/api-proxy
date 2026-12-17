@@ -8,19 +8,23 @@
     </div>
 
     <div class="p-4 pt-2">
-      <!-- 现有映射列表：按 orderValue 从上到下匹配，先命中先生效 -->
-      <div v-if="Object.keys(modelValue).length" class="mb-4">
+      <!-- 现有映射列表：有显式顺序时按从上到下匹配，否则沿用默认规则匹配 -->
+      <div v-if="localOrderedSources.length" class="mb-4">
         <div class="text-xs text-muted-foreground mb-2">
-          按从上到下的顺序匹配，先命中先生效；拖拽调整优先级，新增规则排在最后。
+          {{
+            hasExplicitOrder || localOrderedSources.length <= 1
+              ? '按从上到下的顺序匹配，先命中先生效；拖拽调整优先级，新增规则排在最后。'
+              : '当前沿用默认匹配优先级（* 与精确匹配优先）；拖拽调整顺序后改为按从上到下优先匹配。'
+          }}
         </div>
         <draggable
-          :list="orderedSources"
-          item-key="source"
+          :list="localOrderedSources"
+          :item-key="getSourceKey"
           handle=".mapping-source-drag-handle"
           class="space-y-2"
           :animation="150"
           ghost-class="mapping-target-ghost"
-          @change="emitOrder"
+          @change="commitSourceOrder"
         >
           <template #item="{ element: source }">
             <UiListItem class="mb-0" rounded="lg" color="surface-variant">
@@ -36,17 +40,17 @@
                     <code class="text-xs font-bold">{{ source }}</code>
                     <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
                     <UiBadge size="x-small" color="info" variant="tonal"
-                      >{{ modelValue[source]?.length ?? 0 }} 个备选</UiBadge
+                      >{{ (localTargetsBySource[source] || []).length }} 个备选</UiBadge
                     >
                   </div>
                   <draggable
-                    :list="modelValue[source]"
+                    :list="localTargetsBySource[source] || []"
                     :item-key="getTargetKey"
                     handle=".mapping-target-drag-handle"
                     class="flex flex-wrap gap-1 mt-1"
                     :animation="150"
                     ghost-class="mapping-target-ghost"
-                    @change="reorderTargets(source, modelValue[source])"
+                    @change="reorderTargets(source)"
                   >
                     <template #item="{ element: target }">
                       <UiBadge size="x-small" :color="isChannelUnavailable(source, target) ? 'warning' : undefined">
@@ -158,7 +162,16 @@ import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { ref, computed, watch } from 'vue'
 import draggable from 'vuedraggable'
-import { modelOptionValue, syncModelMappingOrder } from '@/features/channels/composables/useChannelEditor'
+import { modelOptionValue } from '@/features/channels/composables/useChannelEditor'
+import {
+  addModelMappingTarget,
+  removeModelMappingSource,
+  removeModelMappingTarget,
+  reorderModelMappingSources,
+  reorderModelMappingTargets,
+  resolveOrderedMappingSources,
+  type ModelMappingDraft
+} from '@/features/channels/utils/modelMappingState'
 import type { TargetModelCandidates } from '@/features/channels/composables/useChannelModels'
 
 type Option = { title: string; value: string }
@@ -221,13 +234,41 @@ watch(selectedChannelId, () => {
   localTarget.value = ''
 })
 
+const getSourceKey = (source: string): string => source
 const getTargetKey = (target: string): string => target
 
-/** 按当前映射键同步后的源键顺序（orderValue 中失效的键会被剪掉，新键追加到末尾）。 */
-const orderedSources = computed(() => syncModelMappingOrder(props.orderValue, props.modelValue))
+const hasExplicitOrder = computed(() => props.orderValue.length > 0)
+const localOrderedSources = ref<string[]>([])
+const localTargetsBySource = ref<Record<string, string[]>>({})
 
-const emitOrder = () => {
-  emit('update:orderValue', [...orderedSources.value])
+watch(
+  [() => props.orderValue, () => props.modelValue],
+  ([orderValue, modelValue]) => {
+    const sources = resolveOrderedMappingSources(orderValue, modelValue)
+    localOrderedSources.value = [...sources]
+    const nextTargets: Record<string, string[]> = {}
+    for (const source of sources) {
+      nextTargets[source] = [...(modelValue[source] || [])]
+    }
+    localTargetsBySource.value = nextTargets
+  },
+  { immediate: true, deep: true }
+)
+
+const currentDraft = (): ModelMappingDraft => ({
+  modelMapping: props.modelValue,
+  modelMappingOrder: props.orderValue,
+  modelMappingChannels: props.channelValue
+})
+
+const emitDraft = (next: ModelMappingDraft) => {
+  emit('update:modelValue', next.modelMapping)
+  emit('update:orderValue', next.modelMappingOrder)
+  emit('update:channelValue', next.modelMappingChannels)
+}
+
+const commitSourceOrder = () => {
+  emitDraft(reorderModelMappingSources(currentDraft(), localOrderedSources.value))
 }
 
 const getTargetChannelId = (source: string, target: string): string => props.channelValue[source]?.[target] ?? ''
@@ -248,76 +289,24 @@ const onTargetMenuChange = (open: boolean) => {
   if (open && !props.imageMode) emit('fetch-models', selectedChannelId.value)
 }
 
-/** 返回登记了目标渠道的副本：channelId 为空时移除该目标的登记，并剪掉空的源条目。 */
-const withTargetChannel = (
-  channels: Record<string, Record<string, string>>,
-  source: string,
-  target: string,
-  channelId: string
-): Record<string, Record<string, string>> => {
-  const updated = { ...channels }
-  const sourceChannels = { ...(updated[source] || {}) }
-  if (channelId) {
-    sourceChannels[target] = channelId
-  } else {
-    delete sourceChannels[target]
-  }
-  if (Object.keys(sourceChannels).length > 0) {
-    updated[source] = sourceChannels
-  } else {
-    delete updated[source]
-  }
-  return updated
-}
-
 const addMapping = () => {
   if (!isValid.value) return
-  const src = selectedSource.value
-  const tgt = selectedTarget.value
-  emit('update:modelValue', { ...props.modelValue, [src]: [...existingTargets.value, tgt] })
-  // 新源规则排在最后；已有源规则追加目标时保持原优先级。
-  const order = orderedSources.value.filter(source => source !== src)
-  if (!props.modelValue[src]) {
-    order.push(src)
-  }
-  emit('update:orderValue', order)
-  if (selectedChannelId.value) {
-    emit('update:channelValue', withTargetChannel(props.channelValue, src, tgt, selectedChannelId.value))
-  }
+  emitDraft(addModelMappingTarget(currentDraft(), selectedSource.value, selectedTarget.value, selectedChannelId.value))
   localTarget.value = ''
 }
 
 const removeTarget = (source: string, target: string) => {
-  const updated = { ...props.modelValue }
-  if (!updated[source]) return
-  updated[source] = updated[source].filter(t => t !== target)
-  if (updated[source].length === 0) {
-    delete updated[source]
-    emit(
-      'update:orderValue',
-      orderedSources.value.filter(s => s !== source)
-    )
-  }
-  emit('update:modelValue', updated)
-  emit('update:channelValue', withTargetChannel(props.channelValue, source, target, ''))
+  emitDraft(removeModelMappingTarget(currentDraft(), source, target))
 }
 
-const reorderTargets = (source: string, targets: string[]) => {
-  const updated = { ...props.modelValue, [source]: [...targets] }
-  emit('update:modelValue', updated)
+const reorderTargets = (source: string) => {
+  const nextTargets = localTargetsBySource.value[source]
+  if (!nextTargets) return
+  emitDraft(reorderModelMappingTargets(currentDraft(), source, nextTargets))
 }
 
 const removeSource = (source: string) => {
-  const updated = { ...props.modelValue }
-  delete updated[source]
-  emit('update:modelValue', updated)
-  emit(
-    'update:orderValue',
-    orderedSources.value.filter(s => s !== source)
-  )
-  const updatedChannels = { ...props.channelValue }
-  delete updatedChannels[source]
-  emit('update:channelValue', updatedChannels)
+  emitDraft(removeModelMappingSource(currentDraft(), source))
 }
 </script>
 

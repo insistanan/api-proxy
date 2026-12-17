@@ -3,7 +3,6 @@ package providers
 
 import (
 	"context"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -13,8 +12,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -216,8 +217,71 @@ func assertRequestBodyReplay(t *testing.T, req *http.Request) []byte {
 	return body
 }
 
+func TestBuildUpstreamRequest_AntigravityKeepsInstructionsOnReplay(t *testing.T) {
+	for _, tc := range []struct {
+		provider              RequestBuilder
+		protocol, path, body  string
+		prefix, rules, prompt string
+	}{
+		{&ClaudeProvider{}, "claude", "/v1/messages",
+			`{"model":"test","max_tokens":128,"system":"You are an AI agent running in OpenCode.\nKeep tools.","messages":[{"role":"user","content":"hello"}]}`,
+			"system.0.text", "system.1.text", "messages.0.content.0.text"},
+		{&ResponsesProvider{}, "responses", "/v1/responses",
+			`{"model":"test","instructions":"You are an AI agent running in OpenCode.\nKeep tools.","input":"hello"}`,
+			"instructions", "instructions", "input"},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+				BaseURL: "https://example.test", ServiceType: tc.protocol, ClientIdentityMode: config.ClientIdentityAntigravity,
+			}}
+			outcome, err := BuildUpstreamRequest(tc.provider, RequestInput{
+				Ctx: context.Background(), Method: http.MethodPost, Path: tc.path, Body: []byte(tc.body),
+			}, upstream, "fixture")
+			require.NoError(t, err)
+			body := assertRequestBodyReplay(t, outcome.Request)
+			require.Contains(t, outcome.Request.UserAgent(), "antigravity/cli/")
+			require.True(t, strings.HasPrefix(gjson.GetBytes(body, tc.prefix).String(), "<identity>"))
+			require.True(t, strings.HasSuffix(gjson.GetBytes(body, tc.rules).String(), "You are an AI agent.\nKeep tools."))
+			require.Equal(t, "hello", gjson.GetBytes(body, tc.prompt).String())
+			if tc.protocol == "claude" {
+				require.Equal(t, "ephemeral", gjson.GetBytes(body, "system.1.cache_control.type").String())
+				require.Equal(t, "ephemeral", gjson.GetBytes(body, "messages.0.content.0.cache_control.type").String())
+			}
+		})
+	}
+}
+
+func TestBuildUpstreamRequest_AntigravityAfterChannelOverrides(t *testing.T) {
+	for _, tc := range []struct{ target, key, value string }{
+		{"responses", "instructions", "You are an AI agent running in OpenCode.\nKeep channel rules."},
+		{"gemini", "cachedContent", "cachedContents/test"},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			upstream := &config.UpstreamConfig{
+				UpstreamIdentity:    config.UpstreamIdentity{BaseURL: "https://example.test", ServiceType: tc.target, ClientIdentityMode: config.ClientIdentityAntigravity},
+				UpstreamExtraParams: config.UpstreamExtraParams{ExtraParams: map[string]string{tc.key: tc.value}},
+			}
+			outcome, err := BuildUpstreamRequest(GetProvider(tc.target), RequestInput{
+				Ctx: context.Background(), Method: http.MethodPost, Path: "/v1/messages",
+				Body: []byte(`{"model":"test","max_tokens":128,"messages":[{"role":"user","content":"hello"}]}`),
+			}, upstream, "fixture")
+			require.NoError(t, err)
+			body := assertRequestBodyReplay(t, outcome.Request)
+			require.Contains(t, outcome.Request.UserAgent(), "antigravity/cli/")
+			if tc.target == "gemini" {
+				require.Equal(t, tc.value, gjson.GetBytes(body, tc.key).String())
+				require.False(t, gjson.GetBytes(body, "systemInstruction").Exists())
+				return
+			}
+			instructions := gjson.GetBytes(body, tc.key).String()
+			require.True(t, strings.HasPrefix(instructions, "<identity>"))
+			require.True(t, strings.HasSuffix(instructions, "You are an AI agent.\nKeep channel rules."))
+		})
+	}
+}
+
 func TestResponsesProviderBuildRequest_CodexDisguiseBodyIsReplayable(t *testing.T) {
-	_, codexVersion, _, _, _, _, _, _ := upstreamreq.GetEffectiveDisguiseVersions()
+	codexVersion := upstreamreq.GetDisguiseVersionsSnapshot().EffectiveCodex
 	body := `{"model":"gpt-5","input":"你好","stream":true,"prompt_cache_key":"old-key","prompt_cache_retention":"24h"}`
 	for _, disguise := range []bool{false, true} {
 		name := "关闭伪装"

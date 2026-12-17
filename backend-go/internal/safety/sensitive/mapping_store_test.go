@@ -7,12 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
 // newMappingTestEnv 创建持久映射库测试环境；返回库与主密钥路径。
-func newMappingTestEnv(t *testing.T) (*MappingStore, string) {
+func newMappingTestEnv(t testing.TB) (*MappingStore, string) {
 	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "mappings.db")
@@ -128,6 +129,44 @@ func TestMappingStorePurge(t *testing.T) {
 	require.NoError(t, store.Purge(), "清理失败")
 	count, err := store.RowCount()
 	require.False(t, err != nil || count != 0, "TTL 过期行应被清理: %v %d", err, count)
+}
+
+func TestScopedVault_ExpiredGrantInvalidatesWarmSnapshot(t *testing.T) {
+	store, _ := newMappingTestEnv(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	ctx := t.Context()
+	const scope = "history"
+	const text = "history-value"
+	seed := store.NewScopedVault(ctx, scope, nil)
+	token, err := seed.Mask(text, []RedactionMatch{{Type: "CUSTOM", Original: text, End: len(text)}})
+	require.NoError(t, err)
+	require.NoError(t, seed.CommitScope())
+	seed.Clear()
+
+	active := store.NewScopedVault(ctx, scope, nil)
+	defer active.Clear()
+	require.NoError(t, active.Err())
+	require.NotZero(t, active.KnownSnapshotID())
+	require.Equal(t, token, active.MaskKnown(text))
+
+	// 回拨一条映射的访问时间触发授权修订变化，避免依赖实际时钟等待过期。
+	expired := time.Now().UTC().Add(-mappingTTL - time.Hour).Format(mappingTimeLayout)
+	_, err = store.db.ExecContext(ctx, `UPDATE redaction_mappings SET last_access = ? WHERE placeholder = ?`, expired, token)
+	require.NoError(t, err)
+	lookup, err := store.LookupRevealRefContext(ctx, token)
+	require.NoError(t, err)
+	require.Empty(t, lookup, "查看过期引用不能恢复映射或刷新授权")
+	before := store.NewScopedVault(ctx, scope, nil)
+	defer before.Clear()
+	require.ErrorContains(t, before.Err(), "已过期")
+	require.Zero(t, before.KnownSnapshotID())
+	require.NoError(t, store.Purge())
+	after := store.NewScopedVault(ctx, scope, nil)
+	defer after.Clear()
+	require.ErrorContains(t, after.Err(), "已被清理")
+	require.Zero(t, after.KnownSnapshotID())
+	require.Equal(t, text, active.Restore(token))
+	require.NoError(t, active.Err())
 }
 
 func TestMappingBatchScopeIsolation(t *testing.T) {

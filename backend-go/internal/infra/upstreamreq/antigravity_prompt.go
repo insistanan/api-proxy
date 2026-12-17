@@ -53,8 +53,8 @@ func AntigravityIdentityStatus() AntigravityPromptStatus {
 	return AntigravityPromptStatus{Source: "builtin"}
 }
 
-func antigravityPromptText() string {
-	if snapshot := activeAntigravityPrompt.Load(); snapshot != nil && snapshot.Version == antigravityDisguiseVersion() {
+func antigravityPromptText(version string) string {
+	if snapshot := activeAntigravityPrompt.Load(); snapshot != nil && snapshot.Version == version {
 		return snapshot.text
 	}
 	return antigravityIdentityPrompt

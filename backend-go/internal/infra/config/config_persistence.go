@@ -4,20 +4,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/storage/atomicfile"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
 const maxBackups = 10
 
 // ExportConfig 生成可替换配置文件的快照，不触发落盘、归一化或历史 Key 同步。
+// 放行条目由 SQLite 独立存储时，不随导出文件泄露。
 func (cm *ConfigManager) ExportConfig() ([]byte, error) {
 	snapshot := cm.GetConfig()
 	snapshot.CurrentUpstream, snapshot.CurrentResponsesUpstream = 0, 0
 	clearRuntimePromotions(&snapshot)
+	cm.mu.RLock()
+	stripAllowlist := cm.allowlistReady && cm.allowlistStore != nil
+	cm.mu.RUnlock()
+	if stripAllowlist {
+		clearAllowlistEntriesForDisk(&snapshot)
+	}
 	for _, set := range snapshot.channelSets() {
 		for index := range *set.upstreams {
 			(*set.upstreams)[index].retiredOptions = ""
@@ -49,10 +57,11 @@ func (cm *ConfigManager) mutateConfig(edit func(*Config) error, afterCommit ...f
 //   - 提交点后失败（目录同步等）：文件已是新内容，快照同样发布，
 //     返回 *atomicfile.CommittedError（调用方不得按未提交重试）。
 func (cm *ConfigManager) saveConfigLocked(config Config) error {
-	return cm.saveConfigRevisionLocked(config, cm.persistedDigest)
+	return cm.saveConfigRevisionLocked(config, cm.persistedDigest, nil)
 }
 
-func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest string) error {
+// 加载时传入合并前的数据库快照，强制回写待迁移文件。日常编辑以已发布配置为基线。
+func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest string, stored *AllowlistEntrySnapshot) error {
 	// SaveConfig 也可能传入当前快照；所有归一化仅作用于独立候选。
 	config = cloneConfig(config)
 	if config.SchemaVersion == 0 {
@@ -80,46 +89,83 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 	config.CurrentUpstream = 0
 	config.CurrentResponsesUpstream = 0
 
-	// 先以配置原子替换提交完整待同步快照，再更新数据库；不在提交前修改数据库。
+	// 历史 Key 先随配置提交完整待同步快照，再更新指标库。
 	// 前次同步失败时，候选仍包含完整历史 Key，可与本次修改一起恢复。
 	stripHistoricalKeys := cm.historicalKeysReady && cm.historicalKeyStore != nil
 	if stripHistoricalKeys && (config.HistoricalKeysPending || historicalKeysChanged(cm.config, config)) {
 		config.HistoricalKeysPending = true
+	}
+	stripAllowlist := cm.allowlistReady && cm.allowlistStore != nil
+	current := cm.config.Settings.ContentSafety.Allowlist
+	previous := AllowlistEntrySnapshot{Entries: current.Entries, Patterns: current.Patterns}
+	if stored != nil {
+		previous = *stored
+	}
+	allow := &config.Settings.ContentSafety.Allowlist
+	if stripAllowlist {
+		// 启用中的规则已通过整表校验。关闭时按存储顺序去空、去重，保留待修正的规则内容。
+		if !config.Settings.ContentSafety.Enabled || !allow.Enabled {
+			allow.Entries = mergeAllowlistUnique(nil, allow.Entries)
+			allow.Patterns = mergeAllowlistUnique(nil, allow.Patterns)
+		} else if allow.Entries == nil {
+			allow.Entries = []string{}
+		}
+	}
+	allowlistChanged := stripAllowlist && !previous.matches(*allow)
+	if err := cm.checkDiskRevisionLocked(expectedDigest); err != nil {
+		return err
+	}
+	// 仅修改放行条目时，SQLite 事务就是提交点。迁移必须回写磁盘，即使条目没有变化。
+	if allowlistChanged && stored == nil && !config.HistoricalKeysPending {
+		onlyEntries, err := onlyAllowlistChanged(cm.config, config)
+		if err != nil {
+			return err
+		}
+		if onlyEntries {
+			if err := cm.replaceAllowlistLocked(*allow); err != nil {
+				return err
+			}
+			cm.publishConfigLocked(config)
+			return nil
+		}
 	}
 	persisted := cloneConfig(config)
 	clearRuntimePromotions(&persisted)
 	if stripHistoricalKeys && !config.HistoricalKeysPending {
 		clearHistoricalKeys(&persisted)
 	}
+	if stripAllowlist {
+		clearAllowlistEntriesForDisk(&persisted)
+	}
 
 	data, err := json.MarshalIndent(persisted, "", "  ")
 	if err != nil {
 		return err
 	}
-
-	// 备份旧文件（备份失败按未提交处理，不写新内容）
-	if err := cm.checkDiskRevisionLocked(expectedDigest); err != nil {
-		return err
-	}
 	if err := cm.backupConfig(); err != nil {
 		return fmt.Errorf("备份当前配置失败: %w", err)
 	}
-
-	// 原子替换（唯一提交点）
-	if err := cm.checkDiskRevisionLocked(expectedDigest); err != nil {
+	if allowlistChanged {
+		if err := cm.replaceAllowlistLocked(*allow); err != nil {
+			return err
+		}
+	}
+	// 混合写入以配置文件替换为提交点。SQLite 写入期间也可能发生外部编辑。
+	err = cm.checkDiskRevisionLocked(expectedDigest)
+	if err == nil {
+		err = atomicfile.Write(cm.configFile, data, atomicfile.Options{TempPrefix: ".config-", Mode: 0o600})
+	}
+	if err != nil && !atomicfile.IsCommitted(err) {
+		if allowlistChanged {
+			return cm.rollbackAllowlistStoreLocked(previous, err)
+		}
 		return err
 	}
-	err = atomicfile.Write(cm.configFile, data, atomicfile.Options{
-		TempPrefix: ".config-",
-		Mode:       0600, // 配置含密钥，限制文件权限。
-	})
-	if err == nil || atomicfile.IsCommitted(err) {
-		cm.publishConfigLocked(config)
-		cm.persistedDigest = configDigest(data)
-		if stripHistoricalKeys && config.HistoricalKeysPending {
-			if syncErr := cm.finishHistoricalKeysLocked(); syncErr != nil {
-				return errors.Join(err, &atomicfile.CommittedError{Phase: "historical_keys", Err: syncErr})
-			}
+	cm.publishConfigLocked(config)
+	cm.persistedDigest = configDigest(data)
+	if stripHistoricalKeys && config.HistoricalKeysPending {
+		if syncErr := cm.finishHistoricalKeysLocked(); syncErr != nil {
+			return errors.Join(err, &atomicfile.CommittedError{Phase: "historical_keys", Err: syncErr})
 		}
 	}
 	return err
@@ -167,6 +213,11 @@ func (cm *ConfigManager) backupConfig() error {
 	data, err := os.ReadFile(cm.configFile)
 	if err != nil {
 		return fmt.Errorf("读取配置文件失败: %w", err)
+	}
+
+	data, _, err = stripBackupAllowlist(data, "settings", "contentSafety", "allowlist")
+	if err != nil {
+		return fmt.Errorf("剥离备份中的放行条目失败: %w", err)
 	}
 
 	// 创建备份文件

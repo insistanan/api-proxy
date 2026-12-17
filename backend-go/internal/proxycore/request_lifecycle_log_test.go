@@ -46,7 +46,7 @@ func TestCancelledSendNeverReachesUpstream(t *testing.T) {
 	cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader(`{}`))
 	require.NoError(t, err)
-	_, err = SendRequest(req, &config.UpstreamConfig{}, &config.EnvConfig{}, false, "Messages", "", nil, time.Second)
+	_, err = SendRequest(req, &config.UpstreamConfig{}, &config.EnvConfig{}, false, "Messages", "", time.Second)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Zero(t, sent.Load())
 }
@@ -142,11 +142,11 @@ func TestUnavailableCombinationRotatesWithinChannel(t *testing.T) {
 				},
 			}).TryWithModelMappingFailover()
 			if mode == "全部不可用" {
-				want := upstreamcontrol.ErrRemoved
-				require.ErrorIs(t, result.LastError, want)
-				require.True(t, result.Handled)
+				require.ErrorIs(t, result.LastError, upstreamcontrol.ErrRemoved)
+				require.True(t, result.Attempted)
+				require.False(t, result.Handled)
+				require.False(t, ctx.Writer.Written())
 				require.Equal(t, channelHealthNeutral, result.Health)
-				require.Equal(t, http.StatusServiceUnavailable, ctx.Writer.Status())
 				require.Zero(t, sent.Load())
 			} else {
 				require.NoError(t, result.LastError)
@@ -162,6 +162,25 @@ func TestUnavailableCombinationRotatesWithinChannel(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunProxyRequest_RemovedCombinationReturns503(t *testing.T) {
+	env := newRunProxyTestEnv(t)
+	require.NoError(t, env.cfgManager.SetFuzzyModeForProtocol("messages", false))
+	server := newRecordingUpstreamServer(t, nil)
+	addTestUpstream(t, env, "primary", server.URL(), "test-key")
+	up, _, err := env.cfgManager.GetCurrentUpstreamWithIndexForModelForKind("messages", "test-model")
+	require.NoError(t, err)
+	bound := env.cfgManager.UpstreamRequestContext(upstreamcontrol.WithScope(t.Context()), up, "test-key")
+	candidate, ok := upstreamcontrol.CandidateFromContext(bound)
+	require.True(t, ok)
+	candidate.Controller.Reconcile(map[upstreamcontrol.Identity]int{})
+
+	recorder := &specRecorder{}
+	response := performRunProxyRequest(t, env, recorder.newSpec(), `{"model":"test-model"}`, "test-access-key")
+	require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "local_capacity_error")
+	require.Empty(t, server.receivedKeys())
 }
 
 func TestCompatibilityRetryCancellationStopsFurtherRequests(t *testing.T) {
@@ -403,7 +422,7 @@ func TestSendRequestStreamIdleTimeoutOnlyExtendsForEntryOverride(t *testing.T) {
 			req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(`{}`))
 			require.NoError(t, err)
 			envCfg := &config.EnvConfig{RequestTimeout: 600000, ResponseHeaderTimeout: 5, StreamIdleTimeout: 1}
-			resp, err := SendRequest(req, &config.UpstreamConfig{}, envCfg, true, "Images", "", nil, tc.override)
+			resp, err := SendRequest(req, &config.UpstreamConfig{}, envCfg, true, "Images", "", tc.override)
 			require.NoError(t, err)
 			defer resp.Body.Close()
 			body, err := io.ReadAll(resp.Body)

@@ -35,8 +35,8 @@ func TestToolDelivery_LargeOutputWaitsForReviewAndPreservesOrder(t *testing.T) {
 			tool := &streamToolArgumentState{name: "lookup", scanned: true}
 			attached := &attachedHookPipeline{
 				pipeline: NewPipeline(), stream: sensitive.NewStreamCmdScanner(nil),
-				streamSettings: settings, streamMaskMode: config.ContentSafetyModeMask,
-				toolArgs: map[string]*streamToolArgumentState{"messages.content_block.0": tool},
+				responsePolicy: &responseSafetySnapshot{settings: settings},
+				toolArgs:       map[string]*streamToolArgumentState{"messages.content_block.0": tool},
 			}
 			c.Set(contentSafetyPipelineKey, attached)
 			if limit == "bytes" {

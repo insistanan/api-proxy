@@ -7,20 +7,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/conversion"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/orchestration/circuit"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 // healthAttemptEnv 装配 UpstreamAttempt 所需的最小环境。
@@ -29,6 +34,39 @@ type healthAttemptEnv struct {
 	cfgManager       *config.ConfigManager
 	metricsManager   *metrics.MetricsManager
 	channelScheduler *scheduler.ChannelScheduler
+}
+
+func TestAttemptPreflight_MissingDependenciesStopBeforeSelection(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	base := newHealthAttempt(env, "https://unused.example", []string{"key-a"})
+	for name, remove := range map[string]func(*UpstreamAttempt){
+		"Context.Request":  func(a *UpstreamAttempt) { a.Context = nil },
+		"Upstream":         func(a *UpstreamAttempt) { a.Upstream = nil },
+		"ConfigManager":    func(a *UpstreamAttempt) { a.ConfigManager = nil },
+		"ChannelScheduler": func(a *UpstreamAttempt) { a.ChannelScheduler = nil },
+		"EnvConfig":        func(a *UpstreamAttempt) { a.EnvConfig = nil },
+		"MetricsManager":   func(a *UpstreamAttempt) { a.MetricsManager = nil },
+		"NextAPIKey":       func(a *UpstreamAttempt) { a.NextAPIKey = nil },
+		"BuildRequest":     func(a *UpstreamAttempt) { a.BuildRequest = nil },
+		"HandleSuccess":    func(a *UpstreamAttempt) { a.HandleSuccess = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := base
+			remove(&a)
+			result := a.TryWithModelMappingFailover()
+			require.ErrorContains(t, result.LastError, name)
+			require.False(t, result.Handled || result.Attempted)
+			require.True(t, result.AbortFailover)
+			require.Equal(t, channelHealthNeutral, result.Health)
+		})
+	}
+	base.URLResults = nil
+	base.AllowModelFailover = true
+	base.Upstream.ModelMapping = map[string][]string{"*": {"first", "second"}}
+	result := base.TryWithModelMappingFailover()
+	require.ErrorContains(t, result.LastError, "URL")
+	require.False(t, result.Handled || result.Attempted || result.AbortFailover)
+	require.Equal(t, channelHealthNeutral, result.Health)
 }
 
 func TestUnsupportedProtocolSkipsKeysURLsAndLocalModels(t *testing.T) {
@@ -108,6 +146,226 @@ func TestLocalResponseCommitFailureIsNeutralAndStopsRetry(t *testing.T) {
 		if got := env.metricsManager.GetKeyMetrics(server.URL, key, 0); got != nil && got.FailureCount != 0 {
 			t.Fatalf("成功上游不能因本地提交失败记故障: %+v", got)
 		}
+	}
+}
+
+func TestClientSetupFailure_NeutralWithoutKeyRotation(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	attempt := newHealthAttempt(env, "https://unused.example", []string{"key-a", "key-b"})
+	attempt.IsStream = true
+	attempt.EnvConfig.ResponseHeaderTimeout = -1
+	builds := 0
+	build := attempt.BuildRequest
+	attempt.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+		builds++
+		return build(c, up, key)
+	}
+	attempt.MarkURLFailure = func(string) { t.Fatal("客户端未创建，不应标记地址失败") }
+	result := attempt.TryWithModelMappingFailover()
+	require.ErrorIs(t, result.LastError, httpclient.ErrClientSetup)
+	require.True(t, result.Attempted)
+	require.False(t, result.Handled)
+	require.Equal(t, channelHealthNeutral, result.Health)
+	require.Equal(t, 1, builds)
+}
+
+func TestCompatibilityRetry_ClientSetupFailureStopsWithoutKeyPenalty(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	var sent atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"unsupported parameter","param":"prompt_cache_key"}}`)
+	}))
+	defer server.Close()
+	a := newHealthAttempt(env, server.URL, []string{"key-a", "key-b"})
+	a.RequestBody = []byte("{}")
+	build := a.BuildRequest
+	builds := 0
+	a.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+		builds++
+		require.Equal(t, "key-a", key)
+		if up.DisablePromptCacheKey {
+			a.EnvConfig.ResponseHeaderTimeout = -1
+		}
+		return build(c, up, key)
+	}
+	a.MarkURLFailure = func(string) { t.Fatal("客户端创建失败不能标记地址故障") }
+	result := a.TryWithModelMappingFailover()
+	require.ErrorIs(t, result.LastError, httpclient.ErrClientSetup)
+	require.True(t, result.Attempted)
+	require.False(t, result.Handled)
+	require.Nil(t, result.FailoverError)
+	require.Equal(t, channelHealthNeutral, result.Health)
+	require.Equal(t, 2, builds)
+	require.Equal(t, int32(1), sent.Load())
+	require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, 0))
+	if m := env.metricsManager.GetKeyMetrics(server.URL, "key-a", 0); m != nil {
+		require.Zero(t, m.FailureCount)
+	}
+}
+
+func TestRequestLogReadFailure_NeutralAndClosesBody(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	a := newHealthAttempt(env, "https://unused.example", []string{"key-a", "key-b"})
+	a.EnvConfig.EnableRequestLogs = true
+	body := &countedResponseBody{Reader: strings.NewReader("{}")}
+	builds := 0
+	a.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+		builds++
+		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, up.BaseURL, body)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "text/plain")
+		req.GetBody = func() (io.ReadCloser, error) { return nil, io.ErrUnexpectedEOF }
+		return req, nil
+	}
+	a.MarkURLFailure = func(string) { t.Fatal("日志读取失败不能标记地址故障") }
+	result := a.TryWithModelMappingFailover()
+	require.ErrorIs(t, result.LastError, errRequestLog)
+	require.ErrorIs(t, result.LastError, io.ErrUnexpectedEOF)
+	require.False(t, isTransportError(result.LastError))
+	require.True(t, body.closed)
+	require.True(t, result.Attempted)
+	require.False(t, result.Handled)
+	require.Equal(t, channelHealthNeutral, result.Health)
+	require.Equal(t, 1, builds)
+}
+
+func TestMappedTarget_CancelDuringKeySelectionPreservesSourceResult(t *testing.T) {
+	for _, sourceFailed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sourceFailed=%t", sourceFailed), func(t *testing.T) {
+			env := newHealthAttemptEnv(t)
+			server := newRecordingServer(t, func(int, *http.Request, string) (int, string) {
+				return http.StatusBadGateway, `{"error":{"message":"bad gateway"}}`
+			})
+			a := newHealthAttempt(env, server.server.URL, []string{"local-key"})
+			target, err := env.cfgManager.AddChannel("messages", config.UpstreamConfig{
+				UpstreamIdentity: config.UpstreamIdentity{ID: "target", Name: "target", BaseURL: server.server.URL, APIKeys: []string{"target-key"}},
+			})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			a.Context = newAttemptTestContext(ctx)
+			a.AllowModelFailover = true
+			a.Upstream.ModelMapping = map[string][]string{"*": {"remote", "unused"}}
+			a.Upstream.ModelMappingChannels = map[string]map[string]string{"*": {"remote": "target"}}
+			wantHealth, wantSends := channelHealthNeutral, 0
+			if sourceFailed {
+				a.Upstream.ModelMapping["*"] = []string{"local", "remote", "unused"}
+				wantHealth, wantSends = channelHealthFailure, 1
+			}
+			selectKey := a.NextAPIKey
+			a.NextAPIKey = func(up *config.UpstreamConfig, failed map[string]bool) (string, error) {
+				if up.ID == "target" {
+					cancel()
+				}
+				return selectKey(up, failed)
+			}
+			result := a.TryWithModelMappingFailover()
+			require.ErrorIs(t, result.LastError, context.Canceled)
+			require.True(t, result.Handled)
+			require.Equal(t, sourceFailed, result.Attempted)
+			require.Equal(t, wantHealth, result.Health)
+			require.Equal(t, wantSends, server.requestCount())
+			require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, target.Index))
+		})
+	}
+}
+
+func TestMappedHalfOpen_NoKeyReleasesProbe(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	a := newHealthAttempt(env, "https://source.example", []string{"source-key"})
+	target, err := env.cfgManager.AddChannel("messages", config.UpstreamConfig{
+		UpstreamIdentity: config.UpstreamIdentity{ID: "target", Name: "target", BaseURL: "https://target.example", APIKeys: []string{"target-key"}},
+	})
+	require.NoError(t, err)
+	a.Upstream.ModelMapping = map[string][]string{"*": {"remote"}}
+	a.Upstream.ModelMappingChannels = map[string]map[string]string{"*": {"remote": "target"}}
+	synctest.Test(t, func(t *testing.T) {
+		manager := circuit.NewManager(circuit.Config{FailureThreshold: 1, MinRequests: 1, Cooldown: time.Minute, SuccessThreshold: 1}, true)
+		env.channelScheduler.SetCircuitManager(manager)
+		manager.RecordFailure("messages", target.Index)
+		time.Sleep(time.Minute)
+		noKey := errors.New("没有可用密钥")
+		a.NextAPIKey = func(up *config.UpstreamConfig, _ map[string]bool) (string, error) {
+			require.Equal(t, "target", up.ID)
+			require.Equal(t, 1, manager.SnapshotEntry("messages", target.Index).HalfOpenInFlight)
+			return "", noKey
+		}
+		result := a.TryWithModelMappingFailover()
+		require.ErrorIs(t, result.LastError, noKey)
+		require.False(t, result.Attempted || result.Handled)
+		require.Equal(t, channelHealthNeutral, result.Health)
+		state := manager.SnapshotEntry("messages", target.Index)
+		require.Equal(t, circuit.StateHalfOpen, state.State)
+		require.Zero(t, state.HalfOpenInFlight)
+		require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, target.Index))
+	})
+}
+
+func TestUnavailableMapping_NoCandidateAttempted(t *testing.T) {
+	for _, fuzzy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fuzzy=%t", fuzzy), func(t *testing.T) {
+			env := newHealthAttemptEnv(t)
+			a := newHealthAttempt(env, "https://unused.example", []string{"local-key"})
+			a.AllowModelFailover = fuzzy
+			a.Upstream.ModelMapping = map[string][]string{"*": {"remote"}}
+			a.Upstream.ModelMappingChannels = map[string]map[string]string{"*": {"remote": "missing-channel"}}
+			a.NextAPIKey = func(*config.UpstreamConfig, map[string]bool) (string, error) {
+				t.Fatal("目标不可用时不应选择源渠道密钥")
+				return "", nil
+			}
+			result := a.TryWithModelMappingFailover()
+			require.ErrorContains(t, result.LastError, "missing-channel")
+			require.False(t, result.Handled || result.Attempted)
+			require.Equal(t, !fuzzy, result.AbortFailover)
+			require.Equal(t, channelHealthNeutral, result.Health)
+		})
+	}
+}
+
+func TestMappingFailure_OnlySourceFailuresAffectSourceHealth(t *testing.T) {
+	for _, withLocal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("local=%t", withLocal), func(t *testing.T) {
+			env := newHealthAttemptEnv(t)
+			var sent atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent.Add(1)
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, `{"error":{"message":"bad gateway"}}`)
+			}))
+			defer server.Close()
+			a := newHealthAttempt(env, server.URL, []string{"local-key"})
+			target, err := env.cfgManager.AddChannel("messages", config.UpstreamConfig{
+				UpstreamIdentity:     config.UpstreamIdentity{ID: "target", Name: "target", BaseURL: server.URL, APIKeys: []string{"target-key"}},
+				UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"own-model"}}},
+			})
+			require.NoError(t, err)
+			a.RequestedModel = ""
+			a.AllowModelFailover = true
+			a.Upstream.ModelMapping = map[string][]string{"*": {"remote"}}
+			a.Upstream.ModelMappingChannels = map[string]map[string]string{"*": {"remote": "target"}}
+			wantHealth, wantCalls := channelHealthNeutral, int32(1)
+			if withLocal {
+				a.Upstream.ModelMapping["*"] = []string{"local", "remote"}
+				wantHealth, wantCalls = channelHealthFailure, 2
+			}
+			build := a.BuildRequest
+			a.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+				want := map[string]string{"local-key": "local", "target-key": "remote"}
+				require.Equal(t, want[key], config.ResolveUpstreamModel("", up))
+				return build(c, up, key)
+			}
+			result := a.TryWithModelMappingFailover()
+			require.False(t, result.Handled)
+			require.True(t, result.Attempted)
+			require.Equal(t, wantHealth, result.Health)
+			require.Equal(t, wantCalls, sent.Load())
+			require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, target.Index))
+			stored, found := env.cfgManager.FindChannelByID("target")
+			require.True(t, found)
+			require.Equal(t, "own-model", config.ResolveUpstreamModel("", &stored.Upstream))
+		})
 	}
 }
 
@@ -238,6 +496,57 @@ func TestUpstreamAttemptHealthSuccessAfterCandidateFailure(t *testing.T) {
 	require.False(t, result.Health != channelHealthSuccess, "Health = %v, want channelHealthSuccess（最终成功，前面候选失败不影响）", result.Health)
 }
 
+func TestBuildFailure_OnlySentCandidatesAffectHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name, sentKey string
+	}{
+		{"all-local", ""},
+		{"local-first", "key-b"},
+		{"upstream-first", "key-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newHealthAttemptEnv(t)
+			server := newRecordingServer(t, func(int, *http.Request, string) (int, string) {
+				return http.StatusBadGateway, `{"error":{"message":"bad gateway"}}`
+			})
+			a := newHealthAttempt(env, server.server.URL, []string{"key-a", "key-b"})
+			build := a.BuildRequest
+			buildErr := errors.New("本地构建失败")
+			var selected []string
+			a.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+				selected = append(selected, key)
+				if key != tc.sentKey {
+					return nil, buildErr
+				}
+				return build(c, up, key)
+			}
+			result := a.TryWithModelMappingFailover()
+			require.Equal(t, []string{"key-a", "key-b"}, selected)
+			require.True(t, result.Attempted)
+			require.False(t, result.Handled)
+			require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, 0))
+			for _, key := range selected {
+				if key != tc.sentKey {
+					require.Nil(t, env.metricsManager.GetKeyMetrics(server.server.URL, key, 0))
+				}
+			}
+			if tc.sentKey == "" {
+				require.Zero(t, server.requestCount())
+				require.ErrorIs(t, result.LastError, buildErr)
+				require.Nil(t, result.FailoverError)
+				require.Equal(t, channelHealthNeutral, result.Health)
+				return
+			}
+			require.Equal(t, 1, server.requestCount())
+			require.Equal(t, tc.sentKey, server.headerAt(0).Get("x-api-key"))
+			require.ErrorContains(t, result.LastError, "502")
+			require.NotNil(t, result.FailoverError)
+			require.Equal(t, http.StatusBadGateway, result.FailoverError.Status)
+			require.Equal(t, channelHealthFailure, result.Health)
+		})
+	}
+}
+
 // 场景：可重试的真实故障耗尽渠道内候选 → channelHealthFailure。
 func TestUpstreamAttemptHealthFailureWhenCandidatesExhausted(t *testing.T) {
 	env := newHealthAttemptEnv(t)
@@ -279,6 +588,7 @@ func TestStreamDisconnect_DoesNotPenalizeKeyOrReplayCommittedResponse(t *testing
 			}
 			result := attempt.TryWithModelMappingFailover()
 			require.ErrorIs(t, result.LastError, io.ErrUnexpectedEOF)
+			require.True(t, result.Attempted)
 			require.Equal(t, committed, result.Handled)
 			require.Equal(t, channelHealthFailure, result.Health)
 			require.Equal(t, []string{server.URL}, failedURLs)

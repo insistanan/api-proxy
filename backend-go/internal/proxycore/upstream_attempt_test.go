@@ -5,29 +5,23 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 func TestUpstreamAttemptDisablesModelFailoverAfterFirstMapping(t *testing.T) {
-	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cfgManager.Close() })
-
-	metricsManager := metrics.NewMetricsManager()
-	t.Cleanup(metricsManager.Stop)
+	env := newHealthAttemptEnv(t)
 
 	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://example.com", APIKeys: []string{"test-key"}}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{
 		"requested-model": {"first-model", "second-model"},
@@ -38,8 +32,9 @@ func TestUpstreamAttemptDisablesModelFailoverAfterFirstMapping(t *testing.T) {
 	result := runConfiguredAttempt(t, UpstreamAttempt{
 		Context:            newAttemptTestContext(context.Background()),
 		EnvConfig:          &config.EnvConfig{LogLevel: "error"},
-		ConfigManager:      cfgManager,
-		MetricsManager:     metricsManager,
+		ConfigManager:      env.cfgManager,
+		MetricsManager:     env.metricsManager,
+		ChannelScheduler:   env.channelScheduler,
 		Upstream:           upstream,
 		RequestedModel:     "requested-model",
 		AllowModelFailover: false,
@@ -57,7 +52,9 @@ func TestUpstreamAttemptDisablesModelFailoverAfterFirstMapping(t *testing.T) {
 	})
 
 	require.False(t, result.Handled, "Handled = true, want false")
-	require.Falsef(t, !errors.Is(result.LastError, stopErr), "LastError = %v, want %v", result.LastError, stopErr)
+	require.ErrorIs(t, result.LastError, stopErr)
+	require.False(t, result.Attempted)
+	require.Equal(t, channelHealthNeutral, result.Health)
 	require.False(t, len(resolvedModels) != 1 || resolvedModels[0] != "first-model", "实际尝试模型 = %v, want [first-model]", resolvedModels)
 }
 

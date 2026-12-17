@@ -117,9 +117,9 @@ func buildContentSafetySnapshot(settings config.ContentSafetyConfig, rev uint64)
 	return &contentSafetySnapshot{revision: rev, settings: settings, allow: buildAllowlistIndex(settings), words: words, info: info, credential: credential, custom: custom}, nil
 }
 
-func buildDangerousCmdSnapshot(settings config.ContentSafetyConfig, rev uint64) (*dangerousCmdSnapshot, error) {
+func buildResponseSafetySnapshot(settings config.ContentSafetyConfig, rev uint64) (*responseSafetySnapshot, error) {
 	if !settings.Enabled {
-		return &dangerousCmdSnapshot{revision: rev, settings: settings}, nil
+		return &responseSafetySnapshot{revision: rev, settings: settings}, nil
 	}
 	detector, err := sensitive.NewCmdDetector(settings.DangerousCmd)
 	if err != nil {
@@ -129,5 +129,5 @@ func buildDangerousCmdSnapshot(settings config.ContentSafetyConfig, rev uint64) 
 	if err != nil {
 		return nil, fmt.Errorf("初始化响应凭据检测器失败: %w", err)
 	}
-	return &dangerousCmdSnapshot{revision: rev, settings: settings, allow: buildAllowlistIndex(settings), detector: detector, credential: credential}, nil
+	return &responseSafetySnapshot{revision: rev, settings: settings, allow: buildAllowlistIndex(settings), detector: detector, credential: credential}, nil
 }

@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -85,6 +87,38 @@ func TestKeepalive_OnlyPreparesAfterIdleAndReusesFrozenRequest(t *testing.T) {
 	require.False(t, gjson.Get(sentBodies[0], "messages.#").Int() != 2 || gjson.Get(sentBodies[0], "messages.0").Raw != gjson.Get(sampleBody, "messages.0").Raw, "心跳改变了原消息前缀，或累计了额外心跳")
 	status := m.Status("channel-test")[0]
 	require.Falsef(t, status.Attempts != 2 || status.State != "stopped" || m.bytes != 0 || len(m.queue) != 0, "次数达到上限后未释放快照: %+v, bytes=%d", status, m.bytes)
+}
+
+func TestKeepalive_AntigravityUsesOriginalChannelIdentity(t *testing.T) {
+	for _, tc := range []struct{ kind, protocol, body string }{
+		{"gemini", "gemini", `{"contents":[{"parts":[{"text":"hello"}]}]}`},
+		{"chat", "openai", `{"messages":[{"role":"user","content":"hello"}]}`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			m, _, _ := fixture(t)
+			reads := 0
+			req := &http.Request{Header: make(http.Header)}
+			body, err := upstreamreq.ApplyDisguisedIdentity(req, []byte(tc.body), upstreamreq.IdentityKindAntigravity, upstreamreq.BodyFormatForServiceType(tc.protocol), false)
+			require.NoError(t, err)
+			source := sampleSource(string(body), "attempt", &reads)
+			source.Kind, source.Upstream.ServiceType = tc.kind, tc.protocol
+			source.Upstream.ClientIdentityMode = config.ClientIdentityAntigravity
+			source.Header = req.Header
+			source.AntigravityVersion = upstreamreq.AntigravityVersionFromContext(req.Context())
+			ua := req.UserAgent()
+			turn := m.Begin("session")
+			turn.Capture(source)
+			source.Header.Set("User-Agent", "other")
+			require.NotNil(t, turn.entry.snapshot)
+			captured := turn.entry.snapshot.source
+			require.Equal(t, config.ClientIdentityAntigravity, captured.Upstream.ClientIdentityMode)
+			require.Equal(t, ua, captured.Header.Get("User-Agent"))
+			require.NotZero(t, captured.AntigravityVersion)
+			require.Equal(t, source.AntigravityVersion, captured.AntigravityVersion)
+			require.Zero(t, reads)
+			turn.End()
+		})
+	}
 }
 
 func TestKeepalive_LateRealResponseCannotReplaceLatest(t *testing.T) {
@@ -242,6 +276,30 @@ func TestKeepalive_CountOnlyIgnoresCumulativeTokensAndUnconfiguredDuration(t *te
 	}
 	status := m.Status("channel-test")[0]
 	require.False(t, status.State != "stopped" || status.Reason != "已达到保活次数上限" || status.CacheRead != 6000000 || m.bytes != 0, "超过旧 Token 限制后没有完整执行六次并释放快照: %+v", status)
+}
+
+func TestKeepalive_GeminiSnakeCaseCacheDoesNotGenerate(t *testing.T) {
+	s := &snapshot{source: Source{URL: "https://example.test/v1beta/models/gemini-test:generateContent"}}
+	body := []byte(`{"cached_content":"cachedContents/existing","contents":[{"parts":[{"text":"hello"}]}]}`)
+	payload, _, _, err := prepareGeminiBody(s, body, gjson.ParseBytes(body))
+	require.NoError(t, err)
+	require.Equal(t, "explicit", s.mode)
+	require.Equal(t, "https://example.test/v1beta/cachedContents/existing", s.cacheURL)
+	require.JSONEq(t, `{}`, string(payload))
+}
+
+func TestKeepalive_GeminiRejectsAmbiguousCache(t *testing.T) {
+	for _, raw := range []string{
+		`{"cachedContent":null,"cached_content":"cachedContents/existing"}`,
+		`{"cachedContent":"cachedContents/existing","cached_content":""}`,
+		`{"cachedContent":true}`,
+		`{"cached_content":null,"cached_content":"cachedContents/existing"}`,
+	} {
+		s := &snapshot{source: Source{URL: "https://example.test/v1beta/models/gemini-test:generateContent"}}
+		_, _, _, err := prepareGeminiBody(s, []byte(raw), gjson.Parse(raw))
+		require.ErrorContains(t, err, "缓存引用")
+		require.Empty(t, s.cacheURL)
+	}
 }
 
 func TestKeepalive_ExplicitCacheAlsoWaitsConfiguredIdleInterval(t *testing.T) {

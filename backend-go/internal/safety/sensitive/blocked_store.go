@@ -57,26 +57,61 @@ type CommandAIReview struct {
 }
 
 // BlockedLog 表示一次内容安全拦截或掩码事件。
+// 除历史兼容字段外，新记录还显式保存配置模式、发生阶段与实际动作：
+// 展示与筛选以这些字段为准，不再从摘要首行的文案推断处置结果。
 type BlockedLog struct {
-	ID             int64            `json:"id"`
-	Timestamp      time.Time        `json:"timestamp"`
-	APIType        string           `json:"apiType"`
-	BlockType      string           `json:"blockType"`
-	RuleName       string           `json:"ruleName,omitempty"`
-	PromptSnippet  string           `json:"promptSnippet,omitempty"`
-	Command        string           `json:"command,omitempty"`
-	CommandHash    string           `json:"commandHash,omitempty"`
-	ChannelName    string           `json:"channelName,omitempty"`
-	Model          string           `json:"model,omitempty"`
-	RequestID      string           `json:"requestId,omitempty"`
-	ConversationID string           `json:"conversationId,omitempty"`
-	HitCount       int64            `json:"hitCount"`
-	MaskRef        string           `json:"-"`
-	CanReveal      bool             `json:"canReveal"`
-	ContentDigest  [32]byte         `json:"-"`
-	CreatedAt      time.Time        `json:"createdAt"`
-	AIReview       *CommandAIReview `json:"aiReview,omitempty"`
+	ID             int64     `json:"id"`
+	Timestamp      time.Time `json:"timestamp"`
+	APIType        string    `json:"apiType"`
+	BlockType      string    `json:"blockType"`
+	RuleName       string    `json:"ruleName,omitempty"`
+	PromptSnippet  string    `json:"promptSnippet,omitempty"`
+	Command        string    `json:"command,omitempty"`
+	CommandHash    string    `json:"commandHash,omitempty"`
+	ChannelName    string    `json:"channelName,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	RequestID      string    `json:"requestId,omitempty"`
+	ConversationID string    `json:"conversationId,omitempty"`
+	HitCount       int64     `json:"hitCount"`
+	MaskRef        string    `json:"-"`
+	CanReveal      bool      `json:"canReveal"`
+	// ConfigMode 是当时生效的处置模式（block / mask / audit），响应工具参数检查等
+	// 只留痕的场景与配置模式可能不同，需与 ActualAction 一起判断。
+	ConfigMode string `json:"configMode,omitempty"`
+	// Stage 是命中发生的阶段：request（请求前检查）或 response（响应检查）。
+	Stage string `json:"stage,omitempty"`
+	// ActualAction 是这次命中实际执行的动作：blocked（拒绝）、masked（已改写为占位符）、
+	// audited（仅记录，未改写或拒绝）、allowed（放行）。
+	ActualAction string `json:"actualAction,omitempty"`
+	// MaskRefKind 说明 MaskRef 的来源：mask（可还原映射，仅当前会话可还原）
+	// 或 audit（独立加密审计引用，永不参与还原）。
+	MaskRefKind string `json:"maskRefKind,omitempty"`
+	// MaskRefTruncated 表示命中的原文引用超过单条记录上限，只保留了前若干项。
+	MaskRefTruncated bool `json:"maskRefTruncated,omitempty"`
+	// 原始位置仅供写入时计算聚合键。动态字段名不得写入普通摘要。
+	Source        string           `json:"-"`
+	Path          string           `json:"-"`
+	ContentDigest [32]byte         `json:"-"`
+	CreatedAt     time.Time        `json:"createdAt"`
+	AIReview      *CommandAIReview `json:"aiReview,omitempty"`
 }
+
+// 实际动作与发生阶段的受限取值，写入与前端展示共用，避免两侧枚举漂移。
+const (
+	BlockedLogActionBlocked    = "blocked"
+	BlockedLogActionMasked     = "masked"
+	BlockedLogActionAudited    = "audited"
+	BlockedLogActionAllowed    = "allowed"
+	BlockedLogActionUnmodified = "unmodified"
+
+	MaxAuditRefsPerEvent = 16
+
+	BlockedLogStageRequest  = "request"
+	BlockedLogStageResponse = "response"
+
+	MaskRefKindMask  = "mask"
+	MaskRefKindAudit = "audit"
+)
 
 // 危险命令类拦截类别（拦截记录页「危险命令相关」筛选项）：
 // 覆盖纯规则拦截、AI 闸门拦截与 AI 闸门放行三类事件。
@@ -182,11 +217,18 @@ func (s *BlockedStore) initSchema() error {
 		auditTextField{"command_hash", "迁移命令授权身份失败"},
 		auditTextField{"mask_ref", "迁移脱敏记录引用失败"},
 		auditTextField{"repeat_key", "迁移拦截记录重复键失败"},
+		auditTextField{"config_mode", "迁移拦截记录配置模式失败"},
+		auditTextField{"stage", "迁移拦截记录发生阶段失败"},
+		auditTextField{"actual_action", "迁移拦截记录实际动作失败"},
+		auditTextField{"mask_ref_kind", "迁移拦截记录引用类型失败"},
 	); err != nil {
 		return err
 	}
 	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "blocked_logs", "hit_count", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return fmt.Errorf("迁移拦截记录命中次数失败: %w", err)
+	}
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "blocked_logs", "mask_ref_truncated", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("迁移拦截记录引用截断标记失败: %w", err)
 	}
 	if err := s.initBlockedRepeats(); err != nil {
 		return err
@@ -219,11 +261,18 @@ func (s *BlockedStore) Record(ctx context.Context, entry BlockedLog) (BlockedLog
 }
 
 const insertBlockedLogSQL = `INSERT INTO blocked_logs (
-	timestamp, api_type, block_type, rule_name, prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash, repeat_key, mask_ref
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	timestamp, api_type, block_type, rule_name, prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash, repeat_key, mask_ref,
+	config_mode, stage, actual_action, mask_ref_kind, mask_ref_truncated
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(conversation_id, repeat_key) WHERE conversation_id <> '' AND repeat_key <> '' DO UPDATE SET
 	request_id = CASE WHEN excluded.timestamp >= timestamp THEN excluded.request_id ELSE request_id END,
 	mask_ref = CASE WHEN excluded.timestamp >= timestamp THEN excluded.mask_ref ELSE mask_ref END,
+	config_mode = CASE WHEN excluded.timestamp >= timestamp THEN excluded.config_mode ELSE config_mode END,
+	stage = CASE WHEN excluded.timestamp >= timestamp THEN excluded.stage ELSE stage END,
+	actual_action = CASE WHEN excluded.timestamp >= timestamp THEN excluded.actual_action ELSE actual_action END,
+	mask_ref_kind = CASE WHEN excluded.timestamp >= timestamp THEN excluded.mask_ref_kind ELSE mask_ref_kind END,
+	mask_ref_truncated = CASE WHEN excluded.timestamp >= timestamp THEN excluded.mask_ref_truncated ELSE mask_ref_truncated END,
+	prompt_snippet = CASE WHEN excluded.timestamp >= timestamp THEN excluded.prompt_snippet ELSE prompt_snippet END,
 	timestamp = MAX(timestamp, excluded.timestamp),
 	hit_count = hit_count + 1
 RETURNING ` + blockedLogColumns
@@ -284,6 +333,7 @@ func recordBlockedLog(ctx context.Context, entry BlockedLog, query func(context.
 	stored, err := scanBlockedLog(query(ctx,
 		entry.Timestamp.Format(blockedLogTimeLayout), entry.APIType, entry.BlockType, entry.RuleName,
 		entry.PromptSnippet, entry.Command, entry.ChannelName, entry.Model, entry.RequestID, entry.ConversationID, entry.CreatedAt.Format(blockedLogTimeLayout), reviewJSON, entry.CommandHash, blockedLogRepeatKey(entry), entry.MaskRef,
+		entry.ConfigMode, entry.Stage, entry.ActualAction, entry.MaskRefKind, boolToInt(entry.MaskRefTruncated),
 	))
 	if err != nil {
 		return BlockedLog{}, fmt.Errorf("写入或更新拦截记录失败: %w", err)

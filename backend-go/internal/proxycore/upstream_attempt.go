@@ -3,13 +3,14 @@
 package proxycore
 
 import (
+	"net/http"
+	"time"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
-	"net/http"
-	"time"
 )
 
 // NextAPIKeyFunc 返回下一个可用 API key（按 failover 策略）
@@ -51,10 +52,6 @@ type UpstreamAttempt struct {
 	MarkURLSuccess         func(url string)
 	HandleSuccess          HandleSuccessFunc
 	LogContext             AttemptLogContext
-	// Permit 是本次渠道选择的许可句柄。多渠道分派时由外壳传入，
-	// 供发送层的"未发出即失败"路径中性归还探测名额；渠道健康结果记账
-	// 仍由外壳在渠道结束时统一执行。单渠道路径为 nil。
-	Permit *scheduler.ChannelPermit
 
 	// SkipVisionLayer 用于 compact 控制请求：保留内容安全钩子，不发起视觉辅助调用。
 	SkipVisionLayer bool
@@ -82,7 +79,7 @@ const (
 
 // UpstreamAttemptResult 是一次上游尝试的命名结果，避免调用方依赖位置返回值。
 type UpstreamAttemptResult struct {
-	// Attempted 表示已进入渠道内尝试，用于区分未选中渠道与未报告健康结果。
+	// Attempted 表示至少选出过一个可用的 URL/Key 组合并开始准备请求，含映射目标。
 	Attempted bool
 	// Handled 表示是否已向客户端写回响应（成功，或不值得故障转移的错误）。
 	Handled bool

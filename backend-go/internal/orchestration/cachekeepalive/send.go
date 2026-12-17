@@ -72,6 +72,7 @@ func newSender(cfg *config.ConfigManager, recorders ...func(tokenusage.Fact)) fu
 			return
 		}
 		ctx = logger.ContextWithAttemptID(ctx, attemptID)
+		ctx = s.source.AntigravityVersion.Bind(ctx)
 		if s.mode == "explicit" {
 			resource, err := url.Parse(s.cacheURL)
 			if err != nil {

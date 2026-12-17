@@ -168,7 +168,7 @@ func (s *DisguiseSyncer) syncAntigravityPrompt() {
 	// 独立超时，避免版本查询耗尽提示词下载预算。
 	promptCtx, promptCancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer promptCancel()
-	_, _, version, _, _, _, _, _ := upstreamreq.GetEffectiveDisguiseVersions()
+	version := upstreamreq.GetDisguiseVersionsSnapshot().EffectiveAntigravity
 	identity, source, promptErr := FetchAntigravityIdentityUsing(promptCtx, version, s.registryGet)
 	if promptErr == nil {
 		promptErr = upstreamreq.SetAntigravityIdentity(version, source, identity)

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
 )
 
@@ -60,7 +62,9 @@ func TestPreRequestHook_DottedToolKeyFallsBackSafely(t *testing.T) {
 	settings.ContentSafety.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRulePhone}
 	require.NoError(t, manager.UpdateSettings(settings))
 
-	rawBody := `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"cfg","input":{"a.b":"13812345678","a":{"b":"keep-untouched"}}}]}]}`
+	// 点号键 "a.b" 带明确手机号上下文，确保检测命中、标记为 NonPatchable 并回退到完整重编码，
+	// 同时同名嵌套路径 a.b 保持原值不被误改。
+	rawBody := `{"z_first":true,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"cfg","input":{"a.b":"phone 13812345678","a":{"b":"keep-untouched"}}}]}]}`
 	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, NewContentSafetyPipeline(manager), HookContext{APIType: "messages"})
 	req := httptest.NewRequest("POST", "/", strings.NewReader(rawBody))
@@ -70,7 +74,44 @@ func TestPreRequestHook_DottedToolKeyFallsBackSafely(t *testing.T) {
 	out, err := io.ReadAll(req.Body)
 	require.NoError(t, err)
 	require.NotContains(t, string(out), "13812345678")
-	require.Contains(t, string(out), `"keep-untouched"`)
+	// 回退重编码会按字典序重排顶层键，不再保留原始的 "z_first" 前缀顺序。
+	require.False(t, strings.HasPrefix(string(out), `{"z_first":true,`), "期望触发 NonPatchable 回退重编码，实际输出: %s", out)
+
+	var decoded struct {
+		Messages []struct {
+			Content []struct {
+				Input map[string]interface{} `json:"input"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(out, &decoded))
+	require.Len(t, decoded.Messages, 1)
+	require.Len(t, decoded.Messages[0].Content, 1)
+	input := decoded.Messages[0].Content[0].Input
+	dottedVal, ok := input["a.b"].(string)
+	require.True(t, ok)
+	require.Contains(t, dottedVal, "MASKED_PHONE_")
+	require.NotContains(t, dottedVal, "13812345678")
+	nested, ok := input["a"].(map[string]interface{})
+	require.True(t, ok)
+	require.Equal(t, "keep-untouched", nested["b"])
+}
+
+func TestNestedJSONCommit_OnlyChangedContainers(t *testing.T) {
+	const untouched = `{ "z": true, "a": "keep" }`
+	values := []any{`{"a":"first","z":"last"}`, untouched}
+	var segments []SafetySegment
+	appendMutableJSONValue(&segments, "chat", safetySourceToolArgument, "arguments", values, "lookup", func(v any) { values = v.([]any) })
+	for i := range segments {
+		if segments[i].Text == "first" {
+			segments[i].Text, segments[i].Changed = "masked", true
+		}
+	}
+	changed, err := commitChanges(segments)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.JSONEq(t, `{"a":"masked","z":"last"}`, values[0].(string))
+	require.Equal(t, untouched, values[1])
 }
 
 func TestPreRequestHook_PreservesPromptCachePrefixBytes(t *testing.T) {

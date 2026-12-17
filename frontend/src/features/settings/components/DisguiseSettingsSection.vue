@@ -9,7 +9,7 @@
     <!-- 全局伪装：每个入口协议单选一个客户端身份 -->
     <SettingRow
       title="全局伪装身份"
-      description="选择后立即生效，与渠道页顶部快捷菜单同步。渠道显式选择身份时优先使用渠道设置。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。"
+      description="选择后立即生效，与渠道页顶部快捷菜单同步。渠道选择「继承全局设置」时使用对应入口的身份，Gemini 的全局身份固定为 Antigravity CLI。单独设置的渠道身份优先。"
     >
       <div class="grid w-full max-w-xl grid-cols-1 sm:grid-cols-2 gap-3">
         <UiSelect
@@ -70,7 +70,10 @@
             </UiButton>
           </div>
           <div v-if="field.version === 'antigravityVersion'" class="text-sm text-muted-foreground mt-3 space-y-2">
-            <p>Antigravity 伪装会清洗其它客户端的系统提示词指纹，再注入身份段；用户消息和工具定义保持原样。</p>
+            <p>
+              Antigravity 会更新系统指令开头的身份声明，保留后续指令、用户消息和工具定义。引用 Gemini
+              显式缓存时只更新请求头。
+            </p>
             <p v-if="disguiseInfo?.antigravityPrompt.source === 'builtin'">
               身份提示词：内置内容（尚未取得与生效版本匹配的归档）。
             </p>
@@ -106,10 +109,7 @@
               />
             </template>
             <div class="space-y-2">
-              <p>
-                伪装为 Antigravity 时，后端按顺序尝试以下内置正则（只匹配 system 块开头），命中即替换开场白并停止；
-                你保存的自定义规则追加在内置规则之后，用于补充新指纹。
-              </p>
+              <p>Antigravity 先按顺序匹配下方的内置规则，再尝试自定义规则。每个系统文本块只替换第一条命中的开场白。</p>
               <code
                 v-for="pattern in disguiseInfo?.builtinIdentityPatterns ?? []"
                 :key="pattern"
@@ -121,9 +121,8 @@
           </UiTooltip>
         </div>
         <div class="text-sm text-muted-foreground mb-4">
-          伪装为 Antigravity 时用于识别并中和其它 Agent 的系统提示词开场白，每行一条 Go 正则，与内置规则叠加生效。
-          上游客户端改版导致 429 时，在此补充新指纹并保存即可，无需重新编译；保存后立即生效。
-          未识别到开场白时后端日志会出现「检测到未识别的身份开场白」告警，可据此提取新规则。
+          每行填写一条 Go
+          正则，保存后立即生效。请从系统文本开头匹配完整的身份声明，包含句末的英文句号。匹配结果不能为空，后面应是空白、英文逗号或文本结尾。
         </div>
         <UiTextarea
           v-model="identityPatternsText"

@@ -7,16 +7,19 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"time"
+
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logger"
-	"net/http"
-	"time"
 )
 
 func beginCacheKeepalive(c *ProxyContext, kind scheduler.ChannelKind, identity conversation.Identity, accessKey string, quickTest bool, startedAt time.Time) *cachekeepalive.Turn {
@@ -83,5 +86,6 @@ func (a UpstreamAttempt) captureCacheKeepalive(req *http.Request, observation *a
 	turn.Capture(cachekeepalive.Source{Kind: string(a.Kind), Open: req.GetBody, Size: req.ContentLength,
 		Header: req.Header, URL: req.URL.String(), Upstream: observation.upstream,
 		APIKey: observation.apiKey, ConversationID: a.LogContext.ConversationID,
-		AttemptID: logger.AttemptIDFromContext(req.Context())})
+		AttemptID:          logger.AttemptIDFromContext(req.Context()),
+		AntigravityVersion: upstreamreq.AntigravityVersionFromContext(req.Context())})
 }

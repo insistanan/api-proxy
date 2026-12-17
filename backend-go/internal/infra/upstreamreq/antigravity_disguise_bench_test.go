@@ -43,7 +43,11 @@ func BenchmarkAntigravityBodyDisguise(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			b.ResetTimer()
 			for b.Loop() {
-				antigravityBenchmarkBody = ApplyAntigravityBodyDisguise(body, format)
+				rewrite := newAntigravityRewrite(antigravityDisguiseVersion())
+				antigravityBenchmarkBody, err = rewrite.body(body, format)
+				if err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}
@@ -57,24 +61,17 @@ func verifyAntigravityBody(b *testing.B, body []byte, format string) {
 		b.Fatal(err)
 	}
 	payload := decoded.(map[string]interface{})
-	var sanitize func(map[string]interface{}) bool
-	var prepend func(map[string]interface{})
-	switch format {
-	case BodyFormatMessages:
-		sanitize, prepend = sanitizeMessagesSystem, prependMessagesIdentity
-	case BodyFormatResponses:
-		sanitize, prepend = sanitizeResponsesInstructions, prependResponsesIdentity
-	case BodyFormatChat:
-		sanitize, prepend = sanitizeChatSystemMessages, prependChatIdentity
-	case BodyFormatGemini:
-		sanitize, prepend = sanitizeGeminiSystemInstruction, prependGeminiIdentity
-	default:
-		b.Fatal("未知基准格式")
+	version := antigravityDisguiseVersion()
+	full := newAntigravityRewrite(version)
+	if err := full.rewritePayload(payload, format); err != nil {
+		b.Fatal(err)
 	}
-	if !sanitize(payload) {
-		prepend(payload)
+	partial := newAntigravityRewrite(version)
+	encoded, err := partial.body(body, format)
+	if err != nil {
+		b.Fatal(err)
 	}
-	actual, err := decodeIdentityJSON(ApplyAntigravityBodyDisguise(body, format))
+	actual, err := decodeIdentityJSON(encoded)
 	if err != nil || !reflect.DeepEqual(actual, payload) {
 		b.Fatalf("身份清洗与完整解码路径语义不一致: %v", err)
 	}
@@ -88,7 +85,8 @@ func BenchmarkAntigravitySystemText(b *testing.B) {
 			b.SetBytes(int64(len(text)))
 			b.ResetTimer()
 			for b.Loop() {
-				antigravityBenchmarkText, _ = sanitizeAntigravitySystemText(text)
+				rewrite := newAntigravityRewrite(antigravityDisguiseVersion())
+				antigravityBenchmarkText = rewrite.systemText(text)
 			}
 		})
 	}

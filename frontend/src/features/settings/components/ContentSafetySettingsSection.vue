@@ -29,7 +29,10 @@
               <p v-if="contentSafety.sensitiveData.mode === 'mask'" class="mt-1 text-xs text-muted-foreground">
                 模型接收占位符，客户端正文与工具参数按已授权映射还原。跨轮恢复需要稳定会话标识；签名内容、敏感数字或无法还原的工具参数可能被阻断。
               </p>
-              <p v-else class="mt-1 text-xs text-muted-foreground">检测到受保护的敏感数据时阻断请求，不向上游发送。</p>
+              <p v-else-if="contentSafety.sensitiveData.mode === 'block'" class="mt-1 text-xs text-muted-foreground">
+                检测到受保护的敏感数据时阻断请求，不向上游发送。
+              </p>
+              <p v-else role="alert" class="mt-1 text-xs text-destructive">无法识别原处置模式，请重新选择。</p>
             </template>
             <UiToggleGroup v-model="contentSafety.sensitiveData.mode" aria-label="敏感数据处置" class="mode-toggle">
               <UiButton value="block" prepend-icon="mdi-shield-lock" selected-class="disposal-toggle__block">
@@ -72,11 +75,17 @@
           <Transition v-if="group.key === 'sensitiveInfo'" name="ui-expand">
             <div
               v-if="
-                contentSafety.sensitiveInfo.enabled && contentSafety.sensitiveInfo.enabledRules.includes('ip_address')
+                invalidIPScope ||
+                (contentSafety.sensitiveInfo.enabled && contentSafety.sensitiveInfo.enabledRules.includes('ip_address'))
               "
               class="mode-setting-row ip-scope-row"
             >
-              <span class="text-sm">IP 掩码范围</span>
+              <div class="text-sm">
+                IP 掩码范围
+                <p v-if="invalidIPScope" role="alert" class="mt-1 text-xs text-destructive">
+                  无法识别原 IP 掩码范围，请重新选择。
+                </p>
+              </div>
               <UiToggleGroup
                 v-model="contentSafety.sensitiveInfo.ipMaskScope"
                 aria-label="IP 掩码范围"
@@ -170,13 +179,9 @@
           </div>
 
           <div class="safety-group">
-            <SettingRow
-              v-model="contentSafety.allowlist.enabled"
-              class="safety-master-row"
-              switch-label="启用放行字面量"
-            >
+            <SettingRow v-model="contentSafety.allowlist.enabled" class="safety-master-row" switch-label="启用放行列表">
               <template #title>
-                <UiIcon size="18" class="mr-1" color="success">mdi-check-underline-circle</UiIcon> 放行字面量
+                <UiIcon size="18" class="mr-1" color="success">mdi-check-underline-circle</UiIcon> 放行列表
               </template>
             </SettingRow>
             <UiSelect
@@ -184,15 +189,28 @@
               searchable
               creatable
               :disabled="!contentSafety.allowlist.enabled"
-              label="放行字面量"
-              placeholder="例如 10.0.0.5、sk-demo-*、*@example.com"
+              label="精确放行值"
+              placeholder="整段文本完全相等时放行，例如 10.0.0.5、localhost"
               multiple
               closable-chips
               class="mt-3"
             />
             <p class="mt-2 text-xs text-muted-foreground">
-              支持精确值或 <code>*</code> 通配符（如 <code>sk-demo-*</code>、<code>*@example.com</code>），不能单独填
-              <code>*</code>。
+              仅当整段文本与该值完全相同才跳过检测；即使条目包含 <code>*</code> 也按普通字符精确匹配。
+            </p>
+            <UiSelect
+              v-model="contentSafety.allowlist.patterns"
+              searchable
+              creatable
+              :disabled="!contentSafety.allowlist.enabled"
+              label="通配放行模式"
+              placeholder="例如 sk-demo-*、*@example.com"
+              multiple
+              closable-chips
+              class="mt-3"
+            />
+            <p class="mt-2 text-xs text-muted-foreground">
+              通配模式只过滤命中的区间（不使用整段放行），不能单独填 <code>*</code>。工具白名单优先于上述两种放行。
             </p>
           </div>
 
@@ -250,6 +268,38 @@
         {{ notice.message }}
       </UiAlert>
 
+      <UiAlert v-if="conflict" type="warning" class="mt-4">
+        <div class="space-y-2">
+          <p class="font-medium">服务端内容安全设置已变化，当前未保存修改已保留。</p>
+          <p v-if="conflict.refreshing" class="text-xs">正在读取服务端最新变化…</p>
+          <p v-else-if="conflict.refreshError" class="text-xs text-destructive">
+            读取服务端最新配置失败：{{ conflict.refreshError }}
+          </p>
+          <ul v-else-if="conflict.changes.length" class="list-disc pl-5 text-xs space-y-1">
+            <li v-for="(item, index) in conflict.changes" :key="index">{{ item }}</li>
+          </ul>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <UiButton
+              size="small"
+              variant="outlined"
+              :disabled="saving || conflict.refreshing"
+              @click="emit('adopt-server')"
+            >
+              采用服务端最新配置
+            </UiButton>
+            <UiButton
+              v-if="conflict.refreshError"
+              size="small"
+              variant="text"
+              :disabled="saving || conflict.refreshing"
+              @click="emit('refresh-conflict')"
+            >
+              重新读取变化
+            </UiButton>
+          </div>
+        </div>
+      </UiAlert>
+
       <SettingsSaveAction type="submit" :loading="saving" :disabled="!dirty || gateSubmitBlocked"
         >保存内容安全设置</SettingsSaveAction
       >
@@ -273,10 +323,19 @@ import { computed, onMounted, ref, watch } from 'vue'
 import type { ContentSafetySettings, CredentialRule, DangerousCommandRule, SensitiveInfoRule } from '@/types'
 import { securityGateApi } from '@/api/security'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
+import type { ContentSafetyConflictState } from '@/features/settings/composables/useContentSafetySettings'
+
+import { hasValidIPMaskScope } from '@/features/settings/utils/contentSafetyForm'
 
 const contentSafety = defineModel<ContentSafetySettings>({ required: true })
-const props = defineProps<{ saving: boolean; dirty: boolean; notice: Notice }>()
-const emit = defineEmits<{ save: [] }>()
+const invalidIPScope = computed(() => !hasValidIPMaskScope(contentSafety.value.sensitiveInfo.ipMaskScope))
+const props = defineProps<{
+  saving: boolean
+  dirty: boolean
+  notice: Notice
+  conflict?: ContentSafetyConflictState | null
+}>()
+const emit = defineEmits<{ save: []; 'adopt-server': []; 'refresh-conflict': [] }>()
 
 const sensitiveInfoRules: Array<{ value: SensitiveInfoRule; label: string }> = [
   { value: 'phone', label: '手机号' },
@@ -359,9 +418,10 @@ const advancedSafetyActive = computed(
     contentSafety.value.whitelist.enabled ||
     contentSafety.value.customRules.enabled ||
     (contentSafety.value.allowlist.enabled &&
-      contentSafety.value.allowlist.entries.some(
+      (contentSafety.value.allowlist.entries.some(
         entry => !['127.0.0.1', 'localhost', '0.0.0.0', '::1'].includes(entry)
-      ))
+      ) ||
+        contentSafety.value.allowlist.patterns.length > 0))
 )
 
 const resetGateTarget = () => {

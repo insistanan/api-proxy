@@ -377,7 +377,7 @@ export interface PurgeLogsResult {
   deletedRequestLogs: number
 }
 
-export type ContentSafetyAPIType = 'messages' | 'responses' | 'chat' | 'gemini'
+export type ContentSafetyAPIType = 'messages' | 'responses' | 'chat' | 'gemini' | 'images'
 export type BlockedLogType =
   | 'sensitive_word'
   | 'sensitive_info'
@@ -392,6 +392,11 @@ export type BlockedLogType =
   | 'restore_miss'
 
 export interface BlockedLogEntry {
+  configMode?: 'block' | 'mask' | 'audit'
+  stage?: 'request' | 'response'
+  actualAction?: 'blocked' | 'masked' | 'audited' | 'allowed' | 'unmodified'
+  maskRefKind?: 'mask' | 'audit'
+  maskRefTruncated?: boolean
   canReveal: boolean
   hitCount: number
   id: number
@@ -420,13 +425,35 @@ export interface BlockedLogSecret {
 }
 
 export interface BlockedLogSecrets {
+  maskRefTruncated?: boolean
   secrets: BlockedLogSecret[]
+}
+
+export interface AddBlockedLogAllowlistRequest {
+  entry: string
+  /** 匹配语义：exact 为精确字面量（默认），wildcard 为显式通配模式 */
+  mode?: AllowlistRuleMode
+  /** 仅保存条目，不顺便开启关闭中的放行列表 */
+  saveOnly?: boolean
+  /** 已确认：为本次添加同时启用放行列表（会连带启用已有条目） */
+  confirmEnable?: boolean
+  expectedContentSafetyRevision?: string
 }
 
 export interface AddBlockedLogAllowlistResponse {
   added: boolean
-  entry: string
+  alreadyExists: boolean
+  reenabledAllowlist: boolean
+  /** 本次启用放行列表时，列表中原有的条目数量 */
+  reenabledEntryCount: number
+  contentSafetyDisabled: boolean
+  allowlistEnabled: boolean
+  mode: AllowlistRuleMode
+  entryCount: number
+  patternCount: number
 }
+
+export type AllowlistRuleMode = 'exact' | 'wildcard'
 
 export interface CommandAIReview {
   requestId: string

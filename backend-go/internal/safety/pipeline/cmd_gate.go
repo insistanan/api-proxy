@@ -240,7 +240,13 @@ func (g *CmdGate) audit(metadata HookContext, match sensitive.CommandMatch, verd
 		"assistant", match.Context, match.Command, verdict.Reason)
 	ctx, cancel := context.WithTimeout(context.Background(), gateStoreTimeout)
 	defer cancel()
+	action := sensitive.BlockedLogActionBlocked
+	if verdict.Allow {
+		action = sensitive.BlockedLogActionAllowed
+	}
 	_, err := g.recorder.Record(ctx, sensitive.BlockedLog{
+		Stage:          sensitive.BlockedLogStageResponse,
+		ActualAction:   action,
 		APIType:        metadata.APIType,
 		BlockType:      blockType,
 		RuleName:       match.Rule,

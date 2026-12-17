@@ -34,7 +34,7 @@ func newContentSafetySnapshotForTest(t *testing.T, settings config.ContentSafety
 
 // TestSafetySegmentsMaskUserTextAcrossProtocols 锁定跨协议掩码契约：三种上游载荷形状
 // （Claude messages / Responses input / Gemini contents）里的用户正文都要被改写，
-// 助手历史同样脱敏，且只有改写后的用户文本进入观测 prompts。
+// 助手历史同样脱敏。会话观测和日志预览由 proxycore 在协议解析后单独处理。
 func TestSafetySegmentsMaskUserTextAcrossProtocols(t *testing.T) {
 	settings := config.DefaultContentSafetyConfig()
 	settings.Enabled = true
@@ -82,8 +82,7 @@ func TestSafetySegmentsMaskUserTextAcrossProtocols(t *testing.T) {
 			require.NoError(t, err, "提取片段失败: %v", err)
 			require.False(t, len(segments) != 2 || segments[0].Source != safetySourceAssistant || segments[1].Source != safetySourceUser, "用户正文与助手历史都应进入敏感数据检查范围: %+v", segments)
 
-			prompts := make([]string, 0, 1)
-			changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: test.protocol}, segments, snapshot, nil, &prompts, false)
+			changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: test.protocol}, segments, snapshot, nil, false)
 			require.NoError(t, err, "应用内容安全策略失败: %v", err)
 			require.True(t, changed, "预期用户正文被掩码改写")
 			raw, err := json.Marshal(payload)
@@ -91,7 +90,7 @@ func TestSafetySegmentsMaskUserTextAcrossProtocols(t *testing.T) {
 			text := string(raw)
 			assert.False(t, !strings.Contains(text, test.masked) || strings.Contains(text, test.original), "用户正文掩码结果不正确: %s", text)
 			assert.False(t, strings.Contains(text, "13800138001"), "助手历史敏感信息未脱敏: %s", text)
-			assert.False(t, len(prompts) != 1 || !strings.Contains(prompts[0], test.masked), "观测 prompts 应为掩码后的用户正文: %#v", prompts)
+			assert.Contains(t, segments[1].Text, test.masked)
 		})
 	}
 }
@@ -115,13 +114,13 @@ func TestSafetySegmentsBlockOnlyUserSensitiveWord(t *testing.T) {
 	}
 	segments, err := extractSafetySegments("messages", payload)
 	require.NoError(t, err, "提取片段失败: %v", err)
-	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, new([]string), false)
+	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, false)
 	require.False(t, err != nil || changed, "assistant 历史命中不应拦截或修改: changed=%v err=%v", changed, err)
 
 	payload["messages"].([]interface{})[1].(map[string]interface{})["content"] = "用户包含危险词"
 	segments, err = extractSafetySegments("messages", payload)
 	require.NoError(t, err, "提取片段失败: %v", err)
-	_, err = applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, new([]string), false)
+	_, err = applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, false)
 	var safetyErr *ContentSafetyError
 	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Code() != "SENSITIVE_WORD_BLOCKED", "用户命中错误 = %#v", err)
 }
@@ -167,7 +166,7 @@ func TestResponsesToolResult_TokenCountAndCredential(t *testing.T) {
 	item := map[string]any{"type": "function_call_output", "output": []any{output}}
 	segments, err := extractSafetySegments("responses", map[string]any{"input": []any{item}})
 	require.NoError(t, err)
-	_, err = applyContentSafetySegments(t.Context(), HookContext{APIType: "responses"}, segments, snapshot, nil, new([]string), false)
+	_, err = applyContentSafetySegments(t.Context(), HookContext{APIType: "responses"}, segments, snapshot, nil, false)
 	require.NoError(t, err)
 
 	var result map[string]any
@@ -187,7 +186,7 @@ func TestResponsesToolResult_TokenCountAndCredential(t *testing.T) {
 	require.NoError(t, decoder.Decode(&root))
 	segments, err = extractSafetySegments("responses", root)
 	require.NoError(t, err)
-	_, err = applyContentSafetySegments(t.Context(), HookContext{APIType: "responses"}, segments, snapshot, nil, new([]string), false)
+	_, err = applyContentSafetySegments(t.Context(), HookContext{APIType: "responses"}, segments, snapshot, nil, false)
 	require.NoError(t, err)
 	decoded := numberedItem["output"].([]any)[0].(map[string]any)
 	require.Equal(t, `{"original_token_count":4096}`, decoded["text"])
@@ -208,7 +207,7 @@ func TestToolResultCredentialIsBlockedWithoutMutatingPayload(t *testing.T) {
 	}
 	segments, err := extractSafetySegments("messages", payload)
 	require.NoError(t, err, "提取片段失败: %v", err)
-	_, err = applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, new([]string), false)
+	_, err = applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, false)
 	var safetyErr *ContentSafetyError
 	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Code() != "CREDENTIAL_BLOCKED", "工具结果凭据未被阻断: %v", err)
 	body, _ := json.Marshal(payload)
@@ -408,7 +407,7 @@ func TestContentSafetyPostResponseBlocksExecutableContexts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := RunAttachedPostResponseHooks(context.Background(), c, []byte(tt.body), nil)
+			_, err := RunAttachedPostResponseHooks(context.Background(), c, []byte(tt.body))
 			var safetyErr *ContentSafetyError
 			blocked := errors.As(err, &safetyErr)
 			require.False(t, blocked != tt.wantBlock, "blocked=%v err=%v，期望 %v", blocked, err, tt.wantBlock)
@@ -431,7 +430,7 @@ func TestContentSafetyPostResponseHonorsDisabledSetting(t *testing.T) {
 	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages"})
 	body := []byte("{\"content\":[{\"type\":\"text\",\"text\":\"```sh\\nrm -rf /\\n```\"}]}")
-	if _, err := RunAttachedPostResponseHooks(context.Background(), c, body, nil); err != nil {
+	if _, err := RunAttachedPostResponseHooks(context.Background(), c, body); err != nil {
 		t.Fatalf("关闭危险命令检测后不应拦截: %v", err)
 	}
 }
@@ -472,7 +471,7 @@ func TestContentSafetyStreamOnlyChecksExecutionTools(t *testing.T) {
 	err = FeedAttachedStreamToolArgumentsSnapshot(c, "messages.content_block.3", `{"command":"`+masked+`"}`, "Bash")
 	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Command != "rm -rf /", "必须审核还原后的执行命令: %v", err)
 	body := []byte(`{"content":[{"type":"tool_use","name":"Bash","input":{"command":"` + masked + `"}}]}`)
-	_, err = RunAttachedPostResponseHooks(context.Background(), c, body, nil)
+	_, err = RunAttachedPostResponseHooks(context.Background(), c, body)
 	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Command != "rm -rf /", "非流式响应也必须审核还原后的执行命令: %v", err)
 }
 
@@ -556,7 +555,7 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	require.NoError(t, runAttachedPreRequestHooks(context.Background(), postContext, postRequest, "chat-primary"), "准备响应拦截元数据失败")
 	require.NoError(t, AssignAttachedConversation(context.Background(), postContext, "conv-shared"), "关联响应拦截记录失败")
 	_, err = RunAttachedPostResponseHooks(context.Background(), postContext,
-		[]byte(`{"choices":[{"message":{"tool_calls":[{"function":{"name":"Bash","arguments":"{\"command\":\"rm -rf /\"}"}}]}}]}`), nil)
+		[]byte(`{"choices":[{"message":{"tool_calls":[{"function":{"name":"Bash","arguments":"{\"command\":\"rm -rf /\"}"}}]}}]}`))
 	require.False(t, !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeDangerousCmd, "非流式响应拦截错误 = %v", err)
 	streamContext := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(streamContext, pipeline, HookContext{APIType: "responses", Model: "codex-test", Stream: true})
@@ -598,7 +597,7 @@ func TestContentSafetyPipelineReturnsRecorderFailure(t *testing.T) {
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "chat", Model: "test", RequestID: "req-closed"})
 	// 危险命令只检查执行工具的参数（普通文本中的代码块不再作为命令审核），因此用 Bash 工具调用承载危险命令。
 	_, err = RunAttachedPostResponseHooks(context.Background(), c,
-		[]byte(`{"choices":[{"message":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"rm -rf /\"}"}}]}}]}`), nil)
+		[]byte(`{"choices":[{"message":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"rm -rf /\"}"}}]}}]}`))
 	var safetyErr *ContentSafetyError
 	require.True(t, errors.As(err, &safetyErr), "存储失败后内容安全错误丢失: %v", err)
 	require.True(t, errors.Is(err, sensitive.ErrBlockedStoreClosed), "存储失败未显式返回: %v", err)
@@ -631,8 +630,7 @@ func TestExtractSafetySegmentsCoversImagesJSONPrompt(t *testing.T) {
 	// size / model / n 是枚举或数值，user 是终端用户标识而非正文，都不该进检查范围。
 	require.False(t, len(segments) != 1 || segments[0].Path != "prompt" || segments[0].Source != safetySourceUser, "images 片段提取范围错误: %+v", segments)
 
-	prompts := make([]string, 0, 1)
-	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "images"}, segments, snapshot, nil, &prompts, false)
+	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "images"}, segments, snapshot, nil, false)
 	require.NoError(t, err, "应用内容安全策略失败: %v", err)
 	require.True(t, changed, "预期 prompt 被掩码改写")
 	prompt, _ := payload["prompt"].(string)
@@ -739,8 +737,7 @@ func TestCustomRulesOverlapMaskWithoutLeakOrFailure(t *testing.T) {
 	}}
 	segments, err := extractSafetySegments("messages", payload)
 	require.NoError(t, err, "提取片段失败: %v", err)
-	prompts := make([]string, 0, 1)
-	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, &prompts, false)
+	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, false)
 	require.NoError(t, err, "重叠的自定义规则不应使请求失败: %v", err)
 	require.True(t, changed, "预期命中被掩码改写")
 	raw, err := json.Marshal(payload)
@@ -774,8 +771,7 @@ func TestCustomRulesTouchingMatchesMaskWithoutGluedPlaceholders(t *testing.T) {
 	}}
 	segments, err := extractSafetySegments("messages", payload)
 	require.NoError(t, err, "提取片段失败: %v", err)
-	prompts := make([]string, 0, 1)
-	if _, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, &prompts, false); err != nil {
+	if _, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, false); err != nil {
 		t.Fatalf("连续命中不应使请求失败: %v", err)
 	}
 	raw, _ := json.Marshal(payload)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
@@ -82,11 +83,11 @@ func Handler(
 		},
 		HandleAllFailed: func(core *proxycore.ProxyContext, failure *proxycore.FailoverError, _ error) {
 			c := common.HTTPContext(core)
-			writeGeminiFailoverError(c, failure, "All channels failed")
+			writeGeminiFailoverError(c, failure, "All channels failed", cfgManager.GetFuzzyModeEnabledForProtocol(string(scheduler.ChannelKindGemini)))
 		},
-		HandleAllKeysFailed: func(core *proxycore.ProxyContext, _ bool, failure *proxycore.FailoverError, _ error) {
+		HandleAllKeysFailed: func(core *proxycore.ProxyContext, fuzzy bool, failure *proxycore.FailoverError, _ error) {
 			c := common.HTTPContext(core)
-			writeGeminiFailoverError(c, failure, "All keys failed")
+			writeGeminiFailoverError(c, failure, "All keys failed", fuzzy)
 		},
 	}
 	return func(c *gin.Context) {
@@ -128,17 +129,25 @@ func handleCountTokens(c *gin.Context, envCfg *config.EnvConfig) {
 	c.JSON(http.StatusOK, gin.H{"totalTokens": totalTokens})
 }
 
-func writeGeminiFailoverError(c *gin.Context, failure *proxycore.FailoverError, fallback string) {
+func writeGeminiFailoverError(c *gin.Context, failure *proxycore.FailoverError, fallback string, fuzzy bool) {
 	if failure == nil {
 		writeGeminiError(c, http.StatusServiceUnavailable, fallback, "UNAVAILABLE")
 		return
 	}
-	body, err := pipeline.RestoreAttachedResponseBody(common.SafetyContext(c), failure.Body)
-	if err != nil {
-		writeGeminiError(c, http.StatusInternalServerError, "Sensitive data restoration failed", "INTERNAL")
-		return
+	message, status := "Upstream rate limit reached", "UNAVAILABLE"
+	if failure.Status != http.StatusTooManyRequests || !fuzzy {
+		body, err := pipeline.RestoreAttachedResponseBody(common.SafetyContext(c), failure.Body)
+		if err != nil {
+			writeGeminiError(c, http.StatusInternalServerError, "Sensitive data restoration failed", "INTERNAL")
+			return
+		}
+		message = string(body)
 	}
-	writeGeminiError(c, failure.Status, string(body), "UNAVAILABLE")
+	if failure.Status == http.StatusTooManyRequests {
+		status = "RESOURCE_EXHAUSTED"
+		c.Header("Retry-After", failure.RetryAfter())
+	}
+	writeGeminiError(c, failure.Status, message, status)
 }
 
 func writeGeminiError(c *gin.Context, status int, message string, statusText string) {
@@ -216,7 +225,9 @@ func buildProviderRequest(
 
 	isStream := action == actionStreamGenerateContent
 
+	format := upstreamreq.BodyFormatGemini
 	if endpoint := convertedEndpoints[upstream.ServiceType]; endpoint != "" {
+		format = upstreamreq.BodyFormatForServiceType(upstream.ServiceType)
 		payload, err := converters.ConvertGeminiRequestToUpstream(geminiReq, mappedModel, upstream.ServiceType, upstream)
 		if err != nil {
 			return nil, err
@@ -253,11 +264,14 @@ func buildProviderRequest(
 	if err != nil {
 		return nil, err
 	}
-	upstreamreq.SetReplayableBody(req, requestBody)
-
-	// 使用统一的头部处理逻辑（透明代理）
-	// 保留客户端的大部分 headers，只移除/替换必要的认证和代理相关 headers
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
+	if enabled, identity := upstream.ResolveClientIdentity(); enabled && identity == upstreamreq.IdentityKindAntigravity {
+		requestBody, err = upstreamreq.ApplyDisguisedIdentity(req, requestBody, identity, format, isStream)
+		if err != nil {
+			return nil, err
+		}
+	}
+	upstreamreq.SetReplayableBody(req, requestBody)
 
 	// 设置 Content-Type（覆盖可能来自客户端的值）
 	req.Header.Set("Content-Type", "application/json")
@@ -299,7 +313,7 @@ func handleSuccess(
 	}
 
 	writeResponse := func(body []byte) error {
-		checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), body, resp)
+		checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), body)
 		if err != nil {
 			return err
 		}

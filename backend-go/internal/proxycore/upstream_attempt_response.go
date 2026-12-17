@@ -1,21 +1,20 @@
-// 单次候选响应：兼容准备失败的收尾与成功响应交付。
+// 单次候选响应交付与观测收尾。
 package proxycore
 
 import (
-	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
-	"log"
-	"net/http"
-	"strings"
-	"time"
 )
 
 type attemptStatus string
@@ -96,43 +95,6 @@ func (step candidateAttempt) finish(result attemptResult) {
 	step.attempt.finish(step.baseURL, step.apiKey, step.requestLogID, step.startedAt, result)
 }
 
-// finishRetryPreparation 处理兼容重试准备失败，保持观测收尾与协议错误写出顺序。
-func (step candidateAttempt) finishRetryPreparation(preparationErr error) {
-	a := step.attempt
-	c := a.Context
-	apiType := a.APIType
-	lifecycle := step.lifecycle
-
-	if types.IsUnsupportedProtocol(preparationErr) {
-		lifecycle.finalizeNeutral()
-		return
-	}
-	var clientErr interface{ ClientRequestError() bool }
-	if errors.As(preparationErr, &clientErr) && clientErr.ClientRequestError() {
-		lifecycle.finalizeNeutral()
-		c.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"message": preparationErr.Error(), "type": "invalid_request_error"}})
-		step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusBadRequest, errorType: "invalid_request_error", errorMessage: preparationErr.Error()})
-		return
-	}
-	if upstreamcontrol.IsLocalError(preparationErr) {
-		lifecycle.finalizeNeutral()
-		step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusServiceUnavailable, errorType: "local_admission", errorMessage: preparationErr.Error(), retried: true})
-		return
-	}
-	if isClientSideError(preparationErr) {
-		lifecycle.finalizeClientCancelled()
-		step.finish(attemptResult{status: attemptCancelled, statusCode: 0, errorType: "client_cancelled", errorMessage: preparationErr.Error()})
-		return
-	}
-	status := handleContentSafetyPreparationError(c, apiType, preparationErr)
-	lifecycle.finalizeNeutral()
-	statusResult := attemptFailed
-	if status == http.StatusForbidden {
-		statusResult = attemptBlocked
-	}
-	step.finish(attemptResult{status: statusResult, statusCode: status, errorType: "content_safety", errorMessage: preparationErr.Error()})
-}
-
 // failAddress 在交付前放弃当前地址，保留底层错误供调度判断。
 func (step candidateAttempt) failAddress(err error) candidateOutcome {
 	step.failover.lastError = err
@@ -181,7 +143,9 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) candidateOutco
 		}
 	}
 	// 回调结束即交还响应所有权；失败重试前也必须释放共享名额。
-	_ = resp.Body.Close()
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		log.Printf("[%s-Body] 关闭上游响应体失败: %v", apiType, closeErr)
+	}
 	// HandleSuccess 成功返回代表协议响应已交付。客户端随后结束 SSE 或
 	// 关闭连接，不应覆盖本轮成功；交付前的取消仍由响应处理器返回错误。
 	if cancelErr := c.Request.Context().Err(); err != nil && cancelErr != nil {

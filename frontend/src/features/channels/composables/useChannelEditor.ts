@@ -11,6 +11,15 @@ import {
   defaultCacheKeepalive,
   supportsCacheKeepalive
 } from '@/features/channels/utils/cacheKeepalive'
+import {
+  cloneModelMapping,
+  cloneModelMappingChannels,
+  copyModelMappingDraft,
+  loadModelMappingDraft,
+  syncModelMappingOrder
+} from '@/features/channels/utils/modelMappingState'
+
+export { cloneModelMapping, cloneModelMappingChannels, syncModelMappingOrder }
 
 function normalizeUpstreamProtocol(value: string): Channel['serviceType'] {
   if (value === 'chat') return 'openai'
@@ -117,58 +126,6 @@ export function defaultChannelForm(channelType: ApiTab) {
     modelMappingOrder: [] as string[],
     modelMappingChannels: {} as Record<string, Record<string, string>>
   }
-}
-
-/** 模型映射深拷贝：去空白、去重、去空目标。 */
-export function cloneModelMapping(mapping?: Record<string, string[]>): Record<string, string[]> {
-  const cloned: Record<string, string[]> = {}
-  for (const [rawSource, rawTargets] of Object.entries(mapping || {})) {
-    const source = rawSource.trim()
-    if (!source) continue
-    const targets = [...new Set(rawTargets.map(target => target.trim()).filter(Boolean))]
-    if (targets.length > 0) {
-      cloned[source] = targets
-    }
-  }
-  return cloned
-}
-
-/** 按已清理的映射同步源键顺序：保留顺序里仍存在的键，映射中新增的键追加到末尾。 */
-export function syncModelMappingOrder(order: string[] | undefined, mapping: Record<string, string[]>): string[] {
-  const remaining = new Set(Object.keys(mapping))
-  const synced: string[] = []
-  for (const rawSource of order || []) {
-    const source = rawSource.trim()
-    if (remaining.delete(source)) synced.push(source)
-  }
-  return [...synced, ...remaining]
-}
-
-/**
- * 目标渠道登记深拷贝，并按已清理的模型映射剪枝：
- * 只保留 mapping 中仍存在的 源→目标 对，且渠道 ID 非空。
- * 调用方必须先对 mapping 调用 cloneModelMapping，保证两者一致。
- */
-export function cloneModelMappingChannels(
-  mapping: Record<string, string[]>,
-  channels?: Record<string, Record<string, string>>
-): Record<string, Record<string, string>> {
-  const cloned: Record<string, Record<string, string>> = {}
-  for (const [source, targets] of Object.entries(mapping)) {
-    const sourceChannels = channels?.[source]
-    if (!sourceChannels) continue
-    const kept: Record<string, string> = {}
-    for (const target of targets) {
-      const channelId = sourceChannels[target]?.trim()
-      if (channelId) {
-        kept[target] = channelId
-      }
-    }
-    if (Object.keys(kept).length > 0) {
-      cloned[source] = kept
-    }
-  }
-  return cloned
 }
 
 /** BaseURL 集合：自动补全模式规整末尾；完整地址模式保留路径和查询参数。 */
@@ -342,9 +299,10 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     form.description = channel.description || ''
     form.apiKeys = [...channel.apiKeys]
     form.apiKeyNames = { ...channel.apiKeyNames }
-    form.modelMapping = cloneModelMapping(channel.modelMapping)
-    form.modelMappingOrder = syncModelMappingOrder(channel.modelMappingOrder, form.modelMapping)
-    form.modelMappingChannels = cloneModelMappingChannels(form.modelMapping, channel.modelMappingChannels)
+    const loadedMapping = loadModelMappingDraft(channel)
+    form.modelMapping = loadedMapping.modelMapping
+    form.modelMappingOrder = loadedMapping.modelMappingOrder
+    form.modelMappingChannels = loadedMapping.modelMappingChannels
     form.defaultModel = channel.defaultModel || ''
     form.responsesModel = channel.responsesModel || ''
     form.imagesExtraParams = rowsFromImagesExtraParams(channel.imagesExtraParams)
@@ -378,32 +336,13 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     form.poolId = 'default'
     if (sourceType === toValue(channelType)) return
 
-    // 跨协议不能把原先转给其他渠道的模型悄悄改成由当前供应商处理。
-    form.modelMapping = Object.fromEntries(
-      Object.entries(form.modelMapping)
-        .map(
-          ([source, targets]) =>
-            [source, targets.filter(target => !channel.modelMappingChannels?.[source]?.[target])] as const
-        )
-        .filter(([, targets]) => targets.length > 0)
-    )
-    Object.assign(form, defaultProtocolForm(toValue(channelType)), { modelMappingChannels: {} })
-    // 对话入口之间保留模型名；其他入口使用不同类型的模型，必须重新配置。
-    if (!isConversationProtocol(sourceType) || !isConversationProtocol(toValue(channelType))) {
-      form.modelMapping = {}
-    } else if (sourceType === 'chat' && channel.defaultModel?.trim()) {
-      form.modelMapping = { '*': [channel.defaultModel.trim()] }
-    }
-    if (toValue(channelType) === 'chat') {
-      const targets = form.modelMapping['*']
-      // 只有唯一的本渠道通配映射才能无歧义地转换为 Chat 默认模型。
-      if (targets?.length === 1) {
-        form.defaultModel = targets[0]
-      }
-      form.modelMapping = {}
-    }
-    // 复制路径对 modelMapping 做了多处重建，最后统一按实际键同步源键顺序。
-    form.modelMappingOrder = syncModelMappingOrder(form.modelMappingOrder, form.modelMapping)
+    const copiedMapping = copyModelMappingDraft(channel, sourceType, toValue(channelType))
+    Object.assign(form, defaultProtocolForm(toValue(channelType)), {
+      modelMapping: copiedMapping.modelMapping,
+      modelMappingOrder: copiedMapping.modelMappingOrder,
+      modelMappingChannels: copiedMapping.modelMappingChannels,
+      defaultModel: copiedMapping.defaultModel
+    })
   }
 
   return { form, resetForm, loadChannelData, loadChannelCopy, buildPayload }

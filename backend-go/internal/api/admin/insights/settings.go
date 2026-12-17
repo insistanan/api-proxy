@@ -36,10 +36,16 @@ func UpdateSettings(manager *config.ConfigManager, wake func()) gin.HandlerFunc 
 			return
 		}
 		if err := manager.UpdateInsightsSettings(settings); err != nil {
+			// 配置已替换并发布新快照时先唤醒后台循环，再向调用方保留收尾错误与 committed 标识。
+			if config.IsCommittedError(err) && wake != nil {
+				wake()
+			}
 			common.WriteSaveError(c, "保存对话复盘设置失败", err)
 			return
 		}
-		wake()
+		if wake != nil {
+			wake()
+		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, manager.GetInsightsSettings())
 	}

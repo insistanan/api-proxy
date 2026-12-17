@@ -64,7 +64,7 @@
     <AppDialog v-model="secretDialog" :title="secretDialogTitle" size="md">
       <UiProgress v-if="secretLoading" indeterminate color="primary" />
       <UiAlert v-else-if="secretError" type="error">{{ secretError }}</UiAlert>
-      <BlockedLogSecretList v-else-if="secretItems.length" :items="secretItems" />
+      <BlockedLogSecretList v-else-if="secretItems.length" :items="secretItems" :truncated="secretTruncated" />
       <p v-if="!secretLoading && !secretError && !secretItems.length" class="text-sm text-muted-foreground">
         这条记录没有可查看的原文。
       </p>
@@ -78,8 +78,8 @@
       title="删除拦截记录"
       :message="
         deletingLog && deletingLog.hitCount > 1
-          ? `确定删除这条记录及其累计的 ${deletingLog.hitCount} 次命中吗？`
-          : '确定删除这条拦截记录吗？'
+          ? `确定删除这条记录及其累计的 ${deletingLog.hitCount} 次命中吗？${deletionScope}`
+          : `确定删除这条拦截记录吗？${deletionScope}`
       "
       confirm-text="删除"
       :loading="deleting"
@@ -89,7 +89,7 @@
     <ConfirmDialog
       v-model="clearDialog"
       title="清空拦截记录"
-      :message="`确定清空全部 ${total} 条拦截记录吗？此操作无法撤销。`"
+      :message="`确定清空全部 ${total} 条拦截记录吗？此操作无法撤销。${deletionScope}`"
       confirm-text="清空全部"
       :loading="deleting"
       @confirm="confirmClear"
@@ -125,6 +125,9 @@ import {
 import type { BlockedLogEntry, BlockedLogGroup, BlockedLogSecret, BlockedLogType, ContentSafetyAPIType } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import { securityGateApi } from '@/api/security'
+import { useAuthStore } from '@/shared/stores/auth'
+
+const auth = useAuthStore()
 
 const pageSizeItems = [20, 50, 100]
 const entryPageSize = 50
@@ -242,9 +245,10 @@ const resetFilters = () => {
 const secretDialog = ref(false)
 const secretLoading = ref(false)
 const secretError = ref('')
-const secretEntryMode = ref('')
+const deletionScope = '仅删除拦截记录，放行规则、共享的加密原文和会话脱敏映射将保留。'
+const secretTruncated = ref(false)
 const secretItems = ref<BlockedLogSecret[]>([])
-const secretDialogTitle = computed(() => revealSecretFieldLabel(secretEntryMode.value))
+const secretDialogTitle = ref('')
 const secretReads = useLatestLoad(secretLoading)
 watch(
   secretDialog,
@@ -252,20 +256,38 @@ watch(
     if (!open) {
       secretReads.invalidate()
       secretItems.value = []
-      secretEntryMode.value = ''
+      secretDialogTitle.value = ''
+      secretError.value = ''
     }
+  },
+  { flush: 'sync' }
+)
+watch(
+  () => auth.generation,
+  () => {
+    secretReads.invalidate()
+    detailReads.invalidate()
+    listReads.invalidate()
+    secretDialog.value = false
+    secretItems.value = []
+    secretDialogTitle.value = ''
+    secretError.value = ''
+    detailDialog.value = false
+    selectedLog.value = null
   },
   { flush: 'sync' }
 )
 
 const openSecret = (entry: BlockedLogEntry) => {
-  secretEntryMode.value = parseBlockedLogSnippet(entry.promptSnippet).mode
+  secretDialogTitle.value = revealSecretFieldLabel(entry.actualAction)
+  secretTruncated.value = !!entry.maskRefTruncated
   secretDialog.value = true
   secretItems.value = []
   secretError.value = ''
   return secretReads.run(
     signal => observabilityApi.revealBlockedLogSecrets(entry.id, signal),
     response => {
+      secretTruncated.value = response.maskRefTruncated ?? !!entry.maskRefTruncated
       secretItems.value = response.secrets || []
       if (!secretItems.value.length) secretError.value = '这条记录没有可查看的原文'
     },

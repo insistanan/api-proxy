@@ -16,7 +16,7 @@ type candidateKey struct{}
 type Scope struct {
 	mu       sync.Mutex
 	attempts int
-	skipped  map[Identity]bool
+	skipped  map[Identity]error
 }
 
 type Candidate struct {
@@ -32,7 +32,7 @@ func WithScope(ctx context.Context) context.Context {
 	if ScopeFromContext(ctx) != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, scopeKey{}, &Scope{skipped: make(map[Identity]bool)})
+	return context.WithValue(ctx, scopeKey{}, &Scope{skipped: make(map[Identity]error)})
 }
 
 func ScopeFromContext(ctx context.Context) *Scope {
@@ -56,9 +56,9 @@ func IsLocalError(err error) bool {
 
 func (s *Scope) acquire(ctx context.Context, candidate Candidate) (*Lease, time.Duration, error) {
 	s.mu.Lock()
-	if s.skipped[candidate.Identity] {
+	if cause := s.skipped[candidate.Identity]; cause != nil {
 		s.mu.Unlock()
-		return nil, 0, ErrSkipped
+		return nil, 0, fmt.Errorf("%w: %w", ErrSkipped, cause)
 	}
 	s.mu.Unlock()
 	var lease *Lease
@@ -72,7 +72,7 @@ func (s *Scope) acquire(ctx context.Context, candidate Candidate) (*Lease, time.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if IsAdmissionError(err) {
-		s.skipped[candidate.Identity] = true
+		s.skipped[candidate.Identity] = err
 	}
 	if err == nil {
 		s.attempts++

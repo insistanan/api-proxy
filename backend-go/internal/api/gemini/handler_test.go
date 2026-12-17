@@ -12,9 +12,27 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/proxycore"
 )
+
+func TestGeminiFailover_RateLimitUsesResourceExhausted(t *testing.T) {
+	for _, fuzzy := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/test:generateContent", nil)
+		failure := &proxycore.FailoverError{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"upstream detail"}}`)}
+		writeGeminiFailoverError(c, failure, "All channels failed", fuzzy)
+		require.Equal(t, http.StatusTooManyRequests, w.Code)
+		require.Equal(t, "0", w.Header().Get("Retry-After"))
+		var response types.GeminiError
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		require.Equal(t, "RESOURCE_EXHAUSTED", response.Error.Status)
+		require.Equal(t, !fuzzy, strings.Contains(response.Error.Message, "upstream detail"))
+	}
+}
 
 func TestHandler_RequiresProxyAccessKeyEvenWhenGeminiKeyProvided(t *testing.T) {
 	gin.SetMode(gin.TestMode)

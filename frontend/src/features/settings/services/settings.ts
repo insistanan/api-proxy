@@ -10,6 +10,7 @@ import type {
   ModelSuggestion,
   AIChannelOption,
   ScheduleConfig,
+  SettingsPatchPayload,
   FingerprintScheduleStatus
 } from '@/types'
 
@@ -47,7 +48,7 @@ export const settingsApi = {
 
   getAIChannels: apiEndpoint<AIChannelOption[]>('/ai/channels'),
 
-  updateSettings: apiJSONEndpoint<Partial<AppSettings>, AppSettings>('/settings', 'PUT'),
+  updateSettings: apiJSONEndpoint<SettingsPatchPayload, AppSettings>('/settings', 'PUT'),
 
   getSchedules: apiEndpoint<ScheduleConfig>('/settings/schedules'),
   updateSchedules: apiJSONEndpoint<ScheduleConfig, ScheduleConfig>('/settings/schedules', 'PUT'),

@@ -31,7 +31,7 @@ type waiter struct {
 	ctx      context.Context
 	deadline time.Time
 	ready    chan struct{}
-	granted  bool
+	lease    *Lease
 	err      error
 }
 
@@ -42,6 +42,7 @@ type entry struct {
 	queue    []*waiter
 	cooldown time.Time
 	wake     *time.Timer
+	backoff  rateLimitState
 }
 
 type Controller struct {
@@ -82,6 +83,17 @@ type Lease struct {
 	controller *Controller
 	id         Identity
 	state      *entry
+	generation uint64
+	recovering bool
+}
+
+// 在分配名额时固定代次，排队唤醒后可能已经有其他请求收到了 429。
+func (c *Controller) grantLocked(id Identity, state *entry) *Lease {
+	state.running++
+	return &Lease{
+		controller: c, id: id, state: state,
+		generation: state.backoff.generation, recovering: state.backoff.streak > 0,
+	}
 }
 
 func (l *Lease) Release() {
@@ -119,9 +131,9 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 	}
 	// 无排队、有余量且无冷却的常态快路径：不调用 time.Now() 也不执行 dispatchLocked。
 	if len(state.queue) == 0 && state.running < state.limit && state.cooldown.IsZero() {
-		state.running++
+		lease := c.grantLocked(id, state)
 		c.mu.Unlock()
-		return &Lease{controller: c, id: id, state: state}, 0, nil
+		return lease, 0, nil
 	}
 	started := time.Now()
 	// 先清除已经取消、过期的队首，再决定是否准入，后来者不能插队。
@@ -130,14 +142,11 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 	}
 	if len(state.queue) == 0 && state.running < state.limit && !started.Before(state.cooldown) {
 		state.cooldown = time.Time{}
-		state.running++
+		lease := c.grantLocked(id, state)
 		c.mu.Unlock()
-		return &Lease{controller: c, id: id, state: state}, 0, nil
+		return lease, 0, nil
 	}
-	deadline := started.Add(c.queueTimeout)
-	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
-		deadline = until
-	}
+	deadline := c.queueDeadline(ctx, started)
 	if !state.cooldown.Before(deadline) {
 		err := admissionError(ErrCooldown, state, started)
 		c.mu.Unlock()
@@ -171,7 +180,7 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 		waitErr = w.err
 	}
 	if waitErr != nil {
-		if w.granted {
+		if w.lease != nil {
 			state.running--
 		} else {
 			for i, queued := range state.queue {
@@ -192,7 +201,7 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 		return nil, time.Since(started), waitErr
 	}
 	c.mu.Unlock()
-	return &Lease{controller: c, id: id, state: state}, time.Since(started), nil
+	return w.lease, time.Since(started), nil
 }
 
 func (c *Controller) dispatchLocked(id Identity, state *entry) {
@@ -237,8 +246,7 @@ func (c *Controller) dispatchLocked(id Identity, state *entry) {
 		w := state.queue[0]
 		state.queue[0] = nil
 		state.queue = state.queue[1:]
-		state.running++
-		w.granted = true
+		w.lease = c.grantLocked(id, state)
 		close(w.ready)
 	}
 	if len(state.queue) == 0 {
@@ -250,8 +258,7 @@ func (c *Controller) dispatchLocked(id Identity, state *entry) {
 func (c *Controller) CoolDown(id Identity, until time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if state := c.entries[id]; state != nil && state.cooldown.Before(until) {
-		state.cooldown = until
-		c.dispatchLocked(id, state)
+	if state := c.entries[id]; state != nil {
+		c.extendCooldownLocked(id, state, until, "manual")
 	}
 }

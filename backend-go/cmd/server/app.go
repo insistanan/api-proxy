@@ -58,6 +58,7 @@ type app struct {
 	insightsExtractor     *insights.Extractor
 	insightsService       *insights.Service
 	blockedStore          *sensitive.BlockedStore
+	allowlistStore        *sensitive.AllowlistStore
 	gateStore             *sensitive.GateStore
 	mappingStore          *sensitive.MappingStore
 	cmdGate               *pipeline.CmdGate

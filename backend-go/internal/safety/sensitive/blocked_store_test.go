@@ -332,10 +332,18 @@ func TestBlockedStore_MigrateRepeatedHistoryOnce(t *testing.T) {
 	_, err := store.db.Exec("DROP INDEX idx_blocked_logs_repeat_key")
 	require.NoError(t, err)
 	stamp := time.Now().UTC().Format(blockedLogTimeLayout)
-	for _, mode := range []string{"mask", "block"} {
+	// 相同事件跨过 256 条迁移边界。同一时间下保留 ID 最大的请求。
+	const repeats = 257
+	_, err = store.db.ExecContext(ctx, `WITH RECURSIVE sequence(n) AS (
+		VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n < ?
+	) INSERT INTO blocked_logs(timestamp,created_at,conversation_id,request_id,api_type,block_type,prompt_snippet)
+		SELECT ?,?,'legacy',n,'responses','sensitive_info',? FROM sequence ORDER BY n`,
+		repeats, stamp, stamp, "mode=mask source=user path=input\nsample")
+	require.NoError(t, err)
+	for _, snippet := range []string{"mode=block source=user path=input\nsample", "mode=mask source=user path=input\n[个人信息已脱敏]"} {
 		for i := range 2 {
-			_, err = store.db.Exec(`INSERT INTO blocked_logs(timestamp,created_at,conversation_id,request_id,api_type,block_type,prompt_snippet)
-				VALUES(?,?,'legacy',?,'responses','sensitive_info',?)`, stamp, stamp, strconv.Itoa(i), "mode="+mode+" source=user path=input\nsample")
+			_, err = store.db.ExecContext(ctx, `INSERT INTO blocked_logs(timestamp,created_at,conversation_id,request_id,api_type,block_type,prompt_snippet)
+				VALUES(?,?,'legacy',?,'responses','sensitive_info',?)`, stamp, stamp, strconv.Itoa(i), snippet)
 			require.NoError(t, err)
 		}
 	}
@@ -343,9 +351,155 @@ func TestBlockedStore_MigrateRepeatedHistoryOnce(t *testing.T) {
 		require.NoError(t, store.initSchema())
 		page, err := store.ListGrouped(ctx, BlockedLogListOptions{})
 		require.NoError(t, err)
-		require.EqualValues(t, 3, page.Total)
-		require.EqualValues(t, 4, page.Groups[0].HitCount)
+		require.Len(t, page.Groups, 1)
+		require.EqualValues(t, 5, page.Total)
+		require.EqualValues(t, repeats+4, page.Groups[0].HitCount)
+		merged, found, err := store.Get(ctx, repeats)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, strconv.Itoa(repeats), merged.RequestID)
+		require.EqualValues(t, repeats, merged.HitCount)
 	}
+}
+
+func TestBlockedStore_UpgradeIndexedHistoryAndReopen(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "indexed-history.db")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	// 旧库已经聚合过历史命中，尚无处置、引用来源和截断列。
+	_, err = db.ExecContext(ctx, `CREATE TABLE blocked_logs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, api_type TEXT NOT NULL,
+		block_type TEXT NOT NULL, rule_name TEXT NOT NULL DEFAULT '', prompt_snippet TEXT NOT NULL DEFAULT '',
+		channel_name TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', request_id TEXT NOT NULL DEFAULT '',
+		conversation_id TEXT NOT NULL DEFAULT '', repeat_key TEXT NOT NULL DEFAULT '', hit_count INTEGER NOT NULL DEFAULT 1,
+		created_at TEXT NOT NULL, command TEXT NOT NULL DEFAULT '', ai_review_json TEXT NOT NULL DEFAULT '',
+		command_hash TEXT NOT NULL DEFAULT '', mask_ref TEXT NOT NULL DEFAULT '');
+		CREATE UNIQUE INDEX idx_blocked_logs_repeat_key ON blocked_logs(conversation_id, repeat_key)
+		WHERE conversation_id <> '' AND repeat_key <> ''`)
+	require.NoError(t, err)
+	base := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
+	const mask = "MASKED_EMAIL_ABCDEFGHIJKLM_END"
+	const snippet = "mode=mask source=user path=input\n" + mask
+	const hidden = "mode=audit source=tool_argument path=args\n[凭据已隐藏]"
+	masked := BlockedLog{
+		Timestamp: base.Add(time.Hour), APIType: "responses", ConversationID: "legacy",
+		BlockType: BlockTypeSensitiveInfo, RuleName: "email", PromptSnippet: snippet, MaskRef: mask,
+		ConfigMode: "mask", Stage: BlockedLogStageRequest, ActualAction: BlockedLogActionMasked,
+		Source: "user", Path: "input", ContentDigest: [32]byte{1},
+	}
+	// 用相同的正文摘要和展示文案构造旧版聚合键，防止新版写入误走旧算法。
+	legacyKey := repeatDigest(masked, snippet)
+	history := []struct {
+		kind, rule, snippet, ref, key, refKind string
+		hits                                   int
+	}{
+		{BlockTypeSensitiveInfo, "email", snippet, mask, legacyKey, MaskRefKindMask, 3},
+		{BlockTypeCredential, "api_key", hidden, "AUDIT_OLD", "", MaskRefKindAudit, 1},
+		{BlockTypeCredential, "api_key", hidden, "", "", "", 1},
+	}
+	for i, row := range history {
+		stamp := base.Add(time.Duration(i) * time.Minute).Format(blockedLogTimeLayout)
+		_, err := db.ExecContext(ctx, `INSERT INTO blocked_logs (timestamp, created_at, api_type, conversation_id,
+			block_type, rule_name, prompt_snippet, mask_ref, repeat_key, hit_count)
+			VALUES (?, ?, 'responses', 'legacy', ?, ?, ?, ?, ?, ?)`, stamp, stamp, row.kind, row.rule, row.snippet, row.ref, row.key, row.hits)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	var newID int64
+	for round := 1; round <= 2; round++ {
+		store, err := NewBlockedStore(path)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, store.Close()) })
+		entry, err := store.Record(ctx, masked)
+		require.NoError(t, err)
+		if round == 1 {
+			newID = entry.ID
+			require.Greater(t, newID, int64(len(history)))
+		}
+		require.Equal(t, newID, entry.ID)
+		require.EqualValues(t, round, entry.HitCount)
+		groups, err := store.ListGrouped(ctx, BlockedLogListOptions{})
+		require.NoError(t, err)
+		require.Len(t, groups.Groups, 1)
+		group := groups.Groups[0]
+		require.EqualValues(t, 4, group.Count)
+		require.EqualValues(t, 5+round, group.HitCount)
+		require.NotNil(t, group.LatestLog)
+		require.Equal(t, newID, group.LatestLog.ID)
+		require.Equal(t, BlockedLogActionMasked, group.LatestLog.ActualAction)
+		var entries []BlockedLog
+		for page := 1; page <= 2; page++ {
+			part, err := store.ListGroupEntries(ctx, BlockedLogListOptions{Page: page, PageSize: 2}, group.Key)
+			require.NoError(t, err)
+			require.EqualValues(t, 4, part.Total)
+			require.Len(t, part.Logs, 2)
+			entries = append(entries, part.Logs...)
+		}
+		require.Equal(t, newID, entries[0].ID)
+		for i, old := range history {
+			got := entries[len(entries)-1-i]
+			require.EqualValues(t, i+1, got.ID)
+			require.EqualValues(t, old.hits, got.HitCount)
+			require.Equal(t, old.snippet, got.PromptSnippet)
+			require.Equal(t, old.ref, got.MaskRef)
+			require.Equal(t, old.refKind, got.MaskRefKind)
+			require.Equal(t, old.ref != "", got.CanReveal)
+			require.False(t, got.MaskRefTruncated)
+			require.Empty(t, got.Stage)
+			require.Empty(t, got.ConfigMode)
+			require.Empty(t, got.ActualAction)
+			var key string
+			require.NoError(t, store.db.QueryRowContext(ctx, `SELECT repeat_key FROM blocked_logs WHERE id = ?`, got.ID).Scan(&key))
+			require.Equal(t, old.key, key)
+		}
+		require.NoError(t, store.Close())
+	}
+}
+
+func TestBlockedStore_DispositionAndLateAssignment(t *testing.T) {
+	store := openTestBlockedStore(t)
+	ctx := t.Context()
+	a := BlockedLog{APIType: "chat", BlockType: BlockTypeCredential, RuleName: "api_key", ConfigMode: "mask",
+		Stage: BlockedLogStageResponse, ActualAction: BlockedLogActionAudited, Source: "tool_argument", Path: "args.user name",
+		ContentDigest: [32]byte{1}, ConversationID: "conv", RequestID: "first", PromptSnippet: "旧文案", Timestamp: time.Now().UTC()}
+	first, err := store.Record(ctx, a)
+	require.NoError(t, err)
+	b := a
+	b.ConversationID, b.RequestID, b.PromptSnippet = "", "next", "不同的展示文案"
+	b.MaskRef, b.MaskRefKind, b.MaskRefTruncated = "AUDIT_TEST", MaskRefKindAudit, true
+	b.Timestamp = a.Timestamp.Add(time.Minute)
+	_, err = store.Record(ctx, b)
+	require.NoError(t, err)
+	require.NoError(t, store.AssignConversation(ctx, "next", "conv"))
+	got, found, err := store.Get(ctx, first.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.EqualValues(t, 2, got.HitCount)
+	require.Equal(t, b.RequestID, got.RequestID)
+	require.Equal(t, b.PromptSnippet, got.PromptSnippet)
+	require.Equal(t, b.MaskRefKind, got.MaskRefKind)
+	require.True(t, got.MaskRefTruncated)
+	got, err = store.Record(ctx, a)
+	require.NoError(t, err)
+	require.True(t, got.MaskRefTruncated)
+	require.EqualValues(t, 3, got.HitCount)
+	for _, change := range []func(*BlockedLog){
+		func(e *BlockedLog) { e.Stage = BlockedLogStageRequest },
+		func(e *BlockedLog) { e.Path = "args.user id" },
+		func(e *BlockedLog) { e.ActualAction = BlockedLogActionMasked },
+		func(e *BlockedLog) { e.ContentDigest[0]++ },
+	} {
+		other := a
+		change(&other)
+		stored, err := store.Record(ctx, other)
+		require.NoError(t, err)
+		require.NotEqual(t, first.ID, stored.ID)
+	}
+	require.Equal(t, MaskRefKindMask, RevealRefKind("MASKED_PHONE_ABCDEFGHIJKLM_END"))
+	require.Empty(t, RevealRefKind("AUDIT_TEST\nMASKED_PHONE_ABCDEFGHIJKLM_END"))
+	require.Empty(t, blockedLogRepeatKey(BlockedLog{BlockType: BlockTypeSensitiveInfo, PromptSnippet: "mode=mask source=user\n[个人信息已脱敏]"}))
 }
 
 func TestBlockedStore_RepeatsKeepDistinctEvents(t *testing.T) {
@@ -366,4 +520,51 @@ func TestBlockedStore_RepeatsKeepDistinctEvents(t *testing.T) {
 	got, err := store.Record(ctx, a)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, got.HitCount)
+}
+
+func TestBlockedStore_SupportsImagesAPITypeAndRejectsUnsupported(t *testing.T) {
+	store := openTestBlockedStore(t)
+	ctx := t.Context()
+
+	recorded, err := store.Record(ctx, BlockedLog{
+		APIType:        "images",
+		BlockType:      BlockTypeSensitiveInfo,
+		RuleName:       "email",
+		PromptSnippet:  "mode=block source=user path=prompt\n[敏感信息已隐藏:email]",
+		RequestID:      "req-img-1",
+		ConversationID: "conv-img-1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "images", recorded.APIType)
+
+	require.NoError(t, store.RecordBatch(ctx, []BlockedLog{{
+		APIType:        "images",
+		BlockType:      BlockTypeSensitiveInfo,
+		RuleName:       "phone",
+		PromptSnippet:  "mode=mask source=user path=form.prompt[0]\n[敏感信息已隐藏:phone]",
+		RequestID:      "req-img-2",
+		ConversationID: "conv-img-1",
+	}}))
+
+	listed, err := store.List(ctx, BlockedLogListOptions{APIType: "images"})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, listed.Total)
+	require.Len(t, listed.Logs, 2)
+
+	grouped, err := store.ListGrouped(ctx, BlockedLogListOptions{APIType: "images"})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, grouped.TotalGroups)
+	require.Len(t, grouped.Groups, 1)
+	require.Equal(t, []string{"images"}, grouped.Groups[0].APITypes)
+
+	entries, err := store.ListGroupEntries(ctx, BlockedLogListOptions{APIType: "images"}, grouped.Groups[0].Key)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, entries.Total)
+
+	for _, unsupported := range []string{"embeddings", "decisions"} {
+		_, err := store.Record(ctx, BlockedLog{APIType: unsupported, BlockType: BlockTypeSensitiveInfo})
+		require.Error(t, err, "不支持的入口 %q 应被拒绝写入", unsupported)
+		_, err = store.List(ctx, BlockedLogListOptions{APIType: unsupported})
+		require.Error(t, err, "不支持的入口 %q 应被拒绝筛选", unsupported)
+	}
 }

@@ -3,38 +3,47 @@ package proxycore
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/storage/logbody"
 	"io"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/safety/pipeline"
+	"insistanan/api-proxy/internal/storage/logbody"
 	"insistanan/api-proxy/internal/storage/logger"
 )
+
+var errRequestLog = errors.New("准备上游请求日志失败")
+
+// 发送前读取日志正文也可能返回 EOF，不能据此判定上游地址故障。
+func localSendFailureKind(err error) string {
+	switch {
+	case errors.Is(err, errRequestLog):
+		return "request_log"
+	case errors.Is(err, httpclient.ErrClientSetup):
+		return "configuration_error"
+	default:
+		return ""
+	}
+}
 
 // SendRequest 将请求交给 internal/infra/httpclient.Send 发送，并记录业务日志和请求流量。
 // 流式请求使用不设整体超时的客户端，通过 context 处理取消，通过 body reader 检查空闲超时。
 // apiType 用于标记入口协议的日志；共享准入则使用请求上下文中绑定的实际上游协议。
-// permit: 可选的选渠许可句柄。仅在"客户端创建失败、请求从未发出"
-// 这类本地错误时由本函数中性归还；请求已发出的健康结果由调用方收尾。
-// requestTimeoutOverride: 入口指定的请求超时，零表示沿用全局请求超时。
-func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool, apiType string, proxyURL string, permit *scheduler.ChannelPermit, requestTimeoutOverride time.Duration) (*http.Response, error) {
+// 请求超时由入口指定，零表示沿用全局请求超时。渠道许可由选渠方持有。
+func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool, apiType string, proxyURL string, requestTimeoutOverride time.Duration) (*http.Response, error) {
 	if hasStreamOverride(req, upstream) {
 		isStream = upstream.ResolveStreamMode(isStream)
 	}
 	httpclient.PrepareInferenceHeaders(req, isStream)
 	if err := req.Context().Err(); err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
-		}
+		closeRequestBody(apiType, req)
 		return nil, err
 	}
 	if logger.AttemptIDFromContext(req.Context()) == "" {
@@ -48,7 +57,8 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 
 	log.Printf("[%s-Request] requestId=%s attemptId=%s %s %s", apiType, logger.RequestIDFromContext(req.Context()), logger.AttemptIDFromContext(req.Context()), req.Method, upstreamreq.RedactURL(req.URL.String()))
 	if err := logRequestDetails(req, envCfg, apiType, isStream); err != nil {
-		return nil, err
+		closeRequestBody(apiType, req)
+		return nil, fmt.Errorf("%w: %w", errRequestLog, err)
 	}
 
 	settings := envCfg.Current()
@@ -79,12 +89,6 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 			RequestID: logger.RequestIDFromContext(req.Context()), AttemptID: logger.AttemptIDFromContext(req.Context()),
 			Phase: logger.PhaseUpstreamError, APIType: apiType, Method: req.Method, URL: req.URL.String(), Body: err.Error(), Stream: isStream,
 		})
-		// 客户端创建失败（请求从未发出）：探测名额按中性归还，
-		// 不构成渠道故障证据；网络发送失败（请求已发出）由调用方收尾。
-		if strings.Contains(err.Error(), "创建上游 HTTP 客户端失败") && permit != nil {
-			permit.RecordHealthNeutral()
-			permit.Release()
-		}
 		return nil, err
 	}
 
@@ -170,11 +174,9 @@ func logRequestDetails(req *http.Request, envCfg *config.EnvConfig, apiType stri
 			if req.GetBody != nil {
 				copyReader, err := req.GetBody()
 				if err != nil {
-					_ = req.Body.Close()
 					return fmt.Errorf("获取上游请求日志正文失败: %w", err)
 				}
 				if copyReader == nil {
-					_ = req.Body.Close()
 					return fmt.Errorf("获取上游请求日志正文失败: GetBody 返回空 reader")
 				}
 				reader = copyReader
@@ -182,13 +184,12 @@ func logRequestDetails(req *http.Request, envCfg *config.EnvConfig, apiType stri
 			var err error
 			bodyBytes, err = io.ReadAll(io.LimitReader(reader, int64(policy.BodyLimit)+1))
 			if req.GetBody != nil {
-				_ = reader.Close()
+				err = errors.Join(err, reader.Close())
 			} else {
 				// 未提供 GetBody 时回放已消费的前缀，随后继续读原正文；关闭责任不变。
 				req.Body = &prefixReadCloser{Reader: io.MultiReader(bytes.NewReader(bodyBytes), reader), Closer: reader}
 			}
 			if err != nil {
-				_ = req.Body.Close()
 				return fmt.Errorf("读取上游请求正文失败: %w", err)
 			}
 			if len(bodyBytes) > policy.BodyLimit {

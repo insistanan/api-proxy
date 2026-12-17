@@ -92,6 +92,22 @@ func runResponsesLifecycleResponse(t *testing.T, c *gin.Context, upstream string
 	})
 }
 
+func TestValidateResponsesInput_OnlyUserPromptsCountTowardLimit(t *testing.T) {
+	input := json.RawMessage(`[
+		{"type":"function_call_output","call_id":"c1","output":"tool result"},
+		{"type":"message","role":"assistant","content":"assistant history"},
+		{"role":"user","content":"one"},
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"one"},{"type":"input_text","text":"two"}]},
+		{"type":"message","content":"three"},
+		{"type":"message","content":"four"}
+	]`)
+	prompts, err := validateResponsesInput(input)
+	require.NoError(t, err)
+	require.Equal(t, []string{"one", "two", "three"}, prompts)
+	_, err = validateResponsesInput(json.RawMessage(`[{"type":"message","content":["one","two","three"]},{}]`))
+	require.ErrorContains(t, err, "第 1 项缺少 type")
+}
+
 func TestResponsesHistory_VisionFlagUsesParsedInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, input string

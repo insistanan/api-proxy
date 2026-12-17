@@ -175,6 +175,8 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 			return Config{}, false, fmt.Errorf("迁移旧模型映射失败: %w", err)
 		}
 	}
+	// 早期带版本的配置会省略空范围。显式写入的空字符串仍保留为关闭时的草稿。
+	candidate.Settings.ContentSafety.SensitiveInfo.IPMaskScope = SensitiveInfoIPMaskScopePublic
 	retiredSettings, err := decodeStoredConfig(data, &candidate)
 	if err != nil {
 		return Config{}, false, fmt.Errorf("配置 JSON 解析失败: %w", err)

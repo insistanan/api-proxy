@@ -1,8 +1,6 @@
 package pipeline
 
 import (
-	"context"
-	"fmt"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -18,18 +16,30 @@ type allowlistIndex struct {
 	tools    map[string]struct{}
 }
 
+// buildAllowlistIndex 构建放行索引。
+// 规则语义严格分离：
+//   - Allowlist.Entries 始终按精确字面量匹配（即使含 '*' 也不展开通配），兼容升级前旧条目与日志页一键精确放行；
+//   - Allowlist.Patterns 显式按 '*' 通配模式匹配，仅作用于显式配置的通配规则；
+//   - Whitelist.ToolNames 按工具名放行 tool_result / tool_argument，优先级高于放行字面量与通配模式。
 func buildAllowlistIndex(settings config.ContentSafetyConfig) allowlistIndex {
 	var index allowlistIndex
 	if settings.Allowlist.Enabled {
-		index.entries = make(map[string]struct{}, len(settings.Allowlist.Entries))
-		for _, entry := range settings.Allowlist.Entries {
-			if entry == "" {
-				continue
-			}
-			if strings.ContainsRune(entry, '*') {
-				index.patterns = append(index.patterns, entry)
-			} else {
+		if len(settings.Allowlist.Entries) > 0 {
+			index.entries = make(map[string]struct{}, len(settings.Allowlist.Entries))
+			for _, entry := range settings.Allowlist.Entries {
+				if entry == "" {
+					continue
+				}
 				index.entries[entry] = struct{}{}
+			}
+		}
+		if len(settings.Allowlist.Patterns) > 0 {
+			index.patterns = make([]string, 0, len(settings.Allowlist.Patterns))
+			for _, pattern := range settings.Allowlist.Patterns {
+				if pattern == "" || !strings.ContainsRune(pattern, '*') || strings.Trim(pattern, "*") == "" {
+					continue
+				}
+				index.patterns = append(index.patterns, pattern)
 			}
 		}
 	}
@@ -56,46 +66,61 @@ func (a allowlistIndex) hasEntries() bool {
 	return len(a.entries) > 0 || len(a.patterns) > 0
 }
 
-// allows 判断精确字面量或含 '*' 通配符的模式是否命中放行列表。
-func (a allowlistIndex) allows(value string) bool {
-	if len(a.entries) > 0 {
-		if _, ok := a.entries[value]; ok {
-			return true
-		}
+type allowlistMatchKind string
+
+const (
+	allowlistMatchNone     allowlistMatchKind = ""
+	allowlistMatchExact    allowlistMatchKind = "exact"
+	allowlistMatchWildcard allowlistMatchKind = "wildcard"
+)
+
+func (a allowlistIndex) allowsExact(value string) bool {
+	if len(a.entries) == 0 {
+		return false
+	}
+	_, ok := a.entries[value]
+	return ok
+}
+
+// matchValue 依次检查精确字面量与通配模式，返回命中类型（精确优先于通配）。
+func (a allowlistIndex) matchValue(value string) allowlistMatchKind {
+	if a.allowsExact(value) {
+		return allowlistMatchExact
 	}
 	for _, pattern := range a.patterns {
 		if matchAllowlistWildcard(pattern, value) {
-			return true
+			return allowlistMatchWildcard
 		}
 	}
-	return false
+	return allowlistMatchNone
 }
 
-// matchAllowlistWildcard 线性时间匹配 '*' 通配符，避免正则编译与回溯风险。
+// allows 判断精确字面量或显式通配模式是否命中放行列表（用于已识别的命中子串）。
+func (a allowlistIndex) allows(value string) bool {
+	return a.matchValue(value) != allowlistMatchNone
+}
+
+// matchAllowlistWildcard 首尾按字面量锚定。中间片段两侧都是 '*'，取最早的匹配即可给后续片段留下最长的可用文本。
 func matchAllowlistWildcard(pattern, value string) bool {
-	pi, vi := 0, 0
-	starIdx, matchIdx := -1, 0
-	for vi < len(value) {
-		switch {
-		case pi < len(pattern) && pattern[pi] == '*':
-			starIdx = pi
-			matchIdx = vi
-			pi++
-		case pi < len(pattern) && pattern[pi] == value[vi]:
-			pi++
-			vi++
-		case starIdx >= 0:
-			pi = starIdx + 1
-			matchIdx++
-			vi = matchIdx
-		default:
+	prefix, tail, wildcard := strings.Cut(pattern, "*")
+	if !wildcard {
+		return pattern == value
+	}
+	value, ok := strings.CutPrefix(value, prefix)
+	if !ok {
+		return false
+	}
+	for {
+		part, rest, more := strings.Cut(tail, "*")
+		if !more {
+			return strings.HasSuffix(value, part)
+		}
+		_, value, ok = strings.Cut(value, part)
+		if !ok {
 			return false
 		}
+		tail = rest
 	}
-	for pi < len(pattern) && pattern[pi] == '*' {
-		pi++
-	}
-	return pi == len(pattern)
 }
 
 // filterAllowlistedMatches 过滤放行字面量与通配符条目；无效区间保留给后续校验。
@@ -114,30 +139,4 @@ func filterAllowlistedMatches(matches []sensitive.RedactionMatch, source string,
 		}
 	}
 	return kept
-}
-
-// recordAllowlistAllowed 写一条放行字面量审计事件（整段放行留痕，
-// 语义对齐 recordWhitelistAllowed 的"已放行"条目）。
-func recordAllowlistAllowed(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, segment SafetySegment) error {
-	if recorder == nil {
-		return nil
-	}
-	key := fmt.Sprintf("allowlist\x00%s\x00%s\x00%s", segment.Source, segment.Path, segment.Text)
-	if metadata.safetyEventSeen(key) {
-		return nil
-	}
-	err := recordSafetyEvent(ctx, metadata, recorder, key, sensitive.BlockedLog{
-		APIType:        metadata.APIType,
-		BlockType:      sensitive.BlockTypeAllowlist,
-		RuleName:       "allowlist",
-		PromptSnippet:  fmt.Sprintf("mode=allowlist source=%s\n整段文本与放行字面量精确相等，跳过全部检测", segment.Source),
-		ChannelName:    metadata.ChannelName,
-		Model:          metadata.Model,
-		RequestID:      metadata.RequestID,
-		ConversationID: metadata.ConversationID,
-	})
-	if err != nil {
-		return err
-	}
-	return nil
 }

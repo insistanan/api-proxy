@@ -1,12 +1,12 @@
 package providers
 
 import (
-	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/conversion"
-	"io"
+	"net/http"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 )
@@ -18,64 +18,57 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if upstream == nil || upstream.ResolveModel == nil || upstream.Identity == nil {
 		return nil, &conversion.OptionsError{Message: "协议构建缺少渠道转换选项、模型解析器或上游身份解析器"}
 	}
-	overrideReasoning := converters.HasChannelReasoningOverride(upstream)
-	if !overrideReasoning && len(upstream.ExtraParams) == 0 {
+	if !converters.HasChannelReasoningOverride(upstream) {
 		return build(input, upstream, apiKey)
 	}
-	var err error
-	if overrideReasoning {
-		if err := conversion.ValidateConversionReasoning(upstream); err != nil {
-			return nil, err
-		}
-		input.Body, err = converters.RemoveRequestReasoningParameters(input.Body)
-		if err != nil {
-			return nil, err
-		}
+	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
+		return nil, err
 	}
-	buildUpstream := upstream
-	if overrideReasoning && upstream.ReasoningEffort == "none" && upstream.RequireReasoningContent {
-		// 此能力是在思考模式下探测到的；强制关闭后不应要求客户端补旧推理原文。
-		// 仍保留已有原文与其他历史归属保护，不伪造缺失内容。
+	var err error
+	input.Body, err = converters.RemoveRequestReasoningParameters(input.Body)
+	if err != nil {
+		return nil, err
+	}
+	if upstream.ReasoningEffort == "none" && upstream.RequireReasoningContent {
+		// 关闭思考后不要求客户端补旧推理原文，仍保留已有原文与历史归属保护。
 		upstreamCopy := *upstream
 		upstreamCopy.RequireReasoningContent = false
-		buildUpstream = &upstreamCopy
+		upstream = &upstreamCopy
 	}
-	outcome, err := build(input, buildUpstream, apiKey)
-	if err != nil {
-		return outcome, err
-	}
-	if outcome == nil || outcome.Request == nil || outcome.Request.GetBody == nil {
-		return outcome, fmt.Errorf("渠道请求体覆盖需要可重放的上游请求体")
-	}
-	var body []byte
-	if immBody, ok := upstreamreq.BodyImmutableBytes(outcome.Request.Body); ok {
-		body = immBody
-	} else {
-		replay, err := outcome.Request.GetBody()
+	return build(input, upstream, apiKey)
+}
+
+// 渠道参数可以覆盖 instructions 或设置 cachedContent，Antigravity 必须读取最终值。
+// 在首次绑定正文前完成改写，避免重新打开请求副本。
+func finalizeProviderBody(req *http.Request, input RequestInput, upstream *conversion.ConversionOptions, body []byte, protocol string, stream bool) error {
+	overrideReasoning := converters.HasChannelReasoningOverride(upstream)
+	var err error
+	if overrideReasoning || len(upstream.ExtraParams) != 0 {
+		if len(body) == 0 {
+			return fmt.Errorf("渠道请求体覆盖需要可重放的上游请求体")
+		}
+		model := ""
+		if overrideReasoning {
+			model = upstream.ResolveModel(gjson.GetBytes(input.Body, "model").String())
+		}
+		body, err = converters.ApplyChannelRequestOverrides(body, upstream, model)
 		if err != nil {
-			return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
+			return err
 		}
-		readBody, readErr := io.ReadAll(replay)
-		if err := errors.Join(readErr, replay.Close()); err != nil {
-			return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if enabled, identity := upstream.ResolveClientIdentity(); enabled && identity == upstreamreq.IdentityKindAntigravity {
+		body, err = upstreamreq.ApplyDisguisedIdentity(req, body, identity, upstreamreq.BodyFormatForServiceType(protocol), stream)
+		if err != nil {
+			return err
 		}
-		body = readBody
 	}
-	model := ""
-	if overrideReasoning {
-		model = upstream.ResolveModel(gjson.GetBytes(input.Body, "model").String())
+	if len(body) > 0 {
+		upstreamreq.SetReplayableBody(req, body)
+	} else {
+		req.Header.Del("Content-Length")
 	}
-	controlled, err := converters.ApplyChannelRequestOverrides(body, upstream, model)
-	if err != nil {
-		return outcome, err
-	}
-	if err := outcome.Request.Body.Close(); err != nil {
-		return outcome, fmt.Errorf("关闭原上游请求体失败: %w", err)
-	}
-	upstreamreq.SetReplayableBody(outcome.Request, controlled)
-	outcome.Request.TransferEncoding = nil
-	outcome.Request.Header.Set("Content-Type", "application/json")
-	return outcome, nil
+	return nil
 }
 
 // 保持各 Provider 的状态与成功处理实例一致，只包装请求级参数。

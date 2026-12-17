@@ -361,7 +361,7 @@ func appendFilteredNamedSecret(result []credentialCandidate, text string, nameSt
 	value := text[valueStart:valueEnd]
 	quoted := valueStart > 0 && (text[valueStart-1] == '"' || text[valueStart-1] == '\'')
 	if !quoted && isNextFieldAssignment(text, valueStart, value) {
-		// 空值紧邻下一字段（如 UI_PASSWORD= UI_TOKEN=realSecret99）时跳过外层，
+		// 空值紧邻下一字段（如 PASSWORD= TOKEN=RealSecret99）时跳过外层，
 		// 仅保留下一字段自身若命中的命名凭据，避免漏检相邻真实凭据。
 		for _, nested := range findNamedSecretCandidates(value) {
 			result = append(result, credentialCandidate{start: valueStart + nested.start, end: valueStart + nested.end})
@@ -441,13 +441,7 @@ func isLikelyNamedSecretValue(name, value string, quoted bool) bool {
 	if !quoted && simpleIdentifierPattern.MatchString(trimmed) && looksLikeCodeIdentifier(trimmed) {
 		return false
 	}
-	switch lower {
-	case "config", "settings", "environment", "undefined", "default", "true", "false",
-		"string", "boolean", "number", "integer", "object", "unknown", "nullable":
-		return false
-	default:
-		return true
-	}
+	return !isCodeLiteral(lower)
 }
 
 func isLikelyIdentifierValue(value string) bool {

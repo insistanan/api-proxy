@@ -40,11 +40,13 @@ func Handler(
 		Kind:         scheduler.ChannelKindMessages,
 		LogName:      "Messages",
 		HookPipeline: contentSafetyPipeline,
-		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
+		PrepareBody: func(body []byte) []byte {
 			if sanitized, modified := proxycore.RemoveEmptySignatures(body, envCfg.Current().EnableRequestLogs, "Messages"); modified {
-				body = sanitized
-				proxycore.RestoreRequestBody(c, body)
+				return sanitized
 			}
+			return body
+		},
+		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			var claudeReq types.ClaudeRequest
 			if len(body) > 0 {
 				if err := json.Unmarshal(body, &claudeReq); err != nil {
@@ -246,7 +248,7 @@ func handleNormalResponse(
 			return nil, fmt.Errorf("序列化 Messages 响应失败: %w", err)
 		}
 	}
-	clientBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), clientBody, resp)
+	clientBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), clientBody)
 	if err != nil {
 		return nil, err
 	}

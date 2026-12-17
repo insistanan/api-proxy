@@ -227,6 +227,11 @@ func (u *UpstreamConfig) RequestIdentity(apiKey string) upstreamcontrol.Identity
 	return upstreamIdentity(u, u.GetEffectiveBaseURL(), apiKey)
 }
 
+// RetryCooldown 按实际候选查询共享冷却，和最终发送使用同一身份规则。
+func (cm *ConfigManager) RetryCooldown(ctx context.Context, upstream *UpstreamConfig, apiKey string) upstreamcontrol.Cooldown {
+	return cm.readSnapshot().admission.RetryCooldown(ctx, upstream.RequestIdentity(apiKey))
+}
+
 // UpstreamCooldowns 对已发布配置读取准入状态，不暴露 URL、明文凭据或可变控制器。
 func (cm *ConfigManager) UpstreamCooldowns() map[string]int64 {
 	controller := cm.readSnapshot().admission

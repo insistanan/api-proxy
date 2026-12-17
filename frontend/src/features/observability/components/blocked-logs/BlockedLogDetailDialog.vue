@@ -25,29 +25,37 @@
       <dd>{{ apiTypeLabel(selectedLog.apiType) }}</dd>
       <dt>规则</dt>
       <dd>{{ ruleLabel(selectedLog.ruleName) }}</dd>
-      <template v-if="disposition || revealedSecrets.length || snippet.path">
-        <template v-if="disposition">
-          <dt>处置结果</dt>
-          <dd>{{ disposition }}</dd>
-        </template>
-        <template v-if="snippet.mode === 'mask' && !selectedLog.canReveal">
-          <dt>{{ revealFieldLabel }}</dt>
-          <dd>此记录未关联原文</dd>
-        </template>
-        <template v-if="revealedSecrets.length">
-          <dt>{{ revealFieldLabel }}</dt>
-          <dd>
-            <BlockedLogSecretList :items="revealedSecrets" />
-          </dd>
-        </template>
-        <template v-if="snippet.path">
-          <dt>内容来源</dt>
-          <dd>{{ snippet.source }}</dd>
-          <dt>命中位置</dt>
-          <dd class="break-text">
-            <code>{{ snippet.path }}</code>
-          </dd>
-        </template>
+      <dt>处置结果</dt>
+      <dd>{{ dispositionLabel(selectedLog) }}</dd>
+      <template v-if="selectedLog.configMode">
+        <dt>配置模式</dt>
+        <dd>{{ modeLabels[selectedLog.configMode] }}</dd>
+      </template>
+      <template v-if="selectedLog.maskRefKind">
+        <dt>原文来源</dt>
+        <dd>{{ selectedLog.maskRefKind === 'mask' ? '脱敏映射' : '独立加密审计' }}</dd>
+      </template>
+      <template v-if="!selectedLog.canReveal && hasSensitiveValue(selectedLog)">
+        <dt>命中原文</dt>
+        <dd>此记录未关联原文</dd>
+      </template>
+      <template v-if="revealedSecrets.length">
+        <dt>{{ revealFieldLabel }}</dt>
+        <dd><BlockedLogSecretList :items="revealedSecrets" :truncated="truncated" /></dd>
+      </template>
+      <template v-else-if="selectedLog.maskRefTruncated">
+        <dt>查看范围</dt>
+        <dd>仅关联了前 16 个不同的值</dd>
+      </template>
+      <template v-if="snippet.source">
+        <dt>内容来源</dt>
+        <dd>{{ snippet.source }}</dd>
+      </template>
+      <template v-if="snippet.path">
+        <dt>命中位置</dt>
+        <dd class="break-text">
+          <code>{{ snippet.path }}</code>
+        </dd>
       </template>
       <dt>模型</dt>
       <dd>{{ selectedLog.model || '--' }}</dd>
@@ -93,8 +101,8 @@
       </template>
       <dt>命中片段</dt>
       <dd>
-        <JsonPreviewTrigger :data="selectedLog.promptSnippet || ''" title="拦截记录内容">
-          <pre class="snippet-detail">{{ selectedLog.promptSnippet || '--' }}</pre>
+        <JsonPreviewTrigger :data="snippet.content" title="拦截记录内容">
+          <pre class="snippet-detail">{{ snippet.content || '--' }}</pre>
         </JsonPreviewTrigger>
       </dd>
     </dl>
@@ -115,6 +123,8 @@ import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import BlockedLogSecretList from '@/features/observability/components/blocked-logs/BlockedLogSecretList.vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { useAuthStore } from '@/shared/stores/auth'
 import type { BlockedLogEntry, BlockedLogSecret } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import {
@@ -122,6 +132,8 @@ import {
   blockTypeColor,
   blockTypeLabel,
   blockedLogSnippetPreview,
+  dispositionLabel,
+  hasSensitiveValue,
   formatBlockedLogTime,
   isDangerousCmdType,
   parseBlockedLogSnippet,
@@ -132,35 +144,44 @@ import {
 
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ selectedLog: BlockedLogEntry | null; loading: boolean }>()
+const auth = useAuthStore()
 const snippet = computed(() => parseBlockedLogSnippet(props.selectedLog?.promptSnippet))
-const dispositionLabels: Record<string, string> = { block: '已阻断', mask: '已脱敏', audit: '仅审计' }
-const disposition = computed(() => dispositionLabels[snippet.value.mode])
-const revealActionLabel = computed(() => revealSecretActionLabel(snippet.value.mode))
-const revealFieldLabel = computed(() => revealSecretFieldLabel(snippet.value.mode))
+const modeLabels = { block: '阻断', mask: '可逆脱敏', audit: '审计（旧版）' }
+const revealActionLabel = computed(() => revealSecretActionLabel(props.selectedLog?.actualAction))
+const revealFieldLabel = computed(() => revealSecretFieldLabel(props.selectedLog?.actualAction))
+const truncated = ref(false)
 const revealedSecrets = ref<BlockedLogSecret[]>([])
 const revealing = ref(false)
 const revealError = ref('')
+const secretReads = useLatestLoad(revealing)
 
-watch([open, () => props.selectedLog?.id], () => {
-  revealedSecrets.value = []
-  revealError.value = ''
-})
+watch(
+  [open, () => props.selectedLog?.id, () => auth.generation],
+  () => {
+    secretReads.invalidate()
+    revealedSecrets.value = []
+    revealError.value = ''
+  },
+  { flush: 'sync' }
+)
 
-const reveal = async () => {
+const reveal = () => {
   const id = props.selectedLog?.id
-  if (!id) return
-  revealing.value = true
+  if (!id || !open.value) return
   revealError.value = ''
-  try {
-    const response = await observabilityApi.revealBlockedLogSecrets(id)
-    if (!open.value || id !== props.selectedLog?.id) return
-    revealedSecrets.value = response.secrets
-    if (!revealedSecrets.value.length) revealError.value = '这条记录没有可查看的原文'
-  } catch (error) {
-    revealError.value = error instanceof Error ? error.message : '查看原文失败'
-  } finally {
-    revealing.value = false
-  }
+  return secretReads.run(
+    signal => observabilityApi.revealBlockedLogSecrets(id, signal),
+    response => {
+      if (!open.value || id !== props.selectedLog?.id) return
+      truncated.value = response.maskRefTruncated ?? !!props.selectedLog?.maskRefTruncated
+      revealedSecrets.value = response.secrets || []
+      if (!revealedSecrets.value.length) revealError.value = '这条记录没有可查看的原文'
+    },
+    error => {
+      if (!open.value || id !== props.selectedLog?.id) return
+      revealError.value = error instanceof Error ? error.message : '查看原文失败'
+    }
+  )
 }
 </script>
 

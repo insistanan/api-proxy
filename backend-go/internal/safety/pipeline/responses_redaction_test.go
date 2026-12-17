@@ -255,7 +255,7 @@ func TestResponsesToolDelivery_LiteralAndPlaceholder(t *testing.T) {
 					} else {
 						body, marshalErr := json.Marshal(map[string]any{"output": []any{item}})
 						require.NoError(t, marshalErr)
-						restored, err = RunAttachedPostResponseHooks(t.Context(), binding, body, nil)
+						restored, err = RunAttachedPostResponseHooks(t.Context(), binding, body)
 					}
 					if reject {
 						require.Error(t, err)

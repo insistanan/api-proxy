@@ -54,8 +54,13 @@ func (b *safetyAuditBatch) add(ctx context.Context, key string, entry sensitive.
 	if b.err != nil {
 		return b.err
 	}
-	size := len(key) + len(entry.PromptSnippet) + len(entry.Command) + len(entry.APIType) + len(entry.BlockType) + len(entry.RuleName) + len(entry.ChannelName) + len(entry.Model) + len(entry.RequestID) + len(entry.ConversationID)
-	if len(b.entries) >= 256 || b.bytes+size > 1<<20 {
+	const maxBatchBytes = 1 << 20
+	size := len(key) + len(entry.PromptSnippet) + len(entry.Command) + len(entry.CommandHash) +
+		len(entry.APIType) + len(entry.BlockType) + len(entry.RuleName) + len(entry.ChannelName) +
+		len(entry.Model) + len(entry.RequestID) + len(entry.ConversationID) + len(entry.MaskRef) +
+		len(entry.MaskRefKind) + len(entry.ConfigMode) + len(entry.Stage) + len(entry.ActualAction) +
+		len(entry.Source) + len(entry.Path) + len(entry.ContentDigest)
+	if len(b.entries) >= 256 || b.bytes+size > maxBatchBytes {
 		if err := b.flush(ctx); err != nil {
 			return err
 		}
@@ -67,7 +72,7 @@ func (b *safetyAuditBatch) add(ctx context.Context, key string, entry sensitive.
 	b.keys = append(b.keys, key)
 	b.pending[sha256String(key)] = struct{}{}
 	b.bytes += size
-	if b.bytes >= 1<<20 {
+	if b.bytes >= maxBatchBytes {
 		// 单条较大的记录直接提交；批量阈值只控制刷新时机，不拒绝合法内容。
 		return b.flush(ctx)
 	}

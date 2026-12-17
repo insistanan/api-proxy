@@ -70,6 +70,7 @@ func NewStreamVetoError() *ContentSafetyError {
 	return &ContentSafetyError{
 		BlockType: sensitive.BlockTypeDangerousCmdAI,
 		RuleName:  "stream_veto",
+		Stage:     sensitive.BlockedLogStageResponse,
 		Snippet:   "mode=ai_gate source=assistant\nAI 判定放行的命令被用户否决",
 	}
 }

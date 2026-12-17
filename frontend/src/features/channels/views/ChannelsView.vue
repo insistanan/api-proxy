@@ -47,7 +47,19 @@
       <div class="overview-modes">
         <span class="text-xs text-muted-foreground">{{ navigation?.label }} 入口</span>
         <template v-for="mode in modes" :key="mode.key">
-          <span v-if="mode.key === 'disguise' && channelType === 'gemini'" class="text-sm">{{ mode.tooltip }}</span>
+          <span v-if="mode.key === 'disguise' && channelType === 'gemini'" class="inline-flex" :title="mode.tooltip">
+            <UiButton
+              variant="tonal"
+              :color="mode.color"
+              size="small"
+              disabled
+              class="mode-control is-on disabled:opacity-100"
+            >
+              <UiIcon start size="18">{{ mode.icon }}</UiIcon>
+              {{ mode.label }}
+              <span class="mode-state">{{ mode.stateText }}</span>
+            </UiButton>
+          </span>
           <UiMenu v-else-if="mode.options" :max-width="220">
             <template #activator>
               <UiButton

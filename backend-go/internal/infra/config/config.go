@@ -213,6 +213,11 @@ type ConfigManager struct {
 	// 未注入（指标持久化关闭）时，历史 Key 继续随配置保存。
 	historicalKeyStore  HistoricalKeyStore
 	historicalKeysReady bool
+
+	// allowlistStore 将内容安全放行条目保存在 SQLite，避免落入 config.json 与导出/备份。
+	// 未注入时（例如单元测试或未启用存储）保持随配置保存。
+	allowlistStore AllowlistStore
+	allowlistReady bool
 }
 
 // ============== 核心共享方法 ==============

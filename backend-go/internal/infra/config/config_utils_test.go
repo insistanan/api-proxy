@@ -217,6 +217,88 @@ func TestLegacyModelMappingOnlyMigratesUnversionedFiles(t *testing.T) {
 	var update UpstreamUpdate
 	require.Error(t, json.Unmarshal([]byte(`{"modelMapping":{"opus":"gpt-4o"}}`), &update), "编辑渠道不能接受旧模型映射")
 }
+
+func TestApplyChannelBasicUpdates_EmptyOrderPreservesLegacyPrecedence(t *testing.T) {
+	upstream := &UpstreamConfig{
+		UpstreamIdentity: UpstreamIdentity{
+			ID:          "ch-legacy",
+			Name:        "旧渠道",
+			ServiceType: "claude",
+			BaseURL:     "https://api.example.com",
+		},
+		UpstreamModelRouting: UpstreamModelRouting{
+			ModelMapping:         map[string][]string{"demo": {"A"}, "demo-pro": {"B"}},
+			ModelMappingChannels: map[string]map[string]string{"demo-pro": {"B": "ch-target"}},
+		},
+	}
+
+	// 保存无关字段并携带空顺序切片时，继续沿用遗留精确匹配优先级（demo-pro 命中 B 及目标渠道）。
+	desc := "更新后的描述"
+	_, err := applyChannelBasicUpdates(upstream, 0, UpstreamUpdate{
+		UpstreamUpdateIdentity: UpstreamUpdateIdentity{Description: &desc},
+		UpstreamUpdateModelRouting: UpstreamUpdateModelRouting{
+			ModelMapping:         map[string][]string{"demo": {"A"}, "demo-pro": {"B"}},
+			ModelMappingOrder:    []string{},
+			ModelMappingChannels: map[string]map[string]string{"demo-pro": {"B": "ch-target"}},
+		},
+	}, "Messages")
+	require.NoError(t, err)
+	require.Nil(t, upstream.ModelMappingOrder)
+
+	targets := ResolveUpstreamModelTargets("demo-pro", upstream)
+	require.Equal(t, []UpstreamModelTarget{{Model: "B", ChannelID: "ch-target"}}, targets)
+
+	// 用户显式调整顺序后，按显式顺序第一条命中生效。
+	_, err = applyChannelBasicUpdates(upstream, 0, UpstreamUpdate{
+		UpstreamUpdateModelRouting: UpstreamUpdateModelRouting{
+			ModelMapping:         map[string][]string{"demo": {"A"}, "demo-pro": {"B"}},
+			ModelMappingOrder:    []string{"demo", "demo-pro"},
+			ModelMappingChannels: map[string]map[string]string{"demo-pro": {"B": "ch-target"}},
+		},
+	}, "Messages")
+	require.NoError(t, err)
+	require.Equal(t, []string{"demo", "demo-pro"}, upstream.ModelMappingOrder)
+
+	targets = ResolveUpstreamModelTargets("demo-pro", upstream)
+	require.Equal(t, []UpstreamModelTarget{{Model: "A"}}, targets)
+}
+
+func BenchmarkResolveUpstreamModelTargets(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		up   UpstreamConfig
+		want int
+	}{
+		{"passthrough", UpstreamConfig{}, 1},
+		{"mixed", UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{
+			ModelMapping:         map[string][]string{"demo": {"a", "b", "c"}},
+			ModelMappingChannels: map[string]map[string]string{"demo": {"b": "other"}},
+		}}, 3},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if len(ResolveUpstreamModelTargets("demo", &tc.up)) != tc.want {
+					b.Fatal("模型候选数量变化")
+				}
+			}
+		})
+	}
+}
+
+func TestModelTargets_ChannelsStayWithModels(t *testing.T) {
+	up := &UpstreamConfig{}
+	require.Empty(t, ResolveUpstreamModelTargets("", up))
+	up.ModelMapping = map[string][]string{"*": {"a", "b", "c"}}
+	up.ModelMappingChannels = map[string]map[string]string{"*": {"b": "other"}}
+	targets := ResolveUpstreamModelTargets("", up)
+	require.Equal(t, []UpstreamModelTarget{{Model: "a"}, {Model: "b", ChannelID: "other"}, {Model: "c"}}, targets)
+	targets[0].Model = "changed"
+	require.Equal(t, "a", up.ModelMapping["*"][0])
+	up.DefaultModel = "b"
+	require.Equal(t, []UpstreamModelTarget{{Model: "b"}}, ResolveUpstreamModelTargets("demo", up))
+}
+
 func TestExplicitActivationRequestsFailureStateReset(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

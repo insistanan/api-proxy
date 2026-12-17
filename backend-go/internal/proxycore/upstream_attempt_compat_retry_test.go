@@ -10,10 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
 	"net"
 	"net/http"
@@ -24,6 +20,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 // compatRetryHarness 聚合主循环测试所需的最小依赖。
@@ -88,6 +89,12 @@ type recordingServer struct {
 
 func newRecordingServer(t *testing.T, respond func(seq int, r *http.Request, body string) (int, string)) *recordingServer {
 	t.Helper()
+	// 仅核对重试额度时，显式消除 429 缺省退避的随机等待。
+	return newRecordingServerWithRetryAfter(t, "0", respond)
+}
+
+func newRecordingServerWithRetryAfter(t *testing.T, retryAfter string, respond func(int, *http.Request, string) (int, string)) *recordingServer {
+	t.Helper()
 	rs := &recordingServer{}
 	rs.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -97,6 +104,9 @@ func newRecordingServer(t *testing.T, respond func(seq int, r *http.Request, bod
 		rs.headers = append(rs.headers, r.Header.Clone())
 		rs.mu.Unlock()
 		status, payload := respond(seq, r, string(raw))
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", retryAfter)
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(payload))
 	}))
@@ -272,17 +282,145 @@ func TestContentPolicyEscapeRetryOnResponsesChannel(t *testing.T) {
 	require.False(t, len(successKeys) != 1, "成功次数 = %d, want 1", len(successKeys))
 }
 
+func TestCompatibilityRetry_CapacityAndRateLimitUseCandidateBudget(t *testing.T) {
+	const rateLimit = `{"error":{"message":"Rate limit exceeded, please slow down"}}`
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body       string
+		retryAfter string
+		cooldown   bool
+	}{
+		{"capacity", http.StatusServiceUnavailable, `{"error":{"message":"selected model is at capacity"}}`, "", false},
+		{"rate-limit", http.StatusTooManyRequests, rateLimit, "0", false},
+		{"cooldown-beyond-queue-budget", http.StatusTooManyRequests, rateLimit, "120", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newHealthAttemptEnv(t)
+			server := newRecordingServerWithRetryAfter(t, tc.retryAfter, func(seq int, _ *http.Request, _ string) (int, string) {
+				if seq == 0 {
+					return http.StatusBadRequest, `{"error":{"message":"prompt_cache_key is not supported"}}`
+				}
+				return tc.status, tc.body
+			})
+			a := newHealthAttempt(env, server.server.URL, []string{"key-a"})
+			a.MarkURLFailure = func(string) { t.Fatal("容量与限流不应影响地址健康") }
+			build := a.BuildRequest
+			var observations []*availabilityObservation
+			var disabled []bool
+			a.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+				observations = append(observations, currentAvailabilityObservation(c))
+				disabled = append(disabled, up.DisablePromptCacheKey)
+				return build(c, up, key)
+			}
+			result := a.TryWithModelMappingFailover()
+			require.True(t, result.Attempted)
+			require.False(t, result.Handled)
+			require.Equal(t, channelHealthNeutral, result.Health)
+			require.NotNil(t, result.FailoverError)
+			require.Equal(t, tc.status, result.FailoverError.Status)
+			admission := env.cfgManager.ChannelAdmission(a.Upstream)
+			require.Len(t, admission, 1)
+			require.Zero(t, admission[0].Running)
+			require.Zero(t, admission[0].Queued)
+			statuses := []int{http.StatusBadRequest, tc.status}
+			if tc.cooldown {
+				require.Equal(t, []bool{false, true}, disabled)
+				require.Positive(t, admission[0].CooldownUntil)
+				require.NotEmpty(t, result.FailoverError.RetryAfter())
+				require.False(t, a.Context.Writer.Written())
+			} else {
+				statuses = append(statuses, tc.status)
+				require.Equal(t, []bool{false, true, true}, disabled)
+				require.Zero(t, admission[0].CooldownUntil)
+			}
+			require.Len(t, observations, len(statuses))
+			require.Equal(t, len(statuses), server.requestCount())
+			ids := make(map[string]bool)
+			for i, status := range statuses {
+				obs := observations[i]
+				require.NotNil(t, obs)
+				require.True(t, obs.recorded)
+				require.Equal(t, status != 0, obs.sent)
+				require.Equal(t, status != 0, obs.responseHeadersMs != nil)
+				require.NotEmpty(t, obs.attemptID)
+				require.False(t, ids[obs.attemptID])
+				ids[obs.attemptID] = true
+				require.Equal(t, status, obs.upstreamStatusCode)
+				require.Equal(t, "key-a", obs.apiKey)
+			}
+			require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, 0))
+			key := env.metricsManager.GetKeyMetrics(server.server.URL, "key-a", 0)
+			require.NotNil(t, key)
+			require.Zero(t, key.ActiveRequests)
+			require.Zero(t, key.RequestCount)
+			require.Zero(t, key.FailureCount)
+			require.Zero(t, key.SuccessCount)
+		})
+	}
+}
+
 func TestCompatibilityRetry_MissingReasoningReturnsClientError(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	server := newRecordingServer(t, func(int, *http.Request, string) (int, string) {
+		return http.StatusBadRequest, `{"error":{"message":"reasoning_content must be passed back in thinking mode"}}`
+	})
+	a := newHealthAttempt(env, server.server.URL, []string{"key-a", "key-b"})
+	a.Upstream.ServiceType = "openai"
 	historyErr := &types.ReasoningHistoryError{Message: "原始 reasoning_content 无法恢复"}
-	response := &http.Response{StatusCode: http.StatusBadRequest}
-	var reported error
-	_, _, succeeded, aborted := applyCompatibilityRetryResult(
-		compatibilityRetryResult{PreparationStage: "build_request", Err: historyErr},
-		response, []byte(`{"error":"reasoning_content required"}`), false,
-		"Messages", compatRetryLogs{}, func(err error) { reported = err },
-	)
-	require.False(t, !errors.Is(reported, historyErr) || aborted == nil || !aborted.Handled || succeeded, "无法恢复原文应向客户端报错并终止重试：reported=%v aborted=%+v succeeded=%v", reported, aborted, succeeded)
-	require.False(t, aborted.Health != channelHealthNeutral || !errors.Is(aborted.LastError, historyErr), "历史缺失不能记为上游故障：%+v", aborted)
+	build := a.BuildRequest
+	builds := 0
+	a.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+		builds++
+		if up.RequireReasoningContent {
+			return nil, historyErr
+		}
+		return build(c, up, key)
+	}
+	result := a.TryWithModelMappingFailover()
+	require.ErrorIs(t, result.LastError, historyErr)
+	require.True(t, result.Handled)
+	require.True(t, result.Attempted)
+	require.Equal(t, http.StatusBadRequest, a.Context.Writer.Status())
+	require.Equal(t, channelHealthNeutral, result.Health)
+	require.Equal(t, 2, builds)
+	require.Equal(t, 1, server.requestCount())
+	require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, 0))
+}
+
+func TestCompatibilityRetry_RebuildFailureReplacesOriginalRejection(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	server := newRecordingServer(t, func(int, *http.Request, string) (int, string) {
+		return http.StatusBadRequest, `{"error":{"message":"prompt_cache_key is not supported"}}`
+	})
+	a := newHealthAttempt(env, server.server.URL, []string{"key-a", "key-b"})
+	build := a.BuildRequest
+	body := &countedResponseBody{Reader: strings.NewReader("{}")}
+	buildErr := errors.New("重建上游请求失败")
+	builds := 0
+	a.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+		builds++
+		req, err := build(c, up, key)
+		require.NoError(t, err)
+		if up.DisablePromptCacheKey {
+			req.Body = body
+			return req, buildErr
+		}
+		return req, nil
+	}
+	result := a.TryWithModelMappingFailover()
+	require.ErrorIs(t, result.LastError, buildErr)
+	require.Nil(t, result.FailoverError)
+	require.True(t, result.Attempted)
+	require.False(t, result.Handled)
+	require.Equal(t, channelHealthNeutral, result.Health)
+	require.True(t, body.closed)
+	require.Equal(t, 2, builds)
+	require.Equal(t, 1, server.requestCount())
+	require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, 0))
+	if key := env.metricsManager.GetKeyMetrics(server.server.URL, "key-a", 0); key != nil {
+		require.Zero(t, key.FailureCount)
+	}
 }
 
 func TestCompatibilityRetry_DisconnectReplacesOriginalRejection(t *testing.T) {

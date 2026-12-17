@@ -3,39 +3,49 @@ package proxycore
 
 import (
 	"fmt"
+	"log"
+	"net/http"
+
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/safety/visionlayer"
-	"log"
-	"net/http"
-	"time"
 )
 
-type upstreamAttemptPreflight struct {
-	proxyURL string
+// 在压缩和映射前检查所有候选共享的依赖，避免换渠道掩盖装配错误。
+func (a UpstreamAttempt) validateDependencies() error {
+	var missing string
+	switch {
+	case a.Context == nil || a.Context.Request == nil:
+		missing = "Context.Request"
+	case a.Upstream == nil:
+		missing = "Upstream"
+	case a.EnvConfig == nil:
+		missing = "EnvConfig"
+	case a.ConfigManager == nil:
+		missing = "ConfigManager"
+	case a.ChannelScheduler == nil:
+		missing = "ChannelScheduler"
+	case a.MetricsManager == nil:
+		missing = "MetricsManager"
+	case a.NextAPIKey == nil:
+		missing = "NextAPIKey"
+	case a.BuildRequest == nil:
+		missing = "BuildRequest"
+	case a.HandleSuccess == nil:
+		missing = "HandleSuccess"
+	default:
+		return nil
+	}
+	return fmt.Errorf("上游请求缺少必要依赖 %s", missing)
 }
 
-func (a UpstreamAttempt) prepareAllKeys() (upstreamAttemptPreflight, bool, error) {
-	if a.Upstream == nil {
-		return upstreamAttemptPreflight{}, false, nil
-	}
+func (a UpstreamAttempt) prepareAllKeys() (string, error) {
 	if len(a.Upstream.GetAllBaseURLs()) == 0 || len(a.Upstream.GetEnabledAPIKeys()) == 0 || len(a.URLResults) == 0 {
-		return upstreamAttemptPreflight{}, false, fmt.Errorf("渠道没有启用的 URL 或 API 密钥")
+		return "", fmt.Errorf("渠道没有启用的 URL 或 API 密钥")
 	}
-	if a.MetricsManager == nil {
-		return upstreamAttemptPreflight{}, false, nil
-	}
-	if a.NextAPIKey == nil || a.BuildRequest == nil || a.HandleSuccess == nil {
-		return upstreamAttemptPreflight{}, false, nil
-	}
-
-	proxyURL, err := a.ConfigManager.ResolveUpstreamProxyURL(a.Upstream)
-	if err != nil {
-		return upstreamAttemptPreflight{}, false, err
-	}
-	return upstreamAttemptPreflight{proxyURL: proxyURL}, true, nil
+	return a.ConfigManager.ResolveUpstreamProxyURL(a.Upstream)
 }
 
 func (a UpstreamAttempt) buildPreparedAttemptRequest(
@@ -48,15 +58,14 @@ func (a UpstreamAttempt) buildPreparedAttemptRequest(
 	}
 	req, err := a.BuildRequest(a.Context, upstreamCopy, apiKey)
 	if err != nil {
-		closeRequestBody(a.APIType, req)
-		return nil, "build_request", err
+		return req, "build_request", err
 	}
 	// 最终上游请求必须继承入站取消和共享预算，避免构建器意外使用 Background。
-	req = req.WithContext(a.Context.Request.Context())
+	version := upstreamreq.AntigravityVersionFromContext(req.Context())
+	req = req.WithContext(version.Bind(a.Context.Request.Context()))
 	if compactionRequest(a.Context).Kind != "native" {
 		if err := applyUpstreamInferenceModes(req, upstreamCopy); err != nil {
-			closeRequestBody(a.APIType, req)
-			return nil, "build_request", err
+			return req, "build_request", err
 		}
 	}
 	if err := applyUpstreamStreamMode(req, upstreamCopy); err != nil {
@@ -114,63 +123,29 @@ func (a UpstreamAttempt) prepareCandidateUpstream(
 	return upstreamCopy
 }
 
-func (a UpstreamAttempt) retrySameCandidateRequest(
-	upstreamCopy *config.UpstreamConfig,
-	apiKey string,
-	proxyURL string,
-	logs compatRetryLogs,
-) compatibilityRetryResult {
-	a.Upstream = upstreamCopy
-	req, preparationStage, err := a.buildPreparedAttemptRequest(upstreamCopy, apiKey)
-	if logs.component == "Rectifier" {
-		currentAvailabilityObservation(a.Context).thinkingRepair = logs.operation
+// 同候选重试单独记录每次发送，但共用一份 Key 指标和渠道活动记录。
+func (r *allKeysRunner) prepareAndSend(step *candidateAttempt, thinkingRepair string) (*http.Response, candidateOutcome) {
+	req, stage, err := r.buildPreparedAttemptRequest(step.upstream, step.apiKey)
+	if thinkingRepair != "" {
+		currentAvailabilityObservation(r.Context).thinkingRepair = thinkingRepair
 	}
 	if err != nil {
-		if preparationStage != "build_request" && req != nil && req.Body != nil {
-			_ = req.Body.Close()
-		}
-		return compatibilityRetryResult{
-			PreparationStage: preparationStage,
-			Err:              err,
-		}
+		closeRequestBody(r.APIType, req)
+		return nil, r.handlePrepareFailure(*step, stage, err)
 	}
-
-	req = AttachRequestLogID(a.Context, req)
-	req = req.WithContext(a.ConfigManager.UpstreamRequestContext(req.Context(), upstreamCopy, apiKey))
-	req = a.observeAvailabilityRequest(req)
-	resp, err := SendRequest(req, upstreamCopy, a.EnvConfig, a.IsStream, a.APIType, proxyURL, a.Permit, a.RequestTimeoutOverride)
-	a.observeAvailabilityResponse(resp)
+	if step.lifecycle == nil {
+		lifecycle := r.startAttemptLifecycle(step.baseURL, step.apiKey)
+		step.lifecycle = &lifecycle
+	}
+	req = AttachRequestLogID(r.Context, req)
+	req = req.WithContext(r.ConfigManager.UpstreamRequestContext(req.Context(), step.upstream, step.apiKey))
+	req = r.observeAvailabilityRequest(req)
+	resp, err := SendRequest(req, step.upstream, r.EnvConfig, r.IsStream, r.APIType, r.proxyURL, r.RequestTimeoutOverride)
+	r.observeAvailabilityResponse(resp)
 	if err != nil {
-		if cancelErr := a.Context.Request.Context().Err(); cancelErr != nil {
-			return compatibilityRetryResult{PreparationStage: "send_request", Err: cancelErr}
-		}
-		errorType := "network"
-		status := 0
-		if upstreamcontrol.IsLocalError(err) {
-			errorType = "local_admission"
-		} else if isTransportError(err) {
-			status = upstreamNetworkFailure(err).Status
-		}
-		a.finish(upstreamCopy.BaseURL, apiKey, BindRequestLogID(a.Context), time.Now(),
-			attemptResult{status: attemptFailed, statusCode: status, errorType: errorType, errorMessage: err.Error(), retried: true})
-		return compatibilityRetryResult{PreparationStage: "send_request", Err: err}
+		return nil, r.handleSendError(*step, err)
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return compatibilityRetryResult{Response: resp, Succeeded: true}
-	}
-
-	body, readErr := readUpstreamErrorBody(resp)
-	if readErr != nil {
-		if cancelErr := a.Context.Request.Context().Err(); cancelErr != nil {
-			return compatibilityRetryResult{PreparationStage: "read_body", Err: cancelErr}
-		}
-		a.finish(upstreamCopy.BaseURL, apiKey, BindRequestLogID(a.Context), time.Now(),
-			attemptResult{status: attemptFailed, statusCode: upstreamNetworkFailure(readErr).Status, errorType: "read_body", errorMessage: readErr.Error(), retried: true})
-		// 读取中断：响应不完整，按网络故障处理，不返回截断 body。
-		return compatibilityRetryResult{PreparationStage: "read_body", Err: fmt.Errorf("读取重试响应体失败: %w", readErr)}
-	}
-	a.rememberAvailabilityFailure(resp, body)
-	return compatibilityRetryResult{Response: resp, Body: body}
+	return resp, candidateOutcome{}
 }
 
 func prepareRequestForUpstream(

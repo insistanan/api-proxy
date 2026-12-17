@@ -86,7 +86,16 @@ func (a *app) initStores() error {
 		return fmt.Errorf("初始化内容安全拦截记录存储失败: %w", err)
 	}
 	a.registerCleanup("拦截记录存储", a.blockedStore.Close)
-	logInitf(a.envCfg, "[ContentSafety-Init] 拦截记录存储已初始化")
+	a.allowlistStore, err = sensitive.NewAllowlistStoreWithDB(blockedDB)
+	if err != nil {
+		return fmt.Errorf("初始化内容安全放行列表存储失败: %w", err)
+	}
+	a.registerCleanup("放行列表存储", a.allowlistStore.Close)
+	a.cfgManager.SetAllowlistStore(a.allowlistStore)
+	if err := a.cfgManager.SyncAllowlistEntries(); err != nil {
+		return fmt.Errorf("同步内容安全放行列表到 SQLite 失败: %w", err)
+	}
+	logInitf(a.envCfg, "[ContentSafety-Init] 拦截记录与放行列表存储已初始化")
 
 	// 初始化会话管理器（Responses API 专用），与对话记录共用持久化数据库。
 	conversationDB, err := sqlitedb.Open(".config/conversations.db")

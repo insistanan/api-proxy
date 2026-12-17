@@ -3,14 +3,15 @@ package proxycore
 import (
 	"context"
 	"errors"
-	"insistanan/api-proxy/internal/infra/httpclient"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/protocol/types"
 	"io"
 	"math/rand"
 	"net"
 	"net/url"
 	"time"
+
+	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // candidateRetryState 保存一个 BaseURL 下的失败 Key 和同候选重试次数。
@@ -145,7 +146,7 @@ func isClientSideError(err error) bool {
 // isTransportError 判断错误是否为传输/网络层错误（DNS、TCP 连接拒绝、TLS 握手、超时、EOF 等），
 // 排除客户端主动取消和同候选容量重试错误。这类错误归因于网络或 BaseURL 可达性，而非单个 API Key。
 func isTransportError(err error) bool {
-	if err == nil || isClientSideError(err) || isRetrySameCandidateError(err) {
+	if err == nil || localSendFailureKind(err) != "" || isClientSideError(err) || isRetrySameCandidateError(err) {
 		return false
 	}
 	if errors.Is(err, httpclient.ErrStreamRead) || errors.Is(err, httpclient.ErrStreamIdleTimeout) {

@@ -26,6 +26,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
+import { apiTypeLabel, contentSafetyApiTypes } from '@/features/observability/utils/blockedLogPresentation'
 import type { BlockedLogType, ContentSafetyAPIType } from '@/types'
 
 const apiType = defineModel<ContentSafetyAPIType | ''>('apiType', { required: true })
@@ -39,10 +40,7 @@ const emit = defineEmits<{ apply: []; reset: [] }>()
 
 const apiTypeItems: Array<{ title: string; value: ContentSafetyAPIType | '' }> = [
   { title: '全部入口', value: '' },
-  { title: 'Messages', value: 'messages' },
-  { title: 'Responses', value: 'responses' },
-  { title: 'Chat', value: 'chat' },
-  { title: 'Gemini', value: 'gemini' }
+  ...contentSafetyApiTypes.map(value => ({ title: apiTypeLabel(value), value }))
 ]
 
 const blockTypeItems: Array<{ title: string; value: BlockedLogType | '' }> = [
@@ -55,7 +53,7 @@ const blockTypeItems: Array<{ title: string; value: BlockedLogType | '' }> = [
   { title: '危险命令（AI 闸门放行）', value: 'dangerous_cmd_allow' },
   { title: '工具语义观察（历史）', value: 'semantic_observe' },
   { title: '白名单放行', value: 'whitelist' },
-  { title: '放行字面量', value: 'allowlist' },
+  { title: '放行列表放行', value: 'allowlist' },
   { title: '自定义规则脱敏', value: 'custom_rule' },
   { title: '还原未命中', value: 'restore_miss' }
 ]

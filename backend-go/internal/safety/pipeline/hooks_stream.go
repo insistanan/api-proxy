@@ -117,11 +117,12 @@ func feedAttachedStreamToolArguments(c requestContextGetter, key, fragment strin
 		return err
 	}
 	defer attached.streamMu.Unlock()
-	if !attached.streamSettings.Enabled {
+	policy := attached.responsePolicy
+	if policy == nil || !policy.settings.Enabled {
 		return nil
 	}
-	redactionEnabled := reversibleRedactionEnabled(attached.streamSettings)
-	if !attached.streamSettings.DangerousCmd.Enabled && !attached.streamSettings.Credential.Enabled && !redactionEnabled {
+	redactionEnabled := reversibleRedactionEnabled(policy.settings)
+	if !policy.settings.DangerousCmd.Enabled && !policy.settings.Credential.Enabled && !redactionEnabled {
 		return nil
 	}
 	if len(toolNames) > 1 {
@@ -147,7 +148,7 @@ func feedAttachedStreamToolArguments(c requestContextGetter, key, fragment strin
 		}
 		state.name = toolNames[0]
 	}
-	if state.name != "" && !sensitive.IsExecutionTool(state.name) && !attached.streamSettings.Credential.Enabled && !redactionEnabled {
+	if state.name != "" && !sensitive.IsExecutionTool(state.name) && !policy.settings.Credential.Enabled && !redactionEnabled {
 		// 非执行工具没有响应凭据策略时只保留身份，文件内容无需累积或解析。
 		state.ignored = true
 		state.finished = true
@@ -242,8 +243,12 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 			return wrapContentSafetyHookError(digestErr)
 		}
 	}
+	policy := a.responsePolicy
+	if policy == nil {
+		return nil
+	}
 	reviewArgs := toolArgs
-	redactionEnabled := reversibleRedactionEnabled(a.streamSettings)
+	redactionEnabled := reversibleRedactionEnabled(policy.settings)
 	if redactionEnabled && a.vault != nil {
 		var err error
 		if state.rawInput {
@@ -275,7 +280,7 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 			return wrapContentSafetyHookError(err)
 		}
 	}
-	if a.streamSettings.DangerousCmd.Enabled && sensitive.IsExecutionTool(state.name) && !redactionEnabled && a.vault != nil && a.vault.CanRestore() {
+	if policy.settings.DangerousCmd.Enabled && sensitive.IsExecutionTool(state.name) && !redactionEnabled && a.vault != nil && a.vault.CanRestore() {
 		if state.rawInput {
 			reviewArgs = a.vault.Restore(toolArgs)
 			if err := a.vault.Err(); err != nil {
@@ -307,11 +312,12 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 			return a.recordContentSafetyError(attachedRequestContext(c), a.currentMetadata(), safetyErr)
 		}
 	}
-	if a.streamSettings.Credential.Enabled {
+	if policy.settings.Credential.Enabled {
 		segments := make([]SafetySegment, 0)
 		appendImmutableJSONSegmentWithTool(&segments, a.currentMetadata().APIType, safetySourceToolArgument, fmt.Sprintf("stream.tool_arguments[%q]", key), value, state.name)
 		for _, segment := range segments {
-			if err := scanAttachedStreamCredentials(c, a, key, segment); err != nil {
+			segment.privatePath = true // 路径包含上游工具调用 ID。
+			if err := scanAttachedStreamCredentials(c, a, segment); err != nil {
 				return wrapContentSafetyHookError(err)
 			}
 		}
@@ -322,14 +328,13 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 	return nil
 }
 
-func scanAttachedStreamCredentials(c requestContextGetter, attached *attachedHookPipeline, key string, segment SafetySegment) error {
-	if attached == nil || attached.pipeline == nil || attached.streamCredential == nil {
+func scanAttachedStreamCredentials(c requestContextGetter, attached *attachedHookPipeline, segment SafetySegment) error {
+	if attached == nil || attached.pipeline == nil || attached.responsePolicy == nil || attached.responsePolicy.credential == nil {
 		return nil
 	}
 	metadata := attached.currentMetadata()
-	settings := attached.streamSettings
-	settings.SensitiveData.Mode = attached.streamMaskMode
-	err := scanResponseCredentials(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, settings, attached.streamAllow, attached.streamCredential, segment)
+	policy := attached.responsePolicy
+	err := scanResponseCredentials(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, policy.settings, policy.allow, policy.credential, segment)
 	if ContentSafetyErrorFrom(err) != nil {
 		return attached.recordContentSafetyError(attachedRequestContext(c), metadata, err)
 	}
@@ -591,19 +596,16 @@ func ensureAttachedStreamScanner(attached *attachedHookPipeline) error {
 			return err
 		}
 		attached.stream = sensitive.NewStreamCmdScanner(snapshot.detector)
-		// 凭据检测器与处置模式在扫描器初始化时一次性固化：
-		// 流式生命周期内配置热重载不生效（与扫描器同一约定），
-		// 换取消除逐 chunk 的配置深拷贝 + DeepEqual。
-		attached.streamCredential = snapshot.credential
-		attached.streamAllow = snapshot.allow
-		attached.streamMaskMode = snapshot.settings.SensitiveData.Mode
-		attached.streamSettings = snapshot.settings
-		attached.streamDetector = snapshot.detector
+		// 响应策略快照在扫描器初始化时一次性固化，流式与非流式共用同一只读策略对象。
+		attached.responsePolicy = snapshot
 		return nil
 	}
 	return fmt.Errorf("响应安全管道缺少流式危险命令 Hook")
 }
 
 func attachedStreamDetector(attached *attachedHookPipeline) *sensitive.CmdDetector {
-	return attached.streamDetector
+	if attached == nil || attached.responsePolicy == nil {
+		return nil
+	}
+	return attached.responsePolicy.detector
 }

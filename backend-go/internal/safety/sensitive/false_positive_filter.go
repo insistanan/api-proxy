@@ -113,8 +113,8 @@ func idRunAround(text string, start, end int) (int, int, bool) {
 	if start < 0 || end > len(text) || start >= end {
 		return 0, 0, false
 	}
-	if isElementToken(text, start, end) {
-		return start, end, true
+	if l, r, ok := elementTokenAround(text, start, end); ok {
+		return l, r, true
 	}
 	l, r := start, end
 	for l > 0 && isHexOrHyphenByte(text[l-1]) {
@@ -181,33 +181,75 @@ func isDigestShaped(v string) bool {
 }
 
 func isElementToken(text string, start, end int) bool {
-	if end-start < 9 || text[start] != 's' || (start > 0 && isASCIIWordByte(text[start-1])) {
-		return false
+	tokEnd, ok := matchElementTokenAt(text, start)
+	return ok && (end == start+9 || end == tokEnd)
+}
+
+// elementTokenAround 查找包含 text[start:end] 的完整元素令牌（s<8位小写十六进制>:<数字>
+// 或在 element_token 字段下的 s<8位小写十六进制>）。
+func elementTokenAround(text string, start, end int) (int, int, bool) {
+	if tokEnd, ok := matchElementTokenAt(text, start); ok && end <= tokEnd {
+		return start, tokEnd, true
 	}
-	for i := start + 1; i < start+9; i++ {
-		c := text[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
+	pos := start
+	for pos > 0 && isASCIIDigit(text[pos-1]) {
+		pos--
+	}
+	if pos >= 10 && text[pos-1] == ':' {
+		tokStart := pos - 10
+		if tokEnd, ok := matchElementTokenAt(text, tokStart); ok && end <= tokEnd {
+			return tokStart, tokEnd, true
 		}
 	}
-	stop := start + 9
+	hexPos := start
+	limit := max(0, start-9)
+	for hexPos > limit && isLowerHexByte(text[hexPos-1]) {
+		hexPos--
+	}
+	if hexPos > 0 && text[hexPos-1] == 's' {
+		tokStart := hexPos - 1
+		if tokEnd, ok := matchElementTokenAt(text, tokStart); ok && end <= tokEnd {
+			return tokStart, tokEnd, true
+		}
+	}
+	return 0, 0, false
+}
+
+func isLowerHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+}
+
+// matchElementTokenAt 判断 text[at:] 起点是否为合法元素令牌，若是则返回令牌终点。
+func matchElementTokenAt(text string, at int) (int, bool) {
+	if at < 0 || at+9 > len(text) || text[at] != 's' || (at > 0 && isASCIIWordByte(text[at-1])) {
+		return 0, false
+	}
+	for i := at + 1; i < at+9; i++ {
+		if !isLowerHexByte(text[i]) {
+			return 0, false
+		}
+	}
+	stop := at + 9
 	if stop < len(text) && text[stop] == ':' {
 		i := stop + 1
-		for i < len(text) && text[i] >= '0' && text[i] <= '9' {
+		for i < len(text) && isASCIIDigit(text[i]) {
 			i++
 		}
 		if i == stop+1 {
-			return false
+			return 0, false
 		}
 		stop = i
 	}
-	if (end != start+9 && end != stop) || (stop < len(text) && isASCIIWordByte(text[stop])) {
-		return false
+	if stop < len(text) && isASCIIWordByte(text[stop]) {
+		return 0, false
 	}
-	if stop > start+9 {
-		return true
+	if stop > at+9 {
+		return stop, true
 	}
-	return slices.Equal(extractFieldWordsBefore(text, start), []string{"element", "token"})
+	if slices.Equal(extractFieldWordsBefore(text, at), []string{"element", "token"}) {
+		return stop, true
+	}
+	return 0, false
 }
 
 func isJSONFieldNameToken(text string, start, end int) bool {
@@ -230,10 +272,6 @@ func isJSONFieldNameToken(text string, start, end int) bool {
 
 func isHexOrHyphenByte(c byte) bool {
 	return c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
-func isASCIIWordByte(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
 func extractFieldWordsBefore(text string, at int) []string {
@@ -348,6 +386,15 @@ func isNonSecretAssignmentValue(text string, start, end int, quoted bool) bool {
 	return false
 }
 
+func isCodeLiteral(lower string) bool {
+	switch lower {
+	case "config", "settings", "environment", "undefined", "default", "true", "false",
+		"string", "boolean", "number", "integer", "object", "unknown", "nullable":
+		return true
+	}
+	return false
+}
+
 // isNonSecretStructuredFieldValue 保护结构化 JSON 字段免于 FindField 整段误杀，
 // 如时间戳、版本号、路径、占位符、类型名、UUID、元素令牌或代码变量名。
 func isNonSecretStructuredFieldValue(field, value string) bool {
@@ -365,9 +412,7 @@ func isNonSecretStructuredFieldValue(field, value string) bool {
 		return true
 	}
 	lower := strings.ToLower(trimmed)
-	switch lower {
-	case "config", "settings", "environment", "undefined", "default", "true", "false",
-		"string", "boolean", "number", "integer", "object", "unknown", "nullable":
+	if isCodeLiteral(lower) {
 		return true
 	}
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {

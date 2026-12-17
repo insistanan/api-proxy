@@ -320,9 +320,11 @@ func (s *MappingStore) lookupPlaceholder(ctx context.Context, placeholder string
 	}
 	ctx, cancel := context.WithTimeout(ctx, mappingIOTimeout)
 	defer cancel()
-	// 读取与刷新访问时间合并为一次写语句，保持 TTL/LRU 语义和同步错误传播。
-	row := s.db.QueryRowContext(ctx, `UPDATE redaction_mappings SET last_access = ? WHERE placeholder = ? RETURNING original_ct`,
-		time.Now().UTC().Format(mappingTimeLayout), placeholder)
+	// 与 Purge 使用同一过期边界，避免查看原文重新激活尚未清理的会话映射。
+	now := time.Now().UTC()
+	row := s.db.QueryRowContext(ctx, `UPDATE redaction_mappings SET last_access = ?
+		WHERE placeholder = ? AND last_access > ? RETURNING original_ct`,
+		now.Format(mappingTimeLayout), placeholder, now.Add(-mappingTTL).Format(mappingTimeLayout))
 	var ciphertext []byte
 	if err := row.Scan(&ciphertext); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

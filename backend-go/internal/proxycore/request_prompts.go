@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"strings"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 func ExtractPromptsFromClaude(messages []types.ClaudeMessage) []string {
@@ -32,9 +33,15 @@ func ExtractPromptsFromOpenAI(messages []types.OpenAIMessage) []string {
 	return prompts
 }
 
-func ExtractPromptsFromResponsesInput(input interface{}) []string {
-	prompts := make([]string, 0, 3)
-	appendResponsesInputPrompts(&prompts, input, 3)
+// AppendResponsesItemPrompts 按入口解码顺序收集用户提示词。工具输出也会解码到 Content，需先检查类型。
+func AppendResponsesItemPrompts(prompts []string, item types.ResponsesItem) []string {
+	if len(prompts) >= 3 || item.Role != "" && !strings.EqualFold(item.Role, "user") {
+		return prompts
+	}
+	switch item.Type {
+	case "message", "text", "input_text":
+		appendPromptsFromContent(&prompts, item.Content, 3)
+	}
 	return prompts
 }
 
@@ -144,10 +151,7 @@ func extractLatestUserPrompt(apiKind string, body []byte) (string, error) {
 	return "", nil
 }
 
-// NormalizePromptTexts 把已经从**非 JSON** 载荷（例如 multipart/form-data 表单字段）
-// 里取出的原始文本，按会话观测的统一口径归一化：清洗噪声 → 去重 → 至多 3 条。
-// 目的是让这类入口的观测 prompt 与 ExtractPrompts* 系列输出同口径，
-// 而不是各自 TrimSpace 出一份"看起来差不多"的结果。
+// NormalizePromptTexts 把已提取的纯文本提示词按会话观测口径清洗、去重，至多保留 3 条。
 func NormalizePromptTexts(texts ...string) []string {
 	prompts := make([]string, 0, len(texts))
 	for _, text := range texts {
@@ -164,38 +168,6 @@ func ExtractPromptJSONFieldPrompts(bodyBytes []byte, field string) []string {
 	prompts := make([]string, 0, 3)
 	appendPromptsFromContent(&prompts, payload[field], 3)
 	return prompts
-}
-
-func appendResponsesInputPrompts(prompts *[]string, input interface{}, limit int) {
-	if len(*prompts) >= limit {
-		return
-	}
-	switch value := input.(type) {
-	case []types.ResponsesItem:
-		for _, item := range value {
-			if len(*prompts) >= limit {
-				return
-			}
-			if item.Role != "" && !strings.EqualFold(item.Role, "user") {
-				continue
-			}
-			appendPromptsFromContent(prompts, item.Content, limit)
-		}
-	case []interface{}:
-		for _, item := range value {
-			if len(*prompts) >= limit {
-				return
-			}
-			if msg, ok := item.(map[string]interface{}); ok {
-				if role, _ := msg["role"].(string); role != "" && !strings.EqualFold(role, "user") {
-					continue
-				}
-			}
-			appendPromptsFromContent(prompts, item, limit)
-		}
-	default:
-		appendPromptsFromContent(prompts, input, limit)
-	}
 }
 
 func appendPromptsFromContent(prompts *[]string, content interface{}, limit int) {

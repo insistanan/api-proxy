@@ -121,17 +121,65 @@ type ContentSafetyConfig struct {
 	Credential    CredentialConfig    `json:"credential"`
 	DangerousCmd  DangerousCmdConfig  `json:"dangerousCmd"`
 	Whitelist     WhitelistConfig     `json:"whitelist"`
-	// Allowlist 字符串级放行字面量：条目与命中片段完全相等时跳过全部检测维度
-	// （整段相等则跳过该 segment；子串相等则丢弃该命中）。与 Whitelist（按工具名
-	// 放行 tool_result/tool_argument）语义不同，勿混用。
+	// Allowlist 字符串级放行列表：精确条目与通配模式分开维护。
+	// 与 Whitelist（按工具名放行 tool_result/tool_argument）语义不同，勿混用。
 	Allowlist   AllowlistConfig   `json:"allowlist"`
 	CustomRules CustomRulesConfig `json:"customRules"`
 }
 
-// AllowlistConfig 字符串级放行字面量设置。
+// AllowlistConfig 字符串级放行列表设置。
+// Enabled 控制放行策略总开关；Entries / Patterns 为运行时与旧配置兼容字段，
+// 装配层注入 AllowlistStore 后，放行条目统一保存在 SQLite，不随 config.json 导出或明文留存备份。
 type AllowlistConfig struct {
-	Enabled bool     `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// Entries 精确字面量放行条目（即使包含 '*' 也仅按完整字面值匹配）。
 	Entries []string `json:"entries"`
+	// Patterns 通配模式放行条目（支持 '*' 通配符，显式区分于精确字面量）。
+	Patterns []string `json:"patterns,omitempty"`
+}
+
+// AllowlistRuleMode 表示单条放行规则的匹配语义。
+type AllowlistRuleMode string
+
+const (
+	// AllowlistModeExact 精确字面量匹配（'*' 视为普通字符）。
+	AllowlistModeExact AllowlistRuleMode = "exact"
+	// AllowlistModeWildcard 通配模式匹配（'*' 匹配任意字符序列，禁止纯 '*'）。
+	AllowlistModeWildcard AllowlistRuleMode = "wildcard"
+)
+
+// AllowlistEntrySnapshot 是精确值与通配模式的持久化快照视图。
+type AllowlistEntrySnapshot struct {
+	Entries  []string
+	Patterns []string
+}
+
+// AllowlistStore 将内容安全放行条目持久化在 SQLite，避免原文明文落入 config.json 与导出/备份文件。
+type AllowlistStore interface {
+	LoadAllowlist() (AllowlistEntrySnapshot, error)
+	ReplaceAllowlist(entries, patterns []string) error
+}
+
+// AllowlistAddResult 描述从拦截记录页或单条入口加入放行列表的完整结果。
+type AllowlistAddResult struct {
+	ConfirmationRevision  string            `json:"-"`
+	Added                 bool              `json:"added"`
+	AlreadyExists         bool              `json:"alreadyExists"`
+	ReenabledAllowlist    bool              `json:"reenabledAllowlist"`
+	ReenabledEntryCount   int               `json:"reenabledEntryCount"`
+	ContentSafetyDisabled bool              `json:"contentSafetyDisabled"`
+	AllowlistEnabled      bool              `json:"allowlistEnabled"`
+	Mode                  AllowlistRuleMode `json:"mode"`
+	EntryCount            int               `json:"entryCount"`
+	PatternCount          int               `json:"patternCount"`
+}
+
+// AllowlistAddOptions 控制单条放行写入时的匹配模式与启用行为。
+type AllowlistAddOptions struct {
+	Mode                          AllowlistRuleMode
+	EnableAllowlist               bool
+	RequireConfirmation           bool
+	ExpectedContentSafetyRevision string
 }
 
 // CustomRulesConfig 自定义检测规则。命中走可逆脱敏（占位符 + 回答还原），
@@ -176,7 +224,7 @@ type SensitiveInfoConfig struct {
 	//   - "public"：仅掩码公网单播地址（默认）
 	//   - "all"：所有合法形态的地址都掩码（包含私网/保留/文档段）
 	// 空字符串等价于 "public"。
-	IPMaskScope string `json:"ipMaskScope,omitempty"`
+	IPMaskScope string `json:"ipMaskScope"`
 }
 
 // CredentialConfig 凭据检测设置。处置模式统一由 SensitiveData.Mode 决定。

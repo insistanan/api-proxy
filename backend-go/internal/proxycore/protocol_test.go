@@ -55,9 +55,29 @@ func TestRunProxyRequestFiltersPrivateParams(t *testing.T) {
 		return req, nil
 	}
 
-	inputBody := `{"model":"test-model","_internal_trace_id":"xyz-123","messages":[{"role":"user","content":"hi","_debug":true}]}`
+	var prepared []byte
+	spec.PrepareBody = func(body []byte) []byte {
+		require.NotContains(t, string(body), "_debug")
+		var changed bool
+		prepared, changed = RemoveEmptySignatures(body, false, "Messages")
+		require.True(t, changed)
+		return prepared
+	}
+	parse := spec.ParseRequest
+	spec.ParseRequest = func(c *ProxyContext, body []byte) (string, bool, []string, bool) {
+		require.Equal(t, prepared, body)
+		require.NotContains(t, string(body), `"signature"`)
+		require.Contains(t, string(body), `"thinking":"notes"`)
+		return parse(c, body)
+	}
+	spec.RequestTimeoutOverride = func(body []byte) time.Duration {
+		require.Equal(t, prepared, body)
+		return time.Minute
+	}
+	inputBody := `{"model":"test-model","_internal_trace_id":"xyz-123","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"notes","signature":""}]},{"role":"user","content":"hi","_debug":true}]}`
 	w := performRunProxyRequest(t, env, spec, inputBody, "test-access-key")
 	require.False(t, w.Code != http.StatusOK, "期望 200，实际: %d", w.Code)
+	require.Equal(t, string(prepared), receivedBody)
 	assert.False(t, strings.Contains(receivedBody, "_internal_trace_id"), "上游收到的请求体仍包含 _internal_trace_id: %s", receivedBody)
 	assert.False(t, strings.Contains(receivedBody, "_debug"), "上游收到的请求体仍包含 _debug: %s", receivedBody)
 }

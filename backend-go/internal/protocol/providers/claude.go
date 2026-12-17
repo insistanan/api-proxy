@@ -4,17 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/conversion"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/prompt"
-	"insistanan/api-proxy/internal/protocol/types"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/prompt"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // ClaudeProvider Claude 提供商（直接透传）
@@ -87,8 +88,8 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.C
 
 	compatibility, identity := upstream.ResolveClientIdentity()
 	upstreamreq.PrepareTargetIdentity(req.Header, "claude", compatibility, identity)
+	var stream bool
 	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
 		if !gjson.ValidBytes(bodyBytes) {
 			return nil, fmt.Errorf("解析请求体 stream 字段失败: 请求体不是有效 JSON")
 		}
@@ -96,13 +97,14 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.C
 		if streamField.Exists() && streamField.Type != gjson.True && streamField.Type != gjson.False && streamField.Type != gjson.Null {
 			return nil, fmt.Errorf("解析请求体 stream 字段失败: stream 必须为布尔值")
 		}
-		bodyBytes = upstreamreq.ApplyDisguisedIdentity(
-			req.Header,
-			bodyBytes,
-			identity,
-			upstreamreq.BodyFormatMessages,
-			streamField.Bool(),
-		)
+		stream = streamField.Bool()
+		if identity != upstreamreq.IdentityKindAntigravity {
+			upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
+			bodyBytes, err = upstreamreq.ApplyDisguisedIdentity(req, bodyBytes, identity, upstreamreq.BodyFormatMessages, stream)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// 设置认证头（会覆盖客户端的认证头）
@@ -116,11 +118,8 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.C
 		bodyBytes = mergedBody
 	}
 
-	// 首次发送与重试必须读取同一份最终载荷，不能捕获仍在改写的 bodyBytes。
-	if len(bodyBytes) > 0 {
-		upstreamreq.SetReplayableBody(req, bodyBytes)
-	} else {
-		req.Header.Del("Content-Length")
+	if err := finalizeProviderBody(req, input, upstream, bodyBytes, "claude", stream); err != nil {
+		return nil, err
 	}
 
 	return &RequestOutcome{Request: req}, nil

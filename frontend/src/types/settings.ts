@@ -8,6 +8,7 @@ export interface ModelSuggestion {
 
 export interface AppSettings {
   configReload?: { revision: string; lastAttempt: string; lastSuccess: string; error?: string }
+  contentSafetyRevision?: string
   network: {
     upstreamProxyUrl: string
     upstreamProxyEnabled: boolean
@@ -20,6 +21,10 @@ export interface AppSettings {
   prompts: PromptSettings
   /** 项目 Skills 目录 */
   extensions?: ExtensionsSettings
+}
+
+export type SettingsPatchPayload = Partial<AppSettings> & {
+  expectedContentSafetyRevision?: string
 }
 
 export interface GlobalAISettings {
@@ -256,10 +261,11 @@ export interface ContentSafetySettings {
     enabled: boolean
     toolNames: string[]
   }
-  /** 字符串级放行字面量：条目与命中片段完全相等时跳过全部检测 */
+  /** 字符串级放行列表：精确字面量与通配模式分开保存，条目由后端独立存储 */
   allowlist: {
     enabled: boolean
     entries: string[]
+    patterns: string[]
   }
   /** 自定义检测规则：正则命中走可逆脱敏（仅 mask 模式参与） */
   customRules: {

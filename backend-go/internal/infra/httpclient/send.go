@@ -3,6 +3,7 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -21,6 +22,9 @@ type AdmissionEvent struct {
 	Attempts int
 	Err      error
 }
+
+// ErrClientSetup 表示创建客户端时即失败，尚未发出请求。
+var ErrClientSetup = errors.New("创建上游 HTTP 客户端失败")
 
 var admissionEventObserver atomic.Value
 
@@ -98,9 +102,9 @@ func Send(req *http.Request, opts SendOptions) (response *http.Response, resultE
 	})
 	if err != nil {
 		if req.Body != nil {
-			_ = req.Body.Close()
+			err = errors.Join(err, req.Body.Close())
 		}
-		return nil, fmt.Errorf("创建上游 HTTP 客户端失败: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrClientSetup, err)
 	}
 
 	// 流式请求或 SSE 端点强制 Accept-Encoding: identity，防止上游压缩 SSE 流；
@@ -145,7 +149,7 @@ func PrepareInferenceHeaders(req *http.Request, stream bool) {
 		case upstreamreq.IdentityKindCodex:
 			upstreamreq.ApplyCodexDisguise(req.Header, stream)
 		case upstreamreq.IdentityKindAntigravity:
-			upstreamreq.ApplyAntigravityDisguise(req.Header, stream)
+			upstreamreq.FinalizeAntigravityHeaders(req, stream)
 		case upstreamreq.IdentityKindOpenCode:
 			upstreamreq.ApplyOpenCodeDisguise(req.Header, stream)
 		default:
@@ -220,9 +224,7 @@ func sendWithAdmission(client *http.Client, req *http.Request) (*http.Response, 
 		return nil, err
 	}
 	notifyResponseHeadersObserver(req.Context(), time.Since(started))
-	if resp.StatusCode == http.StatusTooManyRequests {
-		upstreamcontrol.Record429(req.Context(), resp.Header)
-	}
+	lease.RecordResponse(resp.StatusCode, resp.Header)
 	if lease != nil && resp.Body != nil {
 		resp.Body = newAdmissionBody(req.Context(), resp.Body, lease)
 	} else {

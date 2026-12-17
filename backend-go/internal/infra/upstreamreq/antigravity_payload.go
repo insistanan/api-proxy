@@ -38,10 +38,38 @@ func decodeAntigravityPayload(body []byte, format string) (map[string]interface{
 		return nil, fmt.Errorf("身份请求体必须为 JSON 对象")
 	}
 	payload := make(map[string]interface{})
+	var fieldErr error
+	var cache gjson.Result
 	root.ForEach(func(key, value gjson.Result) bool {
-		payload[key.String()] = antigravityRawJSON(value.Raw)
+		name := key.String()
+		switch {
+		case name == field || format == BodyFormatGemini && (name == "systemInstruction" || name == "system_instruction"):
+			if _, exists := payload[field]; exists {
+				fieldErr = fmt.Errorf("请求体字段 %s 重复", field)
+				return false
+			}
+			field = name
+		case format == BodyFormatGemini && (name == "cachedContent" || name == "cached_content"):
+			if cache.Exists() {
+				fieldErr = fmt.Errorf("Gemini 缓存引用重复")
+				return false
+			}
+			if value.Type != gjson.String && value.Type != gjson.Null {
+				fieldErr = fmt.Errorf("%s 必须是字符串", name)
+				return false
+			}
+			cache = value
+		}
+		payload[name] = antigravityRawJSON(value.Raw)
 		return true
 	})
+	if fieldErr != nil {
+		return nil, fieldErr
+	}
+	// 引用显式缓存时，前缀由缓存资源持有，不能再附加 systemInstruction。
+	if cache.Str != "" {
+		return nil, nil
+	}
 	if value, exists := payload[field]; exists {
 		var decoded interface{}
 		var err error
@@ -66,7 +94,7 @@ func encodeAntigravityPayload(payload map[string]interface{}, bodySize int) ([]b
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	out := make([]byte, 0, bodySize+len(antigravityIdentityPrompt)+len(antigravityBoundaryPrompt)+256)
+	out := make([]byte, 0, bodySize+len(antigravityIdentityPrompt)+256)
 	out = append(out, '{')
 	for index, key := range keys {
 		if index > 0 {

@@ -179,6 +179,9 @@ func (cm *ConfigManager) finishHistoricalKeysLocked() error {
 	clearRuntimePromotions(&persisted)
 	persisted.HistoricalKeysPending = false
 	clearHistoricalKeys(&persisted)
+	if cm.allowlistReady && cm.allowlistStore != nil {
+		clearAllowlistEntriesForDisk(&persisted)
+	}
 	data, err := json.MarshalIndent(persisted, "", "  ")
 	if err != nil {
 		return err

@@ -3,8 +3,9 @@ package pipeline
 import (
 	"context"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"unicode/utf8"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // runMultipartFormSafety 对 multipart/form-data 上游请求体执行内容安全检查。
@@ -35,16 +36,10 @@ func (h *contentSafetyPreRequestHook) runMultipartFormSafety(
 		return result, nil
 	}
 
-	prompts := make([]string, 0, len(segments))
-	// multipart 表单字段不在完整请求体的文本字段里（解码值与原始字节可能不一致），
-	// 没有全量前置登记，必须由 applyContentSafetySegments 逐段 ReserveText。
-	changed, err := applyContentSafetySegments(ctx, metadata, segments, snapshot, h.recorder, &prompts, false)
-	if err != nil {
+	// 表单没有 JSON 的全量前置登记，按解码后的部件逐段 ReserveText。
+	changed, err := applyContentSafetySegments(ctx, metadata, segments, snapshot, h.recorder, false)
+	if err != nil || !changed {
 		return result, err
-	}
-	if !changed {
-		result.Prompts = prompts
-		return result, nil
 	}
 
 	body, contentType, err := codec.EncodeMultipartParts(parts)
@@ -55,7 +50,6 @@ func (h *contentSafetyPreRequestHook) runMultipartFormSafety(
 	// 请求体与 Content-Length 由 runAttachedPreRequestHooks 统一回填。
 	result.UpstreamRequest.Header.Set("Content-Type", contentType)
 	result.RequestBody = body
-	result.Prompts = prompts
 	return result, nil
 }
 
@@ -73,15 +67,11 @@ func multipartSafetySegments(parts []codec.MultipartPart, protocol string) []Saf
 		if !utf8.Valid(part.Content) {
 			continue
 		}
-		segments = append(segments, SafetySegment{
-			Protocol: protocol,
-			Source:   safetySourceUser,
-			Path:     multipartSegmentPath(part.FormName, index),
-			Field:    part.FormName,
-			Text:     string(part.Content),
-			Mutable:  true,
-			replace:  func(text string) { part.Content = []byte(text) },
-		})
+		appendSafetySegment(&segments, protocol, safetySourceUser, multipartSegmentPath(part.FormName, index),
+			string(part.Content), func(text string) { part.Content = []byte(text) })
+		segment := &segments[len(segments)-1]
+		segment.Field = part.FormName
+		segment.privatePath = part.FormName != ""
 	}
 	return segments
 }

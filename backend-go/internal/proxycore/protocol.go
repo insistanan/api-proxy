@@ -8,7 +8,6 @@ import (
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -19,7 +18,7 @@ import (
 )
 
 // ProtocolSpec 描述一种代理协议的差异点。
-// 五个协议共有的流程（读体/会话观测/渠道选择/failover/日志）由 RunProxyRequest 承担，
+// 各模型协议共有的流程（读体/会话观测/渠道选择/failover/日志）由 RunProxyRequest 承担，
 // 协议只需填这张表。
 type ProtocolSpec struct {
 	Kind    scheduler.ChannelKind
@@ -38,7 +37,10 @@ type ProtocolSpec struct {
 	// 返回 true 表示请求已被处理，主流程应直接返回。
 	PreRoute func(c *ProxyContext, body []byte, model string, conversationID string, startTime time.Time) bool
 
-	// ParseRequest 解析请求体，返回本次请求的模型名、是否流式、提示词列表。
+	// PrepareBody 在解析前执行协议专属清理，返回值是解析、会话识别和安全检查共用的正文。
+	PrepareBody func(body []byte) []byte
+
+	// ParseRequest 只读解析准备好的正文，返回模型名、是否流式、提示词列表。
 	// 解析失败时应自行写出 4xx 响应并返回 ok=false。
 	ParseRequest func(c *ProxyContext, body []byte) (model string, stream bool, prompts []string, ok bool)
 
@@ -100,6 +102,9 @@ func RunProxyRequest(
 		}
 		bodyBytes = filteredBytes
 	}
+	if spec.PrepareBody != nil {
+		bodyBytes = spec.PrepareBody(bodyBytes)
+	}
 	RestoreRequestBody(c, bodyBytes)
 
 	// 3. 解析请求
@@ -109,9 +114,9 @@ func RunProxyRequest(
 		requestState.ErrorMessage = "请求参数或协议格式校验失败，网关已拒绝转发"
 		return
 	}
-	// ParseRequest 若通过 RestoreRequestBody 清理了请求体（如移除空 signature），同步后续流程使用的字节切片。
-	if updated, ok := upstreamreq.BodyImmutableBytes(c.Request.Body); ok {
-		bodyBytes = updated
+	req := protocolRequest{
+		c: c, envCfg: envCfg, cfgManager: cfgManager, channelScheduler: channelScheduler, spec: spec,
+		bodyBytes: bodyBytes, model: model, stream: stream, startTime: startTime,
 	}
 	identity, transcript, imageFingerprints, err := parseConversationObservation(c, string(spec.Kind), bodyBytes)
 	if err != nil {
@@ -123,7 +128,7 @@ func RunProxyRequest(
 		c.JSON(http.StatusBadRequest, map[string]any{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
 		return
 	}
-	if routeCompactionRequest(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, startTime) {
+	if routeCompactionRequest(req) {
 		return
 	}
 	c.State.BranchKey = conversationBranchKey(identity)
@@ -192,10 +197,8 @@ func RunProxyRequest(
 	recordRequestLifecycle(c, envCfg, spec.LogName, logger.PhaseRequestStart, requestState)
 	LogOriginalRequest(c, bodyBytes, envCfg, spec.LogName)
 
-	dispatchProxyRequest(singleChannelRequest{
-		c: c, envCfg: envCfg, cfgManager: cfgManager, channelScheduler: channelScheduler, spec: spec,
-		bodyBytes: bodyBytes, model: model, stream: stream, conversationID: conversationID, startTime: startTime,
-	}, requestState)
+	req.bodyBytes, req.conversationID = bodyBytes, conversationID
+	dispatchProxyRequest(req, requestState)
 }
 
 // rejectPreRequestHook 处理请求前 Hook 失败：先观测并关联会话，再标记失败与完成，最后写出内容安全错误并记录生命周期状态。
@@ -223,7 +226,8 @@ func rejectPreRequestHook(c *ProxyContext, channelScheduler *scheduler.ChannelSc
 }
 
 // routeCompactionRequest 绑定 Messages/Responses 的压缩请求；返回 true 表示请求已处理（含 400 响应），主流程应直接返回。
-func routeCompactionRequest(c *ProxyContext, envCfg *config.EnvConfig, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, spec ProtocolSpec, bodyBytes []byte, model string, stream bool, startTime time.Time) bool {
+func routeCompactionRequest(req protocolRequest) bool {
+	c, spec, bodyBytes := req.c, req.spec, req.bodyBytes
 	if spec.Kind != scheduler.ChannelKindMessages && spec.Kind != scheduler.ChannelKindResponses {
 		return false
 	}
@@ -233,7 +237,7 @@ func routeCompactionRequest(c *ProxyContext, envCfg *config.EnvConfig, cfgManage
 		return true
 	}
 	if compaction.Kind == "native" {
-		runIndependentCompactionRequest(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, startTime)
+		runIndependentCompactionRequest(req)
 		return true
 	}
 	return false

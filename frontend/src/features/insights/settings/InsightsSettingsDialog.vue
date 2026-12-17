@@ -3,12 +3,17 @@
     :model-value="modelValue"
     title="复盘与群聊设置"
     :busy="busy"
-    :confirm="{ text: '保存复盘与群聊设置', color: '', loading: busy, disabled: !draft || !dirty }"
+    :confirm="{ text: '保存复盘与群聊设置', color: '', loading: busy, disabled: !draft || !dirty || reloadRequired }"
     @update:model-value="close"
     @confirm="requestSave"
   >
-    <p v-if="error" role="alert" class="mb-4 text-destructive">{{ error }}</p>
-    <fieldset v-if="draft" :disabled="busy" class="space-y-6">
+    <div v-if="error" role="alert" class="mb-4 flex flex-wrap items-center gap-3 text-destructive">
+      <p class="flex-1">{{ error }}</p>
+      <UiButton v-if="reloadRequired" size="small" variant="outlined" :disabled="busy" @click="reloadEffectiveSettings">
+        重新读取设置
+      </UiButton>
+    </div>
+    <fieldset v-if="draft" :disabled="busy || reloadRequired" class="space-y-6">
       <UiSelect
         v-model="draft.fallbackProtocol"
         :items="protocols"
@@ -74,7 +79,7 @@
     </fieldset>
   </AppDialog>
   <ConfirmDialog v-bind="confirmDialog" />
-  <DraftGuard guard-updates :dirty="modelValue && dirty" :busy="busy" />
+  <DraftGuard guard-updates :dirty="modelValue && dirty && !reloadRequired" :busy="busy" />
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
@@ -89,7 +94,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
-import { apiErrorText } from '@/shared/services/http'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 import { insightsSettings } from '@/features/insights/settings/service'
 import type { InsightsSettings, InsightsStatus } from '@/types/insights'
 const protocols = [
@@ -105,11 +110,38 @@ const status = ref<InsightsStatus>()
 const error = ref('')
 const confirmation = ref('')
 const busy = ref(false)
+const reloadRequired = ref(false)
+const saveWarning = ref('')
 const clearText = computed(() => (props.scope === 'chat' ? '清空群聊' : '清空素材'))
 const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
 const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { showToast } = useToast()
 const reads = useLatestLoad()
+
+function applyLoaded(settings: InsightsSettings, usage: InsightsStatus) {
+  draft.value = window.structuredClone(settings)
+  baseline.value = settings
+  status.value = usage
+  reloadRequired.value = false
+  markSaved()
+}
+
+function reloadEffectiveSettings() {
+  if (!props.modelValue || !auth.isAuthenticated) return
+  const warning = saveWarning.value
+  return reads.run(
+    signal => Promise.all([insightsSettings.get(signal), insightsSettings.status(signal)]),
+    ([settings, usage]) => {
+      applyLoaded(settings, usage)
+      error.value = warning
+      saveWarning.value = ''
+      emit('changed')
+    },
+    err => {
+      error.value = warning ? `${warning}；重新读取生效设置失败：${apiErrorText(err)}` : apiErrorText(err)
+    }
+  )
+}
 
 watch(
   () => [props.modelValue, auth.generation] as const,
@@ -120,15 +152,15 @@ watch(
     status.value = undefined
     error.value = ''
     confirmation.value = ''
+    reloadRequired.value = false
+    saveWarning.value = ''
+    busy.value = false
     cancelConfirm()
     if (!open || !auth.isAuthenticated) return
     return reads.run(
       signal => Promise.all([insightsSettings.get(signal), insightsSettings.status(signal)]),
       ([settings, usage]) => {
-        draft.value = window.structuredClone(settings)
-        baseline.value = settings
-        status.value = usage
-        markSaved()
+        applyLoaded(settings, usage)
       },
       err => {
         error.value = apiErrorText(err)
@@ -139,7 +171,7 @@ watch(
 )
 
 function close(open: boolean) {
-  if (open || !dirty.value) {
+  if (open || !dirty.value || reloadRequired.value) {
     emit('update:modelValue', open)
     return
   }
@@ -150,7 +182,7 @@ function close(open: boolean) {
   })
 }
 function requestSave() {
-  if (!draft.value || !baseline.value) return
+  if (!draft.value || !baseline.value || reloadRequired.value) return
   const enablingReview = !baseline.value.review.autoEnabled && draft.value.review.autoEnabled
   const enablingChat = !baseline.value.groupChat.enabled && draft.value.groupChat.enabled
   if (!enablingReview && !enablingChat) {
@@ -173,23 +205,41 @@ function requestSave() {
   })
 }
 async function save() {
-  if (busy.value) return
+  if (busy.value || reloadRequired.value) return
   if (!draft.value) return
   busy.value = true
   error.value = ''
+  saveWarning.value = ''
   const generation = auth.generation
+  let needsReload = false
   try {
     const saved = await insightsSettings.save(draft.value)
     if (generation !== auth.generation) return
     draft.value = window.structuredClone(saved)
     baseline.value = saved
+    reloadRequired.value = false
     markSaved()
     showToast('设置已保存', 'success')
     emit('changed')
   } catch (err) {
-    if (generation === auth.generation) error.value = apiErrorText(err)
+    if (generation !== auth.generation) return
+    if (err instanceof ApiError && err.committed) {
+      reloadRequired.value = true
+      saveWarning.value = apiErrorText(err)
+      error.value = saveWarning.value
+      needsReload = true
+    } else if (!(err instanceof ApiError) || err.code === 'INVALID_RESPONSE') {
+      reloadRequired.value = true
+      saveWarning.value = '无法确认保存结果，请重新读取设置并核对自动复盘和群聊开关。' + apiErrorText(err)
+      error.value = saveWarning.value
+    } else {
+      error.value = apiErrorText(err)
+    }
   } finally {
-    busy.value = false
+    if (generation === auth.generation) busy.value = false
+  }
+  if (needsReload && generation === auth.generation) {
+    await reloadEffectiveSettings()
   }
 }
 function requestClear() {

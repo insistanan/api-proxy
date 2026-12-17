@@ -299,8 +299,10 @@ func appendResponsesFileSegments(segments *[]SafetySegment, path string, item ma
 
 func extractGeminiSafetySegments(root map[string]interface{}) []SafetySegment {
 	segments := make([]SafetySegment, 0, 8)
-	if instruction, ok := root["systemInstruction"].(map[string]interface{}); ok {
-		appendGeminiTextParts(&segments, safetySourceSystem, "systemInstruction.parts", instruction["parts"])
+	for _, field := range []string{"systemInstruction", "system_instruction"} {
+		if instruction, ok := root[field].(map[string]interface{}); ok {
+			appendGeminiTextParts(&segments, safetySourceSystem, field+".parts", instruction["parts"])
+		}
 	}
 	contents, _ := root["contents"].([]interface{})
 	for contentIndex, rawContent := range contents {

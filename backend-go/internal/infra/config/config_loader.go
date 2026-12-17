@@ -69,7 +69,7 @@ func (cm *ConfigManager) loadConfig() error {
 }
 
 // applyConfigDataLocked 统一启动和热重载的校验、迁移回写与快照发布。
-// 摘要去重避免自身提交触发重复迁移；回写失败时保留旧快照。
+// 摘要去重避免自身提交触发重复迁移。只有提交点前的失败保留旧快照。
 // published 表示本次是否真的发布了新快照（摘要未变时为 false；直接发布或回写后发布时为 true），
 // 供热重载区分"配置真的变了"与每分钟的无变化重同步。
 func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err error) {
@@ -91,11 +91,18 @@ func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err
 		}
 		candidate.HistoricalKeysPending = needsSync
 	}
-	if needSave || cm.historicalKeysReady && (candidate.HistoricalKeysPending || historicalKeysChanged(cm.config, candidate)) {
-		if saveErr := cm.saveConfigRevisionLocked(candidate, digest); saveErr != nil {
-			return false, saveErr
+	var stored *AllowlistEntrySnapshot
+	if cm.allowlistReady && cm.allowlistStore != nil {
+		previous, migrate, mergeErr := cm.mergeAllowlistLocked(&candidate)
+		if mergeErr != nil {
+			return false, mergeErr
 		}
-		return true, nil
+		stored = &previous
+		needSave = needSave || migrate
+	}
+	if needSave || cm.historicalKeysReady && (candidate.HistoricalKeysPending || historicalKeysChanged(cm.config, candidate)) {
+		err := cm.saveConfigRevisionLocked(candidate, digest, stored)
+		return err == nil || IsCommittedError(err), err
 	}
 	cm.publishConfigLocked(candidate)
 	cm.persistedDigest = digest

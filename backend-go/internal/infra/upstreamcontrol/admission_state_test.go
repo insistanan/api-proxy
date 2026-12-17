@@ -91,6 +91,7 @@ func BenchmarkAdmissionUncontended(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
+		lease.RecordResponse(200, nil)
 		lease.Release()
 	}
 }

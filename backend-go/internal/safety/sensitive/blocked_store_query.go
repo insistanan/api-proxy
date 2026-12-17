@@ -13,7 +13,8 @@ import (
 )
 
 const blockedLogColumns = `id, timestamp, api_type, block_type, rule_name,
-	prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash, hit_count, mask_ref`
+	prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash, hit_count, mask_ref,
+	config_mode, stage, actual_action, mask_ref_kind, mask_ref_truncated`
 
 const blockedLogSelect = `SELECT ` + blockedLogColumns + ` FROM blocked_logs`
 
@@ -265,11 +266,17 @@ func scanBlockedLog(scanner sqlitedb.Scanner) (BlockedLog, error) {
 	var timestamp string
 	var createdAt string
 	var reviewJSON string
+	var truncated int
 	if err := scanner.Scan(&entry.ID, &timestamp, &entry.APIType, &entry.BlockType, &entry.RuleName,
-		&entry.PromptSnippet, &entry.Command, &entry.ChannelName, &entry.Model, &entry.RequestID, &entry.ConversationID, &createdAt, &reviewJSON, &entry.CommandHash, &entry.HitCount, &entry.MaskRef); err != nil {
+		&entry.PromptSnippet, &entry.Command, &entry.ChannelName, &entry.Model, &entry.RequestID, &entry.ConversationID, &createdAt, &reviewJSON, &entry.CommandHash, &entry.HitCount, &entry.MaskRef,
+		&entry.ConfigMode, &entry.Stage, &entry.ActualAction, &entry.MaskRefKind, &truncated); err != nil {
 		return BlockedLog{}, err
 	}
-	entry.CanReveal = entry.MaskRef != ""
+	entry.MaskRefTruncated = truncated != 0
+	entry.CanReveal = strings.TrimSpace(entry.MaskRef) != ""
+	if entry.MaskRefKind == "" && entry.CanReveal {
+		entry.MaskRefKind = RevealRefKind(entry.MaskRef)
+	}
 	if reviewJSON != "" {
 		if err := json.Unmarshal([]byte(reviewJSON), &entry.AIReview); err != nil {
 			return BlockedLog{}, fmt.Errorf("解析命令 AI 复核记录失败: %w", err)
@@ -285,6 +292,30 @@ func scanBlockedLog(scanner sqlitedb.Scanner) (BlockedLog, error) {
 		return BlockedLog{}, fmt.Errorf("解析创建时间失败: %w", err)
 	}
 	return entry, nil
+}
+
+// RevealRefKind 仅按实际引用辨别来源。混合或未知引用不声称属于同一种类型。
+func RevealRefKind(refs string) string {
+	var kind string
+	for ref := range strings.SplitSeq(refs, "\n") {
+		ref = strings.TrimSpace(ref)
+		var current string
+		switch {
+		case ref == "":
+			continue
+		case strings.HasPrefix(ref, auditSecretRefPrefix):
+			current = MaskRefKindAudit
+		case strings.HasPrefix(ref, "MASKED_"):
+			current = MaskRefKindMask
+		default:
+			return ""
+		}
+		if kind != "" && current != kind {
+			return ""
+		}
+		kind = current
+	}
+	return kind
 }
 
 // splitGroupConcatValues 拆分 SQLite GROUP_CONCAT 的逗号拼接结果。

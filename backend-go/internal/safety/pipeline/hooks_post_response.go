@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -18,7 +16,7 @@ import (
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
-type dangerousCmdSnapshot struct {
+type responseSafetySnapshot struct {
 	revision   uint64
 	settings   config.ContentSafetyConfig
 	allow      allowlistIndex
@@ -31,7 +29,7 @@ type contentSafetyPostResponseHook struct {
 	recorder   BlockedLogRecorder
 	gate       *CmdGate
 	mu         sync.Mutex
-	snapshot   atomic.Pointer[dangerousCmdSnapshot]
+	snapshot   atomic.Pointer[responseSafetySnapshot]
 }
 
 func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookContext, result HookResult) (HookResult, error) {
@@ -83,12 +81,11 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 }
 
 // 响应凭据段不可改写：mask/audit 放行并留痕，block 返回命中，由交付方统一记录拦截。
+// 与请求侧保持一致的优先级：工具白名单 > 整段精确放行；通配模式只过滤具体检测命中区间。
 func scanResponseCredentials(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, settings config.ContentSafetyConfig, allow allowlistIndex, detector *sensitive.CredentialDetector, segment SafetySegment) error {
-	if allow.allowsTool(&segment) {
-		return recordWhitelistAllowed(ctx, metadata, recorder, segment)
-	}
-	if allow.allows(segment.Text) {
-		return recordAllowlistAllowed(ctx, metadata, recorder, segment)
+	tool := allow.allowsTool(&segment)
+	if tool || allow.allowsExact(segment.Text) {
+		return recordAllowed(ctx, metadata, recorder, &segment, sensitive.BlockedLogStageResponse, tool)
 	}
 	matches := detector.FindField(segment.Field, segment.Text)
 	matches = filterAllowlistedMatches(matches, segment.Text, allow)
@@ -96,25 +93,10 @@ func scanResponseCredentials(ctx context.Context, metadata HookContext, recorder
 		return nil
 	}
 	if settings.SensitiveData.Mode != config.ContentSafetyModeBlock {
-		return recordSafetyMatches(ctx, metadata, recorder, sensitive.BlockTypeCredential,
-			settings.SensitiveData.Mode, segment, segment.Text, matches, &segmentDigest{})
+		outcome := safetyDisposition{settings.SensitiveData.Mode, sensitive.BlockedLogStageResponse, sensitive.BlockedLogActionAudited}
+		return recordSafetyMatches(ctx, metadata, recorder, sensitive.BlockTypeCredential, outcome, &segment, matches, sha256String(segment.Text))
 	}
-	first := matches[0]
-	safetyErr := &ContentSafetyError{
-		BlockType: sensitive.BlockTypeCredential,
-		RuleName:  first.Rule,
-		Snippet: safetyHitSnippet("block", segment, segment.Text, safetyHit{
-			rule: first.Rule, start: first.Start, end: first.End, reveal: "[凭据已隐藏:" + first.Rule + "]",
-		}),
-	}
-	maskRef, err := recordAuditSecretRefs(ctx, metadata.auditStore, matches)
-	if err != nil {
-		auditErr := fmt.Errorf("记录响应拦截原文审计引用失败: %w", err)
-		log.Printf("[ContentSafety] %v", auditErr)
-		return errors.Join(safetyErr, auditErr)
-	}
-	safetyErr.MaskRef = maskRef
-	return safetyErr
+	return blockSafetyMatches(ctx, metadata, &segment, matches, sensitive.BlockTypeCredential, settings.SensitiveData.Mode, sensitive.BlockedLogStageResponse)
 }
 
 // reviewDangerousMatch 对非流式响应中的危险命令命中做闸门审查。
@@ -138,6 +120,7 @@ func commandGateRejection(match sensitive.CommandMatch, commandHash string, verd
 		blockType = sensitive.BlockTypeDangerousCmdAI
 	}
 	return &ContentSafetyError{
+		Stage:       sensitive.BlockedLogStageResponse,
 		BlockType:   blockType,
 		RuleName:    match.Rule,
 		Snippet:     fmt.Sprintf("mode=ai_gate source=assistant context=%s\n%s\n裁决: %s", match.Context, match.Command, verdict.Reason),
@@ -148,14 +131,14 @@ func commandGateRejection(match sensitive.CommandMatch, commandHash string, verd
 	}
 }
 
-func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.ContentSafetyConfig, requestRevision uint64) (*dangerousCmdSnapshot, error) {
+func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.ContentSafetyConfig, requestRevision uint64) (*responseSafetySnapshot, error) {
 	if h.cfgManager == nil {
 		return nil, fmt.Errorf("响应安全 Hook 未绑定配置管理器")
 	}
-	return cachedSnapshot(requestSettings, requestRevision, h.cfgManager, &h.snapshot, &h.mu, snapshotAccessor[dangerousCmdSnapshot]{
-		revision: func(s *dangerousCmdSnapshot) uint64 { return s.revision },
-		settings: func(s *dangerousCmdSnapshot) config.ContentSafetyConfig { return s.settings },
-	}, buildDangerousCmdSnapshot)
+	return cachedSnapshot(requestSettings, requestRevision, h.cfgManager, &h.snapshot, &h.mu, snapshotAccessor[responseSafetySnapshot]{
+		revision: func(s *responseSafetySnapshot) uint64 { return s.revision },
+		settings: func(s *responseSafetySnapshot) config.ContentSafetyConfig { return s.settings },
+	}, buildResponseSafetySnapshot)
 }
 
 func decodeJSONValue(body []byte) (interface{}, bool) {
@@ -285,6 +268,7 @@ func sortedMapKeys(value map[string]interface{}) []string {
 
 func dangerousCommandError(match sensitive.CommandMatch) *ContentSafetyError {
 	return &ContentSafetyError{
+		Stage:       sensitive.BlockedLogStageResponse,
 		BlockType:   sensitive.BlockTypeDangerousCmd,
 		RuleName:    match.Rule,
 		Snippet:     fmt.Sprintf("mode=block source=assistant context=%s\n%s", match.Context, match.Command),

@@ -37,8 +37,16 @@ type SafetySegment struct {
 	NonPatchable bool
 	// Changed 标记本轮检测/脱敏实际修改了该片段的正文。
 	Changed bool
-	replace func(string)
-	commits []func() error
+	// 动态路径只供写回和去重使用，即使字段名碰巧与协议结构相同也不能公开。
+	privatePath bool
+	replace     func(string)
+	commits     []containerCommit
+}
+
+// 内层容器先提交。即使最后一个子片段未变，也要检查此前的同级片段。
+type containerCommit struct {
+	start int
+	write func() error
 }
 
 func extractSafetySegments(apiType string, root map[string]interface{}) ([]SafetySegment, error) {
@@ -85,12 +93,9 @@ func appendToolDefinitionSegments(segments *[]SafetySegment, protocol, path stri
 			case "enum", "const", "default", "examples":
 				appendImmutableJSONSegment(segments, protocol, safetySourceSystem, path+"."+key, typed[key])
 			default:
-				appendToolDefinitionSegments(segments, protocol, path+"."+key, typed[key])
-			}
-			if strings.ContainsAny(key, ".[]") {
-				for i := start; i < len(*segments); i++ {
-					(*segments)[i].NonPatchable = true
-				}
+				child, complexKey := dynamicFieldPath(path, key)
+				appendToolDefinitionSegments(segments, protocol, child, typed[key])
+				markDynamicPath((*segments)[start:], complexKey)
 			}
 		}
 	}
@@ -253,14 +258,14 @@ func appendJSONSafetyValue(segments *[]SafetySegment, protocol, source, path, fi
 				}
 				if replace != nil && len(*segments) > start {
 					last := &(*segments)[len(*segments)-1]
-					last.commits = append(last.commits, func() error {
+					last.commits = append(last.commits, containerCommit{start: start, write: func() error {
 						body, err := codec.MarshalJSONNoEscape(decoded)
 						if err != nil {
 							return fmt.Errorf("编码脱敏后的嵌套 JSON 失败: %w", err)
 						}
 						replace(string(body))
 						return nil
-					})
+					}})
 				}
 				return
 			}
@@ -275,22 +280,16 @@ func appendJSONSafetyValue(segments *[]SafetySegment, protocol, source, path, fi
 		}
 	case map[string]interface{}:
 		for _, key := range sortedMapKeys(typed) {
-			field := key
+			child, complexKey := dynamicFieldPath(path, key)
 			start := len(*segments)
 			// 键本身也可能是邮箱或其他已知原值，不能改名破坏工具 schema。
-			appendSafetySegmentWithTool(segments, protocol, source, path+".[key]", key, toolName, nil)
-			if replace == nil {
-				appendJSONSafetyValue(segments, protocol, source, path+"."+field, field, typed[field], toolName, nil)
-			} else {
-				appendJSONSafetyValue(segments, protocol, source, path+"."+field, field, typed[field], toolName, func(masked interface{}) {
-					typed[field] = masked
-				})
+			appendSafetySegmentWithTool(segments, protocol, source, child+".[key]", key, toolName, nil)
+			var setField func(interface{})
+			if replace != nil {
+				setField = func(masked interface{}) { typed[key] = masked }
 			}
-			if strings.ContainsAny(field, ".[]") {
-				for i := start; i < len(*segments); i++ {
-					(*segments)[i].NonPatchable = true
-				}
-			}
+			appendJSONSafetyValue(segments, protocol, source, child, key, typed[key], toolName, setField)
+			markDynamicPath((*segments)[start:], complexKey)
 		}
 	case []interface{}:
 		for index := range typed {
@@ -311,6 +310,24 @@ func appendJSONSafetyValue(segments *[]SafetySegment, protocol, source, path, fi
 		}
 		appendSafetySegmentWithTool(segments, protocol, source, path, numericSafetyText(typed), toolName, nil)
 		(*segments)[len(*segments)-1].Field = field
+	}
+}
+
+// 复杂键只用于区分审计位置，避免字面键 a.b 或 items[0] 与嵌套路径重合。
+// 补丁定位器只接受普通字段和数组下标，复杂键下的改写由容器整体编码。
+func dynamicFieldPath(parent, key string) (string, bool) {
+	if key == "" || strings.ContainsAny(key, ".[]") {
+		return parent + "[" + strconv.Quote(key) + "]", true
+	}
+	return parent + "." + key, false
+}
+
+func markDynamicPath(segments []SafetySegment, complexKey bool) {
+	for i := range segments {
+		segments[i].privatePath = true
+		if complexKey {
+			segments[i].NonPatchable = true
+		}
 	}
 }
 

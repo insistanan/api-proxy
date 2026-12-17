@@ -61,7 +61,7 @@ Select the entry protocol your client speaks. These examples assume a local gate
 
 1. Add a channel under that entry protocol. Select the [upstream protocol](docs/渠道与协议.md#协议兼容边界) your provider supports and enter its URL and key.
 2. Map a client model name such as `demo-chat` to an available upstream model and save. To list it in the [model catalog](docs/渠道与协议.md#模型目录与-token-估算), also set the group's model matcher to `demo-chat`.
-3. Enter the base URL, proxy key, and model name in your client. Send a message and check Logs for the channel and model that handled it.
+3. Enter the base URL, proxy key, and model name in your client. Send a message and check Logs → Model calls for the channel and mapping target. The list flags differences between the model sent and the [model reported by the upstream](docs/管理台使用.md#上游响应模型).
 
 No provider key yet? Try `free` with the [built-in free pool](docs/渠道与协议.md#内置免费池). A third party receives the request and determines availability.
 
@@ -70,9 +70,12 @@ No provider key yet? Try `free` with the [built-in free pool](docs/渠道与协�
 ## Features
 
 - **Routing and conversion.** Group channels, limit concurrency, and configure circuit breakers and failover. The upstream protocol determines which [inference modes](docs/渠道与协议.md#渠道推理模式) are available. For OpenCode V2 signatures, see [Messages thinking history](docs/渠道与协议.md#messages-思考与历史).
-- **Request history and safety.** Export retained turns from the conversation trace. Content safety is off by default. Enable blocking, reversible local redaction, or command review after checking [which endpoints and fields are covered](docs/内容安全.md#防护边界与局限).
+- **Upstream rate limits** use separate cooldowns for each endpoint, protocol, and key. A final 429 includes the remaining wait in seconds in `Retry-After`. A full local queue or a queue timeout returns 503.
+- **[Client identity](docs/渠道与协议.md#身份伪装的处理范围)** can be set per channel. Across all four conversation endpoints, Antigravity updates the opening identity declaration and keeps the OpenCode tool and project instructions that follow it. For requests referencing an explicit Gemini cache, the identity setting only affects headers.
+- **Request history and safety.** Export retained turns from the conversation trace. Content safety is off by default. Enable blocking, reversible local redaction, or command review after checking [which endpoints and fields are covered](docs/内容安全.md#防护边界与局限). The IP rule checks public addresses by default. You can extend it to all addresses.
+- **Audit records and exceptions.** Records show the action taken and the configured mode separately. New summaries for sensitive data and allowed values omit message content, custom field names, and tool call IDs. Matches in different fields are recorded separately. In redaction mode, newly detected credentials in response tool arguments are logged and delivered unchanged. Admins can reveal up to 16 distinct values per record on demand. Viewing a record cannot reveal or renew expired references. Exact values and wildcard patterns are managed separately. A `*` in a migrated entry is treated literally. Review [wildcard rules and rollback steps](docs/运维说明.md#升级与回退) when upgrading. When the list is off, you can save just the entry or confirm that you want to enable the entire list. If the safety settings change while you confirm, review them and try again. Entries stay in the local `blocked-logs.db` and are excluded from configuration exports. Deleting records retains allowlist rules and associated encrypted values. See [retention and access](docs/内容安全.md#拦截记录与原文查看).
 - **Client settings.** Configure Claude Code, Codex, OpenCode, pi-agent, DSH, and Antigravity CLI. Install `generate-image` and `web-research` or [migrate Skills and MCP](docs/运维说明.md#官方技能与拓展迁移). Exports that include MCP contain real credentials.
-- **Console tools.** [Search your own material](docs/管理台使用.md#智能搜索与索引), organize prompts and memos, or track usage with the journal, forest, and timers. Automatic reviews and group chat are off by default and may incur charges when enabled.
+- **Console tools.** [Search your own material](docs/管理台使用.md#智能搜索与索引), organize prompts and memos, or track usage with the journal, forest, and timers. Automatic reviews and group chat are off by default and may incur charges when enabled. If the connection drops, [check what was saved](docs/管理台使用.md#如何核对写入结果) before trying again.
 
 ## Startup Settings
 

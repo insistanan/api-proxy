@@ -237,11 +237,13 @@ func SaveAgentPrompt(agent string, req SaveAgentPromptRequest) (AgentPromptSaveR
 var agentPromptApplyOrder = []string{"claude-code", "codex", "opencode", "pi", "dsh", "antigravity"}
 
 // AgentPromptApplyResult 单个智能体的批量写入结果。
+// Success=false 时需结合 Committed 判断目标文件是否已完成替换，避免盲目重试。
 type AgentPromptApplyResult struct {
 	Agent       string `json:"agent"`
 	DisplayName string `json:"displayName"`
 	Path        string `json:"path"`
 	Success     bool   `json:"success"`
+	Committed   bool   `json:"committed,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
 
@@ -255,6 +257,10 @@ type AgentPromptApplyAllResult struct {
 // 单个智能体失败不阻断其余目标，结果逐项返回；内容超限时整体拒绝。
 // 不传 version 是因为设置页可能带着未保存的编辑内容，此处只关心要写入的正文。
 func ApplyAgentPromptToAll(content string) (AgentPromptApplyAllResult, error) {
+	return applyAgentPromptToAll(content, writeAgentPrompt)
+}
+
+func applyAgentPromptToAll(content string, writer func(path string, data []byte) error) (AgentPromptApplyAllResult, error) {
 	if len(content) > agentPromptContentMaxBytes {
 		return AgentPromptApplyAllResult{}, invalidClientInput(fmt.Errorf("提示词内容不能超过 %d 字节", agentPromptContentMaxBytes))
 	}
@@ -268,9 +274,13 @@ func ApplyAgentPromptToAll(content string) (AgentPromptApplyAllResult, error) {
 			item.Error = fmt.Sprintf("解析提示词文件路径失败: %v", err)
 		} else {
 			item.Path = path
-			item.Error = writeAgentPrompt(path, data)
+			if writeErr := writer(path, data); writeErr != nil {
+				item.Error = writeErr.Error()
+				item.Committed = filetxn.Committed(writeErr)
+			} else {
+				item.Success = true
+			}
 		}
-		item.Success = item.Error == ""
 		if !item.Success {
 			result.Success = false
 		}
@@ -279,19 +289,19 @@ func ApplyAgentPromptToAll(content string) (AgentPromptApplyAllResult, error) {
 	return result, nil
 }
 
-// writeAgentPrompt 备份并原子替换单个提示词文件，返回可读错误（成功为空串）。
-func writeAgentPrompt(path string, data []byte) string {
+// writeAgentPrompt 备份并原子替换单个提示词文件，保留原始错误链供调用方识别提交状态。
+func writeAgentPrompt(path string, data []byte) error {
 	if issue := probeAgentPromptWriteError(path); issue != "" {
-		return fmt.Sprintf("文件不可写（可能只读或无写入权限）: %s；%s", path, issue)
+		return fmt.Errorf("文件不可写（可能只读或无写入权限）: %s；%s", path, issue)
 	}
 	previous, err := filetxn.Read(path)
 	if err != nil {
-		return fmt.Sprintf("读取原提示词失败: %v", err)
+		return fmt.Errorf("读取原提示词失败: %w", err)
 	}
 	if err := filetxn.Replace(path, previous, data, filepath.Dir(path), 0600); err != nil {
-		return fmt.Sprintf("保存提示词失败: %v", err)
+		return fmt.Errorf("保存提示词失败: %w", err)
 	}
-	return ""
+	return nil
 }
 
 // checkAgentPromptWritable 探测提示词文件是否可写。

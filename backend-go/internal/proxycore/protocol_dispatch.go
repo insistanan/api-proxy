@@ -11,15 +11,13 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/urlhealth"
-	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
 // dispatchProxyRequest 依次处理指定渠道、压缩来源、会话固定渠道、PreRoute 和多/单渠道分派。
-func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.RequestLifecycle) {
-	c, envCfg, cfgManager, channelScheduler, spec := singleReq.c, singleReq.envCfg, singleReq.cfgManager, singleReq.channelScheduler, singleReq.spec
-	bodyBytes, model, stream, conversationID, startTime := singleReq.bodyBytes, singleReq.model, singleReq.stream, singleReq.conversationID, singleReq.startTime
+func dispatchProxyRequest(req protocolRequest, requestState *logger.RequestLifecycle) {
+	c, cfgManager, channelScheduler, spec := req.c, req.cfgManager, req.channelScheduler, req.spec
+	bodyBytes, model, conversationID, startTime := req.bodyBytes, req.model, req.conversationID, req.startTime
 
 	// 6. 指定渠道分支
 	requestedChannelIndex, hasRequestedChannel, err := ExtractRequestedChannelIndex(bodyBytes)
@@ -55,7 +53,7 @@ func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.R
 			c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
 			return
 		}
-		handleSingleChannelProxy(singleReq, upstream, channelIndex)
+		handleSingleChannelProxy(req, upstream, channelIndex)
 		return
 	}
 	if hasRequestedChannel {
@@ -67,7 +65,7 @@ func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.R
 			})
 			return
 		}
-		handleSingleChannelProxy(singleReq, upstream, channelIndex)
+		handleSingleChannelProxy(req, upstream, channelIndex)
 		return
 	}
 
@@ -78,7 +76,7 @@ func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.R
 		return
 	}
 	if fixed != nil {
-		handleSingleChannelProxy(singleReq, fixed.Upstream, fixed.ChannelIndex)
+		handleSingleChannelProxy(req, fixed.Upstream, fixed.ChannelIndex)
 		return
 	}
 
@@ -91,75 +89,14 @@ func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.R
 
 	// 8. 多渠道/单渠道分派
 	if cfgManager.GetFuzzyModeEnabledForProtocol(string(spec.Kind)) && channelScheduler.GetActiveChannelCountForModel(spec.Kind, model) > 1 {
-		handleMultiChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, startTime)
+		handleMultiChannelProxy(req)
 	} else {
-		handleSingleChannelProxy(singleReq, nil, 0)
+		handleSingleChannelProxy(req, nil, 0)
 	}
 }
 
-// buildProtocolAttempt 构造五协议共享的 UpstreamAttempt 骨架：公共字段与
-// 五个协议级闭包（NextAPIKey/BuildRequest/DeprioritizeKey/HandleSuccess/
-// LogContext）只写一份，调用方只补差异点。差异经参数表达：
-//   - urlResults：单渠道为配置序（BuildDefaultURLResults），多渠道按 URL 健康排序
-//   - channelKind：实际渠道所属协议，用于指标、渠道日志与密钥管理；协议转换仍由入口 spec 负责
-//   - markURL：多渠道需回写 URL 健康状态（MarkURLFailure/Success），
-//     单渠道不参与 URL 健康统计，传 nil 即省略
-//   - allowContentPolicyChannelFailover：内容审核错误跨渠道转移开关；
-//     仅多渠道分派传入 spec.AllowContentPolicyChannelFailover，单渠道恒为 false
-func buildProtocolAttempt(
-	c *ProxyContext,
-	envCfg *config.EnvConfig,
-	cfgManager *config.ConfigManager,
-	channelScheduler *scheduler.ChannelScheduler,
-	spec ProtocolSpec,
-	bodyBytes []byte,
-	model string,
-	stream bool,
-	conversationID string,
-	upstream *config.UpstreamConfig,
-	channelIndex int,
-	startTime time.Time,
-	urlResults []urlhealth.Candidate,
-	channelKind scheduler.ChannelKind,
-	markURLFailure func(url string),
-	markURLSuccess func(url string),
-	allowContentPolicyChannelFailover bool,
-) UpstreamAttempt {
-	attempt := NewUpstreamAttempt(
-		c, envCfg, cfgManager, channelScheduler,
-		channelKind, spec.LogName, upstream, model, bodyBytes, stream,
-		channelIndex, conversationID,
-	)
-	attempt.URLResults = urlResults
-	attempt.NextAPIKey = func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
-		return cfgManager.GetNextAPIKey(up, failedKeys, spec.LogName)
-	}
-	attempt.BuildRequest = func(c *ProxyContext, upstreamCopy *config.UpstreamConfig, apiKey string) (*http.Request, error) {
-		return spec.BuildUpstreamRequest(c, upstreamCopy, apiKey, bodyBytes)
-	}
-	if spec.RequestTimeoutOverride != nil {
-		if timeout := spec.RequestTimeoutOverride(bodyBytes); timeout > 0 {
-			attempt.RequestTimeoutOverride = timeout
-		}
-	}
-	attempt.DeprioritizeKey = func(apiKey string) {
-		if upstream.BuiltinProvider != "" {
-			return
-		}
-		if err := cfgManager.MoveAPIKeyToBottomForKind(string(channelKind), channelIndex, apiKey); err != nil {
-			log.Printf("[%s-Key] 警告: 密钥降级失败: %v", spec.LogName, err)
-		}
-	}
-	attempt.MarkURLFailure, attempt.MarkURLSuccess = markURLFailure, markURLSuccess
-	attempt.LogContext.AllowContentPolicyChannelFailover = allowContentPolicyChannelFailover
-	attempt.HandleSuccess = func(c *ProxyContext, resp *http.Response, upstreamCopy *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-		return spec.HandleSuccess(c, resp, upstreamCopy, apiKey, bodyBytes, startTime)
-	}
-	return attempt
-}
-
-// singleChannelRequest 是单渠道分派各入口共用的请求上下文。
-type singleChannelRequest struct {
+// protocolRequest 在安全检查后持有供路由、重试和响应处理共用的正文。
+type protocolRequest struct {
 	c                *ProxyContext
 	envCfg           *config.EnvConfig
 	cfgManager       *config.ConfigManager
@@ -174,9 +111,9 @@ type singleChannelRequest struct {
 
 // handleSingleChannelProxy 处理单渠道代理请求。
 // 当 upstream 为 nil 时，从配置中获取当前可用渠道。
-func handleSingleChannelProxy(req singleChannelRequest, upstream *config.UpstreamConfig, channelIndex int) {
-	c, envCfg, cfgManager, channelScheduler, spec := req.c, req.envCfg, req.cfgManager, req.channelScheduler, req.spec
-	bodyBytes, model, stream, conversationID, startTime := req.bodyBytes, req.model, req.stream, req.conversationID, req.startTime
+func handleSingleChannelProxy(req protocolRequest, upstream *config.UpstreamConfig, channelIndex int) {
+	c, cfgManager, channelScheduler, spec := req.c, req.cfgManager, req.channelScheduler, req.spec
+	bodyBytes, model, conversationID := req.bodyBytes, req.model, req.conversationID
 	// 未指定渠道时，从配置获取
 	if upstream == nil {
 		var err error
@@ -238,19 +175,12 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 		}
 		if circuitResult.Probe {
 			singlePermit = channelScheduler.NewCircuitProbePermit(spec.Kind, channelIndex, circuitResult.Generation)
-			// 渠道结束必经许可收尾（含提前返回路径）。
-			defer func() {
-				singlePermit.Release()
-			}()
+			defer singlePermit.Release()
 		}
 	}
 
 	// 无 API Key 检查
 	if !upstream.HasEnabledConnections() {
-		// 本地配置问题：中性归还探测名额（不按渠道失败记账）。
-		if singlePermit != nil {
-			singlePermit.RecordHealthNeutral()
-		}
 		c.JSON(503, map[string]any{
 			"error": "当前渠道没有启用的上游地址或API密钥",
 			"code":  "NO_API_KEYS",
@@ -261,35 +191,27 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 	baseURLs := upstream.GetAllBaseURLs()
 	urlResults := BuildDefaultURLResults(baseURLs)
 
-	// 单渠道：URL 用配置序，不参与 URL 健康统计（markURL 传 nil），
-	// 密钥降级按本协议渠道池写；内容审核跨渠道转移不生效（保持按 Key 分类语义）。
-	attempt := buildProtocolAttempt(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, upstream, channelIndex, startTime, urlResults, spec.Kind, nil, nil, false)
-	attempt.Permit = singlePermit
+	// 单渠道沿用配置序，不回写 URL 健康，内容审核错误只按 Key 分类。
+	attempt := req.buildProtocolAttempt(&scheduler.SelectionResult{
+		Kind: spec.Kind, Upstream: upstream, ChannelIndex: channelIndex,
+	}, urlResults)
 	result := attempt.TryWithModelMappingFailover()
 	// 单渠道分派表示关闭故障转移或显式固定目标，容量不足也必须留在该渠道。
 	if !result.Handled && isLocalAdmissionError(result.LastError) {
-		result = localAdmissionResult(c, result.LastError, false)
+		local := localAdmissionResult(c, result.LastError, false)
+		local.Attempted, local.Health = result.Attempted, result.Health
+		result = local
 	}
+	recordChannelHealth(channelScheduler, spec.Kind, channelIndex, result.Health, result.Attempted, spec.LogName, singlePermit)
 	if result.Handled {
 		if result.SuccessKey != "" || result.Health == channelHealthSuccess {
 			channelScheduler.ConsumePromotionCount(channelIndex, spec.Kind)
 		} else if result.LastError != nil && !errors.Is(result.LastError, context.Canceled) {
 			MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, result.LastError)
 		}
-		// 渠道级熔断记账：经许可句柄带代次记账。
-		recordChannelHealth(channelScheduler, spec.Kind, channelIndex, result.Health, true, spec.LogName, singlePermit)
 		return
 	}
-
-	// 渠道整体失败（可重试错误耗尽候选）：按映射路径给出的健康结论记账。
-	// 单渠道的映射目标可能被转交给其他渠道，此时源渠道结论为中性（见 mappingSourceHealth）；
-	// Unset 仅在无尝试结论时出现，保持原先按失败记账的语义。
-	singleHealth := result.Health
-	if singleHealth == channelHealthUnset {
-		singleHealth = channelHealthFailure
-	}
-	recordChannelHealth(channelScheduler, spec.Kind, channelIndex, singleHealth, true, spec.LogName, singlePermit)
-	log.Printf("[%s-Error] 所有API密钥都失败了", spec.LogName)
+	log.Printf("[%s-Error] 渠道 [%d] 未完成请求", spec.LogName, channelIndex)
 	MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, result.LastError)
 	if spec.HandleAllKeysFailed != nil {
 		spec.HandleAllKeysFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol(string(spec.Kind)), result.FailoverError, result.LastError)
@@ -299,18 +221,9 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 }
 
 // handleMultiChannelProxy 处理多渠道代理请求。
-func handleMultiChannelProxy(
-	c *ProxyContext,
-	envCfg *config.EnvConfig,
-	cfgManager *config.ConfigManager,
-	channelScheduler *scheduler.ChannelScheduler,
-	spec ProtocolSpec,
-	bodyBytes []byte,
-	model string,
-	stream bool,
-	conversationID string,
-	startTime time.Time,
-) {
+func handleMultiChannelProxy(req protocolRequest) {
+	c, envCfg, cfgManager, channelScheduler, spec := req.c, req.envCfg, req.cfgManager, req.channelScheduler, req.spec
+	model, conversationID := req.model, req.conversationID
 	HandleMultiChannelFailover(
 		c,
 		envCfg,
@@ -333,21 +246,13 @@ func handleMultiChannelProxy(
 			}
 
 			baseURLs := upstream.GetAllBaseURLs()
-			sortedURLResults := channelScheduler.GetSortedURLsForChannel(spec.Kind, channelIndex, baseURLs)
+			sortedURLResults := channelScheduler.GetSortedURLsForChannel(selection.Kind, channelIndex, baseURLs)
 
-			// 多渠道：URL 按健康状态排序并回写结果；密钥降级按实际 kind 写池。
-			// 内容审核跨渠道转移按 spec 开关生效；选渠许可传入 attempt，
-			// 供发送层"未发出即失败"路径中性归还探测名额。
-			attempt := buildProtocolAttempt(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, upstream, channelIndex, startTime, sortedURLResults, spec.Kind,
-				func(url string) { channelScheduler.MarkURLFailure(spec.Kind, channelIndex, url) },
-				func(url string) { channelScheduler.MarkURLSuccess(spec.Kind, channelIndex, url) },
-				spec.AllowContentPolicyChannelFailover,
-			)
-			attempt.Permit = selection.Permit
-			result := attempt.TryWithModelMappingFailover()
-
-			result.Attempted = !errors.Is(result.LastError, scheduler.ErrBranchCapacity)
-			return result
+			attempt := req.buildProtocolAttempt(selection, sortedURLResults)
+			attempt.MarkURLFailure = func(url string) { channelScheduler.MarkURLFailure(selection.Kind, channelIndex, url) }
+			attempt.MarkURLSuccess = func(url string) { channelScheduler.MarkURLSuccess(selection.Kind, channelIndex, url) }
+			attempt.LogContext.AllowContentPolicyChannelFailover = spec.AllowContentPolicyChannelFailover
+			return attempt.TryWithModelMappingFailover()
 		},
 		func(selection *scheduler.SelectionResult, result UpstreamAttemptResult) {
 			if selection == nil || selection.Upstream == nil {

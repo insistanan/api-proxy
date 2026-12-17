@@ -109,13 +109,9 @@ func (d *safetyEventDeduper) markUnassigned() {
 // HookResult 承载 Hook 可变更并传递给后续 Hook 的数据。
 // 调用方应为每次请求创建独立实例，不应在并发请求之间复用。
 type HookResult struct {
-	RequestBody      []byte
-	Prompts          []string
-	UpstreamRequest  *http.Request
-	UpstreamResponse *http.Response
-	ResponseBody     []byte
-	StreamChunk      []byte
-	StreamFinal      bool
+	RequestBody     []byte
+	UpstreamRequest *http.Request
+	ResponseBody    []byte
 }
 
 // BlockedLogRecorder 是内容安全管道写入拦截事件所需的最小存储接口。

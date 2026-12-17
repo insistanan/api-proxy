@@ -29,7 +29,13 @@ func TestAuditSecretRefs_EncryptedAndIsolatedFromRestoration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ref, refAgain)
 
-	// 明文不得直接落盘。
+	// WAL 中的写入未必已出现在数据库主文件，还需查询当前可见的持久字段。
+	var mac, ciphertext []byte
+	require.NoError(t, store.db.QueryRowContext(t.Context(), `SELECT original_hmac, original_ct FROM audit_secret_refs WHERE ref = ?`, ref).Scan(&mac, &ciphertext))
+	require.NotEmpty(t, mac)
+	require.NotEmpty(t, ciphertext)
+	require.NotContains(t, string(mac), secret)
+	require.NotContains(t, string(ciphertext), secret)
 	raw, err := os.ReadFile(dbPath)
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), secret)
@@ -53,11 +59,59 @@ func TestAuditSecretRefs_EncryptedAndIsolatedFromRestoration(t *testing.T) {
 	expired := time.Now().UTC().Add(-(mappingTTL + time.Hour)).Format(mappingTimeLayout)
 	_, err = store.db.Exec(`UPDATE audit_secret_refs SET last_access = ? WHERE ref = ?`, expired, ref)
 	require.NoError(t, err)
+	beforePurge, err := store.LookupRevealRefContext(t.Context(), ref)
+	require.NoError(t, err)
+	require.Empty(t, beforePurge)
+	var accessed string
+	require.NoError(t, store.db.QueryRowContext(t.Context(), `SELECT last_access FROM audit_secret_refs WHERE ref = ?`, ref).Scan(&accessed))
+	require.Equal(t, expired, accessed)
 	require.NoError(t, store.Purge())
+	var remaining int
+	require.NoError(t, store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM audit_secret_refs WHERE ref = ?`, ref).Scan(&remaining))
+	require.Zero(t, remaining)
 
 	afterPurge, err := store.LookupRevealRef(ref)
 	require.NoError(t, err)
 	require.False(t, afterPurge.Found)
+
+	// 取消信号必须立即传播，不再发起查询。
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = store.LookupRevealRefContext(canceledCtx, ref)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = store.LookupRevealRefContext(canceledCtx, "MASKED_PHONE_ABCDEFGHIJKLM_PRESERVE_EXACTLY")
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestLookupRevealRefContext_CancelWhileWaitingForConnection(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewMappingStore(filepath.Join(dir, "mappings.db"), filepath.Join(dir, "master-key"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	// 两种查询都会更新最后访问时间，共用唯一写连接。
+	conn, err := store.db.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	for _, ref := range []string{"AUDIT_EMAIL_ABCDEFGHIJKLM_END", "MASKED_EMAIL_ABCDEFGHIJKLM_END"} {
+		t.Run(ref, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			before := store.db.Stats().WaitCount
+			result := make(chan error, 1)
+			go func() {
+				_, err := store.LookupRevealRefContext(ctx, ref)
+				result <- err
+			}()
+			require.Eventually(t, func() bool { return store.db.Stats().WaitCount > before }, time.Second, time.Millisecond)
+			cancel()
+			select {
+			case err := <-result:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(time.Second):
+				t.Fatal("请求取消后仍在等待数据库连接")
+			}
+		})
+	}
 }
 
 func TestMaskMatcherBloomAndShortOriginals(t *testing.T) {

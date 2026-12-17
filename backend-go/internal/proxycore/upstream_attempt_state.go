@@ -3,21 +3,11 @@
 package proxycore
 
 import (
-	"net/http"
-
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
-
-type compatibilityRetryResult struct {
-	Response         *http.Response
-	Body             []byte
-	Succeeded        bool
-	PreparationStage string
-	Err              error
-}
 
 type attemptObservation struct {
 	ProfileRequestID uint64
@@ -57,12 +47,11 @@ type upstreamCapabilityState struct {
 // upstreamFailoverState 保存一次故障转移请求跨 BaseURL 的结果状态。
 // Key 失败和同候选重试状态仍由 candidateRetryState 按 BaseURL 独立维护。
 type upstreamFailoverState struct {
+	preparationErr         error
 	lastError              error
 	lastFailoverError      *FailoverError
 	deprioritizeCandidates map[string]bool
-	// neutralTermination 标记本渠道最终结束原因为中性（容量耗尽、审核
-	// 兼容重试失败等）：后续 Key 失败不能把它改回"真实渠道故障"：
-	// 中性结束不能因为曾出现过一次失败而重新算成渠道故障。
+	// 本地准入、模型容量和限流沿用中性记账，普通构建失败只排除当前候选。
 	neutralTermination bool
 }
 

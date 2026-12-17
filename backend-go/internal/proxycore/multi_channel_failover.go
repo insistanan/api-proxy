@@ -42,7 +42,7 @@ func HandleMultiChannelFailover(
 	}
 	if handleAllFailed == nil {
 		handleAllFailed = func(c *ProxyContext, failoverErr *FailoverError, lastError error) {
-			HandleAllChannelsFailed(c, false, failoverErr, lastError, apiType)
+			HandleAllChannelsFailed(c, fuzzyMode, failoverErr, lastError, apiType)
 		}
 	}
 
@@ -75,25 +75,32 @@ func HandleMultiChannelFailover(
 
 		upstream := selection.Upstream
 		channelIndex := selection.ChannelIndex
-		// releaseAttempt 结束本次渠道尝试：释放 in-flight 预留，按显式 Health 记熔断账
-		// （探测名额随记账释放），最后释放许可句柄。
-		// 注意：上游实际 ActiveRequests 仍由 ProfileManager 独立维护。
-		releaseAttempt := func(result UpstreamAttemptResult) {
+		// 许可限定在本轮，换渠道前归还预留，异常退出也会中性释放探测名额。
+		result := func() UpstreamAttemptResult {
+			defer selection.Permit.Release()
+			if envCfg.ShouldLog("info") && upstream != nil {
+				log.Printf("[%s-Select] 选择渠道: [%d] %s (原因: %s, 尝试 %d/%d, inFlight: %d)",
+					apiType, channelIndex, upstream.Name, selection.Reason, channelAttempt+1, maxChannelAttempts,
+					channelScheduler.GetChannelInFlight(kind, channelIndex))
+			}
+			result := trySelectedChannel(selection)
+			if !result.Handled && isTransportError(result.LastError) {
+				consecutiveTransportFailures++
+				if consecutiveTransportFailures >= 2 && result.Health == channelHealthFailure {
+					// 连续多渠道传输失败可能来自本地网络中断。
+					result.Health = channelHealthNeutral
+					if envCfg.ShouldLog("info") {
+						log.Printf("[%s-Outage] 连续 %d 个渠道发生传输层故障，渠道 [%d] 按中性结果记账", apiType, consecutiveTransportFailures, channelIndex)
+					}
+				}
+			} else {
+				consecutiveTransportFailures = 0
+			}
 			recordChannelHealth(channelScheduler, kind, channelIndex, result.Health, result.Attempted, apiType, selection.Permit)
-			selection.Permit = nil
-		}
-
-		if envCfg.ShouldLog("info") && upstream != nil {
-			log.Printf("[%s-Select] 选择渠道: [%d] %s (原因: %s, 尝试 %d/%d, inFlight: %d)",
-				apiType, channelIndex, upstream.Name, selection.Reason, channelAttempt+1, maxChannelAttempts,
-				channelScheduler.GetChannelInFlight(kind, channelIndex))
-		}
-
-		result := trySelectedChannel(selection)
+			return result
+		}()
+		selection.Permit = nil
 		if result.Handled {
-			// 请求已完成（成功或已写回非 failover 错误）。熔断记账只消费显式 Health，
-			// 不从 SuccessKey / LastError 推断；Unset 视为契约缺陷，跳过记账并可见。
-			releaseAttempt(result)
 			if onHandled != nil {
 				onHandled(selection, result)
 			}
@@ -115,24 +122,10 @@ func HandleMultiChannelFailover(
 			return
 		}
 
-		// 当前渠道失败，先结束本次尝试再选下一渠道，避免失败渠道继续占负载。
-		if isTransportError(result.LastError) {
-			consecutiveTransportFailures++
-			if consecutiveTransportFailures >= 2 && result.Health == channelHealthFailure {
-				// 连续多个独立渠道均发生传输层失败，判定为局部网络中断，降级为中性记账以免误伤全部渠道熔断。
-				result.Health = channelHealthNeutral
-				if envCfg.ShouldLog("info") {
-					log.Printf("[%s-Outage] 连续 %d 个渠道发生传输层故障，渠道 [%d] 按中性结果记账", apiType, consecutiveTransportFailures, channelIndex)
-				}
-			}
-		} else {
-			consecutiveTransportFailures = 0
-		}
-		releaseAttempt(result)
 		failedChannels[channelIndex] = true
 
 		if result.AbortFailover {
-			// 显式映射目标不可用且未启用 Fuzzy：不转入下一渠道，直接按该错误结束。
+			// 显式目标不可用或上游明确拒绝请求时，按本次错误结束。
 			log.Printf("[%s-Error] 渠道 [%d] 要求终止渠道故障转移: %v", apiType, channelIndex, result.LastError)
 			handleAllFailed(c, result.FailoverError, result.LastError)
 			return
@@ -172,13 +165,9 @@ func HandleMultiChannelFailover(
 // 没有给出渠道结束结论——跳过记账并记录警告，让契约缺陷可见而不是补成
 // 默认成功/失败。
 func recordChannelHealth(channelScheduler *scheduler.ChannelScheduler, kind scheduler.ChannelKind, channelIndex int, health channelHealthResult, attempted bool, apiType string, permit *scheduler.ChannelPermit) {
-	if permit != nil {
-		defer permit.Release()
-		switch health {
-		case channelHealthSuccess, channelHealthFailure, channelHealthNeutral:
-			permit.Finish(health)
-			return
-		}
+	if permit != nil && health != channelHealthUnset {
+		permit.Finish(health)
+		return
 	}
 	switch health {
 	case channelHealthSuccess:

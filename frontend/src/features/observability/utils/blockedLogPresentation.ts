@@ -18,21 +18,23 @@ const sourceLabels: Record<string, string> = {
   system: '系统消息',
   assistant: '助手消息',
   tool_result: '工具输出',
-  tool_argument: '工具参数'
+  tool_argument: '工具参数',
+  session_mapping: '会话映射'
 }
 
+// 首行是 `mode=<值> source=<值> path=<值>` 形式的固定元数据，这里逐项解析，
+// 不要求同时写出 source 与 path；不认识的首行仍按完整文本展示，保持旧记录可读。
 export const parseBlockedLogSnippet = (snippet = ''): BlockedLogSnippet => {
   const lines = snippet.split(/\r?\n/)
   const header = lines[0] || ''
-  const mode = /^mode=(mask|audit|block|allow|ai_gate)(?:\s|$)/.exec(header)?.[1]
-  if (!mode) return { mode: '', content: snippet }
-  const location = /^mode=\w+ source=(\w+) path=(.+)$/.exec(header)
-  const source = location?.[1]
+  const mode = /^mode=(mask|audit|block|allow|allowlist|ai_gate|restore_miss)(?:\s|$)/.exec(header)?.[1]
+  if (!mode || lines.length === 1) return { mode: '', content: snippet }
+  const source = /\ssource=(\w+)/.exec(header)?.[1]
   return {
     mode,
     content: lines.slice(1).join('\n'),
-    source: source && (sourceLabels[source] || source),
-    path: location?.[2]
+    source: source && (Object.prototype.hasOwnProperty.call(sourceLabels, source) ? sourceLabels[source] : source),
+    path: /\spath=(.+)$/.exec(header)?.[1]
   }
 }
 
@@ -43,15 +45,25 @@ const apiTypeLabels: Record<ContentSafetyAPIType, string> = {
   messages: 'Messages',
   responses: 'Responses',
   chat: 'Chat',
-  gemini: 'Gemini'
+  gemini: 'Gemini',
+  images: 'Images'
 }
 
 const apiTypeColors: Record<ContentSafetyAPIType, string> = {
   messages: 'primary',
   responses: 'secondary',
   chat: 'info',
-  gemini: 'success'
+  gemini: 'success',
+  images: 'warning'
 }
+
+export const contentSafetyApiTypes: readonly ContentSafetyAPIType[] = [
+  'messages',
+  'responses',
+  'chat',
+  'gemini',
+  'images'
+]
 
 const blockTypeLabels: Record<BlockedLogType, string> = {
   sensitive_word: '敏感词',
@@ -62,8 +74,8 @@ const blockTypeLabels: Record<BlockedLogType, string> = {
   dangerous_cmd_ai: '危险命令·AI 拦截',
   dangerous_cmd_allow: '危险命令·AI 放行',
   semantic_observe: '工具语义观察（历史）',
-  allowlist: '放行字面量',
-  custom_rule: '自定义规则脱敏',
+  allowlist: '放行列表放行',
+  custom_rule: '自定义规则',
   restore_miss: '还原未命中'
 }
 
@@ -100,6 +112,8 @@ const ruleLabels: Record<string, string> = {
   ip_address: 'IP 地址',
   bank_card: '银行卡号',
   known_sensitive_immutable: '不可改写片段命中已知敏感值',
+  allowlist_exact: '放行列表·精确值',
+  allowlist_wildcard: '放行列表·通配模式',
   destructive: '破坏性命令',
   download_execute: '远程下载执行',
   reverse_shell: '反弹 Shell',
@@ -116,17 +130,37 @@ export const ruleLabel = (value?: string) => (value ? ruleLabels[value] || value
 export const isDangerousCmdType = (value: BlockedLogType) =>
   value === 'dangerous_cmd' || value === 'dangerous_cmd_ai' || value === 'dangerous_cmd_allow'
 
-export const revealSecretActionLabel = (mode?: string) => {
-  if (mode === 'mask') return '查看脱敏原文'
-  if (mode === 'block') return '查看拦截原文'
-  return '查看命中原文'
+const actions = {
+  blocked: '已阻断',
+  masked: '已脱敏',
+  audited: '仅记录，未改写',
+  allowed: '已放行',
+  unmodified: '未完成脱敏'
 }
 
-export const revealSecretFieldLabel = (mode?: string) => {
-  if (mode === 'mask') return '脱敏原文'
-  if (mode === 'block') return '拦截原文'
+export const dispositionLabel = (entry: BlockedLogEntry) => {
+  const stage = entry.stage === 'response' ? '响应' : entry.stage === 'request' ? '请求' : ''
+  const action = entry.actualAction && actions[entry.actualAction]
+  if (action) return stage ? `${stage} · ${action}` : action
+  const mode = parseBlockedLogSnippet(entry.promptSnippet).mode
+  if (mode === 'block') return '已阻断'
+  if (mode === 'allow' || mode === 'allowlist') return '已放行'
+  if (mode === 'restore_miss') return '未还原'
+  if (mode === 'mask') return '脱敏模式（实际动作未记录）'
+  return '实际动作未记录'
+}
+
+export const hasSensitiveValue = (entry: BlockedLogEntry) =>
+  ['credential', 'sensitive_info', 'custom_rule'].includes(entry.blockType)
+
+export const revealSecretFieldLabel = (action?: BlockedLogEntry['actualAction']) => {
+  if (action === 'masked') return '脱敏原文'
+  if (action === 'blocked') return '拦截原文'
   return '命中原文'
 }
+
+export const revealSecretActionLabel = (action?: BlockedLogEntry['actualAction']) =>
+  `查看${revealSecretFieldLabel(action)}`
 
 export const commandDecisionKey = (conversationId: string, commandHash: string) => `${conversationId}\0${commandHash}`
 

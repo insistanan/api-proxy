@@ -3,11 +3,12 @@ package providers
 import (
 	"context"
 	"fmt"
+	"net/http"
+
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
-	"net/http"
 )
 
 // RequestInput 供 HTTP 入口、命令审核和图片理解共享请求构建，不依赖 Gin。
@@ -111,11 +112,16 @@ func buildConversionRequest(input RequestInput, upstream *conversion.ConversionO
 
 	compatibility, identity := upstream.ResolveClientIdentity()
 	upstreamreq.PrepareTargetIdentity(req.Header, protocol, compatibility, identity)
-	if compatibility {
+	if compatibility && identity != upstreamreq.IdentityKindAntigravity {
 		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
-		body = upstreamreq.ApplyDisguisedIdentity(req.Header, body, identity, upstreamreq.BodyFormatForServiceType(protocol), stream)
+		body, err = upstreamreq.ApplyDisguisedIdentity(req, body, identity, upstreamreq.BodyFormatForServiceType(protocol), stream)
+		if err != nil {
+			return nil, err
+		}
 	}
-	upstreamreq.SetReplayableBody(req, body)
+	if err := finalizeProviderBody(req, input, upstream, body, protocol, stream); err != nil {
+		return nil, err
+	}
 	if protocol == "gemini" {
 		upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
 	} else {

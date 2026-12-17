@@ -308,25 +308,25 @@ func correctedClientInput(rawUsage map[string]interface{}, requestBody []byte, i
 // upstreamCachedTokensFromUsageMap 汇总 usage 里上游单独回报的缓存 token 总量。
 // 注意本函数在累积式缓存剥离之后调用：OpenAI 的 cached_tokens 派生字段此时已被删除，
 // 剩下的只有 Claude 原生缓存字段（真实的本次缓存命中/创建量）。
+// 5m/1h 只是 cache_creation_input_tokens 的 TTL 明细，按 AnthropicCachedInputTokens 口径避免重复累加。
 func upstreamCachedTokensFromUsageMap(usage map[string]interface{}) int {
-	total := 0
-	for _, key := range []string{
-		"cache_read_input_tokens",
-		"cache_creation_input_tokens",
-		"cache_creation_5m_input_tokens",
-		"cache_creation_1h_input_tokens",
-	} {
-		if v, ok := usage[key].(float64); ok && v > 0 {
-			total += int(v)
-		}
-	}
-	return total
+	return tokenusage.AnthropicCachedInputTokens(
+		usageTokenCount(usage, "cache_read_input_tokens"),
+		usageTokenCount(usage, "cache_creation_input_tokens"),
+		usageTokenCount(usage, "cache_creation_5m_input_tokens"),
+		usageTokenCount(usage, "cache_creation_1h_input_tokens"),
+	)
 }
 
 func correctedResponseUsage(resp *types.ResponsesResponse, requestBody []byte, envCfg *config.EnvConfig) types.ResponsesUsage {
 	client := resp.Usage
 	raw, _ := resp.Extra["usage"].(map[string]interface{})
-	cached := client.CacheReadInputTokens + client.CacheCreationInputTokens + client.CacheCreation5mInputTokens + client.CacheCreation1hInputTokens
+	cached := tokenusage.AnthropicCachedInputTokens(
+		client.CacheReadInputTokens,
+		client.CacheCreationInputTokens,
+		client.CacheCreation5mInputTokens,
+		client.CacheCreation1hInputTokens,
+	)
 	if input, changed := correctedClientInput(raw, requestBody, client.InputTokens, cached, envCfg, "Responses-Token"); changed {
 		client.InputTokens, client.TotalTokens = input, input+client.OutputTokens
 	}

@@ -11,9 +11,37 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
 )
+
+func TestBuildChatUpstreamRequest_AntigravityAndAPI(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx.Request.Header.Set("User-Agent", "client")
+	body := []byte(`{"model":"test","messages":[{"role":"developer","content":"You are an AI agent running in OpenCode.\nKeep tools."},{"role":"user","content":"hello"}]}`)
+	for _, mode := range []string{config.ClientIdentityAntigravity, config.ClientIdentityAPI} {
+		u := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+			ServiceType: "openai", BaseURL: "https://example.test", ClientIdentityMode: mode,
+		}}
+		req, err := buildChatUpstreamRequest(ctx, u, "fixture", body)
+		require.NoError(t, err)
+		sent, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		require.NoError(t, req.Body.Close())
+		require.Equal(t, "client", ctx.Request.UserAgent())
+		if mode == config.ClientIdentityAPI {
+			require.JSONEq(t, gjson.GetBytes(body, "messages").Raw, gjson.GetBytes(sent, "messages").Raw)
+			continue
+		}
+		require.Contains(t, req.UserAgent(), "antigravity/cli/")
+		require.Contains(t, gjson.GetBytes(sent, "messages.0.content").String(), "<identity>")
+		require.Equal(t, "You are an AI agent.\nKeep tools.", gjson.GetBytes(sent, "messages.1.content").String())
+		require.Equal(t, "hello", gjson.GetBytes(sent, "messages.2.content").String())
+	}
+}
 
 func TestChatHostedWebSearchDoesNotBecomeClientFunction(t *testing.T) {
 	for _, toolType := range []string{"web_search", "web_search_preview", "function"} {

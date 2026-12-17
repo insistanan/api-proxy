@@ -85,10 +85,14 @@ func InspectAttachedSSEEvent(c requestContextGetter, event string, inspect func(
 // prepareToolDelivery 由 streamMu 保护。保持事件顺序，避免工具结束事件先于其参数交付。
 func (a *attachedHookPipeline) prepareToolDelivery(event string) []string {
 	pending := false
+	var settings config.ContentSafetyConfig
+	if a.responsePolicy != nil {
+		settings = a.responsePolicy.settings
+	}
 	for _, state := range a.toolArgs {
-		needsReview := a.streamSettings.DangerousCmd.Enabled && sensitive.IsExecutionTool(state.name) ||
-			a.streamSettings.Credential.Enabled && a.streamMaskMode == config.ContentSafetyModeBlock ||
-			reversibleRedactionEnabled(a.streamSettings)
+		needsReview := settings.DangerousCmd.Enabled && sensitive.IsExecutionTool(state.name) ||
+			settings.Credential.Enabled && settings.SensitiveData.Mode == config.ContentSafetyModeBlock ||
+			reversibleRedactionEnabled(settings)
 		if needsReview && !state.finished {
 			pending = true
 			break

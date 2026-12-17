@@ -1,6 +1,7 @@
 package upstreamreq
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -36,24 +37,51 @@ func SeedDisguiseSession(headers http.Header, conversationID, identityKind strin
 	}
 }
 
-// ApplyDisguisedIdentity 按身份类型写入上游身份头，并在需要时改写请求体。
-// bodyFormat 决定正文改写从哪个字段读取 system 指令；非 Antigravity 身份不会改正文。
-func ApplyDisguisedIdentity(headers http.Header, body []byte, identityKind, bodyFormat string, stream bool) []byte {
+// AntigravityVersion 只保存正文选用的版本，保活快照无需保留原请求上下文。
+type AntigravityVersion struct{ value string }
+
+type antigravityVersionKey struct{}
+
+// AntigravityVersionFromContext 在更换取消上下文或创建保活快照时取出正文版本。
+func AntigravityVersionFromContext(ctx context.Context) AntigravityVersion {
+	version, _ := ctx.Value(antigravityVersionKey{}).(AntigravityVersion)
+	return version
+}
+
+// Bind 将正文版本带到新的发送上下文。
+func (v AntigravityVersion) Bind(ctx context.Context) context.Context {
+	if v.value == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, antigravityVersionKey{}, v)
+}
+
+// ApplyDisguisedIdentity 按上游协议改写正文，成功后将身份头和版本绑定到出站请求。
+func ApplyDisguisedIdentity(req *http.Request, body []byte, identityKind, bodyFormat string, stream bool) ([]byte, error) {
+	headers := req.Header
 	switch identityKind {
 	case IdentityKindClaude:
 		ApplyClaudeCodeDisguise(headers, stream)
 		if bodyFormat == BodyFormatMessages {
-			return ApplyClaudeCodeBodyDisguise(body, headers.Get("X-Claude-Code-Session-Id"))
+			return ApplyClaudeCodeBodyDisguise(body, headers.Get("X-Claude-Code-Session-Id")), nil
 		}
 	case IdentityKindCodex:
 		ApplyCodexDisguise(headers, stream)
 	case IdentityKindAntigravity:
-		ApplyAntigravityDisguise(headers, stream)
-		return ApplyAntigravityBodyDisguise(body, bodyFormat)
+		version := antigravityDisguiseVersion()
+		rewrite := newAntigravityRewrite(version)
+		updated, err := rewrite.body(body, bodyFormat)
+		if err != nil {
+			return nil, err
+		}
+		applyAntigravityHeaders(headers, stream, version)
+		snapshot := AntigravityVersion{value: version}
+		*req = *req.WithContext(snapshot.Bind(req.Context()))
+		return updated, nil
 	case IdentityKindOpenCode:
 		ApplyOpenCodeDisguise(headers, stream)
 	}
-	return body
+	return body, nil
 }
 
 // SetClaudeFastBeta 仅增删 Fast 能力，保留其他 beta 声明和客户端身份。

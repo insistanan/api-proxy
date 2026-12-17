@@ -161,26 +161,30 @@ func matchModelMapping(model string, upstream *UpstreamConfig) (string, []string
 	return "", []string{model}
 }
 
-// ResolveUpstreamModelTargets 解析模型的目标列表，并为每个目标给出显式指定的目标渠道稳定 ID。
-// 返回的两个切片等长：channelIDs[i] 为空串表示该目标沿用本渠道。
-// DefaultModel 生效时整体覆盖映射，此时不存在按目标指定渠道的语义，全部返回空串。
-func ResolveUpstreamModelTargets(model string, upstream *UpstreamConfig) ([]string, []string) {
+// UpstreamModelTarget 表示一个映射候选，ChannelID 为空时沿用当前渠道。
+type UpstreamModelTarget struct {
+	Model     string
+	ChannelID string
+}
+
+// ResolveUpstreamModelTargets 按映射优先级解析候选，DefaultModel 生效时只返回本渠道默认模型。
+func ResolveUpstreamModelTargets(model string, upstream *UpstreamConfig) []UpstreamModelTarget {
 	if upstream == nil {
-		return []string{strings.TrimSpace(model)}, []string{""}
+		return []UpstreamModelTarget{{Model: strings.TrimSpace(model)}}
 	}
-	if strings.TrimSpace(upstream.DefaultModel) != "" {
-		return []string{strings.TrimSpace(upstream.DefaultModel)}, []string{""}
+	if fallback := strings.TrimSpace(upstream.DefaultModel); fallback != "" {
+		return []UpstreamModelTarget{{Model: fallback}}
 	}
-	source, targets := matchModelMapping(model, upstream)
-	channelIDs := make([]string, len(targets))
-	if source == "" || len(upstream.ModelMappingChannels) == 0 {
-		return targets, channelIDs
+	source, models := matchModelMapping(model, upstream)
+	var channels map[string]string
+	if source != "" {
+		channels = upstream.ModelMappingChannels[source]
 	}
-	perSource := upstream.ModelMappingChannels[source]
-	for i, target := range targets {
-		channelIDs[i] = perSource[target]
+	targets := make([]UpstreamModelTarget, len(models))
+	for i, name := range models {
+		targets[i] = UpstreamModelTarget{Model: name, ChannelID: channels[name]}
 	}
-	return targets, channelIDs
+	return targets
 }
 
 // ConfiguredModelOptions 返回可选的明确模型名，排除仅用于匹配的通配表达式。

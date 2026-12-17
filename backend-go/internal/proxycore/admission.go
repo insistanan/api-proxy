@@ -2,10 +2,15 @@ package proxycore
 
 import (
 	"errors"
+	"net/http"
+
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"net/http"
 )
+
+func isLocalCooldown(err error) bool {
+	return errors.Is(err, upstreamcontrol.ErrCooldown)
+}
 
 func isLocalAdmissionError(err error) bool {
 	return upstreamcontrol.IsLocalError(err) || errors.Is(err, scheduler.ErrBranchCapacity)
@@ -16,7 +21,7 @@ func skipLocalAdmissionCandidate(err error, state *upstreamFailoverState, retryS
 	if !upstreamcontrol.IsLocalError(err) {
 		return false
 	}
-	state.lastError = err
+	state.lastFailoverError, state.lastError = mergeFailoverFailure(state.lastFailoverError, state.lastError, nil, err)
 	state.markNeutralTermination()
 	retryState.MarkKeyFailed(apiKey)
 	return true

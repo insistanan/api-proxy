@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
@@ -211,7 +211,7 @@ func handleSuccess(
 	if err != nil {
 		return &metricsUsage, fmt.Errorf("序列化 Responses 响应失败: %w", err)
 	}
-	checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), responseBody, resp)
+	checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), responseBody)
 	if err != nil {
 		return &metricsUsage, err
 	}
@@ -348,7 +348,7 @@ func validateResponsesInput(input any) ([]string, error) {
 		if err := json.Unmarshal(raw, &text); err != nil {
 			return nil, err
 		}
-		return proxycore.ExtractPromptsFromResponsesInput(text), nil
+		return proxycore.NormalizePromptTexts(text), nil
 	}
 	if raw[0] != '[' {
 		return nil, fmt.Errorf("Responses input 必须为字符串或数组")
@@ -366,13 +366,7 @@ func validateResponsesInput(input any) ([]string, error) {
 		if item.Type == "" {
 			return nil, fmt.Errorf("input 第 %d 项缺少 type", index)
 		}
-		if len(prompts) < 3 && (item.Type == "message" || item.Type == "text" || item.Type == "input_text") {
-			for _, text := range proxycore.ExtractPromptsFromResponsesInput([]types.ResponsesItem{item}) {
-				if len(prompts) < 3 && !slices.Contains(prompts, text) {
-					prompts = append(prompts, text)
-				}
-			}
-		}
+		prompts = proxycore.AppendResponsesItemPrompts(prompts, item)
 	}
 	if _, err := decoder.Token(); err != nil {
 		return nil, err

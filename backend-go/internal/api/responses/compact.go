@@ -2,10 +2,8 @@
 package responses
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/api/common"
 	"io"
 	"net/http"
 	"strings"
@@ -13,6 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -87,7 +87,7 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 			}
 		}
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/responses/compact", upstream.UseFullURL), bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/responses/compact", upstream.UseFullURL), nil)
 	if err != nil {
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 compact 请求失败: %s", err)}
 	}
@@ -96,17 +96,12 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, identity)
 	if compatibility {
 		upstreamreq.SeedDisguiseSession(req.Header, conversationID, identity)
-		bodyBytes = upstreamreq.ApplyDisguisedIdentity(
-			req.Header,
-			bodyBytes,
-			identity,
-			upstreamreq.BodyFormatResponses,
-			false,
-		)
-		upstreamreq.SetReplayableBody(req, bodyBytes)
+		bodyBytes, err = upstreamreq.ApplyDisguisedIdentity(req, bodyBytes, identity, upstreamreq.BodyFormatResponses, false)
+		if err != nil {
+			return nil, err
+		}
 	}
-	req.Header.Del("authorization")
-	req.Header.Del("x-api-key")
+	upstreamreq.SetReplayableBody(req, bodyBytes)
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 	req.Header.Set("Content-Type", "application/json")
 	return req, nil
@@ -127,7 +122,7 @@ func finishCompactResponse(c *gin.Context, resp *http.Response, requestBody []by
 	if err := c.Request.Context().Err(); err != nil {
 		return usage, err
 	}
-	respBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), respBody, resp)
+	respBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), respBody)
 	if err != nil {
 		return usage, err
 	}

@@ -154,7 +154,25 @@ func prepareGeminiBody(s *snapshot, body []byte, root gjson.Result) ([]byte, str
 		return nil, "", 0, errors.New("Gemini 上游不是内容生成端点")
 	}
 	s.stream = action == "streamGenerateContent"
-	if cached := root.Get("cachedContent").String(); cached != "" {
+	var cache gjson.Result
+	root.ForEach(func(key, value gjson.Result) bool {
+		switch key.String() {
+		case "cachedContent", "cached_content":
+			if cache.Exists() {
+				err = errors.New("Gemini 保活候选包含多个缓存引用")
+				return false
+			}
+			cache = value
+		}
+		return true
+	})
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if cache.Type != gjson.String && cache.Type != gjson.Null {
+		return nil, "", 0, errors.New("Gemini 缓存引用必须是字符串")
+	}
+	if cached := cache.Str; cached != "" {
 		if !cacheResourceName.MatchString(cached) {
 			return nil, "", 0, errors.New("Gemini 缓存资源名不属于当前 API 的 cachedContents 命名空间")
 		}

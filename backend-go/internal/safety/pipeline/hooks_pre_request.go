@@ -295,7 +295,6 @@ func (h *contentSafetyPreRequestHook) Run(ctx context.Context, metadata HookCont
 	if !ok {
 		return result, nil
 	}
-	prompts := make([]string, 0, 4)
 	segments, err := extractSafetySegments(protocol, root)
 	if err != nil {
 		return result, err
@@ -303,17 +302,15 @@ func (h *contentSafetyPreRequestHook) Run(ctx context.Context, metadata HookCont
 	// JSON 路径在解码前已对完整请求体做过一次全量 ReserveText（见上方
 	// redactionVault 分支），段文本是请求体的子串，无需逐段重复扫描；
 	// vault 为空时全量登记被跳过，仍由 applyContentSafetySegments 逐段补。
-	changed, err := applyContentSafetySegments(ctx, metadata, segments, snapshot, h.recorder, &prompts, segmentsPreReserved)
+	changed, err := applyContentSafetySegments(ctx, metadata, segments, snapshot, h.recorder, segmentsPreReserved)
 	if err != nil {
 		return result, err
 	}
 	if !changed {
-		result.Prompts = prompts
 		return result, nil
 	}
 	if patched, ok := patchChangedSegments(result.RequestBody, segments); ok {
 		result.RequestBody = patched
-		result.Prompts = prompts
 		return result, nil
 	}
 	body, err := codec.MarshalJSONNoEscape(payload)
@@ -321,7 +318,6 @@ func (h *contentSafetyPreRequestHook) Run(ctx context.Context, metadata HookCont
 		return result, fmt.Errorf("序列化内容安全请求体失败: %w", err)
 	}
 	result.RequestBody = body
-	result.Prompts = prompts
 	return result, nil
 }
 

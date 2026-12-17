@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
@@ -26,6 +27,7 @@ func TestReversibleRedactionCoversAllRequestProtocolsAndResponseFields(t *testin
 		{protocol: "chat", body: `{"messages":[{"role":"system","content":"phone 18012345523"},{"role":"assistant","content":"email bot@example.com","tool_calls":[{"index":0,"function":{"name":"connect","arguments":"{\"host\":\"10.0.0.8\"}"}}]},{"role":"tool","name":"connect","content":"postgres://user:p4ssword@10.0.0.9/db"}]}`, secrets: []string{"18012345523", "bot@example.com", "10.0.0.8", "postgres://user:p4ssword@10.0.0.9/db"}},
 		{protocol: "responses", body: `{"instructions":"phone 18012345523","input":[{"role":"assistant","content":"email bot@example.com"},{"type":"function_call","name":"connect","arguments":"{\"host\":\"10.0.0.8\"}"},{"type":"function_call_output","output":"postgres://user:p4ssword@10.0.0.9/db"}]}`, secrets: []string{"18012345523", "bot@example.com", "10.0.0.8", "postgres://user:p4ssword@10.0.0.9/db"}},
 		{protocol: "gemini", body: `{"systemInstruction":{"parts":[{"text":"phone 18012345523"}]},"contents":[{"role":"model","parts":[{"text":"email bot@example.com"}]},{"role":"user","parts":[{"functionCall":{"name":"connect","args":{"host":"10.0.0.8"}}},{"functionResponse":{"name":"connect","response":{"dsn":"postgres://user:p4ssword@10.0.0.9/db"}}}]}]}`, secrets: []string{"18012345523", "bot@example.com", "10.0.0.8", "postgres://user:p4ssword@10.0.0.9/db"}},
+		{protocol: "gemini", body: `{"system_instruction":{"parts":[{"text":"phone 18012345523"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`, secrets: []string{"18012345523"}},
 		{protocol: "images", body: `{"model":"gpt-image-1","prompt":"phone 18012345523 at 10.0.0.8"}`, secrets: []string{"18012345523", "10.0.0.8"}},
 	}
 
@@ -62,10 +64,42 @@ func TestReversibleRedactionCoversAllRequestProtocolsAndResponseFields(t *testin
 			require.NoError(t, err, "读取请求映射仓失败: %v", err)
 			expected := attached.vault.Restore(string(placeholder))
 			response := []byte(`{"text":"` + string(placeholder) + `","tool":{"arguments":"` + string(placeholder) + `"}}`)
-			restored, err := RunAttachedPostResponseHooks(context.Background(), c, response, nil)
+			restored, err := RunAttachedPostResponseHooks(context.Background(), c, response)
 			require.NoError(t, err, "下行还原失败: %v", err)
 			require.False(t, bytes.Contains(restored, placeholder) || strings.Count(string(restored), expected) != 2, "正文与工具参数未精确还原: %s", restored)
 		})
+	}
+}
+
+func TestIPMaskScope_OnlyNewRequestsUseChangedScope(t *testing.T) {
+	manager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	settings := manager.GetSettings()
+	settings.ContentSafety.Enabled = true
+	settings.ContentSafety.SensitiveData.Mode = config.ContentSafetyModeMask
+	settings.ContentSafety.SensitiveInfo.Enabled = true
+	settings.ContentSafety.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRuleIPAddress}
+	require.NoError(t, manager.UpdateSettings(settings))
+	p := NewContentSafetyPipeline(manager)
+	bind := func() *RequestBinding {
+		c := &RequestBinding{Ctx: t.Context()}
+		AttachHookPipeline(c, p, HookContext{APIType: "messages"})
+		t.Cleanup(func() { ClearAttachedSensitiveData(c) })
+		return c
+	}
+	before := bind()
+	settings.ContentSafety.SensitiveInfo.IPMaskScope = config.SensitiveInfoIPMaskScopeAll
+	require.NoError(t, manager.UpdateSettings(settings))
+	after := bind()
+	for _, c := range []*RequestBinding{after, before} {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(`{"messages":[{"role":"user","content":"IP 192.168.1.12"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		require.NoError(t, RunAttachedPreRequestHooks(t.Context(), c, req, "primary", "messages"))
+		data, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		require.Equal(t, c == before, bytes.Contains(data, []byte("192.168.1.12")))
+		require.Equal(t, c == after, bytes.Contains(data, []byte("MASKED_")))
 	}
 }
 
@@ -121,13 +155,14 @@ func TestPersistentRedaction_ModeChangeUsesRequestSnapshot(t *testing.T) {
 			// 全新 Vault 只能从数据库找回原文，避免只验证同请求内存映射。
 			restored := store.NewScopedVault(context.Background(), "test-session", nil).Restore(placeholder)
 			require.Equal(t, "18012345523", restored)
-			response, err := RunAttachedPostResponseHooks(context.Background(), tc.ctx, []byte(`{"text":"`+placeholder+`"}`), nil)
+			response, err := RunAttachedPostResponseHooks(context.Background(), tc.ctx, []byte(`{"text":"`+placeholder+`"}`))
 			require.NoError(t, err)
 			require.Contains(t, string(response), "18012345523")
 			attached, err := attachedPipelineFromContext(tc.ctx)
 			require.NoError(t, err)
 			require.NoError(t, ensureAttachedStreamScanner(attached))
-			require.Equal(t, config.ContentSafetyModeMask, attached.streamMaskMode)
+			require.NotNil(t, attached.responsePolicy)
+			require.Equal(t, config.ContentSafetyModeMask, attached.responsePolicy.settings.SensitiveData.Mode)
 		})
 	}
 }

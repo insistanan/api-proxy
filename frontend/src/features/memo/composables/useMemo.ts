@@ -3,7 +3,7 @@ import { memoApi } from '@/api/memo'
 import { useMemoStore } from '@/features/memo/stores/memo'
 import { statusFor } from '@/features/memo/status'
 import { useAuthStore } from '@/shared/stores/auth'
-import { apiErrorText } from '@/shared/services/http'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useToast } from '@/shared/composables/useToast'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { MemoEntry, MemoStatus } from '@/types/memo'
@@ -15,6 +15,7 @@ export function useMemo() {
     section = ref('all'),
     loading = ref(false),
     busy = ref(false),
+    reloadRequired = ref(false),
     error = ref('')
   const { showToast } = useToast()
   const reads = useLatestLoad(loading),
@@ -26,6 +27,7 @@ export function useMemo() {
       writes.invalidate()
       search.value = ''
       section.value = 'all'
+      reloadRequired.value = false
       error.value = ''
     },
     { flush: 'sync' }
@@ -70,26 +72,51 @@ export function useMemo() {
       memoApi.list,
       entries => {
         store.entries = entries
+        reloadRequired.value = false
       },
       cause => {
+        reloadRequired.value = true
         error.value = apiErrorText(cause)
       }
     )
   }
-  function mutate<T>(action: (signal: AbortSignal) => Promise<T>, apply: (result: T) => void) {
-    if (busy.value || loading.value || !auth.isAuthenticated) return
+  async function mutate<T>(
+    action: (signal: AbortSignal) => Promise<T>,
+    apply: (result: T) => void,
+    onCommittedError?: () => void
+  ) {
+    if (busy.value || loading.value || reloadRequired.value || !auth.isAuthenticated) return
+    const generation = auth.generation
+    let committed = false
     error.value = ''
-    return writes.run(action, apply, cause => {
+    await writes.run(action, apply, cause => {
       error.value = apiErrorText(cause)
+      if (cause instanceof ApiError && cause.committed) {
+        committed = true
+        onCommittedError?.()
+      }
     })
+    if (!committed || !auth.isAuthenticated || generation !== auth.generation) return
+    // 收尾警告不影响列表展示。只有重读失败时才要求刷新后再编辑。
+    await reads.run(
+      memoApi.list,
+      entries => {
+        store.entries = entries
+      },
+      reloadCause => {
+        reloadRequired.value = true
+        error.value += `；重新读取列表失败：${apiErrorText(reloadCause)}，请手动刷新`
+      }
+    )
   }
-  async function remove(entry: MemoEntry) {
-    await mutate(
+  function remove(entry: MemoEntry) {
+    return mutate(
       signal => memoApi.remove(entry, signal),
       () => {
         store.remove(entry.id)
         showToast('卡片已删除', 'success')
-      }
+      },
+      () => store.remove(entry.id)
     )
   }
   async function changeStatus(entry: MemoEntry, status: MemoStatus) {
@@ -109,5 +136,19 @@ export function useMemo() {
     )
   }
   onMounted(load)
-  return { store, search, section, loading, busy, error, categories, filtered, count, load, remove, changeStatus }
+  return {
+    store,
+    search,
+    section,
+    loading,
+    busy,
+    error,
+    reloadRequired,
+    categories,
+    filtered,
+    count,
+    load,
+    remove,
+    changeStatus
+  }
 }

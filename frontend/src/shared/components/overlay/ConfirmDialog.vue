@@ -4,6 +4,7 @@
       <DialogTitle as="h2" class="ui-card-title shrink-0 px-4 pt-4 text-base font-semibold">{{ title }}</DialogTitle>
       <div class="p-4 confirm-dialog__message [overflow-wrap:anywhere]">{{ message }}</div>
       <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+        <slot name="secondary"></slot>
         <span class="flex-1"></span>
         <UiButton variant="text" autofocus :disabled="loading" @click="open = false">{{ cancelText }}</UiButton>
         <UiButton :color="confirmColor" :loading="loading" @click="emit('confirm')">{{ confirmText }}</UiButton>

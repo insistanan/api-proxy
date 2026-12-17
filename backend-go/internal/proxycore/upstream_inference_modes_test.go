@@ -1,6 +1,7 @@
 package proxycore
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -8,9 +9,37 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
+
+func TestUpstreamAttempt_AntigravityKeepsVersionAndClientCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+		ServiceType: "responses", ClientIdentityMode: config.ClientIdentityAntigravity, StreamMode: "stream",
+	}}
+	attempt := UpstreamAttempt{
+		Context: newAttemptTestContext(ctx), Kind: "responses", APIType: "responses", SkipVisionLayer: true,
+		BuildRequest: func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error) {
+			req, err := http.NewRequest(http.MethodPost, "https://example.test/v1/responses", nil)
+			require.NoError(t, err)
+			body, err := upstreamreq.ApplyDisguisedIdentity(req, []byte(`{"input":"hello"}`), upstreamreq.IdentityKindAntigravity, upstreamreq.BodyFormatResponses, false)
+			require.NoError(t, err)
+			upstreamreq.SetReplayableBody(req, body)
+			return req, nil
+		},
+	}
+	req, stage, err := attempt.buildPreparedAttemptRequest(up, "fixture")
+	require.NoError(t, err, stage)
+	defer req.Body.Close()
+	require.Equal(t, "text/event-stream", req.Header.Get("Accept"))
+	require.NotZero(t, upstreamreq.AntigravityVersionFromContext(req.Context()))
+	require.Zero(t, upstreamreq.AntigravityVersionFromContext(attempt.Context.Request.Context()))
+	cancel()
+	require.ErrorIs(t, req.Context().Err(), context.Canceled)
+}
 
 func TestInferenceModes_InheritSkipsBody(t *testing.T) {
 	for _, service := range []string{"responses", "claude", "gemini", "openai"} {

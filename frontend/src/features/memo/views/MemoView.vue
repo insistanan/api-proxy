@@ -11,14 +11,14 @@
         <UiButton
           prepend-icon="mdi-text"
           variant="outlined"
-          :disabled="loading || busy || !!error"
+          :disabled="loading || busy || reloadRequired"
           @click="edit(null, 'text')"
           >写点什么</UiButton
         >
         <UiButton
           prepend-icon="mdi-plus"
           color="primary"
-          :disabled="loading || busy || !!error"
+          :disabled="loading || busy || reloadRequired"
           @click="edit(null, 'todo')"
           >新建待办</UiButton
         >
@@ -83,12 +83,12 @@
         <div class="flex items-center justify-between text-xs text-muted-foreground">
           <span role="status">{{ filtered.length }} 张卡片</span><span>最近更新在前</span>
         </div>
-        <UiAlert v-if="error" type="error"
+        <UiAlert v-if="error" :type="reloadRequired ? 'error' : 'warning'"
           >{{ error }}
           <UiButton size="small" variant="text" :disabled="busy || loading" @click="load">重新加载</UiButton></UiAlert
         >
         <p v-if="loading" role="status" class="py-12 text-center text-sm text-muted-foreground">正在加载备忘录…</p>
-        <template v-else-if="!error">
+        <template v-else-if="!reloadRequired">
           <div v-if="pageEntries.length" class="grid items-start gap-4 xl:grid-cols-2 2xl:grid-cols-3">
             <MemoCard
               v-for="entry in pageEntries"
@@ -154,6 +154,7 @@ const {
   loading,
   busy,
   error,
+  reloadRequired,
   categories,
   filtered: matched,
   count,

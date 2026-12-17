@@ -9,7 +9,6 @@ import (
 	"insistanan/api-proxy/internal/storage/logger"
 	"log"
 	"net/http"
-	"time"
 )
 
 type compactionSourceTarget struct {
@@ -118,7 +117,9 @@ func ResolveCompactionSource(c *ProxyContext, cfg *config.ConfigManager, sch *sc
 }
 
 // 独立原生压缩复用已有会话及来源渠道，不增加对话轮次。
-func runIndependentCompactionRequest(c *ProxyContext, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec ProtocolSpec, body []byte, model string, stream bool, start time.Time) {
+func runIndependentCompactionRequest(req protocolRequest) {
+	c, env, cfg, sch, spec := req.c, req.envCfg, req.cfgManager, req.channelScheduler, req.spec
+	body, model, stream := req.bodyBytes, req.model, req.stream
 	identity, err := ResolveConversationIdentity(c, body)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_REQUEST_BODY"})
@@ -168,11 +169,12 @@ func runIndependentCompactionRequest(c *ProxyContext, env *config.EnvConfig, cfg
 	if preferred, ok := sch.GetPreferredBaseURL(conversationID); ok {
 		urls = scheduler.PreferBaseURLInResults(urls, preferred)
 	}
-	attempt := buildProtocolAttempt(c, env, cfg, sch, spec, body, model, stream, "", up, selection.ChannelIndex, start,
-		urls, spec.Kind, nil, nil, false)
-	attempt.Permit, attempt.SkipVisionLayer = selection.Permit, true
+	// 独立压缩仅复用来源渠道，尝试不增加对话轮次。
+	req.bodyBytes = body
+	attempt := req.buildProtocolAttempt(selection, urls)
+	attempt.SkipVisionLayer = true
 	result := attempt.TryWithModelMappingFailover()
-	recordChannelHealth(sch, spec.Kind, selection.ChannelIndex, result.Health, true, spec.LogName, selection.Permit)
+	recordChannelHealth(sch, spec.Kind, selection.ChannelIndex, result.Health, result.Attempted, spec.LogName, selection.Permit)
 	if !result.Handled && !c.Writer.Written() {
 		HandleAllKeysFailed(c, false, result.FailoverError, result.LastError, spec.LogName)
 	}
@@ -195,8 +197,8 @@ func (a UpstreamAttempt) prepareCompactionAttempt() (UpstreamAttempt, error) {
 		}
 		model = source.model
 	} else {
-		_, channels := config.ResolveUpstreamModelTargets(a.RequestedModel, a.Upstream)
-		if len(channels) > 0 && channels[0] != "" {
+		targets := config.ResolveUpstreamModelTargets(a.RequestedModel, a.Upstream)
+		if len(targets) > 0 && targets[0].ChannelID != "" {
 			return a, fmt.Errorf("原生压缩不能使用跨渠道模型映射")
 		}
 		model = config.ResolveUpstreamModel(a.RequestedModel, a.Upstream)

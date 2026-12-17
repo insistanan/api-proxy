@@ -29,6 +29,5 @@ func (c *Controller) acquireBackground(ctx context.Context, id Identity) (*Lease
 	if state.running != 0 || len(state.queue) != 0 || time.Now().Before(state.cooldown) {
 		return nil, 0, ErrBackgroundBusy
 	}
-	state.running++
-	return &Lease{controller: c, id: id, state: state}, 0, nil
+	return c.grantLocked(id, state), 0, nil
 }

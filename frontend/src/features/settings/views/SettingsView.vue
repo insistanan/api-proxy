@@ -162,11 +162,14 @@
 
           <ContentSafetySettingsSection
             v-else
-            v-model="contentSafety"
+            v-model="contentSafetyEditor.contentSafety.value"
             :saving="saving"
-            :dirty="contentSafetyDirty"
-            :notice="safetyNotice"
-            @save="saveContentSafetySettings"
+            :dirty="contentSafetyEditor.dirty.value"
+            :notice="contentSafetyEditor.notice.value"
+            :conflict="contentSafetyEditor.conflict.value"
+            @save="contentSafetyEditor.saveContentSafetySettings"
+            @adopt-server="contentSafetyEditor.adoptServerSettings"
+            @refresh-conflict="contentSafetyEditor.refreshConflictSnapshot"
           />
         </template>
       </div>
@@ -190,7 +193,6 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { validateProxyUrl } from '@/shared/utils/proxyUrl'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
-import type { ContentSafetySettings } from '@/types'
 import { settingsApi } from '@/api/settings'
 
 import GatewaySettingsSection from '@/features/settings/components/GatewaySettingsSection.vue'
@@ -213,11 +215,7 @@ import { useScheduleSettings } from '@/features/settings/composables/useSchedule
 import ExtensionsSettingsSection from '@/features/settings/components/ExtensionsSettingsSection.vue'
 import { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 import ContentSafetySettingsSection from '@/features/settings/components/ContentSafetySettingsSection.vue'
-import {
-  defaultContentSafety,
-  normalizeContentSafety,
-  validateContentSafetyForSave
-} from '@/features/settings/utils/contentSafetyForm'
+import { useContentSafetySettings } from '@/features/settings/composables/useContentSafetySettings'
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
@@ -275,6 +273,7 @@ const promptsEditor = usePromptSettings(saving, reloadRequired)
 const modelSuggestionsEditor = useModelSuggestions(saving)
 const scheduleEditor = useScheduleSettings(saving, reloadRequired)
 const extensionsEditor = useExtensionsSettings(saving, reloadRequired)
+const contentSafetyEditor = useContentSafetySettings(saving, reloadRequired, () => loading.value)
 
 watch(
   activeSection,
@@ -291,10 +290,7 @@ const proxyEnabled = ref(false)
 const proxyUrl = ref('')
 const savedProxyUrl = ref('')
 const savedProxyEnabled = ref(false)
-const contentSafety = ref<ContentSafetySettings>(defaultContentSafety())
-const savedContentSafety = ref(JSON.stringify(contentSafety.value))
 const notice = ref<Notice>(null)
-const safetyNotice = ref<Notice>(null)
 const exporting = ref(false)
 const exportNotice = ref<Notice>(null)
 
@@ -321,13 +317,12 @@ const normalizedProxyUrl = computed(() => {
 const networkDirty = computed(
   () => proxyEnabled.value !== savedProxyEnabled.value || normalizedProxyUrl.value !== savedProxyUrl.value
 )
-const contentSafetyDirty = computed(() => JSON.stringify(contentSafety.value) !== savedContentSafety.value)
 const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   appearance: false,
   export: false,
   network: networkDirty.value,
   gateway: gatewayEditor.gatewayDirty.value,
-  'content-safety': contentSafetyDirty.value,
+  'content-safety': contentSafetyEditor.dirty.value,
   disguise: disguiseEditor.disguiseDirty.value,
   prompts: promptsEditor.promptsDirty.value,
   'model-suggestions': modelSuggestionsEditor.dirty.value,
@@ -369,11 +364,6 @@ function applyNetwork(url: string, enabled: boolean) {
   proxyEnabled.value = enabled
 }
 
-function applyContentSafety(saved: ContentSafetySettings) {
-  contentSafety.value = normalizeContentSafety(saved)
-  savedContentSafety.value = JSON.stringify(contentSafety.value)
-}
-
 const loadSettings = async () => {
   if (saving.value || loading.value) return
   loading.value = true
@@ -385,7 +375,7 @@ const loadSettings = async () => {
     gatewayEditor.applySaved(settings.gateway)
     applyNetwork(settings.network?.upstreamProxyUrl?.trim() || '', settings.network?.upstreamProxyEnabled ?? false)
     globalAIEditor.applySaved(settings.ai)
-    applyContentSafety(settings.contentSafety)
+    contentSafetyEditor.applySaved(settings.contentSafety, settings.contentSafetyRevision)
     if (!settings.disguise) throw new Error('服务端未返回伪装设置，请确认后端版本')
     disguiseEditor.applySaved(settings.disguise)
     await disguiseEditor.loadDisguiseStatus()
@@ -406,7 +396,7 @@ const loadSettings = async () => {
       if (scheduleEditor.error.value) throw new Error(scheduleEditor.error.value)
     }
     notice.value = null
-    safetyNotice.value = null
+    contentSafetyEditor.notice.value = null
     reloadRequired.value = false
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '加载设置失败'
@@ -436,34 +426,6 @@ const saveNetworkSettings = settingsSaver(
     )
     applyNetwork(saved.upstreamProxyUrl.trim(), saved.upstreamProxyEnabled)
     notice.value = { type: 'success', message: '网络设置已保存' }
-  },
-  () => loading.value
-)
-
-const saveContentSafetySettings = settingsSaver(
-  saving,
-  reloadRequired,
-  safetyNotice
-)(
-  async () => {
-    const settingsToSave = normalizeContentSafety(contentSafety.value)
-    settingsToSave.dangerousCmd.aiGate.model = settingsToSave.dangerousCmd.aiGate.model?.trim() ?? ''
-    if (settingsToSave.enabled) settingsToSave.sensitiveWord.enabled = false
-    const validationError = validateContentSafetyForSave(settingsToSave)
-    if (validationError) {
-      safetyNotice.value = { type: 'error', message: validationError }
-      return
-    }
-    const saved = await updateSettingsSection('contentSafety', settingsToSave, '内容安全')
-    applyContentSafety(saved)
-    window.dispatchEvent(
-      new CustomEvent('gate-config-changed', {
-        detail: {
-          enabled: Boolean(saved.enabled && saved.dangerousCmd?.enabled && saved.dangerousCmd?.aiGate?.enabled)
-        }
-      })
-    )
-    safetyNotice.value = { type: 'success', message: '内容安全设置已保存' }
   },
   () => loading.value
 )

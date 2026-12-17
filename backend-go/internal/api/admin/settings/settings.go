@@ -36,16 +36,25 @@ func ExportConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 // GetSettings 获取可由管理界面维护的全局设置。
 func GetSettings(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		effective := cfgManager.GetSettings()
+		revision, err := config.ContentSafetyFingerprint(effective.ContentSafety)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusOK, struct {
 			config.SettingsConfig
-			ConfigReload config.ConfigReloadStatus `json:"configReload"`
-		}{cfgManager.GetSettings(), cfgManager.GetReloadStatus()})
+			ConfigReload          config.ConfigReloadStatus `json:"configReload"`
+			ContentSafetyRevision string                    `json:"contentSafetyRevision"`
+		}{effective, cfgManager.GetReloadStatus(), revision})
 	}
 }
 
 // UpdateSettings 更新管理界面开放的全局设置。未提交的设置分类保持原值。
 func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		var patch config.SettingsPatch
 		if !common.BindJSON(c, &patch, "无效的设置参数") {
 			return
@@ -101,7 +110,16 @@ func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsA
 			common.WriteSaveError(c, "保存全局设置失败", err)
 			return
 		}
-		c.JSON(http.StatusOK, cfgManager.GetSettings())
+		effective := cfgManager.GetSettings()
+		revision, err := config.ContentSafetyFingerprint(effective.ContentSafety)
+		if err != nil {
+			common.WriteSaveError(c, "获取生效设置失败", &atomicfile.CommittedError{Phase: "content_safety_revision", Err: err})
+			return
+		}
+		c.JSON(http.StatusOK, struct {
+			config.SettingsConfig
+			ContentSafetyRevision string `json:"contentSafetyRevision"`
+		}{effective, revision})
 	}
 }
 
@@ -163,19 +181,19 @@ func GetClientDisguise(cfgManager *config.ConfigManager, syncer *clients.Disguis
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "版本同步任务未初始化"})
 			return
 		}
-		effClaude, effCodex, effAntigravity, effOpenCode, latClaude, latCodex, latAntigravity, latOpenCode := upstreamreq.GetEffectiveDisguiseVersions()
+		versions := upstreamreq.GetDisguiseVersionsSnapshot()
 		status := syncer.Status()
 		identities := cfgManager.ClientDisguiseByProtocolSnapshot()
 		c.JSON(http.StatusOK, gin.H{
 			"identitiesByProtocol":        identities,
-			"effectiveClaudeVersion":      effClaude,
-			"effectiveCodexVersion":       effCodex,
-			"effectiveAntigravityVersion": effAntigravity,
-			"effectiveOpenCodeVersion":    effOpenCode,
-			"latestClaudeVersion":         latClaude,
-			"latestCodexVersion":          latCodex,
-			"latestAntigravityVersion":    latAntigravity,
-			"latestOpenCodeVersion":       latOpenCode,
+			"effectiveClaudeVersion":      versions.EffectiveClaude,
+			"effectiveCodexVersion":       versions.EffectiveCodex,
+			"effectiveAntigravityVersion": versions.EffectiveAntigravity,
+			"effectiveOpenCodeVersion":    versions.EffectiveOpenCode,
+			"latestClaudeVersion":         versions.LatestClaude,
+			"latestCodexVersion":          versions.LatestCodex,
+			"latestAntigravityVersion":    versions.LatestAntigravity,
+			"latestOpenCodeVersion":       versions.LatestOpenCode,
 			"antigravityPrompt":           upstreamreq.AntigravityIdentityStatus(),
 			"customIdentityPatterns":      cfgManager.GetSettings().Disguise.IdentityPatterns,
 			"builtinIdentityPatterns":     upstreamreq.BuiltinIdentityPatterns(),

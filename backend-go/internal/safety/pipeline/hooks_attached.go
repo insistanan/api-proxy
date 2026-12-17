@@ -35,14 +35,9 @@ type attachedHookPipeline struct {
 	// allowedCommands 记录本请求中已放行的完整命令身份（streamMu 保护），
 	// 避免同一完整脚本的多条规则重复送审和注册否决窗口。
 	allowedCommands map[string]struct{}
-	// streamCredential / streamMaskMode 在流式扫描器初始化时从配置快照固化
-	//（streamMu 保护）。流式生命周期内配置热重载不再生效——与 stream 扫描器
-	// 同一约定；换来的是凭据扫描不再逐 chunk 取配置快照（深拷贝 + DeepEqual）。
-	streamCredential *sensitive.CredentialDetector
-	streamAllow      allowlistIndex
-	streamMaskMode   string
-	streamSettings   config.ContentSafetyConfig
-	streamDetector   *sensitive.CmdDetector
+	// responsePolicy 在流式扫描器初始化时从固定修订的响应安全快照固化（streamMu 保护），
+	// 与非流式路径共用同一只读策略对象，覆盖危险命令和凭据两类职责。
+	responsePolicy *responseSafetySnapshot
 	// preRequestMu 保护 preRequestCache：同一请求的请求前钩子在一次代理里
 	// 会执行多次（入口 + vision 层前后 + 故障转移重试），按输入体指纹缓存
 	// 处理结果，重复执行直接复用，避免多次 JSON 解析与全量正则扫描。
@@ -221,30 +216,23 @@ func NewContentSafetyPipelineWithMappingStore(cfgManager *config.ConfigManager, 
 	return pipeline
 }
 
-// RunAttachedPostResponseHooks 在协议将非流式响应写回客户端前执行响应 Hook。
-func RunAttachedPostResponseHooks(ctx context.Context, c requestContextGetter, body []byte, response *http.Response) ([]byte, error) {
-	if c == nil {
-		return body, nil
+// RunAttachedPostResponseHooks 在非流式响应交付前检查并还原正文，失败时不返回可交付内容。
+func RunAttachedPostResponseHooks(ctx context.Context, c requestContextGetter, body []byte) ([]byte, error) {
+	attached, err := attachedPipelineFromContext(c)
+	if err != nil {
+		return nil, wrapContentSafetyHookError(err)
 	}
-	value, exists := c.Get(contentSafetyPipelineKey)
-	if !exists || value == nil {
+	if attached == nil {
 		return body, nil
-	}
-	attached, ok := value.(*attachedHookPipeline)
-	if !ok || attached == nil || attached.pipeline == nil {
-		return body, wrapContentSafetyHookError(fmt.Errorf("内容安全管道绑定数据无效"))
 	}
 	metadata := attached.currentMetadata()
-	result, err := attached.pipeline.RunPostResponse(ctx, metadata, HookResult{
-		ResponseBody:     body,
-		UpstreamResponse: response,
-	})
+	result, err := attached.pipeline.RunPostResponse(ctx, metadata, HookResult{ResponseBody: body})
 	if err != nil {
-		return body, wrapContentSafetyHookError(attached.recordContentSafetyError(ctx, metadata, err))
+		return nil, wrapContentSafetyHookError(attached.recordContentSafetyError(ctx, metadata, err))
 	}
 	restored, err := RestoreAttachedResponseBody(c, result.ResponseBody)
 	if err != nil {
-		return body, wrapContentSafetyHookError(err)
+		return nil, wrapContentSafetyHookError(err)
 	}
 	return restored, nil
 }
@@ -305,6 +293,18 @@ func AssignAttachedConversation(ctx context.Context, c requestContextGetter, con
 	return nil
 }
 
+// resetStreamAttemptLocked 清理单次上游流式尝试的缓冲、扫描器与策略引用（调用方持有 streamMu）。
+func (a *attachedHookPipeline) resetStreamAttemptLocked() {
+	a.restorers = nil
+	a.restorePending = nil
+	a.restoreErr = nil
+	a.toolArgs = nil
+	a.toolDelivery = nil
+	a.stream = nil
+	a.responsePolicy = nil
+	a.allowedCommands = nil
+}
+
 // ClearAttachedSensitiveData 在请求统一退出路径释放明文映射和流式还原状态。
 func ClearAttachedSensitiveData(c requestContextGetter) {
 	attached, err := attachedPipelineFromContext(c)
@@ -315,17 +315,7 @@ func ClearAttachedSensitiveData(c requestContextGetter) {
 		attached.lifecycleCancel()
 	}
 	attached.streamMu.Lock()
-	attached.restorers = nil
-	attached.restorePending = nil
-	attached.restoreErr = nil
-	attached.toolArgs = nil
-	attached.toolDelivery = nil
-	attached.stream = nil
-	attached.streamCredential = nil
-	attached.streamMaskMode = ""
-	attached.streamSettings = config.ContentSafetyConfig{}
-	attached.streamDetector = nil
-	attached.allowedCommands = nil
+	attached.resetStreamAttemptLocked()
 	attached.streamMu.Unlock()
 	attached.preRequestMu.Lock()
 	attached.preRequestCache = nil
@@ -343,15 +333,7 @@ func ResetAttachedStreamRestoration(c requestContextGetter) error {
 		return err
 	}
 	attached.streamMu.Lock()
-	attached.restorers = nil
-	attached.restorePending = nil
-	attached.restoreErr = nil
-	attached.toolArgs = nil
-	attached.toolDelivery = nil
-	attached.stream = nil
-	attached.streamDetector = nil
-	attached.streamCredential = nil
-	attached.allowedCommands = nil
+	attached.resetStreamAttemptLocked()
 	attached.streamMu.Unlock()
 	return nil
 }
@@ -379,18 +361,23 @@ func (a *attachedHookPipeline) recordContentSafetyError(ctx context.Context, met
 	ctx, cancel := context.WithTimeout(ctx, gateStoreTimeout)
 	defer cancel()
 	_, recordErr := a.pipeline.blockedLogRecorder.Record(ctx, sensitive.BlockedLog{
-		APIType:        metadata.APIType,
-		BlockType:      safetyErr.BlockType,
-		RuleName:       safetyErr.RuleName,
-		PromptSnippet:  safetyErr.Snippet,
-		Command:        safetyErr.Command,
-		CommandHash:    safetyErr.CommandHash,
-		MaskRef:        safetyErr.MaskRef,
-		ChannelName:    metadata.ChannelName,
-		Model:          metadata.Model,
-		RequestID:      metadata.RequestID,
-		ConversationID: metadata.ConversationID,
-		AIReview:       safetyErr.AIReview,
+		APIType:          metadata.APIType,
+		BlockType:        safetyErr.BlockType,
+		RuleName:         safetyErr.RuleName,
+		PromptSnippet:    safetyErr.Snippet,
+		Command:          safetyErr.Command,
+		CommandHash:      safetyErr.CommandHash,
+		Stage:            safetyErr.Stage,
+		ConfigMode:       safetyErr.ConfigMode,
+		ActualAction:     sensitive.BlockedLogActionBlocked,
+		MaskRef:          safetyErr.MaskRef,
+		MaskRefKind:      sensitive.RevealRefKind(safetyErr.MaskRef),
+		MaskRefTruncated: safetyErr.MaskRefTruncated,
+		ChannelName:      metadata.ChannelName,
+		Model:            metadata.Model,
+		RequestID:        metadata.RequestID,
+		ConversationID:   metadata.ConversationID,
+		AIReview:         safetyErr.AIReview,
 	})
 	if recordErr == nil {
 		safetyErr.audited = true

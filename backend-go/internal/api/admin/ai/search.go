@@ -3,7 +3,7 @@ package ai
 import (
 	"context"
 	"crypto/rand"
-
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/aisearch"
@@ -100,17 +101,17 @@ func (s *Service) resolve(v *aisearch.Source) (*aisearch.Source, error) {
 	if requested == "" {
 		requested = strings.TrimSpace(v.Model)
 	}
-	models, channels := config.ResolveUpstreamModelTargets(requested, up)
-	if len(models) == 0 {
+	targets := config.ResolveUpstreamModelTargets(requested, up)
+	if len(targets) == 0 {
 		return nil, fmt.Errorf("请指定向量模型")
 	}
-	if channels[0] != "" && channels[0] != up.ID {
+	if targets[0].ChannelID != "" && targets[0].ChannelID != up.ID {
 		return nil, fmt.Errorf("此映射指向其他渠道，请直接选择目标向量渠道")
 	}
 	if config.GetChannelStatus(up) != config.ChannelStatusActive || !up.HasEnabledConnections() {
 		return nil, fmt.Errorf("所选向量渠道不可用")
 	}
-	model := strings.TrimSpace(models[0])
+	model := strings.TrimSpace(targets[0].Model)
 	if model == "" || len(model) > 256 || strings.ContainsAny(model, "*?\n\r") {
 		return nil, fmt.Errorf("请指定向量模型")
 	}
@@ -292,6 +293,39 @@ func (s *Service) action(c *gin.Context) {
 	s.startLocked(a, prefs)
 	c.JSON(202, s.job)
 }
+
+type runStep uint8
+
+const (
+	runStepNone runStep = iota
+	runStepModelInstalled
+	runStepModelEnabled
+)
+
+func unfinishedStage(actionName string, completed runStep, cancelled bool) string {
+	outcome := "失败"
+	if cancelled {
+		outcome = "已取消"
+	}
+	switch actionName {
+	case "save", "build":
+		return "设置已保存，索引更新" + outcome
+	case "install":
+		switch completed {
+		case runStepModelEnabled:
+			return "已启用模型，索引更新" + outcome
+		case runStepModelInstalled:
+			return "已安装模型，启用" + outcome
+		default:
+			return "模型安装" + outcome
+		}
+	case "incremental":
+		return "增量索引更新" + outcome
+	default:
+		return "索引重建" + outcome
+	}
+}
+
 func (s *Service) startLocked(a action, prefs aisearch.Settings) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.pending = nil
@@ -310,25 +344,17 @@ func (s *Service) startLocked(a action, prefs aisearch.Settings) {
 			defer s.mu.Unlock()
 			s.job.Stage, s.job.Current, s.job.Total = stage, n, t
 		}
-		err := s.run(ctx, a, prefs, report)
+		completed, err := s.run(ctx, a, prefs, report)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.cancel = nil
 		s.job.Running = false
 		if err != nil {
 			s.pending = nil
-			if ctx.Err() != nil {
-				s.job.Stage = "已取消"
-			} else {
+			cancelled := ctx.Err() != nil && errors.Is(err, context.Canceled)
+			s.job.Stage = unfinishedStage(a.Action, completed, cancelled)
+			if !cancelled {
 				s.job.Error = sensitive.RedactAuditText(err.Error())
-				if a.Action == "install" && (s.job.Stage == "更新全文索引" || strings.HasPrefix(s.job.Stage, "向量索引")) {
-					s.job.Stage = "已启用模型，索引更新失败"
-				} else {
-					s.job.Stage = "任务失败"
-				}
-				if a.Action == "save" || a.Action == "build" {
-					s.job.Stage = "设置已保存，索引更新失败"
-				}
 			}
 		} else {
 			s.job.Stage = "已完成"
@@ -338,40 +364,43 @@ func (s *Service) startLocked(a action, prefs aisearch.Settings) {
 		}
 	}()
 }
-func (s *Service) run(ctx context.Context, a action, prefs aisearch.Settings, report localembed.Progress) error {
+func (s *Service) run(ctx context.Context, a action, prefs aisearch.Settings, report localembed.Progress) (runStep, error) {
+	completed := runStepNone
 	if a.Action == "install" {
 		if err := s.local.Install(ctx, a.ID, a.Mirror, report); err != nil {
-			return err
+			return completed, err
 		}
+		completed = runStepModelInstalled
 		src, err := s.resolve(&aisearch.Source{Channel: "local", Model: a.ID})
 		if err != nil {
-			return err
+			return completed, err
 		}
 		prefs.Source = src
 		prefs.Disabled = false
 		if err = s.store.Save(ctx, prefs); err != nil {
-			return fmt.Errorf("模型已安装，启用失败：%w", err)
+			return completed, fmt.Errorf("模型已安装，启用失败：%w", err)
 		}
+		completed = runStepModelEnabled
 		report("模型已启用", 0, 0)
 	}
 	if a.Action != "incremental" {
 		report("更新全文索引", 0, 0)
 		for _, scope := range []string{"Skills", "提示词", "备忘录"} {
 			if _, err := s.sync(ctx, scope, nil, a.Action == "full"); err != nil {
-				return err
+				return completed, err
 			}
 		}
 		if a.Action == "full" {
 			s.syncMu.Lock()
 			defer s.syncMu.Unlock()
-			return s.store.RebuildMCP(ctx)
+			return completed, s.store.RebuildMCP(ctx)
 		}
 	}
 	src, err := s.active(prefs)
 	if err != nil || src == nil {
-		return err
+		return completed, err
 	}
-	return s.store.Build(ctx, *src, a.Action == "build", func(n, t int) { report("向量索引 · "+src.Name+" / "+src.Model, int64(n), int64(t)) }, a.ids...)
+	return completed, s.store.Build(ctx, *src, a.Action == "build", func(n, t int) { report("向量索引 · "+src.Name+" / "+src.Model, int64(n), int64(t)) }, a.ids...)
 }
 func (s *Service) sync(ctx context.Context, scope string, items []aisearch.Item, force bool) ([]int64, error) {
 	s.syncMu.Lock()

@@ -24,6 +24,7 @@ type allKeysRunner struct {
 	capabilities   upstreamCapabilityState
 	failover       upstreamFailoverState
 	forceProbeMode bool
+	attempted      bool
 	release        func()
 }
 
@@ -59,7 +60,12 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 		return result
 	}
 	defer runner.release()
+	result = runner.runCandidates()
+	result.Attempted = runner.attempted
+	return result
+}
 
+func (runner *allKeysRunner) runCandidates() UpstreamAttemptResult {
 	for urlIdx, urlResult := range runner.URLResults {
 		if result, done := runner.runURL(urlIdx, urlResult); done {
 			return result
@@ -76,20 +82,14 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 // newAllKeysRunner 完成预检、准入和探测模式判定。
 // 返回的 ok=false 表示已有最终结果，调用方直接返回。
 func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult, bool) {
-
-	preflight, valid, err := a.prepareAllKeys()
+	proxyURL, err := a.prepareAllKeys()
 	if err != nil {
-		// 本地配置错误（如代理解析失败）：中性结束，显式返回内部错误。
 		return nil, UpstreamAttemptResult{LastError: err, Health: channelHealthNeutral}, false
-	}
-	if !valid {
-		// 没有可尝试的候选（无 Key / 缺回调等）：不产生渠道健康结论。
-		return nil, UpstreamAttemptResult{}, false
 	}
 
 	runner := &allKeysRunner{
 		UpstreamAttempt: a,
-		proxyURL:        preflight.proxyURL,
+		proxyURL:        proxyURL,
 		failover:        newUpstreamFailoverState(),
 		capabilities:    newUpstreamCapabilityState(a.Upstream),
 	}
@@ -143,10 +143,13 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 		attemptStart := time.Now()
 
 		apiKey, err := r.NextAPIKey(&keySelection, retryState.FailedKeys())
+		if cancelErr := r.Context.Request.Context().Err(); cancelErr != nil {
+			return handledNeutral(cancelErr), true
+		}
 		if err != nil {
-			// 候选选取耗尽不能覆盖已记录的具体失败原因（本地容量、构建请求等）。
-			if r.failover.lastError == nil {
-				r.failover.lastError = err
+			// 尚未选出候选时保留选取错误，后续耗尽不能覆盖具体的失败原因。
+			if !r.attempted && r.failover.preparationErr == nil {
+				r.failover.preparationErr = err
 			}
 			break // 当前 BaseURL 没有可用 Key，尝试下一个 BaseURL
 		}
@@ -160,16 +163,27 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 			log.Printf("[%s-Circuit] 跳过熔断中的 Key: %s", r.APIType, codec.MaskAPIKey(apiKey))
 			continue
 		}
+		// 模型和渠道轮换也可能再次选中已限流的组合。首次请求仍只在发送时准入。
+		if r.Context.State.sawRateLimit && r.ConfigManager.RetryCooldown(r.Context.Request.Context(), &keySelection, apiKey).ExceedsBudget {
+			skipLocalAdmissionCandidate(upstreamcontrol.ErrCooldown, &r.failover, retryState, apiKey)
+			log.Printf("[%s-RateLimit] 冷却超过剩余等待预算，跳过请求构建", r.APIType)
+			continue
+		}
 		if r.EnvConfig.ShouldLog("info") {
 			log.Printf("[%s-Key] 使用API密钥: %s (BaseURL %d/%d, 尝试 %d/%d)",
 				r.APIType, codec.MaskAPIKey(apiKey), urlIdx+1, len(r.URLResults), attempt+1, retryState.MaxRetries())
 		}
 
+		r.attempted = true
 		outcome := r.tryCandidate(currentBaseURL, urlResult.OriginalIdx, apiKey, attemptStart, retryState)
 		if outcome.action == candidateComplete {
 			return outcome.result, true
 		}
 		if outcome.action == candidateNextURL {
+			break
+		}
+		// 最后一个 Key 已因限流被排除时，避免把剩余客户端预算耗在空轮换上。
+		if r.Context.State.sawRateLimit && len(retryState.failedKeys) >= len(keySelection.GetEnabledAPIKeys()) {
 			break
 		}
 		if attempt+1 < retryState.MaxRetries() {
@@ -201,26 +215,14 @@ func (r *allKeysRunner) tryCandidate(currentBaseURL string, originalIdx int, api
 		retries:          retryState,
 	}
 
-	req, stage, err := r.buildPreparedAttemptRequest(upstreamCopy, apiKey)
-	if err != nil {
-		defer closeRequestBody(r.APIType, req)
-		return r.handlePrepareFailure(step, stage, err)
-	}
-	lifecycle := r.startAttemptLifecycle(currentBaseURL, apiKey)
-	step.lifecycle = &lifecycle
-
-	req = AttachRequestLogID(r.Context, req)
-	req = req.WithContext(r.ConfigManager.UpstreamRequestContext(req.Context(), upstreamCopy, apiKey))
-	req = r.observeAvailabilityRequest(req)
-	resp, err := SendRequest(req, upstreamCopy, r.EnvConfig, r.IsStream, r.APIType, r.proxyURL, r.Permit, r.RequestTimeoutOverride)
-	r.observeAvailabilityResponse(resp)
-	if err != nil {
-		return r.handleSendError(step, err)
+	resp, outcome := r.prepareAndSend(&step, "")
+	if outcome.action != candidateContinue {
+		return outcome
 	}
 
-	// 收到响应头，性能画像记录首字节时间
-	if pm := lifecycle.profiles; pm != nil {
-		pm.RecordFirstByte(lifecycle.observation.ProfileRequestID)
+	// 同候选兼容重试沿用首次响应的首字节时间。
+	if pm := step.lifecycle.profiles; pm != nil {
+		pm.RecordFirstByte(step.lifecycle.observation.ProfileRequestID)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -235,14 +237,20 @@ func (r *allKeysRunner) tryCandidate(currentBaseURL string, originalIdx int, api
 
 // finishCandidates 汇总所有 URL/Key 耗尽后的最终结果。
 func (r *allKeysRunner) finishCandidates() UpstreamAttemptResult {
-	if upstreamcontrol.IsLocalError(r.failover.lastError) {
-		return localAdmissionResult(r.Context, r.failover.lastError,
-			r.ConfigManager.GetFuzzyModeEnabledForProtocol(string(r.Kind)) && r.ChannelScheduler.GetActiveChannelCountForModel(r.Kind, r.LogContext.Model) > 1)
+	if r.failover.lastError == nil {
+		err := r.failover.preparationErr
+		if err == nil {
+			err = errors.New("渠道没有可尝试的密钥")
+		}
+		return UpstreamAttemptResult{LastError: err, Health: channelHealthNeutral}
 	}
-	// 候选耗尽的最终健康结果：发生过明确中性结束原因（容量、审核
-	// 兼容重试失败）时按中性记账；否则为可重试真实故障耗尽候选。
+	if upstreamcontrol.IsLocalError(r.failover.lastError) {
+		// 先让模型和渠道层合并此前的 429，只有纯本地拒绝才由分派层写回 503。
+		return UpstreamAttemptResult{LastError: r.failover.lastError, Health: channelHealthNeutral}
+	}
+	// 容量和限流保持中性。构建失败不覆盖其他候选的实际故障。
 	health := channelHealthFailure
-	if r.failover.neutralTermination {
+	if r.failover.neutralTermination || r.failover.lastFailoverError.isRateLimit() {
 		health = channelHealthNeutral
 	}
 	return UpstreamAttemptResult{FailoverError: r.failover.lastFailoverError, LastError: r.failover.lastError, Health: health}
