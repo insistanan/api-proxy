@@ -158,6 +158,8 @@ type AllowlistEntrySnapshot struct {
 type AllowlistStore interface {
 	LoadAllowlist() (AllowlistEntrySnapshot, error)
 	ReplaceAllowlist(entries, patterns []string) error
+	PrepareAllowlist(commitID string, before, after AllowlistEntrySnapshot) error
+	ResolveAllowlist(commitID string) error
 }
 
 // AllowlistAddResult 描述从拦截记录页或单条入口加入放行列表的完整结果。

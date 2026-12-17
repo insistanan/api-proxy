@@ -19,6 +19,21 @@ export interface ContentSafetyConflictState {
   refreshError: string
 }
 
+function describeRules(label: string, before: string[], after: string[]) {
+  const changes: string[] = []
+  const describe = (action: string, values: string[], other: string[]) => {
+    const existing = new Set(other)
+    const diff = values.filter(value => !existing.has(value))
+    if (!diff.length) return
+    const preview = diff.slice(0, 3).join('、')
+    const suffix = diff.length > 3 ? ` 等 ${diff.length} 条` : ''
+    changes.push(`${label}${action}：${preview}${suffix}`)
+  }
+  describe('新增', after, before)
+  describe('移除', before, after)
+  return changes
+}
+
 /** 对比载入基线与服务端最新内容安全配置，生成简明的变化摘要供用户核对。 */
 export function describeContentSafetyChanges(baseline: ContentSafetySettings, latest: ContentSafetySettings): string[] {
   const changes: string[] = []
@@ -26,39 +41,15 @@ export function describeContentSafetyChanges(baseline: ContentSafetySettings, la
     changes.push(`总开关：${latest.enabled ? '已启用' : '已关闭'}`)
   }
   if (baseline.sensitiveData.mode !== latest.sensitiveData.mode) {
-    changes.push(`敏感数据处置：${latest.sensitiveData.mode === 'mask' ? '可逆脱敏' : '阻断'}`)
+    const mode = latest.sensitiveData.mode
+    const name = mode === 'mask' ? '可逆脱敏' : mode === 'block' ? '阻断' : '未识别，请核对设置'
+    changes.push(`敏感数据处置：${name}`)
   }
   if (baseline.allowlist.enabled !== latest.allowlist.enabled) {
     changes.push(`放行字面量开关：${latest.allowlist.enabled ? '已启用' : '已关闭'}`)
   }
-  const baseEntries = new Set(baseline.allowlist.entries)
-  const latestEntries = new Set(latest.allowlist.entries)
-  const added = latest.allowlist.entries.filter(entry => !baseEntries.has(entry))
-  const removed = baseline.allowlist.entries.filter(entry => !latestEntries.has(entry))
-  if (added.length > 0) {
-    const preview = added.slice(0, 3).join('、')
-    const suffix = added.length > 3 ? ` 等 ${added.length} 条` : ''
-    changes.push(`精确放行值新增：${preview}${suffix}`)
-  }
-  if (removed.length > 0) {
-    const preview = removed.slice(0, 3).join('、')
-    const suffix = removed.length > 3 ? ` 等 ${removed.length} 条` : ''
-    changes.push(`精确放行值移除：${preview}${suffix}`)
-  }
-  const basePatterns = new Set(baseline.allowlist.patterns)
-  const latestPatterns = new Set(latest.allowlist.patterns)
-  const addedPatterns = latest.allowlist.patterns.filter(pattern => !basePatterns.has(pattern))
-  const removedPatterns = baseline.allowlist.patterns.filter(pattern => !latestPatterns.has(pattern))
-  if (addedPatterns.length > 0) {
-    const preview = addedPatterns.slice(0, 3).join('、')
-    const suffix = addedPatterns.length > 3 ? ` 等 ${addedPatterns.length} 条` : ''
-    changes.push(`通配放行模式新增：${preview}${suffix}`)
-  }
-  if (removedPatterns.length > 0) {
-    const preview = removedPatterns.slice(0, 3).join('、')
-    const suffix = removedPatterns.length > 3 ? ` 等 ${removedPatterns.length} 条` : ''
-    changes.push(`通配放行模式移除：${preview}${suffix}`)
-  }
+  changes.push(...describeRules('精确放行值', baseline.allowlist.entries, latest.allowlist.entries))
+  changes.push(...describeRules('通配放行模式', baseline.allowlist.patterns, latest.allowlist.patterns))
   if (JSON.stringify(baseline.whitelist) !== JSON.stringify(latest.whitelist)) {
     changes.push('工具名白名单已更新')
   }

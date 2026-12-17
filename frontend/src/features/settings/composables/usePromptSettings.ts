@@ -1,6 +1,6 @@
 import { ref, type Ref } from 'vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import type { AgentPromptApplyResult, PromptEntry } from '@/types'
+import type { PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
@@ -15,7 +15,6 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   const selectedPromptEntry = ref<PromptEntry | null>(null)
   const promptNotice = ref<Notice>(null)
   const applyingAll = ref(false)
-  const lastApplyResults = ref<AgentPromptApplyResult[]>([])
   const { dirty: promptsDirty, markSaved } = useDraftSnapshot(() => [promptEntries.value, promptActiveVersion.value])
 
   const promptEntryTitle = (entry: PromptEntry): string => entry.version + (entry.note ? ` · ${entry.note}` : '')
@@ -74,10 +73,8 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     }
     promptNotice.value = null
     applyingAll.value = true
-    lastApplyResults.value = []
     try {
       const result = await settingsApi.applyPromptToAllAgents({ content: entry.content })
-      lastApplyResults.value = result.results
       const succeeded = result.results.filter(item => item.success)
       const committedPending = result.results.filter(item => !item.success && item.committed)
       const failed = result.results.filter(item => !item.success && !item.committed)
@@ -148,7 +145,6 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     setActivePromptVersion,
     applyToAllAgents,
     applyToAllBusy: applyingAll,
-    lastApplyResults,
     savePromptSettings,
     saving
   }

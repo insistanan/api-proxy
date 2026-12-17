@@ -3,7 +3,6 @@ package config
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -23,6 +22,8 @@ func (cm *ConfigManager) SyncAllowlistEntries() error {
 	if cm.allowlistStore == nil || cm.allowlistReady {
 		return nil
 	}
+	// 文件可能已经替换，但进程还没来得及清理 SQLite 恢复记录。
+	cm.allowlistRecoveryPending = true
 	candidate := cloneConfig(cm.config)
 	stored, migrate, err := cm.mergeAllowlistLocked(&candidate)
 	if err != nil {
@@ -42,6 +43,9 @@ func (cm *ConfigManager) SyncAllowlistEntries() error {
 
 // 启动时内存只有旧文件的条目，须保留合并前的数据库快照供提交失败时恢复。
 func (cm *ConfigManager) mergeAllowlistLocked(candidate *Config) (AllowlistEntrySnapshot, bool, error) {
+	if err := cm.resolveAllowlistLocked(); err != nil {
+		return AllowlistEntrySnapshot{}, false, err
+	}
 	stored, err := cm.allowlistStore.LoadAllowlist()
 	if err != nil {
 		return AllowlistEntrySnapshot{}, false, fmt.Errorf("读取 SQLite 放行列表失败: %w", err)
@@ -124,12 +128,16 @@ func (cm *ConfigManager) replaceAllowlistLocked(allow AllowlistConfig) error {
 	return nil
 }
 
-// 配置替换失败时保留原始错误，也让调用方知道数据库是否已恢复。
-func (cm *ConfigManager) rollbackAllowlistStoreLocked(previous AllowlistEntrySnapshot, cause error) error {
-	if err := cm.allowlistStore.ReplaceAllowlist(previous.Entries, previous.Patterns); err != nil {
-		return errors.Join(cause, fmt.Errorf("回滚 SQLite 放行列表失败，请核对数据库中的规则: %w", err))
+// 以已发布的文件版本为准。收尾失败时保留待恢复状态，阻止后续保存覆盖恢复记录。
+func (cm *ConfigManager) resolveAllowlistLocked() error {
+	if !cm.allowlistRecoveryPending {
+		return nil
 	}
-	return cause
+	if err := cm.allowlistStore.ResolveAllowlist(cm.config.AllowlistCommitID); err != nil {
+		return fmt.Errorf("恢复 SQLite 放行列表失败: %w", err)
+	}
+	cm.allowlistRecoveryPending = false
+	return nil
 }
 
 func mergeAllowlistUnique(primary, extra []string) []string {

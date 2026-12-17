@@ -28,17 +28,9 @@
       <span v-else class="text-sm text-muted-foreground">记录已过期或不存在</span>
     </li>
   </ul>
-  <ConfirmDialog
-    v-model="enableConfirmOpen"
-    title="同时启用放行列表？"
-    :message="enableConfirmMessage"
-    confirm-text="加入并启用"
-    :loading="addingKey !== ''"
-    confirm-color="primary"
-    @confirm="confirmAdd('enable')"
-  >
+  <ConfirmDialog v-bind="dialog">
     <template #secondary>
-      <UiButton variant="text" :disabled="!!addingKey" @click="confirmAdd('saveOnly')">只保存</UiButton>
+      <UiButton variant="text" :disabled="!!addingKey" @click="saveOnly">只保存</UiButton>
     </template>
   </ConfirmDialog>
 </template>
@@ -51,6 +43,7 @@ import type { BlockedLogSecret } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import { settingsApi } from '@/api/settings'
 import { ApiError, apiErrorText } from '@/shared/services/http'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { useToast } from '@/shared/composables/useToast'
 import { useAuthStore } from '@/shared/stores/auth'
@@ -67,16 +60,15 @@ const savedRefs = ref(new Map<string, SaveStatus>())
 let listGeneration = 0
 
 // 两种选择都绑定弹窗打开时的配置，避免另一页修改规则后意外放行。
-const enableConfirmOpen = ref(false)
-const pendingAllowlist = ref<{ placeholder: string; revision: string } | null>(null)
-const enableConfirmMessage = ref('')
+const { askConfirm, cancelConfirm, dialog } = useConfirm()
+let saveOnly: (() => Promise<void>) | undefined
 
 const resetListState = () => {
   listGeneration++
   addingKey.value = ''
   savedRefs.value.clear()
-  enableConfirmOpen.value = false
-  pendingAllowlist.value = null
+  cancelConfirm()
+  saveOnly = undefined
 }
 
 watch([() => props.items, () => auth.generation], resetListState, { flush: 'sync' })
@@ -134,11 +126,20 @@ const submitAllowlist = async (
         showToast('无法确认放行列表的当前状态，请刷新内容安全设置后再试', 'error')
         return
       }
-      pendingAllowlist.value = { placeholder: targetPlaceholder, revision: currentRevision }
-      enableConfirmMessage.value = count
+      const message = count
         ? `放行列表当前关闭。启用后，已有的 ${count} 条规则也会随内容安全一起生效。选择「只保存」可保持列表关闭。`
         : '放行列表当前关闭。选择「只保存」可添加这条规则并保持列表关闭。'
-      enableConfirmOpen.value = true
+      askConfirm({
+        title: '同时启用放行列表？',
+        message,
+        confirmText: '加入并启用',
+        confirmColor: 'primary',
+        action: () => confirmAdd(targetPlaceholder, currentRevision, 'enable'),
+        onCancel: () => {
+          saveOnly = undefined
+        }
+      })
+      saveOnly = () => confirmAdd(targetPlaceholder, currentRevision, 'saveOnly')
       return
     }
     if (error instanceof ApiError && error.committed) {
@@ -192,14 +193,12 @@ const addToAllowlist = async (item: BlockedLogSecret) => {
   await submitAllowlist(original, item.placeholder, 'add')
 }
 
-const confirmAdd = async (choice: 'enable' | 'saveOnly') => {
-  const confirmation = pendingAllowlist.value
-  if (!confirmation) return
-  const pending = props.items.find(item => item.placeholder === confirmation.placeholder)
+const confirmAdd = async (placeholder: string, revision: string, choice: 'enable' | 'saveOnly') => {
+  const pending = props.items.find(item => item.placeholder === placeholder)
   if (!pending?.original || addingKey.value) return
-  enableConfirmOpen.value = false
-  pendingAllowlist.value = null
-  await submitAllowlist(pending.original, pending.placeholder, choice, confirmation.revision)
+  saveOnly = undefined
+  if (choice === 'saveOnly') cancelConfirm()
+  await submitAllowlist(pending.original, pending.placeholder, choice, revision)
 }
 </script>
 

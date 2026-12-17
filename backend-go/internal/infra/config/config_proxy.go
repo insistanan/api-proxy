@@ -514,7 +514,7 @@ func validateAllowlistList(allowlist AllowlistConfig) error {
 	seenEntries := make(map[string]struct{}, len(allowlist.Entries))
 	for i, entry := range allowlist.Entries {
 		if err := ValidateAllowlistItem(entry, AllowlistModeExact); err != nil {
-			return proxyConfigErrorf("第 %d 条精确放行值无效：%v", i+1, err)
+			return fmt.Errorf("第 %d 条精确放行值无效：%w", i+1, err)
 		}
 		if _, exists := seenEntries[entry]; exists {
 			return proxyConfigErrorf("第 %d 条精确放行值与先前条目重复", i+1)
@@ -524,7 +524,7 @@ func validateAllowlistList(allowlist AllowlistConfig) error {
 	seenPatterns := make(map[string]struct{}, len(allowlist.Patterns))
 	for i, pattern := range allowlist.Patterns {
 		if err := ValidateAllowlistItem(pattern, AllowlistModeWildcard); err != nil {
-			return proxyConfigErrorf("第 %d 条通配模式无效：%v", i+1, err)
+			return fmt.Errorf("第 %d 条通配模式无效：%w", i+1, err)
 		}
 		if _, exists := seenPatterns[pattern]; exists {
 			return proxyConfigErrorf("第 %d 条通配模式与先前条目重复", i+1)

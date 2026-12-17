@@ -17,6 +17,8 @@ type fakeAllowlistStore struct {
 	replaces     int
 	err          error
 	afterReplace func()
+	pending      string
+	before       AllowlistEntrySnapshot
 }
 
 func (f *fakeAllowlistStore) LoadAllowlist() (AllowlistEntrySnapshot, error) {
@@ -41,6 +43,24 @@ func (f *fakeAllowlistStore) ReplaceAllowlist(entries, patterns []string) error 
 	if f.afterReplace != nil {
 		f.afterReplace()
 	}
+	return nil
+}
+
+func (f *fakeAllowlistStore) PrepareAllowlist(id string, before, after AllowlistEntrySnapshot) error {
+	if err := f.ReplaceAllowlist(after.Entries, after.Patterns); err != nil {
+		return err
+	}
+	f.pending, f.before = id, before
+	return nil
+}
+
+func (f *fakeAllowlistStore) ResolveAllowlist(id string) error {
+	if f.pending != "" && f.pending != id {
+		if err := f.ReplaceAllowlist(f.before.Entries, f.before.Patterns); err != nil {
+			return err
+		}
+	}
+	f.pending = ""
 	return nil
 }
 

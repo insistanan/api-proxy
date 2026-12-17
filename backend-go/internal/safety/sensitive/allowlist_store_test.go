@@ -1,6 +1,7 @@
 package sensitive
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,6 +53,81 @@ func TestAllowlistStore_UnknownModeRejectsWholeSnapshot(t *testing.T) {
 	require.ErrorContains(t, err, "未知匹配模式")
 	require.NotContains(t, err.Error(), "private-value")
 	require.Zero(t, got)
+}
+
+// interruptedAllowlistStore 只中断配置层与真实 SQLite 存储之间的调用，保留进程退出时的磁盘状态。
+type interruptedAllowlistStore struct {
+	*AllowlistStore
+	beforeFile bool
+}
+
+func (s interruptedAllowlistStore) PrepareAllowlist(id string, before, after config.AllowlistEntrySnapshot) error {
+	if err := s.AllowlistStore.PrepareAllowlist(id, before, after); err != nil {
+		return err
+	}
+	if s.beforeFile {
+		return errors.New("模拟 SQLite 已写入、配置文件尚未替换时中断")
+	}
+	return nil
+}
+
+func (s interruptedAllowlistStore) ResolveAllowlist(string) error {
+	return errors.New("模拟配置已替换、尚未清理恢复记录时中断")
+}
+
+func TestAllowlistStore_RecoveryFollowsConfigCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		beforeFile bool
+	}{{"before-file", true}, {"after-file", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			open := func() (*config.ConfigManager, *AllowlistStore) {
+				t.Helper()
+				store, err := NewAllowlistStore(filepath.Join(dir, "blocked-logs.db"))
+				require.NoError(t, err)
+				cm, err := config.NewConfigManager(filepath.Join(dir, "config.json"))
+				require.NoError(t, err)
+				cm.SetAllowlistStore(store)
+				require.NoError(t, cm.SyncAllowlistEntries())
+				return cm, store
+			}
+			cm, store := open()
+			settings := cm.GetSettings()
+			settings.ContentSafety.Enabled = true
+			settings.ContentSafety.Allowlist = config.AllowlistConfig{Enabled: true, Entries: []string{"old"}, Patterns: []string{"old-*"}}
+			require.NoError(t, cm.UpdateSettings(settings))
+			old := cm.GetContentSafetyConfig().Allowlist
+			cm.SetAllowlistStore(interruptedAllowlistStore{store, tc.beforeFile})
+			settings.ContentSafety.Allowlist = config.AllowlistConfig{Enabled: false, Entries: []string{"draft"}, Patterns: []string{"draft-*"}}
+			err := cm.UpdateSettings(settings)
+			require.ErrorContains(t, err, "模拟")
+			require.Equal(t, !tc.beforeFile, config.IsCommittedError(err))
+			staged, err := store.LoadAllowlist()
+			require.NoError(t, err)
+			require.Equal(t, []string{"draft"}, staged.Entries)
+			require.NoError(t, cm.Close())
+			require.NoError(t, store.Close())
+
+			want := settings.ContentSafety.Allowlist
+			if tc.beforeFile {
+				want = old
+			}
+			for range 2 {
+				cm, store = open()
+				require.Equal(t, want, cm.GetContentSafetyConfig().Allowlist)
+				var pending int
+				require.NoError(t, store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM safety_allowlist_recovery").Scan(&pending))
+				require.Zero(t, pending)
+				exported, err := cm.ExportConfig()
+				require.NoError(t, err)
+				require.NotContains(t, string(exported), "allowlistCommitId")
+				require.NotContains(t, string(exported), "draft-*")
+				require.NoError(t, cm.Close())
+				require.NoError(t, store.Close())
+			}
+		})
+	}
 }
 
 func TestAllowlistStore_DraftAndClearSurviveRestart(t *testing.T) {

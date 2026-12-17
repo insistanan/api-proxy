@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ const maxBackups = 10
 // 放行条目由 SQLite 独立存储时，不随导出文件泄露。
 func (cm *ConfigManager) ExportConfig() ([]byte, error) {
 	snapshot := cm.GetConfig()
+	snapshot.AllowlistCommitID = ""
 	snapshot.CurrentUpstream, snapshot.CurrentResponsesUpstream = 0, 0
 	clearRuntimePromotions(&snapshot)
 	cm.mu.RLock()
@@ -115,6 +117,9 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 	if err := cm.checkDiskRevisionLocked(expectedDigest); err != nil {
 		return err
 	}
+	if err := cm.resolveAllowlistLocked(); err != nil {
+		return err
+	}
 	// 仅修改放行条目时，SQLite 事务就是提交点。迁移必须回写磁盘，即使条目没有变化。
 	if allowlistChanged && stored == nil && !config.HistoricalKeysPending {
 		onlyEntries, err := onlyAllowlistChanged(cm.config, config)
@@ -128,6 +133,9 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 			cm.publishConfigLocked(config)
 			return nil
 		}
+	}
+	if allowlistChanged {
+		config.AllowlistCommitID = rand.Text()
 	}
 	persisted := cloneConfig(config)
 	clearRuntimePromotions(&persisted)
@@ -146,9 +154,11 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 		return fmt.Errorf("备份当前配置失败: %w", err)
 	}
 	if allowlistChanged {
-		if err := cm.replaceAllowlistLocked(*allow); err != nil {
-			return err
+		next := AllowlistEntrySnapshot{Entries: allow.Entries, Patterns: allow.Patterns}
+		if err := cm.allowlistStore.PrepareAllowlist(config.AllowlistCommitID, previous, next); err != nil {
+			return fmt.Errorf("准备 SQLite 放行列表失败: %w", err)
 		}
+		cm.allowlistRecoveryPending = true
 	}
 	// 混合写入以配置文件替换为提交点。SQLite 写入期间也可能发生外部编辑。
 	err = cm.checkDiskRevisionLocked(expectedDigest)
@@ -156,13 +166,16 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 		err = atomicfile.Write(cm.configFile, data, atomicfile.Options{TempPrefix: ".config-", Mode: 0o600})
 	}
 	if err != nil && !atomicfile.IsCommitted(err) {
-		if allowlistChanged {
-			return cm.rollbackAllowlistStoreLocked(previous, err)
+		if rollbackErr := cm.resolveAllowlistLocked(); rollbackErr != nil {
+			return errors.Join(err, fmt.Errorf("回滚 SQLite 放行列表失败: %w", rollbackErr))
 		}
 		return err
 	}
 	cm.publishConfigLocked(config)
 	cm.persistedDigest = configDigest(data)
+	if resolveErr := cm.resolveAllowlistLocked(); resolveErr != nil {
+		return errors.Join(err, &atomicfile.CommittedError{Phase: "allowlist", Err: resolveErr})
+	}
 	if stripHistoricalKeys && config.HistoricalKeysPending {
 		if syncErr := cm.finishHistoricalKeysLocked(); syncErr != nil {
 			return errors.Join(err, &atomicfile.CommittedError{Phase: "historical_keys", Err: syncErr})

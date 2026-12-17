@@ -36,7 +36,6 @@ describe('usePromptSettings 批量应用逐目标状态', () => {
 
     await editor.applyToAllAgents()
 
-    expect(editor.lastApplyResults.value).toHaveLength(3)
     expect(editor.promptNotice.value?.type).toBe('warning')
     expect(editor.promptNotice.value?.message).toContain('已完成 1/3 个 Agent')
     expect(editor.promptNotice.value?.message).toContain('已写入待核对（1 个')
@@ -46,7 +45,7 @@ describe('usePromptSettings 批量应用逐目标状态', () => {
 
     vi.mocked(settingsApi.applyPromptToAllAgents).mockRejectedValueOnce(new TypeError('network down'))
     await editor.applyToAllAgents()
-    expect(editor.lastApplyResults.value).toEqual([])
+    expect(editor.promptNotice.value?.message).not.toContain('已完成 1/3 个 Agent')
     expect(editor.promptNotice.value?.type).toBe('warning')
     expect(editor.promptNotice.value?.message).toContain('无法确认')
   })
