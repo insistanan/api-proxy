@@ -103,13 +103,6 @@ class VersionService {
   }
 
   /**
-   * 获取当前版本
-   */
-  getCurrentVersion(): string {
-    return this.currentVersion
-  }
-
-  /**
    * 从缓存获取版本信息
    */
   private getCachedVersionInfo(): VersionInfo | null {
@@ -173,37 +166,23 @@ class VersionService {
   }
 
   /**
-   * 版本比较
-   * @returns -1: current < latest (有更新), 0: 相等, 1: current > latest
-   */
-  private compareVersions(current: string, latest: string): number {
-    return compareVersions(current, latest)
-  }
-
-  /**
    * 从 GitHub API 获取最新正式版本（过滤预发布版本）
    */
   private async fetchLatestVersion(): Promise<GitHubRelease | null> {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), GITHUB_API_TIMEOUT)
-    try {
-      // 与固定下载入口使用同一个 latest 正式发布，草稿和预发布不作为更新。
-      const response = await fetch('https://api.github.com/repos/insistanan/api-proxy/releases/latest', {
-        headers: {
-          Accept: 'application/vnd.github.v3+json'
-        },
-        signal: controller.signal
-      })
+    // 与固定下载入口使用同一个 latest 正式发布，草稿和预发布不作为更新。
+    const response = await fetch('https://api.github.com/repos/insistanan/api-proxy/releases/latest', {
+      headers: {
+        Accept: 'application/vnd.github.v3+json'
+      },
+      signal: AbortSignal.timeout(GITHUB_API_TIMEOUT)
+    })
 
-      if (response.status === 404) return null
-      if (!response.ok) throw new Error(`GitHub 版本检查失败（HTTP ${response.status}）`)
-      const release: GitHubRelease = await response.json()
-      if (release.draft || release.prerelease || this.isPrerelease(release.tag_name) || !Array.isArray(release.assets))
-        throw new Error('GitHub latest 未提供完整的正式发布信息')
-      return release
-    } finally {
-      clearTimeout(timeoutId)
-    }
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error(`GitHub 版本检查失败（HTTP ${response.status}）`)
+    const release: GitHubRelease = await response.json()
+    if (release.draft || release.prerelease || this.isPrerelease(release.tag_name) || !Array.isArray(release.assets))
+      throw new Error('GitHub latest 未提供完整的正式发布信息')
+    return release
   }
 
   /**
@@ -245,7 +224,7 @@ class VersionService {
       const release = await this.fetchLatestVersion()
 
       if (release) {
-        const comparison = this.compareVersions(this.currentVersion, release.tag_name)
+        const comparison = compareVersions(this.currentVersion, release.tag_name)
 
         versionInfo.latestVersion = release.tag_name
         versionInfo.releaseUrl = release.html_url

@@ -53,8 +53,8 @@ func (cm *ConfigManager) mergeAllowlistLocked(candidate *Config) (AllowlistEntry
 	safety := &candidate.Settings.ContentSafety
 	allow := &safety.Allowlist
 	migrate := len(allow.Entries) > 0 || len(allow.Patterns) > 0
-	allow.Entries = mergeAllowlistUnique(stored.Entries, allow.Entries)
-	allow.Patterns = mergeAllowlistUnique(stored.Patterns, allow.Patterns)
+	allow.Entries = mergeUniqueNonEmpty(stored.Entries, allow.Entries)
+	allow.Patterns = mergeUniqueNonEmpty(stored.Patterns, allow.Patterns)
 	if safety.Enabled {
 		if err := validateAllowlistConfig(*allow); err != nil {
 			return AllowlistEntrySnapshot{}, false, fmt.Errorf("合并后的放行列表无效: %w", err)
@@ -138,22 +138,4 @@ func (cm *ConfigManager) resolveAllowlistLocked() error {
 	}
 	cm.allowlistRecoveryPending = false
 	return nil
-}
-
-func mergeAllowlistUnique(primary, extra []string) []string {
-	merged := make([]string, 0, len(primary)+len(extra))
-	seen := make(map[string]struct{}, len(primary)+len(extra))
-	for _, group := range [][]string{primary, extra} {
-		for _, item := range group {
-			if item == "" {
-				continue
-			}
-			if _, exists := seen[item]; exists {
-				continue
-			}
-			seen[item] = struct{}{}
-			merged = append(merged, item)
-		}
-	}
-	return merged
 }

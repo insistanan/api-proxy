@@ -85,6 +85,8 @@ import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import { apiRequest, apiDownload, apiErrorText } from '@/shared/services/http'
+import { runWithBusy } from '@/shared/composables/runWithBusy'
+import { downloadBlob } from '@/shared/utils/download'
 
 type Selection = { skills: string[]; mcp: string[] }
 type Plan = { revision: string; entries: { id: string; conflict: boolean; status?: string; targets?: string[] }[] }
@@ -101,17 +103,12 @@ const selected = ref<Selection>({ skills: [], mcp: [] })
 const plan = ref<Plan>()
 const apply = ref<string[]>([])
 let file: File | undefined
-async function run(action: () => Promise<void>) {
+function run(action: () => Promise<void>) {
   if (busy.value) return
-  busy.value = true
   error.value = ''
-  try {
-    await action()
-  } catch (e) {
-    error.value = apiErrorText(e)
-  } finally {
-    busy.value = false
-  }
+  return runWithBusy(busy, action, cause => {
+    error.value = apiErrorText(cause)
+  })
 }
 function show() {
   open.value = true
@@ -128,11 +125,7 @@ function show() {
 function download() {
   void run(async () => {
     const blob = await apiDownload('/extensions/export', selected.value)
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = selected.value.skills.length ? 'api-proxy-extensions.zip' : 'mcp.json'
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    downloadBlob(selected.value.skills.length ? 'api-proxy-extensions.zip' : 'mcp.json', blob)
   })
 }
 function choose(event: Event) {

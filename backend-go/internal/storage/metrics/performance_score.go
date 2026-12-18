@@ -6,11 +6,6 @@ import (
 	"time"
 )
 
-// updateProfileWithSnapshot 用快照数据更新画像
-func (pm *ProfileManager) updateProfileWithSnapshot(profile *PerformanceProfile, snapshot *PerformanceSnapshot, outcome RequestOutcome) {
-	pm.updateProfileLockedWithActiveDec(profile, snapshot, outcome, time.Now(), false)
-}
-
 func (pm *ProfileManager) updateProfileLockedWithActiveDec(profile *PerformanceProfile, snapshot *PerformanceSnapshot, outcome RequestOutcome, now time.Time, decActive bool) {
 	profile.mu.Lock()
 	defer profile.mu.Unlock()
@@ -318,30 +313,4 @@ func calculateTierFromScore(score float64) string {
 	default:
 		return "D"
 	}
-}
-
-// ============== 统计辅助函数 ==============
-
-func appendProfileSample(samples []float64, value float64, maximum int) []float64 {
-	if len(samples) < maximum {
-		return append(samples, value)
-	}
-	if maximum <= 0 {
-		return samples[:0]
-	}
-	copy(samples, samples[1:])
-	samples[len(samples)-1] = value
-	return samples
-}
-
-// latencyPercentiles 共用一份排序副本，不改变按请求时间排列的采样窗口。
-func latencyPercentiles(samples []float64) (p50, p95, p99 float64) {
-	if len(samples) == 0 {
-		return 0, 0, 0
-	}
-	sorted := slices.Clone(samples)
-	slices.Sort(sorted)
-	return sorted[int(float64(len(sorted))*0.50)],
-		sorted[int(float64(len(sorted))*0.95)],
-		sorted[int(float64(len(sorted))*0.99)]
 }

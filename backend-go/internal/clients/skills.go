@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/piagent"
 	"insistanan/api-proxy/internal/clients/skills"
 	"insistanan/api-proxy/internal/infra/config"
@@ -62,7 +62,7 @@ func (s *SkillsAPI) locationOptions() (skills.LocationOptions, error) {
 		}
 		projectDir = resolved
 	}
-	path, err := resolveOpenCodeConfigPath()
+	path, err := agentpaths.OpenCodeConfig()
 	if err != nil {
 		return skills.LocationOptions{}, err
 	}
@@ -144,9 +144,6 @@ func skillTargetLocations(locations map[string]skills.Location, targets []string
 }
 
 func piSkillsDir() string {
-	if dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); dir != "" {
-		return filepath.Join(absolutePath(dir), "skills")
-	}
 	if dir, err := piagent.ResolveConfigDir(); err == nil && dir != "" {
 		return filepath.Join(dir, "skills")
 	}

@@ -3,12 +3,12 @@ package clients
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -105,14 +105,10 @@ func SaveClaudeCodeSettings(req SaveClaudeCodeSettingsRequest) (string, error) {
 }
 
 func resolveClaudeCodeSettingsPath() string {
-	if configDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); configDir != "" {
-		return absolutePath(filepath.Join(configDir, "settings.json"))
+	if dir, err := agentpaths.Root("claude"); err == nil {
+		return filepath.Join(dir, "settings.json")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return absolutePath(filepath.Join(".claude", "settings.json"))
-	}
-	return filepath.Join(home, ".claude", "settings.json")
+	return absolutePath(filepath.Join(".claude", "settings.json"))
 }
 
 func readClaudeCodeSettings(path string) (map[string]any, []byte, error) {

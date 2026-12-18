@@ -308,7 +308,6 @@ type Snapshot struct {
 	LastOpenedAt         string `json:"lastOpenedAt,omitempty"`
 	HalfOpenInFlight     int    `json:"halfOpenInFlight"`
 	CooldownRemainingSec int    `json:"cooldownRemainingSeconds,omitempty"`
-	ChannelName          string `json:"channelName,omitempty"` // 仅 SnapshotEntry 填充
 }
 
 func (b *Breaker) Snapshot() Snapshot {

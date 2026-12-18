@@ -6,7 +6,6 @@
   --translucency: 0;
   --surface-base-opacity: 94%;
   --surface-min-opacity: 60%;
-  --frost-card-blur: 14px;
   --frost-dialog-blur: 24px;
   --surface-saturation: 1.12;
 }
@@ -78,7 +77,6 @@
     0 4px 14px color-mix(in srgb, var(--foreground) 2.5%, transparent);
   --shadow-popover: 0 4px 10px #0001, 0 12px 36px #0002;
   --shadow-dialog: 0 8px 24px #0002, 0 28px 80px #0004;
-  --border-card: var(--border);
   --border-soft: color-mix(in srgb, var(--outline) 22%, transparent);
 }
 [data-theme-mode='dark'] {
@@ -225,7 +223,7 @@
 .theme-preview {
   --reading-surface: color-mix(in srgb, var(--surface) 94%, var(--background));
 }
-:is(.ui-table, .ui-table-scroll, .drawer-content, .markdown-body, [role='alert'], .panel-surface canvas) {
+:is(.ui-table, .ui-table-scroll, .drawer-content, [role='alert'], .panel-surface canvas) {
   background-color: var(--reading-surface);
 }
 .field-surface {

@@ -15,7 +15,7 @@
 import { computed, useSlots } from 'vue'
 import { iconMap } from '@/shared/ui/icon/icons'
 import { colorClass } from '@/shared/ui/variants'
-const props = defineProps<{ icon?: string; size?: string | number; color?: string; start?: boolean }>()
+const props = defineProps<{ icon?: string; size?: string | number; color?: string }>()
 const slots = useSlots()
 const dimension = computed(
   () =>

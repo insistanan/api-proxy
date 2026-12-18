@@ -44,7 +44,7 @@
               <td class="expand-cell">
                 <UiIcon size="20" :icon="isExpanded(group.key) ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
               </td>
-              <td class="time-cell">{{ formatTime(group.latestTimestamp) }}</td>
+              <td class="time-cell">{{ formatDateTimeOr(group.latestTimestamp) }}</td>
               <td class="identity-cell" :title="group.conversationId || group.latestLog?.requestId || ''">
                 <div class="font-medium">{{ groupIdentityLabel(group) }}</div>
                 <div class="text-xs text-muted-foreground">
@@ -112,7 +112,7 @@
                 class="detail-row"
               >
                 <td class="detail-marker"><span aria-hidden="true"></span></td>
-                <td class="time-cell">{{ formatTime(entry.timestamp) }}</td>
+                <td class="time-cell">{{ formatDateTimeOr(entry.timestamp) }}</td>
                 <td class="request-id-cell" :title="entry.requestId || ''">
                   <div>{{ entry.requestId || '--' }}</div>
                   <div class="text-xs text-muted-foreground">
@@ -251,6 +251,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import type { BlockedLogEntry, BlockedLogGroup } from '@/types'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
 import {
   apiTypeColor,
   apiTypeLabel,
@@ -260,7 +261,6 @@ import {
   commandDecisionKey,
   dispositionLabel,
   hasSensitiveValue,
-  formatBlockedLogTime,
   groupAriaLabel,
   groupIdentityLabel,
   isDangerousCmdType,
@@ -296,7 +296,6 @@ const hasMoreEntries = (key: string) => {
   const detail = tableProps.groupDetails.get(key)
   return Boolean(detail && (detail.error || detail.logs.length < detail.total))
 }
-const formatTime = (value?: string) => formatBlockedLogTime(value)
 const decisionFor = (entry: BlockedLogEntry) =>
   entry.conversationId && entry.commandHash
     ? tableProps.conversationDecisions.get(commandDecisionKey(entry.conversationId, entry.commandHash))

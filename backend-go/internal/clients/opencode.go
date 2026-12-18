@@ -94,7 +94,7 @@ func GetOpenCodeConfig() (OpenCodeConfigResponse, error) {
 	openCodeConfigMu.Lock()
 	defer openCodeConfigMu.Unlock()
 
-	path, err := resolveOpenCodeConfigPath()
+	path, err := agentpaths.OpenCodeConfig()
 	if err != nil {
 		return OpenCodeConfigResponse{}, err
 	}
@@ -309,10 +309,6 @@ func (f openCodeFields) protocolForPackage(name string) string {
 		}
 	}
 	return "custom"
-}
-
-func resolveOpenCodeConfigPath() (string, error) {
-	return agentpaths.OpenCodeConfig()
 }
 
 func absolutePath(path string) string {

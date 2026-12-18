@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 )
 
-// ============================================================================
 // Gemini API 常量
-// ============================================================================
 
 // DummyThoughtSignature 用于跳过 Gemini thought_signature 验证
 // 参考: https://ai.google.dev/gemini-api/docs/thought-signatures
@@ -17,9 +15,7 @@ const DummyThoughtSignature = "skip_thought_signature_validator"
 // 用于 stripThoughtSignature 函数标记需要移除的字段
 const StripThoughtSignatureMarker = "__STRIP_THOUGHT_SIGNATURE__"
 
-// ============================================================================
 // Gemini API 请求结构
-// ============================================================================
 
 // GeminiRequest Gemini API 请求
 type GeminiRequest struct {
@@ -193,9 +189,7 @@ type GeminiSafetySetting struct {
 	Threshold string `json:"threshold"`
 }
 
-// ============================================================================
 // Gemini API 响应结构
-// ============================================================================
 
 // GeminiResponse Gemini API 响应
 type GeminiResponse struct {
@@ -234,9 +228,7 @@ type GeminiUsageMetadata struct {
 	ThoughtsTokenCount      int `json:"thoughtsTokenCount,omitempty"` // 推理 tokens
 }
 
-// ============================================================================
 // Gemini 流式响应结构
-// ============================================================================
 
 // GeminiStreamChunk Gemini 流式响应块
 type GeminiStreamChunk struct {
@@ -244,9 +236,7 @@ type GeminiStreamChunk struct {
 	UsageMetadata *GeminiUsageMetadata `json:"usageMetadata,omitempty"`
 }
 
-// ============================================================================
 // Gemini 错误响应结构
-// ============================================================================
 
 // GeminiError Gemini 错误响应
 type GeminiError struct {

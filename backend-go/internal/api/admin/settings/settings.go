@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	adminshared "insistanan/api-proxy/internal/api/admin/shared"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/extensions"
@@ -20,11 +19,18 @@ import (
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
+func withSkillsLock(skillsAPI *clients.SkillsAPI, fn func() error) error {
+	if skillsAPI != nil {
+		return skillsAPI.WithLock(fn)
+	}
+	return fn()
+}
+
 // ExportConfig 仅通过管理鉴权入口提供完整配置，含还原所需的渠道凭据。
 // 默认导出 ZIP 归档（含 config.json 与 settings/*.json）；传 format=json 时返回单文件 JSON 快照。
 func ExportConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		if strings.EqualFold(strings.TrimSpace(c.Query("format")), "json") {
 			data, err := cfgManager.ExportConfig()
 			if err != nil {
@@ -48,7 +54,7 @@ func ExportConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 // ImportConfig 在线校验并替换运行中的配置，支持 .zip 归档与旧版单文件 config.json，无需重启。
 func ImportConfig(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI, wakeSchedules func()) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		raw, err := readConfigImportPayload(c)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -56,7 +62,7 @@ func ImportConfig(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI
 		}
 
 		var result config.ConfigImportResult
-		err = adminshared.WithSkillsLock(skillsAPI, func() error {
+		err = withSkillsLock(skillsAPI, func() error {
 			var importErr error
 			result, importErr = cfgManager.ImportConfigArchive(raw)
 			return importErr
@@ -125,7 +131,7 @@ func readConfigImportPayload(c *gin.Context) ([]byte, error) {
 // GetSettings 获取可由管理界面维护的全局设置。
 func GetSettings(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		effective := cfgManager.GetSettings()
 		revision, err := config.ContentSafetyFingerprint(effective.ContentSafety)
 		if err != nil {
@@ -143,7 +149,7 @@ func GetSettings(cfgManager *config.ConfigManager) gin.HandlerFunc {
 // UpdateSettings 更新管理界面开放的全局设置。未提交的设置分类保持原值。
 func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		var patch config.SettingsPatch
 		if !common.BindJSON(c, &patch, "无效的设置参数") {
 			return
@@ -154,7 +160,7 @@ func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsA
 		if patch.Extensions == nil {
 			err = save()
 		} else {
-			err = adminshared.WithSkillsLock(skillsAPI, func() error {
+			err = withSkillsLock(skillsAPI, func() error {
 				previous := cfgManager.GetSettings().Extensions
 				next := config.NormalizeExtensionsSettings(*patch.Extensions)
 				if err := config.ValidateExtensionsSettings(next); err != nil {

@@ -113,7 +113,7 @@ func ResolveCompactionSource(c *ProxyContext, cfg *config.ConfigManager, sch *sc
 	if explicit {
 		return ResolveRequestedUpstream(cfg, kind, index)
 	}
-	return cfg.GetCurrentUpstreamWithIndexForModelForKind(string(kind), model)
+	return cfg.CurrentChannelForModel(string(kind), model)
 }
 
 // 独立原生压缩复用已有会话及来源渠道，不增加对话轮次。

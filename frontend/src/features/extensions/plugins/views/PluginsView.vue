@@ -14,14 +14,14 @@
     <div class="flex flex-wrap items-end gap-3 border-b border-border pb-3">
       <UiSelect v-model="agent" :items="agentOptions" label="客户端" class="min-w-44" :disabled="busy" />
       <UiToggleGroup v-if="agent === 'dsh'" v-model="dshMode" :disabled="busy"
-        ><UiButton value="profile" :disabled="busy">磁盘 profile</UiButton
+        ><UiButton value="profile" :disabled="busy">本地配置方案</UiButton
         ><UiButton value="runtime" :disabled="busy">运行实例</UiButton></UiToggleGroup
       >
       <UiSelect
         v-if="agent === 'dsh' && !runtimeMode"
         v-model="profile"
         :items="profileOptions"
-        label="DSH profile"
+        label="DSH 配置方案"
         class="min-w-44"
         :disabled="busy"
       />
@@ -57,7 +57,7 @@
         variant="text"
         :disabled="busy || !listing"
         @click="repairProfile"
-        >修复 profile 依赖</UiButton
+        >修复方案依赖</UiButton
       >
     </div>
     <PluginRuntimeConnection
@@ -86,7 +86,7 @@
         >
       </form>
       <p class="text-xs text-muted-foreground">
-        管理后端账户的 OpenCode 全局配置。重启 OpenCode 后由客户端安装并加载插件。请仅添加可信来源。
+        将写入当前机器的 OpenCode 全局配置，重启 OpenCode 后生效。请仅添加可信来源。
       </p>
     </section>
     <p v-else class="text-xs text-muted-foreground">

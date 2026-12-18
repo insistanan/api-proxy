@@ -34,7 +34,7 @@
           </td>
         </tr>
         <tr v-for="log in requestLogs" :key="log.attemptId">
-          <td class="whitespace-nowrap">{{ formatTime(log.timestamp) }}</td>
+          <td class="whitespace-nowrap">{{ formatDateTimeOr(log.timestamp) }}</td>
           <td>
             <UiBadge size="x-small" :color="entryColor(log.apiType)" variant="tonal">
               {{ entryLabel(log.apiType) }}
@@ -196,8 +196,6 @@ const formatStatusMeta = (log: RequestLogEntry) => {
 }
 
 const formatErrorType = (value?: string) => (value === 'client_cancelled' ? '客户端已中止' : value || 'error')
-
-const formatTime = (value?: string) => formatDateTimeOr(value)
 
 const formatPair = (left?: number, right?: number) => {
   if (typeof left !== 'number' && typeof right !== 'number') return '--'

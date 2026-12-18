@@ -202,16 +202,6 @@ func (pm *ProfileManager) getOrCreateLocked(baseURL string, creds string, model 
 	return profile
 }
 
-// GetProfile 获取已存在的性能画像（不创建）
-func (pm *ProfileManager) GetProfile(baseURL string, apiKeys []string, model string, identity ProfileIdentity) *PerformanceProfile {
-	key := generateProfileKey(baseURL, apiKeys, model, identity)
-
-	pm.mu.RLock()
-	defer pm.mu.RUnlock()
-
-	return pm.profiles[key]
-}
-
 // RequestOutcome 表示请求结束时对画像的统计口径。
 type RequestOutcome int
 

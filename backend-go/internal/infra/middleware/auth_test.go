@@ -19,7 +19,7 @@ func setupRouterWithAuth(envCfg *config.EnvConfig) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(CORSMiddleware(envCfg))
-	r.Use(WebAuthMiddleware(envCfg, nil))
+	r.Use(WebAuthMiddleware(envCfg))
 
 	// Protected management API（路由组绑定管理鉴权）
 	apiGroup := r.Group("/api", AdminAuthMiddleware(envCfg))
@@ -240,7 +240,7 @@ func TestWebAuthMiddleware_AllowsV1BetaRoutesWhenWebUIDisabled(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.Use(WebAuthMiddleware(envCfg, nil))
+	r.Use(WebAuthMiddleware(envCfg))
 
 	r.POST("/v1beta/models/*modelAction", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})

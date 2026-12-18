@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 )
 
-// ============== Responses API 类型定义 ==============
+// Responses API 类型定义
 
 // ResponsesRequest Responses API 请求
 type ResponsesRequest struct {

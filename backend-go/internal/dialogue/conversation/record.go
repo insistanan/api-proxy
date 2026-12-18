@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"sort"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/utils"
@@ -31,13 +30,6 @@ func cloneRecord(src *Record) *Record {
 		dst.ImageFingerprints = append([]string{}, src.ImageFingerprints...)
 	}
 	return &dst
-}
-
-func sortRecords(records []*Record) {
-	// 按 ID 固定顺序，避免 LastSeenAt/状态变化导致列表跳动
-	sort.Slice(records, func(i, j int) bool {
-		return records[i].ID < records[j].ID
-	})
 }
 
 func firstNonEmpty(values ...string) string {

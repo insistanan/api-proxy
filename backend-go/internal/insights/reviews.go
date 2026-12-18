@@ -194,10 +194,7 @@ func (s *Store) saveReport(ctx context.Context, task ReviewTask, report ReviewRe
 		_, err = tx.ExecContext(ctx, `INSERT INTO review_reports(session_key,task_id,model,channel_name,turns_covered,report_json,created_at,source_revision)
 		VALUES(?,?,?,?,?,?,?,(SELECT local_revision FROM sessions WHERE session_key=?))
 		ON CONFLICT(session_key) DO UPDATE SET task_id=excluded.task_id,model=excluded.model,channel_name=excluded.channel_name,turns_covered=excluded.turns_covered,report_json=excluded.report_json,created_at=excluded.created_at,source_revision=excluded.source_revision`, task.SessionKey, task.ID, report.Model, report.ChannelName, report.TurnsCovered, string(data), report.CreatedAt, task.SessionKey)
-		if err != nil {
-			return err
-		}
-		return nil
+		return err
 	})
 }
 

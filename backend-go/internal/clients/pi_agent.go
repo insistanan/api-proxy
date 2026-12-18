@@ -28,7 +28,7 @@ func NewPiAgentAPI() (*PiAgentAPI, error) {
 	return &PiAgentAPI{store: piagent.NewStore(backupDir)}, nil
 }
 
-// ============== 状态 ==============
+// 状态
 
 // GetPiAgentStatus 返回 pi-agent 配置目录及三个文件的存在、读写状态。
 func (p *PiAgentAPI) Status() (any, error) {
@@ -41,7 +41,7 @@ func (p *PiAgentAPI) Status() (any, error) {
 	return status, nil
 }
 
-// ============== Provider CRUD ==============
+// Provider CRUD
 
 type piAgentProviderResponse struct {
 	ID             string                     `json:"id"`
@@ -268,7 +268,7 @@ func piAgentProviderResponseView(id string, provider piagent.ProviderConfig, cre
 	}
 }
 
-// ============== 默认模型设置 ==============
+// 默认模型设置
 
 // GetPiAgentModelSettings 返回 settings.json 中的默认模型字段。
 func (p *PiAgentAPI) GetModelSettings() (any, error) {

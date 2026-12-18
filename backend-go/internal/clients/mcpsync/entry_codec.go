@@ -17,16 +17,8 @@ type EntryCodec struct {
 	Merge   func(map[string]any, Server) (map[string]any, error)
 }
 
-type EntryAdapter interface {
-	EntryCodec() EntryCodec
-}
-
 func codecFor(adapter Adapter) (EntryCodec, error) {
-	provider, ok := adapter.(EntryAdapter)
-	if !ok {
-		return EntryCodec{}, fmt.Errorf("%s 未提供 MCP 条目编辑能力", adapter.Name())
-	}
-	codec := provider.EntryCodec()
+	codec := adapter.EntryCodec()
 	if codec.Object == nil || codec.Encode == nil || codec.Decode == nil || codec.Replace == nil || codec.Build == nil || codec.Enable == nil || codec.Parse == nil || codec.Merge == nil {
 		return EntryCodec{}, fmt.Errorf("%s 的 MCP 条目编辑能力不完整", adapter.Name())
 	}

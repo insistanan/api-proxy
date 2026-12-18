@@ -4,7 +4,6 @@
     <DialogPortal>
       <DialogOverlay v-if="modal" class="fixed inset-0" :class="scrimClass" />
       <DialogContent
-        ref="content"
         v-bind="overlay ? contentProps : undefined"
         :aria-describedby="undefined"
         :class="cn(frameClass, overlay && contentClass, $attrs.class as string)"
@@ -24,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, watch } from 'vue'
 import { DialogRoot, DialogTrigger, DialogPortal, DialogOverlay, DialogContent, DialogTitle } from 'reka-ui'
 import { cn } from '@/shared/utils/classes'
 import { dialogContextKey, enterModal, leaveModal } from '@/shared/ui/overlay/context'
@@ -43,7 +42,6 @@ const props = defineProps<{
   contentClass?: string
   contentProps?: Record<string, unknown>
   zIndex?: number
-  activator?: unknown
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const modal = computed(() => !props.overlay || props.scrim !== false)
@@ -105,9 +103,8 @@ function updateOpen(open: boolean) {
 function guard(event: Event) {
   if (props.persistent || (event instanceof KeyboardEvent && event.isComposing)) event.preventDefault()
 }
-function guardOpenFocus(event: Event) {
-  if (props.activator && !modal.value) event.preventDefault()
-  else if (!modal.value && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement
+function guardOpenFocus() {
+  if (!modal.value && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement
 }
 function restoreFocus(event: Event) {
   if (!previousFocus?.isConnected) return
@@ -119,9 +116,6 @@ function restoreFocus(event: Event) {
   previousFocus.focus({ preventScroll: true })
   previousFocus = null
 }
-
-const content = ref<{ $el: HTMLElement }>()
-defineExpose({ contentEl: computed(() => content.value?.$el) })
 </script>
 
 <style>

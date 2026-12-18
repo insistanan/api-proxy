@@ -41,9 +41,6 @@ export function fitCamera(bounds: ViewBounds, size: ViewSize): Camera {
 export function forestHeight(count: number): number {
   return Math.round(320 + Math.min(360, Math.sqrt(Math.max(0, count)) * 20))
 }
-export function worldToScreen(p: ForestPoint, camera: Camera, size: ViewSize): ForestPoint {
-  return { x: (p.x - camera.x) * camera.zoom + size.width / 2, y: (p.y - camera.y) * camera.zoom + size.height / 2 }
-}
 export function screenToWorld(p: ForestPoint, camera: Camera, size: ViewSize): ForestPoint {
   return { x: (p.x - size.width / 2) / camera.zoom + camera.x, y: (p.y - size.height / 2) / camera.zoom + camera.y }
 }

@@ -126,7 +126,7 @@ func TestMessagesEvent_MidstreamErrorCannotBecomeSuccess(t *testing.T) {
 	failures := make(chan error)
 	close(failures)
 	ctx := NewStreamContext(context.Background(), &config.EnvConfig{})
-	_, err := ProcessStreamEvents(c, c.Writer, c.Writer, events, failures, ctx, &config.EnvConfig{}, time.Now(), nil)
+	_, err := processTestStreamEvents(c, c.Writer, c.Writer, events, failures, ctx, &config.EnvConfig{}, time.Now(), nil)
 	require.ErrorContains(t, err, "boom")
 	require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: error"))
 	require.NotContains(t, recorder.Body.String(), "message_stop")

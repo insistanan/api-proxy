@@ -24,21 +24,6 @@ func ReadContent(ref Item) ([]byte, error) {
 	return os.ReadFile(ContentPath(ref))
 }
 
-// CopyDir 流式复制源 Skill 到临时目录，成功后再替换目标。
-// preserveBackups 为 true 时（用于项目目录）保留目标现有的翻译备份。
-// 拒绝符号链接、校验单文件大小、校验目标路径不逃逸，并要求源目录包含 SKILL.md。
-func CopyDir(source, destination string, preserveBackups bool) error {
-	if err := validateDestinations(source, []string{destination}); err != nil {
-		return err
-	}
-	item, err := stageCopy(source, destination, preserveBackups)
-	if err != nil {
-		return err
-	}
-	defer item.abort()
-	return commitInstalls([]*stagedInstall{item})
-}
-
 // ArchiveIfMissing 把外部 Skill 收进项目目录；同名目录存在时不改动任何文件。
 func ArchiveIfMissing(projectDir string, ref Item) (bool, error) {
 	if ref.ReadOnly {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -192,7 +193,7 @@ func (w *fingerprintScheduleWorker) runOnce(settings config.FingerprintSchedule)
 			if !current.Enabled {
 				return checked, errors.Join(failures...)
 			}
-			if !containsString(current.Protocols, protocol) {
+			if !slices.Contains(current.Protocols, protocol) {
 				break
 			}
 			located, ok, err := w.app.cfgManager.FindChannelByIDForKind(protocol, row.ChannelID)
@@ -206,14 +207,14 @@ func (w *fingerprintScheduleWorker) runOnce(settings config.FingerprintSchedule)
 			urls := located.Upstream.GetConfiguredBaseURLs()
 			urlIndex := -1
 			for index, address := range urls {
-				if !containsString(located.Upstream.DisabledBaseURLs, address) {
+				if !slices.Contains(located.Upstream.DisabledBaseURLs, address) {
 					urlIndex = index
 					break
 				}
 			}
 			keyIndex := -1
 			for index, key := range located.Upstream.APIKeys {
-				if key != "" && !containsString(located.Upstream.DisabledAPIKeys, key) {
+				if key != "" && !slices.Contains(located.Upstream.DisabledAPIKeys, key) {
 					keyIndex = index
 					break
 				}
@@ -241,15 +242,6 @@ func (w *fingerprintScheduleWorker) runOnce(settings config.FingerprintSchedule)
 		}
 	}
 	return checked, errors.Join(failures...)
-}
-
-func containsString(values []string, wanted string) bool {
-	for _, value := range values {
-		if value == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 func (w *fingerprintScheduleWorker) waitTask(channelID, taskID string) error {

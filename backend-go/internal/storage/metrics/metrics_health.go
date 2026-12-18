@@ -55,23 +55,6 @@ func (m *MetricsManager) IsChannelHealthyWithKeys(baseURL string, activeKeys []s
 	return true
 }
 
-// GetChannelRequestCount 获取渠道的总请求数（所有 Key 聚合）
-func (m *MetricsManager) GetChannelRequestCount(baseURL string, activeKeys []string, channelIndex int) int64 {
-	if len(activeKeys) == 0 {
-		return 0
-	}
-
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	var totalCount int64
-	for _, metrics := range m.existingKeyMetrics([]string{baseURL}, activeKeys, channelIndex) {
-		totalCount += metrics.RequestCount
-	}
-
-	return totalCount
-}
-
 func (m *MetricsManager) CalculateChannelFailureRate(baseURL string, activeKeys []string, channelIndex int) float64 {
 	if len(activeKeys) == 0 {
 		return 0

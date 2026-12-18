@@ -76,9 +76,7 @@ func (cm *ConfigManager) mutateChannelSet(kind string, edit func(*Config, *chann
 	}, afterCommit...)
 }
 
-// =============================================================================
 // 通用 CRUD 方法（以 messages 版为行为基准，参数化 kind）
-// =============================================================================
 
 // AddChannel 添加指定协议的上游。
 // chat/images 版额外做了 DefaultModel TrimSpace，此处统一对所有 kind 做（对 messages 无害）。
@@ -247,16 +245,6 @@ func (cm *ConfigManager) CurrentChannelForModel(kind string, model string) (*Ups
 		return nil, -1, err
 	}
 	return getFirstActiveWithIndexForModel(*cs.upstreams, *cs.pools, cs.name, model)
-}
-
-// MoveAPIKeyToBottomForKind 将指定渠道类型的 API 密钥移到底部。
-func (cm *ConfigManager) MoveAPIKeyToBottomForKind(kind string, index int, apiKey string) error {
-	return cm.MoveChannelKeyBottom(kind, index, apiKey)
-}
-
-// GetCurrentUpstreamWithIndexForModelForKind 返回指定渠道类型的当前活跃渠道（指定模型）。
-func (cm *ConfigManager) GetCurrentUpstreamWithIndexForModelForKind(kind string, model string) (*UpstreamConfig, int, error) {
-	return cm.CurrentChannelForModel(kind, model)
 }
 
 // GetChannelConfig 返回同一快照中的上游列表和负载均衡策略。

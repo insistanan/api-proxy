@@ -1,12 +1,14 @@
 package proxycore
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/conversation"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 func TestConversationBranchesUseStableClientIdentity(t *testing.T) {
@@ -101,9 +103,9 @@ func TestExtractConversationID(t *testing.T) {
 				request.Header.Set("X-Codex-Turn-Metadata", tt.header)
 			}
 			ctx.Request = request
-			got, err := ExtractConversationID(ctx, []byte(tt.body))
+			identity, err := ResolveConversationIdentity(ctx, []byte(tt.body))
 			require.NoError(t, err)
-			require.False(t, got != tt.want, "ExtractConversationID() = %q, want %q", got, tt.want)
+			require.False(t, identity.ExplicitID != tt.want, "ExplicitID = %q, want %q", identity.ExplicitID, tt.want)
 		})
 	}
 }
@@ -167,9 +169,18 @@ func TestCursorMasqueradingAsClaudeCodeDoesNotMergeBySessionHeader(t *testing.T)
 	require.False(t, identity.ClientFamily != "cursor" || identity.ExplicitID != "" || identity.ScopeID != "shared-editor-session", "unexpected masquerading Cursor identity: %#v", identity)
 }
 
+func buildTestConversationTranscript(apiKind string, bodyBytes []byte) conversation.Transcript {
+	var root map[string]interface{}
+	if json.Unmarshal(bodyBytes, &root) != nil {
+		return conversation.Transcript{}
+	}
+	var images visionmedia.ImageFingerprinter
+	return buildConversationTranscript(apiKind, root, &images)
+}
+
 func TestBuildConversationTranscriptProducesStableStrictPrefixes(t *testing.T) {
-	first := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"hello"}]}`))
-	continued := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi"},{"role":"user","content":"continue"}]}`))
+	first := buildTestConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"hello"}]}`))
+	continued := buildTestConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi"},{"role":"user","content":"continue"}]}`))
 	if first.Depth() != 1 || continued.Depth() != 3 {
 		t.Fatalf("unexpected transcript depths: %d and %d", first.Depth(), continued.Depth())
 	}
@@ -177,14 +188,14 @@ func TestBuildConversationTranscriptProducesStableStrictPrefixes(t *testing.T) {
 }
 
 func TestBuildConversationTranscriptIgnoresThinkingSignatures(t *testing.T) {
-	left := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"secret","signature":"a"},{"type":"text","text":"answer"}]}]}`))
-	right := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"changed","signature":"b"},{"type":"text","text":"answer"}]}]}`))
+	left := buildTestConversationTranscript("messages", []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"secret","signature":"a"},{"type":"text","text":"answer"}]}]}`))
+	right := buildTestConversationTranscript("messages", []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"changed","signature":"b"},{"type":"text","text":"answer"}]}]}`))
 	require.False(t, left.FrontierHash() == "" || left.FrontierHash() != right.FrontierHash(), "thinking-only changes affected transcript identity")
 }
 
 func TestBuildConversationTranscriptPreservesUserSuppliedTranscriptMarkup(t *testing.T) {
-	first := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"<agent_transcripts>old internal transcript</agent_transcripts>"},{"role":"user","content":"review this code"}]}`))
-	continued := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"<agent_transcripts>new internal transcript</agent_transcripts>"},{"role":"user","content":"review this code"},{"role":"assistant","content":"done"},{"role":"user","content":"continue"}]}`))
+	first := buildTestConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"<agent_transcripts>old internal transcript</agent_transcripts>"},{"role":"user","content":"review this code"}]}`))
+	continued := buildTestConversationTranscript("messages", []byte(`{"messages":[{"role":"user","content":"<agent_transcripts>new internal transcript</agent_transcripts>"},{"role":"user","content":"review this code"},{"role":"assistant","content":"done"},{"role":"user","content":"continue"}]}`))
 	if first.Depth() != 2 || continued.Depth() != 4 {
 		t.Fatalf("unexpected transcript depths: %d and %d", first.Depth(), continued.Depth())
 	}

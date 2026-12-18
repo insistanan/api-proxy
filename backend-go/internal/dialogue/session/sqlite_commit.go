@@ -13,7 +13,6 @@ import (
 
 // history_format 取值：旧行把整份历史存在 messages_json，新行逐条存在 response_session_items。
 const (
-	historyFormatJSON  = 0
 	historyFormatItems = 1
 )
 

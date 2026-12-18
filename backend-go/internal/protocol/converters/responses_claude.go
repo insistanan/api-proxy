@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -51,7 +52,7 @@ func ResponsesToolChoiceToClaude(raw interface{}) (_ interface{}, err error) {
 		case "none":
 			return map[string]interface{}{"type": "none"}, nil
 		case "function", "custom", "tool", "namespace":
-			name := extractNamedToolChoice(v)
+			name := contract.ExtractNamedToolChoice(v)
 			if name == "" {
 				return nil, fmt.Errorf("function tool_choice 缺少 name")
 			}

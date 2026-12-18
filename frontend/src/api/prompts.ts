@@ -33,18 +33,13 @@ export const promptChainsApi = {
 
 export const promptsApi = {
   list: (signal?: AbortSignal) => apiRequest<PromptSnippet[]>('/prompt-library', { signal }),
-  create: (input: PromptSnippetInput) =>
-    apiRequest<PromptSnippet>('/prompt-library', { method: 'POST', body: JSON.stringify(input) }),
+  create: (input: PromptSnippetInput) => apiJSON<PromptSnippet>('/prompt-library', 'POST', input),
   update: (entry: PromptSnippet) =>
-    apiRequest<PromptSnippet>(`/prompt-library/${encodeURIComponent(entry.id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(entry)
-    }),
+    apiJSON<PromptSnippet>(`/prompt-library/${encodeURIComponent(entry.id)}`, 'PUT', entry),
   remove: (entry: PromptSnippet) =>
     apiRequest<null>(
       `/prompt-library/${encodeURIComponent(entry.id)}?updatedAt=${encodeURIComponent(entry.updatedAt)}`,
       { method: 'DELETE' }
     ),
-  import: (prompts: SharedPrompt[]) =>
-    apiRequest<PromptImportResult>('/prompt-library/import', { method: 'POST', body: JSON.stringify({ prompts }) })
+  import: (prompts: SharedPrompt[]) => apiJSON<PromptImportResult>('/prompt-library/import', 'POST', { prompts })
 }

@@ -25,12 +25,7 @@ import (
 type Phase string
 
 const (
-	PhaseTempCreate Phase = "temp_create"
-	PhaseTempWrite  Phase = "temp_write"
-	PhaseTempSync   Phase = "temp_sync"
-	PhaseTempClose  Phase = "temp_close"
-	PhaseReplace    Phase = "replace"
-	PhaseDirSync    Phase = "dir_sync"
+	PhaseDirSync Phase = "dir_sync"
 )
 
 // CommittedError 表示提交点（文件替换）已发生之后的失败。

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
-	"unicode"
 )
 
 // DetectedServer 描述客户端文件中的现有条目。无法转换的配置仍展示名称和原因，不能导入。
@@ -130,32 +128,6 @@ func decodeEntry(name string, entry map[string]any, agent AgentKey) (Server, boo
 		return Server{}, enabled, err
 	}
 	return server, enabled, nil
-}
-
-// sameIdentity 仅用于合并来源；实际覆盖客户端配置仍须通过 sameConfig 严格比较。
-func sameIdentity(a, b Server) bool {
-	return sameConfig(normalizeNpx(a), normalizeNpx(b))
-}
-
-func normalizeNpx(server Server) Server {
-	if server.Transport != TransportStdio {
-		return server
-	}
-	isNpx := func(command string) bool {
-		return strings.EqualFold(command, "npx") || strings.EqualFold(command, "npx.cmd")
-	}
-	if (strings.EqualFold(server.Command, "cmd") || strings.EqualFold(server.Command, "cmd.exe")) &&
-		len(server.Args) >= 2 && strings.EqualFold(server.Args[0], "/c") && isNpx(server.Args[1]) {
-		for _, arg := range server.Args[2:] {
-			if arg == "" || strings.ContainsAny(arg, "&|<>^%!\"'()") || strings.ContainsFunc(arg, unicode.IsSpace) {
-				return server
-			}
-		}
-		server.Command, server.Args = "npx", server.Args[2:]
-	} else if isNpx(server.Command) {
-		server.Command = "npx"
-	}
-	return server
 }
 
 // sameConfig 忽略来源与启用选择；空集合和省略的可选字段视为相同。

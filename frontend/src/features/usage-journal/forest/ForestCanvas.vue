@@ -68,7 +68,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
-import { useTheme } from '@/shared/theme/useTheme'
+import { useTheme } from '@/shared/theme'
 import type { ForestPoint, ForestScene, ForestTree } from '@/types/forest'
 import { loadAtlas, type Atlas } from '@/features/usage-journal/forest/render/atlas'
 import { SceneRenderer } from '@/features/usage-journal/forest/render/scene'

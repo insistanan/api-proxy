@@ -1,6 +1,7 @@
 // API 密钥列表的增删、排序、复制与掩码展示；直接操作传入的表单草稿。
 import { ref } from 'vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
+import { maskApiKey } from '@/shared/utils/format'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 
 export function useChannelApiKeys(form: ChannelFormState) {
@@ -83,11 +84,6 @@ export function useChannelApiKeys(form: ChannelFormState) {
     copyResetTimer = setTimeout(() => {
       copiedKeyIndex.value = null
     }, 2000)
-  }
-
-  const maskApiKey = (key: string): string => {
-    if (key.length <= 10) return key.slice(0, 3) + '***' + key.slice(-2)
-    return key.slice(0, 8) + '***' + key.slice(-5)
   }
 
   // 打开弹窗时清理密钥错误与复制反馈。

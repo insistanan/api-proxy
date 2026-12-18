@@ -216,17 +216,6 @@ func resolveConversationIdentity(c *ProxyContext, bodyBytes []byte, root map[str
 	return identity
 }
 
-// BuildConversationTranscript 把各协议的历史消息规整为累计哈希前缀。
-// 只有严格扩展的请求才可能命中已有会话。
-func BuildConversationTranscript(apiKind string, bodyBytes []byte) conversation.Transcript {
-	var root map[string]interface{}
-	if json.Unmarshal(bodyBytes, &root) != nil {
-		return conversation.Transcript{}
-	}
-	var images visionmedia.ImageFingerprinter
-	return buildConversationTranscript(apiKind, root, &images)
-}
-
 var (
 	transcriptInitState = []byte("conversation-transcript-v1")
 	transcriptSeparator = [1]byte{0}

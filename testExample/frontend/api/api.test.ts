@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { api, channelApiByType } from '@/api'
+import { clientConfigApi } from '@/api/clients'
+import { observabilityApi } from '@/api/observability'
+import { settingsApi } from '@/api/settings'
+import { skillsApi } from '@/api/skills'
+import { channelApiByType } from '@/features/channels'
 
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
 
@@ -15,7 +19,7 @@ describe('调用聚合 API', () => {
   it('传递服务端筛选和游标，尝试接口只携带调用标识', async () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{"calls":[]}', { status: 200 })))
     vi.stubGlobal('fetch', fetch)
-    await api.getLogCalls({
+    await observabilityApi.getLogCalls({
       type: 'responses',
       q: '日志_100%',
       status: 'failed',
@@ -28,7 +32,7 @@ describe('调用聚合 API', () => {
     expect(params.get('status')).toBe('failed')
     expect(params.get('cursor')).toBe('cursor+value')
     expect(params.get('from')).toBe('2026-11-01T00:00:00Z')
-    await api.getLogCallAttempts('request/id+value')
+    await observabilityApi.getLogCallAttempts('request/id+value')
     expect(fetch.mock.calls[1][0]).toBe('/api/log-call-attempts?requestId=request%2Fid%2Bvalue')
   })
 })
@@ -39,11 +43,11 @@ describe('本代理模型目录', () => {
       .fn()
       .mockImplementation(() => Promise.resolve(new Response('{"object":"list","data":[]}', { status: 200 })))
     vi.stubGlobal('fetch', fetch)
-    await api.getProxyModels('messages')
+    await clientConfigApi.getProxyModels('messages')
     expect(fetch.mock.calls[0][0]).toBe('/api/proxy-models?type=messages')
-    await api.getProxyModels('responses')
+    await clientConfigApi.getProxyModels('responses')
     expect(fetch.mock.calls[1][0]).toBe('/api/proxy-models?type=responses')
-    await api.getProxyModels()
+    await clientConfigApi.getProxyModels()
     expect(fetch.mock.calls[2][0]).toBe('/api/proxy-models')
   })
 })
@@ -54,7 +58,7 @@ it.each([
 ] as const)('%s 只发送指定协议的开关', async (method, protocol, path) => {
   const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
   vi.stubGlobal('fetch', fetch)
-  await api[method](protocol, false)
+  await settingsApi[method](protocol, false)
   expect(fetch.mock.calls[0][0]).toBe(`/api/settings/${path}`)
   expect(fetch.mock.calls[0][1].method).toBe('PUT')
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ protocol, enabled: false })
@@ -84,11 +88,11 @@ describe('扩展与 Skill 同步 API', () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', { status: 200 })))
     vi.stubGlobal('fetch', fetch)
 
-    await api.toggleSkillAgent('demo-skill', 'claude-code', true)
+    await skillsApi.toggleSkillAgent('demo-skill', 'claude-code', true)
     expect(fetch.mock.calls[0][0]).toBe('/api/skills/toggle')
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ name: 'demo-skill', agent: 'claude-code', enabled: true })
 
-    await api.syncSkills()
+    await skillsApi.syncSkills()
     expect(fetch.mock.calls[1][0]).toBe('/api/skills/sync')
     expect(fetch.mock.calls[1][1].method).toBe('POST')
   })

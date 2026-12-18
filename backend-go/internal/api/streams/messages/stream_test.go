@@ -21,6 +21,20 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
+func processTestStreamEvents(
+	c *gin.Context,
+	w gin.ResponseWriter,
+	flusher http.Flusher,
+	eventChan <-chan string,
+	errChan <-chan error,
+	ctx *Context,
+	envCfg *config.EnvConfig,
+	startTime time.Time,
+	requestBody []byte,
+) (*types.Usage, error) {
+	return processStreamEvents(c, w, flusher, &upstreamMessageEvents{data: eventChan, failures: errChan}, ctx, envCfg, startTime, requestBody)
+}
+
 func TestProcessStreamEventsDoesNotLoseBufferedError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	envCfg := &config.EnvConfig{}
@@ -36,7 +50,7 @@ func TestProcessStreamEventsDoesNotLoseBufferedError(t *testing.T) {
 		failures <- streamErr
 		close(failures)
 
-		usage, err := ProcessStreamEvents(c, c.Writer, c.Writer, events, failures, NewStreamContext(context.Background(), envCfg), envCfg, time.Now(), nil)
+		usage, err := processTestStreamEvents(c, c.Writer, c.Writer, events, failures, NewStreamContext(context.Background(), envCfg), envCfg, time.Now(), nil)
 		require.ErrorIs(t, err, streamErr)
 		require.Nil(t, usage)
 		require.Contains(t, recorder.Body.String(), "event: error")
@@ -57,7 +71,7 @@ func TestMessagesStreamFailurePreservesReportedUsage(t *testing.T) {
 	upstreamErr := fmt.Errorf("上游连接中断")
 	failures <- upstreamErr
 	close(failures)
-	usage, err := ProcessStreamEvents(c, c.Writer, c.Writer, events, failures, ctx, envCfg, time.Now(), nil)
+	usage, err := processTestStreamEvents(c, c.Writer, c.Writer, events, failures, ctx, envCfg, time.Now(), nil)
 	require.ErrorIs(t, err, upstreamErr)
 	require.NotNil(t, usage)
 	require.Equal(t, 100, usage.InputTokens)
@@ -86,7 +100,7 @@ func TestProcessStreamErrorClosesDeliveredReasoningAndText(t *testing.T) {
 				upstreamErr := providers.NewUpstreamStreamFailedError(false, "模拟上游 502")
 				failures <- upstreamErr
 				close(failures)
-				_, err := ProcessStreamEvents(c, c.Writer, c.Writer, events, failures, ctx, envCfg, time.Now(), nil)
+				_, err := processTestStreamEvents(c, c.Writer, c.Writer, events, failures, ctx, envCfg, time.Now(), nil)
 				require.ErrorIs(t, err, upstreamErr)
 				output := recorder.Body.String()
 				if alreadyClosed || blockType != "tool_use" {
@@ -115,7 +129,7 @@ func TestProcessStreamEventsClosedErrorChannelPreservesEvents(t *testing.T) {
 	failures := make(chan error)
 	close(failures)
 
-	_, err := ProcessStreamEvents(c, c.Writer, c.Writer, events, failures, NewStreamContext(context.Background(), envCfg), envCfg, time.Now(), nil)
+	_, err := processTestStreamEvents(c, c.Writer, c.Writer, events, failures, NewStreamContext(context.Background(), envCfg), envCfg, time.Now(), nil)
 	require.NoError(t, err)
 	require.Contains(t, recorder.Body.String(), "正常回复")
 }
@@ -133,7 +147,7 @@ func TestProcessStreamEventsCanCancelAfterEventsClose(t *testing.T) {
 	cancel()
 	streamCtx := NewStreamContext(context.Background(), envCfg)
 
-	_, err := ProcessStreamEvents(c, c.Writer, c.Writer, events, failures, streamCtx, envCfg, time.Now(), nil)
+	_, err := processTestStreamEvents(c, c.Writer, c.Writer, events, failures, streamCtx, envCfg, time.Now(), nil)
 	require.ErrorIs(t, err, context.Canceled)
 	require.True(t, streamCtx.ClientGone)
 }

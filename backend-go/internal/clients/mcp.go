@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/mcpsync"
 	"insistanan/api-proxy/internal/clients/piagent"
 )
@@ -46,7 +47,7 @@ func resolveCodexMCPPath() (string, error) {
 
 // resolveOpenCodeMCPPath 复用 OpenCode 配置路径解析。
 func resolveOpenCodeMCPPath() (string, error) {
-	return resolveOpenCodeConfigPath()
+	return agentpaths.OpenCodeConfig()
 }
 
 func resolvePiMCPPath() (string, error) {
@@ -58,14 +59,11 @@ func resolvePiMCPPath() (string, error) {
 }
 
 func resolveDSHMCPPath() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("DSH_HOME")); dir != "" {
-		return absolutePath(filepath.Join(dir, "cordis.patch.yml")), nil
-	}
-	home, err := os.UserHomeDir()
+	dir, err := agentpaths.Root("dsh")
 	if err != nil {
-		return "", fmt.Errorf("解析 DSH 用户目录失败: %w", err)
+		return "", err
 	}
-	return filepath.Join(home, ".dsh", "cordis.patch.yml"), nil
+	return filepath.Join(dir, "cordis.patch.yml"), nil
 }
 
 func decodeOpenCodeMCPConfig(raw []byte) (map[string]any, error) {

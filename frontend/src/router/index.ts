@@ -7,7 +7,7 @@ import {
 } from '@/router/scrollMemory'
 
 function page(name: string, component: RouteRecordSingleView['component'], path = '/' + name): RouteRecordSingleView {
-  return { name, component, path, meta: { requiresAuth: true } }
+  return { name, component, path }
 }
 
 const routes = [

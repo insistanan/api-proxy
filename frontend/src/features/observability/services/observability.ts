@@ -27,8 +27,7 @@ import type {
   RequestStatsParams,
   RequestStatsResponse,
   RuntimeLogsResponse,
-  SystemLogDetail,
-  SystemLogsResponse
+  SystemLogDetail
 } from '@/types'
 
 function logSearch<T extends object>(
@@ -104,11 +103,6 @@ export const observabilityApi = {
     ])
     if (params.compare !== undefined) search.set('compare', String(params.compare))
     return apiRequest(`/request-stats${querySuffix(search)}`, { signal })
-  },
-
-  async getSystemLogs(params: { type?: LogAPIType | ''; limit?: number } = {}): Promise<SystemLogsResponse> {
-    const search = logSearch(params, ['type', 'limit'])
-    return apiRequest(`/system-logs${querySuffix(search)}`)
   },
 
   async getSystemLog(requestId: string, signal?: AbortSignal): Promise<SystemLogDetail> {
@@ -205,10 +199,6 @@ export const observabilityApi = {
     if (!params) return apiRequest('/conversations', { signal })
     const search = logSearch(params, ['q', 'kind', 'page', 'pageSize', 'status', 'order'])
     return apiRequest(`/conversations${querySuffix(search)}`, { signal })
-  },
-
-  async getConversation(id: string): Promise<ConversationEntry> {
-    return apiRequest(`/conversations/${encodeURIComponent(id)}`)
   },
 
   async setConversationName(id: string, name: string): Promise<ConversationEntry> {

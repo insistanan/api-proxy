@@ -83,7 +83,7 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
     // 每次进入目标只读取一次尺寸，逐帧更新不再强制布局。
     bounds = target.getBoundingClientRect()
     scheduleMotion()
-    if (!target.hasAttribute('data-feedback-silent')) sound.playTone('hover', speed)
+    sound.playTone('hover', speed)
   }
 
   function pointerOut(event: PointerEvent) {
@@ -97,13 +97,12 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
   }
 
   function activate(event: Event) {
-    const target = hitTarget(event)
-    if (!target || target.hasAttribute('data-feedback-silent')) return
+    if (!hitTarget(event)) return
     void sound.unlockSound().then(() => sound.playTone('select', speed))
   }
 
   function prepareSound(event: Event) {
-    if (hitTarget(event)?.hasAttribute('data-feedback-silent') === false) void sound.unlockSound()
+    if (hitTarget(event)) void sound.unlockSound()
   }
 
   function keyDown(event: KeyboardEvent) {

@@ -10,10 +10,7 @@ import (
 
 // pi-agent 配置文件的可编辑字段集合（保留其他未知字段）。
 const (
-	KeyProvider             = "providers"
-	KeyDefaultModel         = "defaultModel"
-	KeyDefaultThinkingLevel = "defaultThinkingLevel"
-	KeyEnabledModels        = "enabledModels"
+	KeyProvider = "providers"
 )
 
 // ModelCost 是 pi-agent models.json 中模型的百万 token 费用（美元）。

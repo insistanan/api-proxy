@@ -117,7 +117,7 @@ func handleSingleChannelProxy(req protocolRequest, upstream *config.UpstreamConf
 	// 未指定渠道时，从配置获取
 	if upstream == nil {
 		var err error
-		upstream, channelIndex, err = cfgManager.GetCurrentUpstreamWithIndexForModelForKind(string(spec.Kind), model)
+		upstream, channelIndex, err = cfgManager.CurrentChannelForModel(string(spec.Kind), model)
 		if err != nil {
 			c.JSON(503, map[string]any{
 				"error": err.Error(),

@@ -403,7 +403,7 @@ func ensurePoolsAndAssignments(pools []ChannelPool, upstreams []UpstreamConfig) 
 	if err != nil {
 		return nil, false, err
 	}
-	changed := migrated || !channelPoolsEqual(normalized, pools)
+	changed := migrated || !slices.Equal(normalized, pools)
 	if assignmentSwap != nil {
 		for index := range upstreams {
 			switch upstreams[index].PoolID {
@@ -468,10 +468,6 @@ func migrateLegacyFallbackGroup(pools []ChannelPool) ([]ChannelPool, *legacyFall
 		legacyDefaultID:  DefaultChannelPoolID,
 		legacyWildcardID: strings.TrimSpace(working[wildcardIndex].ID),
 	}, true
-}
-
-func channelPoolsEqual(left []ChannelPool, right []ChannelPool) bool {
-	return slices.Equal(left, right)
 }
 
 func getFirstActiveWithIndexForModel(upstreams []UpstreamConfig, pools []ChannelPool, label string, model string) (*UpstreamConfig, int, error) {

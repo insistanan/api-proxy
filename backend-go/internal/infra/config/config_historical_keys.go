@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"insistanan/api-proxy/internal/storage/atomicfile"
@@ -83,8 +84,8 @@ func (cm *ConfigManager) mergeHistoricalKeysLocked(candidate *Config, dirty *boo
 			if len(channel.HistoricalAPIKeys) > 0 {
 				*dirty = true
 			}
-			merged := mergeHistoricalKeyList(channel.HistoricalAPIKeys, stored[channelID])
-			if !equalHistoricalKeyList(merged, stored[channelID]) {
+			merged := mergeUniqueNonEmpty(channel.HistoricalAPIKeys, stored[channelID])
+			if !slices.Equal(merged, stored[channelID]) {
 				*dirty = true
 			}
 			channel.HistoricalAPIKeys = merged
@@ -112,7 +113,7 @@ func (cm *ConfigManager) syncHistoricalKeysToStoreLocked(next Config) error {
 			return fmt.Errorf("读取 %s 历史 Key 失败: %w", kind, err)
 		}
 		for channelID, keys := range afterChannels {
-			if equalHistoricalKeyList(keys, before[channelID]) {
+			if slices.Equal(keys, before[channelID]) {
 				continue
 			}
 			if err := store.SaveHistoricalKeys(kind, channelID, keys); err != nil {
@@ -197,29 +198,20 @@ func (cm *ConfigManager) finishHistoricalKeysLocked() error {
 	return err
 }
 
-func mergeHistoricalKeyList(primary, extra []string) []string {
+func mergeUniqueNonEmpty(primary, extra []string) []string {
 	merged := make([]string, 0, len(primary)+len(extra))
-	seen := make(map[string]bool, len(primary)+len(extra))
+	seen := make(map[string]struct{}, len(primary)+len(extra))
 	for _, group := range [][]string{primary, extra} {
-		for _, key := range group {
-			if key == "" || seen[key] {
+		for _, item := range group {
+			if item == "" {
 				continue
 			}
-			seen[key] = true
-			merged = append(merged, key)
+			if _, exists := seen[item]; exists {
+				continue
+			}
+			seen[item] = struct{}{}
+			merged = append(merged, item)
 		}
 	}
 	return merged
-}
-
-func equalHistoricalKeyList(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
 }

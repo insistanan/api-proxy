@@ -23,7 +23,7 @@ import type { ForestTree, TreeKind, TreeCondition } from '@/types/forest'
 import { loadAtlas, drawSprite, sprite, type Atlas } from '@/features/usage-journal/forest/render/atlas'
 import { drawTree } from '@/features/usage-journal/forest/render/tree'
 import { drawLandmark } from '@/features/usage-journal/forest/render/terrain'
-import { useTheme } from '@/shared/theme/useTheme'
+import { useTheme } from '@/shared/theme'
 import { drawNight } from '@/features/usage-journal/forest/render/night'
 const props = withDefaults(
   defineProps<{

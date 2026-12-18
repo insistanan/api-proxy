@@ -49,7 +49,7 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
     isSavingPromotion.value = true
     promotionError.value = ''
     try {
-      if (!channel.id) throw new Error('操作目标缺少稳定渠道 ID，请刷新后重试')
+      if (!channel.id) throw new Error('渠道信息已过期，请刷新后重试')
       if (
         !Number.isSafeInteger(durationMinutes) ||
         durationMinutes < 0 ||
@@ -87,10 +87,10 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
         if (settingPromotion) {
           showPromotionDialog.value = false
           promotionChannel.value = null
-          emit('error', `促销变更已写入，但收尾失败: ${errorMessage}。请刷新查看实际状态，请勿重复提交`)
+          emit('error', `促销已保存，但后续同步失败: ${errorMessage}。请刷新查看实际状态，请勿重复提交`)
         } else {
           channel.status = 'active'
-          promotionError.value = `渠道恢复已写入，但收尾失败: ${errorMessage}。促销尚未设置`
+          promotionError.value = `渠道已恢复，但后续同步失败: ${errorMessage}。促销尚未设置`
         }
       } else {
         promotionError.value = `${changed ? '渠道已恢复，但促销设置失败' : '设置促销失败'}: ${errorMessage}`

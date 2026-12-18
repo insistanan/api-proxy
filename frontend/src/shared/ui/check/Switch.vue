@@ -34,7 +34,6 @@ const props = defineProps<{
   disabled?: boolean
   loading?: boolean
   hint?: string
-  persistentHint?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 const id = useId()

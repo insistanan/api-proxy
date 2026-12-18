@@ -256,10 +256,6 @@ func validateContentBlocks(content gjson.Result, target string, claude bool) err
 	return checkErr
 }
 
-func ValidateClaudeReasoning(body []byte) error {
-	return validateClaudeReasoningRoot(gjson.ParseBytes(body))
-}
-
 func validateClaudeReasoningRoot(root gjson.Result) error {
 	if effort := root.Get("output_config.effort"); effort.Exists() {
 		if effort.Type != gjson.String {

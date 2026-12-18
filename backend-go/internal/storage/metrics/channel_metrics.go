@@ -50,7 +50,7 @@ func newMetricsManager(windowSize int, failureThreshold float64) *MetricsManager
 }
 
 // NewMetricsManagerWithPersistence 创建带持久化的指标管理器
-func NewMetricsManagerWithPersistence(windowSize int, failureThreshold float64, store PersistenceStore, apiType string, cleanupInterval ...func() time.Duration) *MetricsManager {
+func NewMetricsManagerWithPersistence(windowSize int, failureThreshold float64, store *SQLiteStore, apiType string, cleanupInterval ...func() time.Duration) *MetricsManager {
 	m := newMetricsManager(windowSize, failureThreshold)
 	m.store, m.apiType = store, apiType
 	if len(cleanupInterval) > 0 && cleanupInterval[0] != nil {

@@ -23,14 +23,6 @@ const (
 
 var allFileKinds = []FileKind{FileModels, FileAuth, FileSettings}
 
-// Config 描述 pi-agent 配置目录的解析结果。
-type Config struct {
-	// ConfigDir 是原生环境变量、兼容覆盖项或默认目录解析后的绝对路径。
-	ConfigDir string
-	// Exists 表示该目录是否存在。
-	Exists bool
-}
-
 // ResolveConfigDir 解析 pi-agent 配置目录。
 // 优先使用原生 PI_CODING_AGENT_DIR，兼容 PI_AGENT_CONFIG_DIR（容器挂载场景），
 // 否则回退到用户主目录下的 .pi/agent。禁止客户端传入任意路径。

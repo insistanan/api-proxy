@@ -11,7 +11,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// ============== Claude/OpenAI -> Gemini 响应转换 ==============
+// Claude/OpenAI -> Gemini 响应转换
 
 // ClaudeResponse 将 Claude 响应转换为 Gemini 格式
 func ClaudeResponse(claudeResp map[string]interface{}) (*types.GeminiResponse, error) {
@@ -160,7 +160,7 @@ func buildResponseWithUsageResult(parts []types.GeminiPart, finishReason string,
 	}, nil
 }
 
-// ============== 辅助函数 ==============
+// 辅助函数
 
 // FinishReason 与 Responses 终态共用源协议判定，未知原因显式报错。
 func FinishReason(protocol, reason string) (string, error) {

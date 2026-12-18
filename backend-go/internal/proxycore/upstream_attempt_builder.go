@@ -65,7 +65,7 @@ func (req protocolRequest) buildProtocolAttempt(selection *scheduler.SelectionRe
 
 func keyDeprioritizer(cfg *config.ConfigManager, kind scheduler.ChannelKind, index int, apiType string) func(string) {
 	return func(apiKey string) {
-		if err := cfg.MoveAPIKeyToBottomForKind(string(kind), index, apiKey); err != nil {
+		if err := cfg.MoveChannelKeyBottom(string(kind), index, apiKey); err != nil {
 			log.Printf("[%s-Key] 警告: 密钥降级失败: %v", apiType, err)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -64,24 +65,20 @@ type SaveDSHSettingsRequest struct {
 	CredentialUpdates map[string]DSHCredentialUpdate `json:"credentialUpdates,omitempty"` // 按 provider key 的 keep/replace/remove
 }
 
-// ---- 路径解析 ----
+// 路径解析
 
 func resolveDSHHome() string {
-	if home := os.Getenv("DSH_HOME"); home != "" {
-		return home
+	if dir, err := agentpaths.Root("dsh"); err == nil {
+		return dir
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return filepath.Join(os.TempDir(), ".dsh")
-	}
-	return filepath.Join(home, ".dsh")
+	return filepath.Join(os.TempDir(), ".dsh")
 }
 
 func resolveDSHSettingsPath() string {
 	return filepath.Join(resolveDSHHome(), "settings.yaml")
 }
 
-// ---- 读取 ----
+// 读取
 
 // readDSHSettingsFile 读取 DSH settings.yaml，返回根 map 和原始字节。
 // 如果文件不存在，返回空 map（不报错）。
@@ -319,7 +316,7 @@ func checkDSHWritable(path string) bool {
 	return true
 }
 
-// ---- 保存 ----
+// 保存
 
 // SaveDSHSettings 更新 DSH settings.yaml 中的 llm-pi-ai 和 agent-default-model 部分，
 // 保留其他顶层字段不变。

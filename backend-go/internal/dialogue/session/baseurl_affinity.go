@@ -48,13 +48,6 @@ func (manager *BaseURLAffinityManager) SetPreferredBaseURL(sessionKey, baseURL s
 	}
 }
 
-func (manager *BaseURLAffinityManager) Cleanup() int {
-	if manager == nil || manager.store == nil {
-		return 0
-	}
-	return manager.store.cleanup()
-}
-
 func (manager *BaseURLAffinityManager) Stop() {
 	if manager != nil && manager.store != nil {
 		manager.store.stopAndWait()

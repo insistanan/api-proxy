@@ -2,16 +2,10 @@
 package providers
 
 import (
-	"encoding/json"
-
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
-
-type openAIUsageEnvelope struct {
-	Usage *openAIUsageDetails `json:"usage"`
-}
 
 type openAIUsageDetails struct {
 	InputTokens                int                `json:"input_tokens"`
@@ -131,28 +125,6 @@ func mergeOpenAIUsageFromGJSON(usageNode gjson.Result, dst *types.Usage) bool {
 		return false
 	}
 	normalized := normalizeOpenAIUsage(dst, details)
-	*dst = normalized
-	return openAIUsageHasData(normalized)
-}
-
-func mergeOpenAIUsageFromChunk(chunk map[string]interface{}, dst *types.Usage) bool {
-	if chunk == nil || dst == nil {
-		return false
-	}
-	usageRaw, ok := chunk["usage"]
-	if !ok || usageRaw == nil {
-		return false
-	}
-
-	payload, err := json.Marshal(map[string]interface{}{"usage": usageRaw})
-	if err != nil {
-		return false
-	}
-	var envelope openAIUsageEnvelope
-	if err := json.Unmarshal(payload, &envelope); err != nil || envelope.Usage == nil {
-		return false
-	}
-	normalized := normalizeOpenAIUsage(dst, envelope.Usage)
 	*dst = normalized
 	return openAIUsageHasData(normalized)
 }

@@ -35,6 +35,7 @@ type Adapter interface {
 	// managed 中的名称由本次分发接管：desired 中存在则写入，不存在则从智能体配置中删除。
 	// managed 之外的条目不得改动。changed=false 表示无需写入。
 	Render(current []byte, desired map[string]Server, managed map[string]struct{}) (next []byte, changed bool, err error)
+	EntryCodec() EntryCodec
 }
 
 // Service 串联列表存储与各智能体适配器，负责两阶段分发。

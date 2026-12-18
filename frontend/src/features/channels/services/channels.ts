@@ -58,15 +58,6 @@ export const channelsApi = {
         apiJSON(`${p}/channels/${id}`, 'PUT', { ...channel, expectedChannelId }),
       deleteChannel: (id, expectedId) =>
         apiRequest(`${p}/channels/${id}`, { method: 'DELETE', headers: channelIdentity(expectedId) }),
-      addKey: (channelId, apiKey, expectedId) =>
-        apiJSON(`${p}/channels/${channelId}/keys`, 'POST', { apiKey }, { headers: channelIdentity(expectedId) }),
-      removeKey: (channelId, apiKey, expectedId) =>
-        apiJSON(`${p}/channels/${channelId}/keys`, 'DELETE', { apiKey }, { headers: channelIdentity(expectedId) }),
-      moveKeyToTop: (channelId, apiKey, expectedId) =>
-        apiJSON(`${p}/channels/${channelId}/keys/top`, 'POST', { apiKey }, { headers: channelIdentity(expectedId) }),
-      moveKeyToBottom: (channelId, apiKey, expectedId) =>
-        apiJSON(`${p}/channels/${channelId}/keys/bottom`, 'POST', { apiKey }, { headers: channelIdentity(expectedId) }),
-      reorder: order => apiJSON(`${p}/channels/reorder`, 'POST', { order }),
       setStatus: (channelId, status, expectedId) =>
         apiJSON(`${p}/channels/${channelId}/status`, 'PATCH', { status }, { headers: channelIdentity(expectedId) }),
       setPromotion: (channelId, durationSeconds, count, expectedId) => {
@@ -81,11 +72,6 @@ export const channelsApi = {
       },
       pingChannel: id => apiRequest(`${p}/ping/${id}`),
       pingAllChannels: () => apiRequest(`${p}/ping`),
-      updateLoadBalance: strategy => apiJSON(`${p}/loadbalance`, 'PUT', { strategy }),
-      resumeChannel: (channelId, expectedId) =>
-        apiRequest(`${p}/channels/${channelId}/resume`, { method: 'POST', headers: channelIdentity(expectedId) }),
-      getChannelMetrics: () => apiRequest(`${p}/channels/metrics`),
-      getChannelMetricsHistory: (duration = '24h') => apiRequest(`${p}/channels/metrics/history?duration=${duration}`),
       getChannelKeyMetricsHistory: (channelId, duration = '6h') =>
         apiRequest(`${p}/channels/${channelId}/keys/metrics/history?duration=${duration}`),
       getGlobalStats: (duration = '24h') => apiRequest(`${p}/global/stats/history?duration=${duration}`),
@@ -128,38 +114,6 @@ export const channelsApi = {
     await apiJSON(`/${type}/pools/layout`, 'PUT', { pools })
   },
 
-  // ============== 多渠道调度 API ==============
-
-  // 复制渠道
-  async duplicateChannel(type: ApiTab, channelId: number): Promise<void> {
-    await apiRequest(`/${type}/channels/${channelId}/duplicate`, {
-      method: 'POST'
-    })
-  },
-
-  async tidyProblemChannels(type: ApiTab): Promise<void> {
-    await apiRequest(`/${type}/channels/tidy`, {
-      method: 'POST'
-    })
-  },
-
-  // 获取渠道指标
-  getChannelMetrics: (): ReturnType<ChannelApi['getChannelMetrics']> =>
-    channelsApi.channelApi('messages').getChannelMetrics(),
-
-  // 获取调度器统计信息
-  async getSchedulerStats(type?: ApiTab): Promise<{
-    multiChannelMode: boolean
-    activeChannelCount: number
-    traceAffinityCount: number
-    traceAffinityTTL: string
-    failureThreshold: number
-    windowSize: number
-  }> {
-    const query = type && type !== 'messages' ? `?type=${type}` : ''
-    return apiRequest(`/messages/channels/scheduler/stats${query}`)
-  },
-
   // 获取渠道仪表盘数据（合并 channels + metrics + stats）
   getChannelDashboard: (
     type: ApiTab = 'messages',
@@ -172,32 +126,5 @@ export const channelsApi = {
 
   skipUpstreamCooldown: apiJSONEndpoint<{ cooldownId: string }, void>('/upstream/cooldown/skip', 'POST'),
 
-  discoverUpstreamModels: apiJSONEndpoint<UpstreamModelsRequest, ModelsResponse>('/upstream/models', 'POST'),
-
-  // ============== 历史指标 API ==============
-
-  // 获取 Messages 渠道历史指标（用于时间序列图表）
-  getChannelMetricsHistory: (
-    duration: '1h' | '6h' | '24h' = '24h'
-  ): ReturnType<ChannelApi['getChannelMetricsHistory']> =>
-    channelsApi.channelApi('messages').getChannelMetricsHistory(duration),
-
-  // ============== Key 级别历史指标 API ==============
-
-  // 获取 Messages 渠道 Key 级别历史指标（用于 Key 趋势图表）
-  getChannelKeyMetricsHistory: (
-    channelId: number,
-    duration: '1h' | '6h' | '24h' | 'today' = '6h'
-  ): ReturnType<ChannelApi['getChannelKeyMetricsHistory']> =>
-    channelsApi.channelApi('messages').getChannelKeyMetricsHistory(channelId, duration),
-
-  // ============== 全局统计 API ==============
-
-  // 获取 Messages 全局统计历史
-  getMessagesGlobalStats: (duration: '1h' | '6h' | '24h' | 'today' = '24h'): ReturnType<ChannelApi['getGlobalStats']> =>
-    channelsApi.channelApi('messages').getGlobalStats(duration),
-
-  // 获取 Images 全局统计历史
-  getImagesGlobalStats: (duration: '1h' | '6h' | '24h' | 'today' = '24h'): ReturnType<ChannelApi['getGlobalStats']> =>
-    channelsApi.channelApi('images').getGlobalStats(duration)
+  discoverUpstreamModels: apiJSONEndpoint<UpstreamModelsRequest, ModelsResponse>('/upstream/models', 'POST')
 }

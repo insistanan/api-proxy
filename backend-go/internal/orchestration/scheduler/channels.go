@@ -98,10 +98,6 @@ func (s *ChannelScheduler) getActiveChannels(kind ChannelKind, poolIDs ...string
 	return activeChannels
 }
 
-func (s *ChannelScheduler) getChannelPools(kind ChannelKind) []config.ChannelPool {
-	return s.configManager.GetChannelPools(string(kind))
-}
-
 // getUpstreamByIndex 仅深拷贝命中的单个渠道，避免克隆完整配置列表。
 func (s *ChannelScheduler) getUpstreamByIndex(index int, kind ChannelKind) *config.UpstreamConfig {
 	upstream, err := s.configManager.GetChannelCopyByIndex(string(kind), index)

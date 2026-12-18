@@ -12,7 +12,7 @@ import (
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
-// ============== 工具函数 ==============
+// 工具函数
 
 const (
 	ChannelStatusActive     = "active"
@@ -82,7 +82,7 @@ func IsCommittedError(err error) bool {
 	return atomicfile.IsCommitted(err)
 }
 
-// ============== 模型重定向 ==============
+// 模型重定向
 
 // redirectModelList 模型重定向（返回模型列表，支持多个备选）
 // 返回：[]string 重定向后的模型列表（如果没有映射则返回包含原模型的列表）
@@ -233,7 +233,7 @@ func ResolveUpstreamModel(model string, upstream *UpstreamConfig) string {
 	return redirectModel(model, upstream)
 }
 
-// ============== 渠道状态与优先级辅助函数 ==============
+// 渠道状态与优先级辅助函数
 
 // GetChannelStatus 获取渠道状态（带默认值处理）
 func GetChannelStatus(upstream *UpstreamConfig) string {
@@ -430,14 +430,14 @@ func applyChannelLifecycle(upstream UpstreamConfig, now time.Time, cleanupDeprec
 	return upstream, lifecycleMetadataChanged(before, upstream)
 }
 
-// ============== UpstreamConfig 方法 ==============
+// UpstreamConfig 方法
 
 // Clone 深拷贝 UpstreamConfig（用于避免并发修改问题）
 // 在多 BaseURL failover 场景下，需要临时修改 BaseURL 字段，
 // 使用深拷贝可避免并发请求之间的竞态条件
 func (u *UpstreamConfig) Clone() *UpstreamConfig {
 	cloned := *u // 浅拷贝
-	cloned.EffectiveConcurrency = cloneEffectiveConcurrency(u.EffectiveConcurrency)
+	cloned.EffectiveConcurrency = slices.Clone(u.EffectiveConcurrency)
 	cloned.DisabledBaseURLs = slices.Clone(u.DisabledBaseURLs)
 	cloned.DisabledAPIKeys = slices.Clone(u.DisabledAPIKeys)
 	cloned.APIKeyNames = maps.Clone(u.APIKeyNames)

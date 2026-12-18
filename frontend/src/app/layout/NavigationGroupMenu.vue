@@ -22,7 +22,7 @@
       </button>
     </template>
     <template #panel="{ close }">
-      <div class="nav-dropdown-list" @keydown="navigateItems">
+      <div class="nav-dropdown-list" @keydown="moveFocus($event, '[role=menuitem]')">
         <router-link
           :to="defaultItem.to"
           class="nav-link nav-dropdown-current"
@@ -64,6 +64,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import type { NavigationGroup } from '@/router/navigation'
 import HoverSurface from '@/shared/components/overlay/HoverSurface.vue'
+import { moveFocus } from '@/shared/ui/navigation/moveFocus'
 
 const props = defineProps<{ group: NavigationGroup }>()
 const emit = defineEmits<{ navigate: [to: string] }>()
@@ -71,20 +72,6 @@ const route = useRoute()
 const defaultItem = props.group.items.find(item => item.to === props.group.defaultTo)!
 const alternatives = props.group.items.filter(item => item !== defaultItem)
 const current = computed(() => props.group.items.find(item => item.to === route.path))
-
-function navigateItems(event: KeyboardEvent) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-  event.preventDefault()
-  const items = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="menuitem"]'))
-  const current = items.indexOf(document.activeElement as HTMLElement)
-  const index =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? items.length - 1
-        : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
-  items[index]?.focus()
-}
 </script>
 
 <style>

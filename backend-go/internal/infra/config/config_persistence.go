@@ -191,8 +191,8 @@ func (cm *ConfigManager) prepareSaveCandidateLocked(config Config, stored *Allow
 	allow := &config.Settings.ContentSafety.Allowlist
 	if stripAllowlist {
 		if !config.Settings.ContentSafety.Enabled || !allow.Enabled {
-			allow.Entries = mergeAllowlistUnique(nil, allow.Entries)
-			allow.Patterns = mergeAllowlistUnique(nil, allow.Patterns)
+			allow.Entries = mergeUniqueNonEmpty(nil, allow.Entries)
+			allow.Patterns = mergeUniqueNonEmpty(nil, allow.Patterns)
 		} else if allow.Entries == nil {
 			allow.Entries = []string{}
 		}

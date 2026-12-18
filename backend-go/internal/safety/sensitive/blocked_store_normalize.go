@@ -30,7 +30,7 @@ func normalizeBlockedLog(entry BlockedLog) (BlockedLog, error) {
 	if !ValidBlockedLogAPIType(entry.APIType) {
 		return BlockedLog{}, fmt.Errorf("不支持的 API 类型 %q", entry.APIType)
 	}
-	if !validBlockType(entry.BlockType) {
+	if !ValidBlockType(entry.BlockType) {
 		return BlockedLog{}, fmt.Errorf("不支持的拦截类型 %q", entry.BlockType)
 	}
 	for label, value := range map[string]string{
@@ -87,7 +87,7 @@ func normalizeBlockedLogListOptions(options BlockedLogListOptions) (BlockedLogLi
 	if options.APIType != "" && !ValidBlockedLogAPIType(options.APIType) {
 		return BlockedLogListOptions{}, fmt.Errorf("不支持的 API 类型 %q", options.APIType)
 	}
-	if options.BlockType != "" && !validBlockType(options.BlockType) {
+	if options.BlockType != "" && !ValidBlockType(options.BlockType) {
 		return BlockedLogListOptions{}, fmt.Errorf("不支持的拦截类型 %q", options.BlockType)
 	}
 	if options.Category != "" {
@@ -142,10 +142,6 @@ func ValidBlockedLogAPIType(value string) bool {
 
 // ValidBlockType 校验拦截类型的完整枚举（写入与筛选共用，保持两侧一致）。
 func ValidBlockType(value string) bool {
-	return validBlockType(value)
-}
-
-func validBlockType(value string) bool {
 	switch value {
 	case BlockTypeSensitiveWord, BlockTypeSensitiveInfo, BlockTypeCredential, BlockTypeDangerousCmd, BlockTypeWhitelist,
 		BlockTypeDangerousCmdAI, BlockTypeDangerousCmdAllow, BlockTypeSemanticObserve, BlockTypeAllowlist, BlockTypeCustomRule, BlockTypeRestoreMiss:

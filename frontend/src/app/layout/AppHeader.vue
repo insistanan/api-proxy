@@ -11,16 +11,12 @@
     @click="feedback.activate"
   >
     <div class="header-row flex min-h-14 w-full items-center gap-2 px-3 sm:px-5"><slot></slot></div>
-    <div v-if="extended" class="flex min-h-12 w-full items-center border-t border-border/60 px-2 sm:px-4">
-      <slot name="extension"></slot>
-    </div>
   </header>
 </template>
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useHeaderFeedback } from '@/app/layout/useHeaderFeedback'
 
-defineProps<{ extended?: boolean }>()
 const emit = defineEmits<{ 'height-change': [height: number] }>()
 const headerElement = ref<HTMLElement>()
 const feedback = useHeaderFeedback(headerElement)

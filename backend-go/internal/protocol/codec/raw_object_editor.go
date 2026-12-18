@@ -81,34 +81,6 @@ func (e *RawObjectEditor) Get(name string) (gjson.Result, bool) {
 	return e.fields[idx].value, true
 }
 
-// GetRaw 返回顶层字段当前生效的原始 JSON 字节片段。
-func (e *RawObjectEditor) GetRaw(name string) ([]byte, bool) {
-	if e.patches != nil {
-		if patch, ok := e.patches[name]; ok {
-			if patch.deleted {
-				return nil, false
-			}
-			return patch.raw, true
-		}
-	}
-	idx, ok := e.lastIndex[name]
-	if !ok {
-		return nil, false
-	}
-	return []byte(e.fields[idx].value.Raw), true
-}
-
-// Has 判断顶层字段当前是否存在。
-func (e *RawObjectEditor) Has(name string) bool {
-	if e.patches != nil {
-		if patch, ok := e.patches[name]; ok {
-			return !patch.deleted
-		}
-	}
-	_, ok := e.lastIndex[name]
-	return ok
-}
-
 // SetRaw 设置顶层字段的原始 JSON 值（调用方须保证 raw 为合法 JSON 值）。
 func (e *RawObjectEditor) SetRaw(name string, raw []byte) {
 	if e.patches == nil {
@@ -211,17 +183,4 @@ func (e *RawObjectEditor) Bytes() []byte {
 
 	out.WriteByte('}')
 	return out.Bytes()
-}
-
-// IsEmptyJSONObject 零分配判断 gjson 对象是否为空对象 {}。
-func IsEmptyJSONObject(value gjson.Result) bool {
-	if !value.IsObject() {
-		return false
-	}
-	empty := true
-	value.ForEach(func(_, _ gjson.Result) bool {
-		empty = false
-		return false
-	})
-	return empty
 }

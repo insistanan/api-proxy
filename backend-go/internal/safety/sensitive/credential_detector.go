@@ -1,7 +1,6 @@
 package sensitive
 
 import (
-	"fmt"
 	"math"
 	"regexp"
 	"sort"
@@ -60,16 +59,7 @@ var auditCommandSecretPattern = regexp.MustCompile(`(?i)--(?:password|passwd|tok
 
 // RedactAuditText 用于日志、待确认展示和审计落库，不能用于计算命令授权身份。
 func RedactAuditText(text string) string {
-	return redactAuditText(text, false)
-}
-
-// RedactAuditContext 保留字节偏移，供命中窗口在隐藏邻近凭据后继续按原区间截取。
-func RedactAuditContext(text string) string {
-	return redactAuditText(text, true)
-}
-
-func redactAuditText(text string, preserveOffsets bool) string {
-	return redactAuditRanges(text, AuditCredentialRanges(text), preserveOffsets)
+	return redactAuditRanges(text, AuditCredentialRanges(text))
 }
 
 // AuditCredentialRanges 仅返回审计凭据的合并区间，供有界缓存复用；不携带原文。
@@ -102,19 +92,7 @@ func AuditCredentialRanges(text string) []RedactionMatch {
 	return merged
 }
 
-// RedactAuditContextRanges 应用同一文本的审计区间，保留原字节偏移。
-func RedactAuditContextRanges(text string, ranges []RedactionMatch) (string, error) {
-	last := 0
-	for _, span := range ranges {
-		if span.Start < last || span.End > len(text) || span.Start >= span.End {
-			return "", fmt.Errorf("审计脱敏区间与正文不一致")
-		}
-		last = span.End
-	}
-	return redactAuditRanges(text, ranges, true), nil
-}
-
-func redactAuditRanges(text string, ranges []RedactionMatch, preserveOffsets bool) string {
+func redactAuditRanges(text string, ranges []RedactionMatch) string {
 	if len(ranges) == 0 {
 		return text
 	}
@@ -123,11 +101,7 @@ func redactAuditRanges(text string, ranges []RedactionMatch, preserveOffsets boo
 	for _, span := range ranges {
 		start, end := span.Start, span.End
 		builder.WriteString(text[last:start])
-		if preserveOffsets {
-			builder.WriteString(strings.Repeat("*", end-start))
-		} else {
-			builder.WriteString("[凭据已隐藏]")
-		}
+		builder.WriteString("[凭据已隐藏]")
 		last = end
 	}
 	builder.WriteString(text[last:])

@@ -5,7 +5,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// ============== Claude Messages API 转换器 ==============
+// Claude Messages API 转换器
 
 // ClaudeConverter 实现 Responses → Claude Messages API 转换
 type ClaudeConverter struct {

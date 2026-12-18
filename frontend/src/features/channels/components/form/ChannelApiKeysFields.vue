@@ -40,7 +40,7 @@
                 <div class="flex items-center gap-1">
                   <!-- Models 状态标签 -->
                   <UiBadge v-if="keyModelsStatus.get(key)?.loading" size="x-small" color="info" variant="tonal">
-                    <UiIcon start size="12">mdi-loading</UiIcon>
+                    <UiIcon size="12">mdi-loading</UiIcon>
                     检测中...
                   </UiBadge>
                   <UiBadge v-else-if="keyModelsStatus.get(key)?.success" size="x-small" color="success" variant="tonal">

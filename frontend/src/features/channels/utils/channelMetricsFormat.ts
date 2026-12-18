@@ -1,5 +1,4 @@
-// channelMetricsFormat 渠道指标格式化与等级判定（R5，方案 8.1：
-// ChannelOrchestration 的展示辅助逻辑收敛）。
+// 渠道指标格式化与等级判定。
 // 纯函数：输入指标输出展示文本/等级，不持有状态。
 import type { Channel, TimeWindowStats } from '@/types'
 import { formatTokenCount } from '@/shared/utils/format'
@@ -66,8 +65,6 @@ export function formatStats(stats?: TimeWindowStats): string {
   return `${stats.requestCount} 请求 (${stats.successRate?.toFixed(0)}%)`
 }
 
-export const formatTokens = (num?: number): string => formatTokenCount(num)
-
 /** 缓存统计一行文本。 */
 export function formatCacheStats(stats?: TimeWindowStats): string {
   if (!stats || !stats.requestCount) return '--'
@@ -77,7 +74,7 @@ export function formatCacheStats(stats?: TimeWindowStats): string {
 
   const hitRate = getCacheHitRate(stats)
   if (hitRate === undefined) return '--'
-  return `命中 ${hitRate.toFixed(0)}% · 读 ${formatTokens(cacheReadTokens)} · 写 ${formatTokens(cacheCreationTokens)}`
+  return `命中 ${hitRate.toFixed(0)}% · 读 ${formatTokenCount(cacheReadTokens)} · 写 ${formatTokenCount(cacheCreationTokens)}`
 }
 
 /** 官网 URL：优先 website 字段，否则从 baseUrl 提取协议+域名。 */

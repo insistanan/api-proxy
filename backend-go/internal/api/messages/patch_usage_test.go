@@ -7,10 +7,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
 const patchUsageTestBody = `{"model":"claude-test","messages":[{"role":"user","content":"hello world, this is a test prompt"}]}`
+
+func patchClaudeUsage(claudeResp *types.ClaudeResponse, requestBody []byte, preserveCompactionUsage bool, logEnabled bool) claudeUsageRewrite {
+	return patchClaudeUsageWithEstimate(claudeResp, func() int {
+		return tokenusage.EstimateRequestTokens(requestBody)
+	}, preserveCompactionUsage, logEnabled)
+}
 
 func TestPatchClaudeUsageInjectsWhenMissing(t *testing.T) {
 	resp := &types.ClaudeResponse{}

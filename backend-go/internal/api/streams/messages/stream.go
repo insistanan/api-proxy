@@ -251,22 +251,6 @@ func HandleStreamResponse(
 	return usage, processErr
 }
 
-// ProcessStreamEvents 处理流事件循环
-// 返回值: error 表示流处理过程中是否发生错误（用于调用方决定是否记录失败指标）
-func ProcessStreamEvents(
-	c *gin.Context,
-	w gin.ResponseWriter,
-	flusher http.Flusher,
-	eventChan <-chan string,
-	errChan <-chan error,
-	ctx *Context,
-	envCfg *config.EnvConfig,
-	startTime time.Time,
-	requestBody []byte,
-) (*types.Usage, error) {
-	return processStreamEvents(c, w, flusher, &upstreamMessageEvents{data: eventChan, failures: errChan}, ctx, envCfg, startTime, requestBody)
-}
-
 type upstreamMessageEvents struct {
 	data       <-chan string
 	failures   <-chan error

@@ -78,10 +78,9 @@ type AnthropicUsageCorrection struct {
 	ClearCache  bool
 }
 
-// SanityCheckedAnthropicUsageForRequest 与 SanityCheckedAnthropicUsage 相同，
-// 但请求含不透明媒体时禁止用本地估算覆盖上游 usage。
-func SanityCheckedAnthropicUsageForRequest(
-	requestBody []byte,
+// SanityCheckedAnthropicUsageWithOpaque 复用调用方已通过 AnalyzeRequest 得到的媒体标记，避免再次扫描请求体。
+func SanityCheckedAnthropicUsageWithOpaque(
+	hasOpaqueMedia bool,
 	estimatedTotal int,
 	upstreamInput int,
 	cacheRead int,
@@ -89,6 +88,9 @@ func SanityCheckedAnthropicUsageForRequest(
 	cacheCreation5m int,
 	cacheCreation1h int,
 ) (AnthropicUsageCorrection, bool) {
+	if hasOpaqueMedia {
+		return AnthropicUsageCorrection{}, false
+	}
 	upstreamCached := AnthropicCachedInputTokens(
 		cacheRead,
 		cacheCreation,
@@ -103,80 +105,22 @@ func SanityCheckedAnthropicUsageForRequest(
 	if !needsCorrection {
 		return AnthropicUsageCorrection{}, false
 	}
-	if len(requestBody) > 0 && RequestContainsOpaqueMedia(requestBody) {
-		return AnthropicUsageCorrection{}, false
-	}
-
 	if upstreamCached > estimatedTotal {
 		return AnthropicUsageCorrection{
 			InputTokens: estimatedTotal,
 			ClearCache:  true,
 		}, true
 	}
-
 	return AnthropicUsageCorrection{InputTokens: correctedInput}, true
 }
 
-// SanityCheckedAnthropicUsageWithOpaque 复用调用方已通过 AnalyzeRequest 得到的媒体标记，避免再次扫描请求体。
-func SanityCheckedAnthropicUsageWithOpaque(
-	hasOpaqueMedia bool,
-	estimatedTotal int,
-	upstreamInput int,
-	cacheRead int,
-	cacheCreation int,
-	cacheCreation5m int,
-	cacheCreation1h int,
-) (AnthropicUsageCorrection, bool) {
-	if hasOpaqueMedia {
-		return AnthropicUsageCorrection{}, false
-	}
-	return SanityCheckedAnthropicUsageForRequest(
-		nil,
-		estimatedTotal,
-		upstreamInput,
-		cacheRead,
-		cacheCreation,
-		cacheCreation5m,
-		cacheCreation1h,
-	)
-}
-
-// SanityCheckedInputTokens 交叉验证上游回报的上下文规模，返回应当下发给客户端的 input_tokens。
-//
-// estimatedTotal 是代理本地估算的真实上下文总规模（含缓存部分，即整个请求体的量）。
-// upstreamInput 是上游回报的 input_tokens；0/1 且没有单独缓存量时视为缺失占位，
-// 不使用整包本地估算填回长请求，避免与 SafeEstimatedInputTokens 的保护互相抵消。
-// upstreamCached 是上游**单独回报、且不包含在 input_tokens 内**的缓存 token 总量：
-//   - Anthropic 语义（input_tokens 是未缓存余量）：传 cache_read + cache_creation 总量；
-//     5m/1h 明细仅在总字段缺失时求和，可直接使用 AnthropicCachedInputTokens。
-//   - OpenAI 语义（cached_tokens 已含在 input_tokens 内）：传 0，否则会把缓存算两遍。
-//
-// 第二个返回值为 false 表示上游数据可信，调用方必须原样保留上游值。
-// 返回值按 Anthropic 语义给出（不含缓存部分），使 input + cached 之和回到真实规模，
-// 不与调用方保留的缓存字段重叠。
-func SanityCheckedInputTokens(estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {
-	return sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached)
-}
-
-// SanityCheckedInputTokensWithOpaque 复用调用方已知的不透明媒体标记，零额外请求扫描。
+// SanityCheckedInputTokensWithOpaque 交叉验证上游回报的上下文规模，复用调用方已知的不透明媒体标记。
+// 第二个返回值为 false 表示上游数据可信或含不透明媒体，调用方必须原样保留上游值。
 func SanityCheckedInputTokensWithOpaque(hasOpaqueMedia bool, estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {
 	if hasOpaqueMedia {
 		return 0, false
 	}
 	return sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached)
-}
-
-// SanityCheckedInputTokensForRequest 与 SanityCheckedInputTokens 相同，
-// 但请求含图片/PDF/文件时直接信任上游 usage，避免把 base64 估算当成长文本覆盖客户端。
-func SanityCheckedInputTokensForRequest(requestBody []byte, estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {
-	corrected, needsCorrection := sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached)
-	if !needsCorrection {
-		return 0, false
-	}
-	if len(requestBody) > 0 && RequestContainsOpaqueMedia(requestBody) {
-		return 0, false
-	}
-	return corrected, true
 }
 
 func sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {

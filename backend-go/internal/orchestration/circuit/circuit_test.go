@@ -122,15 +122,6 @@ func TestManagerDisabledBypassesAll(t *testing.T) {
 	}
 }
 
-// 默认阈值刻意放宽：上游本身不稳时，几次抖动不应把渠道整体踢出调度。
-func TestDefaultConfigRelaxedThresholds(t *testing.T) {
-	cfg := DefaultConfig()
-	require.False(t, cfg.FailureThreshold < 8, "连续失败阈值过严: %d", cfg.FailureThreshold)
-	require.False(t, cfg.ErrorRateThreshold < 0.85, "错误率阈值过严: %v", cfg.ErrorRateThreshold)
-	require.False(t, cfg.MinRequests < 20, "最小样本过小: %d", cfg.MinRequests)
-	require.False(t, cfg.SuccessThreshold < 3, "半开恢复阈值过小: %d", cfg.SuccessThreshold)
-}
-
 // 运行时按协议开关：关闭瞬间清空该协议状态，重新启用后从干净状态开始，
 // 避免旧的 Open 冷却继续挡请求。
 func TestManagerEnabledProviderTogglesAtRuntime(t *testing.T) {
@@ -171,7 +162,6 @@ func TestManagerEnabledProviderTogglesAtRuntime(t *testing.T) {
 
 func TestManagerIsolatesChannelsAndReset(t *testing.T) {
 	m := NewManager(Config{FailureThreshold: 1}, true)
-	m.SetChannelName("messages", 0, "商汤")
 	m.Allow("messages", 0)
 	m.RecordFailure("messages", 0)
 
@@ -179,7 +169,7 @@ func TestManagerIsolatesChannelsAndReset(t *testing.T) {
 	require.False(t, m.Reset("messages", 99), "Reset 不存在的渠道应返回 false")
 	entries := m.Snapshot()
 	require.False(t, len(entries) != 1, "期望 1 条快照: %+v", entries)
-	require.False(t, entries[0].ChannelName != "商汤" || entries[0].Kind != "messages" || entries[0].ChannelIndex != 0 || entries[0].Snapshot.State != StateClosed, "重置后快照不正确: %+v", entries[0])
+	require.False(t, entries[0].Kind != "messages" || entries[0].ChannelIndex != 0 || entries[0].Snapshot.State != StateClosed, "重置后快照不正确: %+v", entries[0])
 
 	m.Allow("messages", 0)
 	m.RecordFailure("messages", 0)

@@ -18,8 +18,7 @@ const storeVersion = 1
 // Store 持久化统一的 MCP 列表，实际位置由调用方决定，与 Skills 仓库隔离。
 // 文件包含 MCP 的 env 与 headers，可能含密钥，权限按 0600 写入。
 type Store struct {
-	path   string
-	pathFn func() (string, error)
+	path string
 }
 
 type storeFile struct {
@@ -42,16 +41,8 @@ func NewStore(path string) *Store {
 	return &Store{path: path}
 }
 
-// NewDynamicStore 创建动态解析路径的列表存储，支持随设置切换项目 Skills 目录。
-func NewDynamicStore(pathFn func() (string, error)) *Store {
-	return &Store{pathFn: pathFn}
-}
-
 // Path 返回当前生效的列表文件路径。
 func (s *Store) Path() (string, error) {
-	if s.pathFn != nil {
-		return s.pathFn()
-	}
 	return s.path, nil
 }
 

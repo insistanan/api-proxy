@@ -26,7 +26,7 @@ func (a *app) setupHTTP() *gin.Engine {
 	r.Use(middleware.CORSMiddleware(a.envCfg))
 
 	// Web UI 访问控制中间件
-	r.Use(middleware.WebAuthMiddleware(a.envCfg, a.cfgManager))
+	r.Use(middleware.WebAuthMiddleware(a.envCfg))
 
 	// 健康检查端点（固定路径 /health，与 Dockerfile HEALTHCHECK 保持一致）
 	r.GET("/health", system.HealthCheck(a.envCfg, a.cfgManager))

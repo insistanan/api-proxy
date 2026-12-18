@@ -212,7 +212,7 @@ func responsesToolChoiceToGemini(raw interface{}) (_ *types.GeminiToolConfig, er
 		default:
 			return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini 上游暂不支持 tool_choice type %q", typ)}
 		}
-		name := extractNamedToolChoice(v)
+		name := contract.ExtractNamedToolChoice(v)
 		if typ == "tool_search" {
 			name = openAIChatToolSearchName
 		}

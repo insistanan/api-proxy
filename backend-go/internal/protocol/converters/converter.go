@@ -1,6 +1,6 @@
 package converters
 
-// ============== FinishReason 映射 ==============
+// FinishReason 映射
 
 // AnthropicStopReasonToOpenAI 将 Anthropic stop_reason 转换为 OpenAI finish_reason
 // 未知原因保持原值透传，避免隐藏上游状态

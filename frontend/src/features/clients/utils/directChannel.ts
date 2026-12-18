@@ -131,9 +131,3 @@ export function formatDirectChannelBaseUrl(
       return clean
   }
 }
-
-export function maskApiKey(key: string): string {
-  const trimmed = key.trim()
-  if (trimmed.length <= 8) return `${trimmed.slice(0, 2)}***`
-  return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`
-}

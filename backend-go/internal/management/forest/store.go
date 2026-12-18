@@ -135,10 +135,6 @@ func (g growth) save(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 func (g growth) pending() bool { return g.seed >= g.seedGoal || g.progress >= g.goal }
-func (s *Store) advance(ctx context.Context, now time.Time) error {
-	_, err := s.advanceBatch(ctx, now)
-	return err
-}
 
 // 每条事实先结清再读下一条。达到事务预算时保存该事实的日期和时间，重启后继续结清。
 func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {

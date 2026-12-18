@@ -19,7 +19,7 @@
 import { inject, onBeforeUnmount, provide, ref } from 'vue'
 import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent } from 'reka-ui'
 import { dialogContextKey, hasActiveModal, menuKey, registerMenuCloser } from '@/shared/ui/overlay/context'
-defineProps<{ maxWidth?: string | number; closeOnContentClick?: boolean }>()
+defineProps<{ maxWidth?: string | number }>()
 provide(menuKey, true)
 const insideDialog = inject(dialogContextKey, false)
 const open = ref(false)

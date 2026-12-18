@@ -70,7 +70,7 @@ func responsesItemToClaudeMessageWithOptions(item types.ResponsesItem, includeHi
 	}
 }
 
-// ============== Claude Response → Responses ==============
+// Claude Response → Responses
 
 // ClaudeResponseToResponses 将 Claude 响应转换为 Responses 格式
 func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID string) (*types.ResponsesResponse, error) {
@@ -116,7 +116,7 @@ func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID stri
 	}, nil
 }
 
-// ============== Responses → OpenAI Chat ==============
+// Responses → OpenAI Chat
 
 // normalizeResponsesMessageRole 把 Responses 输入项角色转成 OpenAI Chat 角色。
 // 先去首尾空白并小写；空串视为 user（Responses 允许省略 role）。

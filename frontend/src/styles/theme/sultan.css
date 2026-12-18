@@ -153,8 +153,8 @@
   --surface: var(--parchment, #ded0b7);
   --background: var(--surface);
   --card: var(--surface);
-  --dialog-surface: var(--surface);
-  --menu-surface: #e9ddc7;
+  --dialog-surface: color-mix(in srgb, var(--surface) calc(100% - var(--translucency, 0) * 28%), transparent);
+  --menu-surface: color-mix(in srgb, #e9ddc7 calc(100% - var(--translucency, 0) * 20%), transparent);
   --field-surface: #efe4d0;
   --nested-card: #e6d9c0;
   --group-card: var(--nested-card);
@@ -260,10 +260,6 @@
   background-color: #5b4628;
   color: #fff0cd;
   border-color: var(--gold-bright, #e6c58f);
-}
-[data-surface='antique'] :is(.ui-dialog, .menu-surface) {
-  --dialog-surface: color-mix(in srgb, var(--surface) calc(100% - var(--translucency, 0) * 28%), transparent);
-  --menu-surface: color-mix(in srgb, #e9ddc7 calc(100% - var(--translucency, 0) * 20%), transparent);
 }
 :is(html[data-palette='sultan'], .theme-preview[data-palette='sultan']) :is(h1, h2, h3) {
   color: var(--ornament-ink);

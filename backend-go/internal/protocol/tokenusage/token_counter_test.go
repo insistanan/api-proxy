@@ -181,14 +181,14 @@ type opaqueMediaCase struct {
 	wantOpaque               bool
 }
 
-func checkOpaqueMediaTokens(t *testing.T, estimate func([]byte) int, cases []opaqueMediaCase) {
+func checkOpaqueMediaTokens(t *testing.T, analyze func([]byte) (int, bool), cases []opaqueMediaCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(tc.request)
-			got := estimate(body)
+			got, gotOpaque := analyze(body)
 			require.Falsef(t, got < tc.minExpected || got > tc.maxExpected, "token estimate = %d, want %d..%d", got, tc.minExpected, tc.maxExpected)
-			require.Equal(t, tc.wantOpaque, RequestContainsOpaqueMedia(body))
+			require.Equal(t, tc.wantOpaque, gotOpaque)
 		})
 	}
 }
@@ -196,7 +196,7 @@ func checkOpaqueMediaTokens(t *testing.T, estimate func([]byte) int, cases []opa
 func TestEstimateRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 	pdfData := strings.Repeat("A", 1024*1024)
 	imageData := strings.Repeat("B", 200000)
-	checkOpaqueMediaTokens(t, EstimateRequestTokens, []opaqueMediaCase{
+	checkOpaqueMediaTokens(t, AnalyzeRequestTokens, []opaqueMediaCase{
 		{"messages_pdf_document", `{"model":"claude-opus-4-6","messages":[{"role":"user","content":[{"type":"text","text":"请阅读这个 PDF"},{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + pdfData + `"}}]}]}`,
 			estimatedFileTokens, estimatedFileTokens + 200, true},
 		{"messages_image_block", `{"model":"claude-opus-4-6","messages":[{"role":"user","content":[{"type":"text","text":"请阅读这个 PDF"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + imageData + `"}}]}]}`,
@@ -208,7 +208,7 @@ func TestEstimateRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 
 func TestEstimateResponsesRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 	pdfData := strings.Repeat("A", 1024*1024)
-	checkOpaqueMediaTokens(t, EstimateResponsesRequestTokens, []opaqueMediaCase{
+	checkOpaqueMediaTokens(t, AnalyzeResponsesRequestTokens, []opaqueMediaCase{
 		{"responses_input_file", `{"model":"gpt-5.4","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"summarize this file"},{"type":"input_file","filename":"notes.pdf","file_data":"data:application/pdf;base64,` + pdfData + `"}]}]}`,
 			estimatedFileTokens, estimatedFileTokens + 200, true},
 		{"responses_unknown_item_with_file_data", `{"model":"gpt-5.4","input":[{"type":"document","file_data":"` + pdfData + `"}]}`,

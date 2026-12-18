@@ -13,7 +13,7 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
 
-// ============== 核心类型定义 ==============
+// 核心类型定义
 
 // UpstreamConfig 上游配置。字段按域拆分在 config_upstream_domains.go，
 // 以匿名内嵌方式保持平铺字段访问与对外 JSON 键完全不变。
@@ -229,7 +229,7 @@ type ConfigManager struct {
 	allowlistReady           bool
 }
 
-// ============== 核心共享方法 ==============
+// 核心共享方法
 
 // GetConfig 获取配置（返回深拷贝，确保并发安全）
 func (cm *ConfigManager) GetConfig() Config {

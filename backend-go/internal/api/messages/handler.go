@@ -269,14 +269,6 @@ func handleNormalResponse(
 	return metricsUsage, nil
 }
 
-// patchClaudeUsage 在上游缺失 usage 时本地估算，在 usage 为虚假值（<=1）时补全，
-// 返回客户端响应需要改写的字段。压缩请求保留上游 usage 原样。
-func patchClaudeUsage(claudeResp *types.ClaudeResponse, requestBody []byte, preserveCompactionUsage bool, logEnabled bool) claudeUsageRewrite {
-	return patchClaudeUsageWithEstimate(claudeResp, func() int {
-		return tokenusage.EstimateRequestTokens(requestBody)
-	}, preserveCompactionUsage, logEnabled)
-}
-
 func patchClaudeUsageWithEstimate(claudeResp *types.ClaudeResponse, estimateInput func() int, preserveCompactionUsage bool, logEnabled bool) claudeUsageRewrite {
 	var usageRewrite claudeUsageRewrite
 	if preserveCompactionUsage {

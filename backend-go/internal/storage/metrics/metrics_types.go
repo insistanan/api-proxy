@@ -87,6 +87,6 @@ type MetricsManager struct {
 	cleanupIntervalProvider func() time.Duration
 
 	// 持久化存储（可选）
-	store   PersistenceStore
+	store   *SQLiteStore
 	apiType string // "messages"、"responses"、"gemini" 或 "chat"
 }

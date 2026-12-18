@@ -13,7 +13,7 @@ import (
 // 只负责页面与 Web UI 开关策略；管理路由的密钥校验由 AdminAuthMiddleware
 // 在路由组上显式绑定（见各 setupAdmin* 注册处），本中间件不得因 URL
 // 后缀或前缀放行管理业务。
-func WebAuthMiddleware(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) gin.HandlerFunc {
+func WebAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 

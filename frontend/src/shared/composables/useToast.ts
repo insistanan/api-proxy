@@ -48,5 +48,5 @@ export function useToast() {
   const clearToasts = () => {
     toasts.value = []
   }
-  return { toasts, showToast, clearToasts, TOAST_DURATION_MS }
+  return { toasts, showToast, clearToasts }
 }

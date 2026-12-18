@@ -48,9 +48,7 @@ func (writer *imagesStreamWriter) start() {
 	}
 	upstreamreq.ForwardResponseHeadersEx(writer.headers, writer.context.Writer, true)
 	upstreamreq.StripEntityHeadersForRebuiltBody(writer.context.Writer.Header())
-	writer.context.Header("Content-Type", "text/event-stream")
-	writer.context.Header("Cache-Control", "no-cache")
-	writer.context.Header("X-Accel-Buffering", "no")
+	common.SetSSEHeaders(writer.context)
 	writer.context.Status(http.StatusOK)
 	writer.started = true
 	common.MarkRequestLogFirstToken(writer.context)

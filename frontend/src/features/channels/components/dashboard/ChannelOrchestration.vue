@@ -90,7 +90,7 @@
                   恢复
                 </UiButton>
                 <UiBadge v-if="isInPromotion(element)" size="x-small" color="info" variant="tonal" title="促销期">
-                  <UiIcon start size="12">mdi-rocket-launch</UiIcon>
+                  <UiIcon size="12">mdi-rocket-launch</UiIcon>
                   {{ formatPromotionRemaining(element.promotionUntil, element.promotionCount) }}
                 </UiBadge>
                 <UiBadge
@@ -130,7 +130,7 @@
                   :title="`${element.apiKeys?.length || 0} 个密钥`"
                   :aria-label="`编辑 ${element.name} 的 ${element.apiKeys?.length || 0} 个密钥`"
                   @click="$emit('edit', element)"
-                  ><UiIcon start size="12">mdi-key</UiIcon>{{ element.apiKeys?.length || 0 }}</UiButton
+                  ><UiIcon size="12">mdi-key</UiIcon>{{ element.apiKeys?.length || 0 }}</UiButton
                 >
                 <UiButton
                   :icon="expandedChannelId === element.id ? 'mdi-chevron-up' : 'mdi-chevron-down'"
@@ -395,7 +395,7 @@ const promotionEditor = useChannelPromotion(props, emit)
 const currentTime = ref(Date.now())
 let latencyCheckTimer: ReturnType<typeof setInterval> | null = null
 
-// 活跃度的柱状派生计算收敛在 useChannelActivity（R5，方案 8.1）。
+// 活跃度的柱状派生计算收敛在 useChannelActivity。
 const { getChannelActivity, getActivityBars, formatRPM, formatTPM, hasActivityData } = useChannelActivity(
   computed(() => props.dashboardRecentActivity ?? [])
 )
@@ -433,11 +433,7 @@ const copyChannelConfig = async (channel: Channel) => {
   const configText = `名称: ${channel.name}
 URL: ${channel.baseUrl}
 密钥: ${firstKey}`
-  // 复制到剪贴板
-  if (!(await copyText(configText))) {
-    emit('error', '复制配置失败：无法访问剪贴板')
-    return
-  }
+  if (!(await copyText(configText))) return
   // 显示已复制状态
   copiedChannelIndex.value = channel.index
   if (copyStatusTimer) clearTimeout(copyStatusTimer)

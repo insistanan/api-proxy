@@ -53,3 +53,9 @@ export function formatCompactNumber(value?: number | null): string {
   if (value == null || !Number.isFinite(value)) return '0'
   return compactFormatter.format(value).replace(/\s+/g, '')
 }
+
+export function maskApiKey(key: string): string {
+  const trimmed = key.trim()
+  if (trimmed.length <= 10) return `${trimmed.slice(0, 3)}***${trimmed.slice(-2)}`
+  return `${trimmed.slice(0, 8)}***${trimmed.slice(-5)}`
+}

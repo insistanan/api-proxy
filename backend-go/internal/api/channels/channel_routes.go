@@ -36,7 +36,7 @@ func RegisterChannelRoutes(api *gin.RouterGroup, kind scheduler.ChannelKind, dep
 	p := "/" + string(kind)
 	mm := deps.MetricsByKind(kind)
 
-	// ===== 渠道 CRUD =====
+	// 渠道 CRUD
 	api.GET(p+"/channels", crud.GetUpstreams)
 	api.POST(p+"/channels", crud.AddUpstream)
 	api.PUT(p+"/channels/:id", crud.UpdateUpstream)
@@ -47,7 +47,7 @@ func RegisterChannelRoutes(api *gin.RouterGroup, kind scheduler.ChannelKind, dep
 	api.POST(p+"/channels/:id/keys/top", crud.MoveApiKeyToTop)
 	api.POST(p+"/channels/:id/keys/bottom", crud.MoveApiKeyToBottom)
 
-	// ===== 渠道池 =====
+	// 渠道池
 	kindName := string(kind)
 	api.GET(p+"/pools", GetChannelPools(deps.Cfg, kindName))
 	api.POST(p+"/pools", CreateChannelPool(deps.Cfg, kindName))
@@ -56,7 +56,7 @@ func RegisterChannelRoutes(api *gin.RouterGroup, kind scheduler.ChannelKind, dep
 	api.DELETE(p+"/pools/:id", DeleteChannelPool(deps.Cfg, deps.Scheduler, kindName))
 	api.GET(p+"/pools/:id/deletion-impact", GetChannelDeletionImpact(deps.Cfg, kindName, true))
 
-	// ===== 多渠道调度 API =====
+	// 多渠道调度 API
 	api.POST(p+"/channels/reorder", crud.ReorderChannels)
 	api.POST(p+"/channels/tidy", TidyProblemChannels(deps.Cfg, kind))
 	api.PATCH(p+"/channels/:id/status", crud.SetChannelStatus)
@@ -75,18 +75,18 @@ func RegisterChannelRoutes(api *gin.RouterGroup, kind scheduler.ChannelKind, dep
 		api.GET(p+"/channels/scheduler/stats", opts.SchedulerStats)
 	}
 
-	// ===== 模型映射目标渠道 =====
+	// 模型映射目标渠道
 	api.GET(p+"/mapping-targets", ListMappingTargetChannels(deps.Cfg, deps.Scheduler, kind))
 	api.GET(p+"/mapping-targets/:channelId/models", ListMappingTargetChannelModels(deps.Cfg, kind))
 
-	// ===== 指标 =====
+	// 指标
 	api.GET(p+"/channels/metrics", GetChannelMetricsWithKind(mm, deps.Cfg, kind))
 	api.GET(p+"/channels/metrics/history", GetChannelMetricsHistoryByKind(mm, deps.Cfg, kind))
 	api.GET(p+"/channels/:id/keys/metrics/history", GetChannelKeyMetricsHistoryByKind(mm, deps.Cfg, kind))
 	api.GET(p+"/channels/:id/logs", GetChannelLogs(deps.LogStoreByKind(kind), deps.Cfg, kind))
 	api.GET(p+"/global/stats/history", GetGlobalStatsHistory(mm))
 
-	// ===== Ping =====
+	// Ping
 	api.GET(p+"/ping/:id", crud.PingChannel)
 	api.GET(p+"/ping", crud.PingAllChannels)
 }

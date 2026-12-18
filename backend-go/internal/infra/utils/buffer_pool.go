@@ -24,17 +24,3 @@ func PutChunkBufferPtr32KB(ptr *[chunkSize32KB]byte) {
 	}
 	pool32KB.Put(ptr)
 }
-
-// GetChunkBuffer32KB 从池中获取 32KB 切片用于流式搬运。
-func GetChunkBuffer32KB() []byte {
-	return GetChunkBufferPtr32KB()[:]
-}
-
-// PutChunkBuffer32KB 将 32KB 切片归还到池中。
-func PutChunkBuffer32KB(buf []byte) {
-	if cap(buf) < chunkSize32KB {
-		return
-	}
-	slice := buf[:chunkSize32KB]
-	pool32KB.Put((*[chunkSize32KB]byte)(slice))
-}

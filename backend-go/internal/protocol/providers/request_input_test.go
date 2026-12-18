@@ -321,13 +321,6 @@ func TestResponsesProviderBuildRequest_CodexDisguiseBodyIsReplayable(t *testing.
 	}
 }
 
-// TestBuildUpstreamRequestRejectsNilProvider：防御性输入。
-func TestBuildUpstreamRequestRejectsNilProvider(t *testing.T) {
-	if _, err := BuildUpstreamRequest(nil, RequestInput{}, &config.UpstreamConfig{}, "k"); err == nil {
-		t.Fatal("nil provider 应返回显式错误")
-	}
-}
-
 // 已知归属可复用链；换 Key 恢复完整历史；未知归属且没有历史时必须显式拒绝。
 func TestNativeResponseHistoryCredentialOwnership(t *testing.T) {
 	manager, err := session.NewPersistentSessionManager(filepath.Join(t.TempDir(), "responses.db"), time.Hour, 0, 0)

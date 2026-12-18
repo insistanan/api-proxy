@@ -129,7 +129,7 @@ func SelectTopKeys(infos []KeyUsageInfo, maxDisplay int) []KeyUsageInfo {
 	return result
 }
 
-// ============ 多 URL 聚合指标响应 ============
+// 多 URL 聚合指标响应
 
 // MetricsResponse API 响应结构
 type MetricsResponse struct {

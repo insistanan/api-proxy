@@ -69,7 +69,8 @@
 import { computed, toRef } from 'vue'
 import { API_TAB_LABELS, type ConversationProtocol } from '@/features/channels'
 import { useDirectChannelPick } from '@/features/clients/composables/useDirectChannelPick'
-import { maskApiKey, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
+import { maskApiKey } from '@/shared/utils/format'
+import type { DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { apiRequest, ApiError } from '@/shared/services/http'
+import { apiJSON, apiRequest, ApiError } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 
 export function useLoginSetup() {
@@ -64,10 +64,7 @@ export function useLoginSetup() {
     }
     errorField.value = undefined
     try {
-      const result = await apiRequest<{ configured: boolean }>('/auth/setup', {
-        method: 'POST',
-        body: JSON.stringify({ accessKey, loginKey: key })
-      })
+      const result = await apiJSON<{ configured: boolean }>('/auth/setup', 'POST', { accessKey, loginKey: key })
       if (result.configured !== true) throw new Error('设置接口未确认保存结果，请刷新页面核对登录状态')
       setupRequired.value = false
       accessKeyRequired.value = false

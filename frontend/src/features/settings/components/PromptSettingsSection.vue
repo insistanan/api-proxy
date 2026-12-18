@@ -6,7 +6,7 @@
         <!-- 集中维护带版本号的全局提示词，可一键写入各智能体客户端的提示词文件 -->
       </div>
       <UiBadge v-if="savedActiveVersion" size="small" color="success" label>
-        <UiIcon start size="12">mdi-check-circle</UiIcon>
+        <UiIcon size="12">mdi-check-circle</UiIcon>
         生效版本 · {{ savedActiveVersion }}
       </UiBadge>
     </div>

@@ -72,9 +72,3 @@ export interface ConversationRouteOptionGroup {
 export interface ConversationRouteOptionsResponse {
   kinds: ConversationRouteOptionGroup[]
 }
-
-export interface ConversationRouteUpdateForm {
-  kind: ConversationKind
-  channelIndex: number
-  channelId: string
-}

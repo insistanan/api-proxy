@@ -169,7 +169,7 @@ func TestRunProxyRequest_RemovedCombinationReturns503(t *testing.T) {
 	require.NoError(t, env.cfgManager.SetFuzzyModeForProtocol("messages", false))
 	server := newRecordingUpstreamServer(t, nil)
 	addTestUpstream(t, env, "primary", server.URL(), "test-key")
-	up, _, err := env.cfgManager.GetCurrentUpstreamWithIndexForModelForKind("messages", "test-model")
+	up, _, err := env.cfgManager.CurrentChannelForModel("messages", "test-model")
 	require.NoError(t, err)
 	bound := env.cfgManager.UpstreamRequestContext(upstreamcontrol.WithScope(t.Context()), up, "test-key")
 	candidate, ok := upstreamcontrol.CandidateFromContext(bound)

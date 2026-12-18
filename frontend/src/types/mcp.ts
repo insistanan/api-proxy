@@ -50,12 +50,6 @@ export interface McpListResponse {
   detected: DetectedMcpServer[]
 }
 
-export interface McpSaveRequest {
-  revision: string
-  servers: McpServer[]
-  adoptions?: McpAdoption[]
-}
-
 /** 直接编辑或删除应用条目时，携带原配置与版本以防覆盖外部修改。 */
 export interface McpAdoption {
   agent: McpAgentKey

@@ -176,7 +176,7 @@ func sanitizeOpenAIChatToolChoice(raw interface{}) (interface{}, bool, error) {
 	case "custom":
 		return nil, false, &types.UnsupportedProtocolError{Err: fmt.Errorf("Chat custom tool_choice 尚不支持对称适配")}
 	case "function":
-		name := extractNamedToolChoice(obj)
+		name := contract.ExtractNamedToolChoice(obj)
 		if name == "" {
 			return nil, false, fmt.Errorf("OpenAI Chat tool_choice 对象缺少 function.name 或 name")
 		}
@@ -200,22 +200,4 @@ func sanitizeOpenAIChatToolChoice(raw interface{}) (interface{}, bool, error) {
 	default:
 		return nil, false, fmt.Errorf("OpenAI Chat 不支持 tool_choice.type=%q", choiceType)
 	}
-}
-
-func extractNamedToolChoice(raw map[string]interface{}) string {
-	name, _ := raw["name"].(string)
-	if strings.TrimSpace(name) != "" {
-		return strings.TrimSpace(name)
-	}
-	if fn, ok := raw["function"].(map[string]interface{}); ok {
-		if nested, _ := fn["name"].(string); strings.TrimSpace(nested) != "" {
-			return strings.TrimSpace(nested)
-		}
-	}
-	if tool, ok := raw["tool"].(map[string]interface{}); ok {
-		if nested, _ := tool["name"].(string); strings.TrimSpace(nested) != "" {
-			return strings.TrimSpace(nested)
-		}
-	}
-	return ""
 }

@@ -5,7 +5,7 @@
         <div class="agent-config-panel-title flex flex-wrap items-center gap-2">
           <span>{{ info?.displayName || '工具' }} 安装与版本</span>
           <UiBadge v-if="statusBadge" :color="statusBadge.color" size="x-small" label>
-            <UiIcon start size="12">{{ statusBadge.icon }}</UiIcon>
+            <UiIcon size="12">{{ statusBadge.icon }}</UiIcon>
             {{ statusBadge.text }}
           </UiBadge>
           <code v-if="isCompact && info?.current" class="tool-install-banner__version text-xs">{{ info.current }}</code>

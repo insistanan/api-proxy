@@ -36,7 +36,7 @@
           "
           >重置筛选</UiButton
         >
-        <UiMenu :close-on-content-click="false" max-width="360">
+        <UiMenu max-width="360">
           <template #activator>
             <UiButton variant="outlined" size="small" prepend-icon="mdi-information">统计口径</UiButton>
           </template>
@@ -52,7 +52,8 @@
               95%。未调用或样本不足时显示未知。
             </p>
             <p>
-              趋势展示最近 24 个小时桶（含当前小时），灰色为无有效样本。免费池参考这些观测选模型，普通渠道调度不变。
+              趋势展示最近 24
+              小时（按小时统计，含当前小时），灰色表示暂无有效样本。免费池会参考这些观测选模型，普通渠道调度不受影响。
             </p>
             <p>
               列表优先展示近 1 小时有有效请求的模型，按成功率降序；其次展示仅有 24

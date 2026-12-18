@@ -354,7 +354,7 @@ func TestChannelTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 		{name: "add-key", mutate: func(cm *ConfigManager, kind string) error { return cm.AddChannelKey(kind, 0, "new-key") }},
 		{name: "remove-key", mutate: func(cm *ConfigManager, kind string) error { return cm.RemoveChannelKey(kind, 0, "k1") }},
 		{name: "move-key-top", mutate: func(cm *ConfigManager, kind string) error { return cm.MoveChannelKeyTop(kind, 0, "k2") }},
-		{name: "move-key-bottom", mutate: func(cm *ConfigManager, kind string) error { return cm.MoveAPIKeyToBottomForKind(kind, 0, "k1") }},
+		{name: "move-key-bottom", mutate: func(cm *ConfigManager, kind string) error { return cm.MoveChannelKeyBottom(kind, 0, "k1") }},
 		{name: "reorder", mutate: func(cm *ConfigManager, kind string) error { return cm.ReorderChannels(kind, []int{1, 0}) }},
 		{name: "status", mutate: func(cm *ConfigManager, kind string) error {
 			return cm.SetChannelStatusFor(kind, 0, ChannelStatusSuspended)

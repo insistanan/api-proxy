@@ -17,10 +17,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
-	"insistanan/api-proxy/internal/clients/piagent"
 )
 
 // agentPromptContentMaxBytes 单次提交的提示词内容上限（1 MiB），
@@ -37,11 +36,11 @@ type agentPromptSpec struct {
 var agentPromptSpecs = map[string]agentPromptSpec{
 	"claude-code": {
 		displayName: "Claude Code",
-		resolvePath: resolveClaudeCodePromptPath,
+		resolvePath: resolveAgentRootFile("claude", "CLAUDE.md"),
 	},
 	"codex": {
 		displayName: "Codex",
-		resolvePath: resolveCodexPromptPath,
+		resolvePath: resolveAgentRootFile("codex", "AGENTS.md"),
 	},
 	"opencode": {
 		displayName: "OpenCode",
@@ -49,11 +48,11 @@ var agentPromptSpecs = map[string]agentPromptSpec{
 	},
 	"pi": {
 		displayName: "pi",
-		resolvePath: resolvePiPromptPath,
+		resolvePath: resolveAgentRootFile("pi", "AGENTS.md"),
 	},
 	"dsh": {
 		displayName: "DSH",
-		resolvePath: resolveDSHPromptPath,
+		resolvePath: resolveAgentRootFile("dsh", "AGENTS.md"),
 	},
 	"antigravity": {
 		displayName: "Antigravity CLI",
@@ -62,67 +61,29 @@ var agentPromptSpecs = map[string]agentPromptSpec{
 }
 
 func resolveAntigravityPromptPath() (string, error) {
-	return resolvePromptPath("", filepath.Join(".gemini", "GEMINI.md"))
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("无法解析用户主目录: %w", err)
+	}
+	return filepath.Join(home, ".gemini", "GEMINI.md"), nil
 }
 
-func resolveClaudeCodePromptPath() (string, error) {
-	return resolvePromptPath("CLAUDE_CONFIG_DIR", filepath.Join(".claude", "CLAUDE.md"))
-}
-
-func resolveCodexPromptPath() (string, error) {
-	return resolvePromptPath("CODEX_HOME", filepath.Join(".codex", "AGENTS.md"))
-}
-
-func resolvePromptPath(env, fallback string) (string, error) {
-	if configured := strings.TrimSpace(os.Getenv(env)); env != "" && configured != "" {
-		abs, err := filepath.Abs(configured)
+func resolveAgentRootFile(agent, filename string) func() (string, error) {
+	return func() (string, error) {
+		dir, err := agentpaths.Root(agent)
 		if err != nil {
-			return "", fmt.Errorf("解析 %s 失败: %w", env, err)
+			return "", err
 		}
-		return filepath.Join(abs, filepath.Base(fallback)), nil
+		return filepath.Join(dir, filename), nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("无法解析用户主目录: %w", err)
-	}
-	return filepath.Join(home, fallback), nil
 }
 
-// resolveOpenCodePromptPath 解析 OpenCode 全局提示词：
-// OPENCODE_CONFIG 指向配置文件本体时取其同目录；OPENCODE_CONFIG_DIR /
-// XDG_CONFIG_HOME 依次接管；默认 ~/.config/opencode/AGENTS.md。
-// 与 resolveOpenCodeConfigPath 的目录推导逻辑保持一致。
 func resolveOpenCodePromptPath() (string, error) {
-	if configuredPath := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG")); configuredPath != "" {
-		return absolutePath(filepath.Join(filepath.Dir(absolutePath(configuredPath)), "AGENTS.md")), nil
-	}
-	if configDir := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG_DIR")); configDir != "" {
-		return absolutePath(filepath.Join(configDir, "AGENTS.md")), nil
-	}
-	if configHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); configHome != "" {
-		return absolutePath(filepath.Join(configHome, "opencode", "AGENTS.md")), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("无法解析用户主目录: %w", err)
-	}
-	return filepath.Join(home, ".config", "opencode", "AGENTS.md"), nil
-}
-
-// resolvePiPromptPath 解析 pi 全局提示词，复用 piagent 的目录解析
-// （PI_AGENT_CONFIG_DIR 或 ~/.pi/agent/AGENTS.md，官方文档约定）。
-func resolvePiPromptPath() (string, error) {
-	dir, err := piagent.ResolveConfigDir()
+	configPath, err := agentpaths.OpenCodeConfig()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "AGENTS.md"), nil
-}
-
-// resolveDSHPromptPath 解析 DSH 全局提示词：DSH_HOME 指定时取该目录，
-// 否则 ~/.dsh/AGENTS.md（与 resolveDSHHome 同一约定）。
-func resolveDSHPromptPath() (string, error) {
-	return resolvePromptPath("DSH_HOME", filepath.Join(".dsh", "AGENTS.md"))
+	return filepath.Join(filepath.Dir(configPath), "AGENTS.md"), nil
 }
 
 // AgentPromptFileResponse GET 的响应体。

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"testing"
 
@@ -49,7 +50,9 @@ func (r *Registry) ListRecords() ([]*Record, error) {
 		result = append(result, cloneRecord(rec))
 	}
 	r.mu.RUnlock()
-	sortRecords(result)
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].ID < result[j].ID
+	})
 	return result, nil
 }
 

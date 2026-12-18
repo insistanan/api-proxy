@@ -496,12 +496,3 @@ func (s *Store) reportCleanupError(err error) {
 	}
 	fmt.Fprintf(os.Stderr, "[Logger-Cleanup] %v\n", err)
 }
-
-// RetentionCutoff 返回“昨天 00:00:00”本地时间。早于该时刻的日志会被删除，
-// 因此库里只保留今天与昨天。
-func RetentionCutoff(now time.Time) time.Time {
-	localNow := now.In(time.Local)
-	year, month, day := localNow.Date()
-	today := time.Date(year, month, day, 0, 0, 0, 0, time.Local)
-	return today.AddDate(0, 0, -1)
-}

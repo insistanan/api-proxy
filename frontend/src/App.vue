@@ -9,8 +9,9 @@
     >
 
     <!-- 自动认证加载提示：只在使用已保存密钥验证时显示 -->
-    <UiOverlay
+    <UiDialog
       :model-value="authStore.isAutoAuthenticating && !authStore.isInitialized"
+      overlay
       persistent
       class="items-center justify-center"
       scrim="black"
@@ -20,7 +21,7 @@
         <div class="text-lg mb-2">正在验证访问权限</div>
         <div class="text-sm text-muted-foreground">正在读取登录状态并验证保存的浏览器密码...</div>
       </UiCard>
-    </UiOverlay>
+    </UiDialog>
 
     <UiDialog
       v-model="showAuthDialog"
@@ -219,7 +220,6 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'
-import UiOverlay from '@/shared/ui/overlay/Overlay.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 // 应用壳：认证、顶栏导航、主题与全局反馈。业务页面的内容与数据刷新由各自的视图负责。
 import { onMounted, ref, watch } from 'vue'
@@ -257,7 +257,7 @@ watch(headerHeight, height => document.documentElement.style.setProperty('--app-
   immediate: true
 })
 
-// 认证流程由 useAuthFlow 编排（R5，方案 8.1），状态本体在 authStore。
+// 认证流程由 useAuthFlow 编排，状态本体在 authStore。
 const {
   errorField,
   isAuthenticated,

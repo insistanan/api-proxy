@@ -8,7 +8,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 )
 
-// ============ 历史数据查询方法（用于图表可视化）============
+// 历史数据查询方法（用于图表可视化）
 
 // HistoryDataPoint 历史数据点（用于时间序列图表）
 type HistoryDataPoint struct {
@@ -151,7 +151,7 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 	return points
 }
 
-// ============ 全局统计数据结构和方法（用于全局流量统计图表）============
+// 全局统计数据结构和方法（用于全局流量统计图表）
 
 // GlobalHistoryDataPoint 全局历史数据点（含 Token 数据）。
 type GlobalHistoryDataPoint struct {
@@ -234,7 +234,7 @@ func CalculateTodayDuration() time.Duration {
 	return now.Sub(startOfDay)
 }
 
-// ============ 渠道实时活跃度数据（用于渐变背景显示）============
+// 渠道实时活跃度数据（用于渐变背景显示）
 
 // ActivitySegment 活跃度分段数据（每 6 秒一段）
 type ActivitySegment struct {

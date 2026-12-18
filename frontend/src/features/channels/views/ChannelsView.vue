@@ -55,7 +55,7 @@
               disabled
               class="mode-control is-on disabled:opacity-100"
             >
-              <UiIcon start size="18">{{ mode.icon }}</UiIcon>
+              <UiIcon size="18">{{ mode.icon }}</UiIcon>
               {{ mode.label }}
               <span class="mode-state">{{ mode.stateText }}</span>
             </UiButton>
@@ -73,7 +73,7 @@
                 class="mode-control"
                 :class="mode.enabled ? 'is-on' : 'is-off'"
               >
-                <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
+                <UiIcon size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
                 {{ mode.label }}
                 <span class="mode-state">{{ mode.unknown ? '未知' : mode.stateText }}</span>
               </UiButton>
@@ -102,7 +102,7 @@
                 :class="mode.enabled ? 'is-on' : 'is-off'"
                 @click="mode.toggle?.()"
               >
-                <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
+                <UiIcon size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
                 {{ mode.label }}
                 <span class="mode-state">{{ mode.unknown ? '未知' : mode.stateText }}</span>
               </UiButton>
@@ -230,7 +230,7 @@ const serviceStatus = computed(() => {
   return channelStore.lastRefreshSuccess ? { text: '运行中', tone: 'ok' } : { text: '连接失败', tone: 'error' }
 })
 
-// 渠道写操作由 useChannelActions 编排（R5，方案 8.1）；已提交但收尾失败时由它提示刷新（R3）。
+// 渠道写操作由 useChannelActions 编排；已提交但收尾失败时由它提示刷新。
 const {
   refreshChannels: refreshAction,
   refreshVisionChannelPool,

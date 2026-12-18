@@ -10,10 +10,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/contract"
 )
 
-func validateSamplingAndBudget(body []byte, target string) error {
-	return validateSamplingAndBudgetRoot(gjson.ParseBytes(body), target)
-}
-
 func validateSamplingAndBudgetRoot(root gjson.Result, target string) error {
 	var checkErr error
 	root.ForEach(func(k, value gjson.Result) bool {

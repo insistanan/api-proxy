@@ -151,17 +151,6 @@ func newClaudeResponse() *types.ClaudeResponse {
 
 var openAIReasoningFieldKeys = [...]string{"reasoning_content", "reasoning", "thinking"}
 
-// extractOpenAIReasoningContent 兼容部分 Chat 网关使用的非标准推理字段。
-// 对外仍统一发送 reasoning_content，满足严格渠道的历史消息校验。
-func extractOpenAIReasoningContent(fields map[string]interface{}) string {
-	for _, key := range openAIReasoningFieldKeys {
-		if value, ok := fields[key].(string); ok && value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 func extractOpenAIReasoningContentGJSON(delta gjson.Result) string {
 	for _, key := range openAIReasoningFieldKeys {
 		if v := delta.Get(key); v.Type == gjson.String && v.Str != "" {
@@ -189,24 +178,4 @@ func splitEmbeddedReasoning(content string) (visible, reasoning string, err erro
 		}
 	}
 	return visibleBuilder.String(), reasoningBuilder.String(), nil
-}
-
-func populateOpenAIReasoningContent(response *types.OpenAIResponse, body []byte) {
-	if response == nil || len(response.Choices) == 0 {
-		return
-	}
-	var envelope struct {
-		Choices []struct {
-			Message map[string]interface{} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(body, &envelope); err != nil {
-		return
-	}
-	for index := range response.Choices {
-		if response.Choices[index].Message.ReasoningContent != "" || index >= len(envelope.Choices) {
-			continue
-		}
-		response.Choices[index].Message.ReasoningContent = extractOpenAIReasoningContent(envelope.Choices[index].Message)
-	}
 }

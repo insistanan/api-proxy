@@ -59,9 +59,6 @@ func (s *Store) chatSchedule(ctx context.Context) (chatSchedule, error) {
 	})
 	return state, err
 }
-func nextRoundAt(now time.Time, minutes int, active bool, random float64) int64 {
-	return scheduledRoundAt(now, minutes, active, random, config.DefaultScheduleSettings())
-}
 func scheduledRoundAt(now time.Time, minutes int, active bool, random float64, schedule config.ScheduleSettings) int64 {
 	if active {
 		minutes = schedule.ChatActiveMinutes

@@ -22,7 +22,7 @@
 }
 
 @utility panel-surface {
-  @apply rounded-card border-(length:--surface-border-width) border-border bg-card text-card-foreground shadow-card backdrop-blur-(--surface-blur);
+  @apply rounded-card border-(length:--surface-border-width) border-border bg-card text-card-foreground shadow-card;
   backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturation));
 }
 

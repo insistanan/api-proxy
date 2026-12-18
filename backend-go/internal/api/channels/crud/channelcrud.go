@@ -15,25 +15,9 @@ import (
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 )
 
-type channelConfig interface {
-	GetChannelConfig(string) ([]config.UpstreamConfig, string, error)
-	GetChannelAtIndex(string, int) (*config.UpstreamConfig, error)
-	AddChannel(string, config.UpstreamConfig) (config.AddedUpstream, error)
-	UpdateChannel(string, int, config.UpstreamUpdate) (bool, error)
-	RemoveChannel(string, int, ...string) (*config.UpstreamConfig, error)
-	AddChannelKey(string, int, string, ...string) error
-	RemoveChannelKey(string, int, string, ...string) error
-	MoveChannelKeyTop(string, int, string, ...string) error
-	MoveChannelKeyBottom(string, int, string, ...string) error
-	ReorderChannels(string, []int) error
-	SetChannelStatusFor(string, int, string, ...string) error
-	SetChannelPromotionFor(string, int, time.Duration, int, ...string) error
-	SetLoadBalanceFor(string, string) error
-}
-
 // Handlers 渠道管理 HTTP handler 集合，与协议无关。
 type Handlers struct {
-	cfg   channelConfig
+	cfg   *config.ConfigManager
 	kind  scheduler.ChannelKind
 	probe *channelcrud.Service
 	sch   *scheduler.ChannelScheduler // 更新/删除后同步调度器状态用（Ping 不需要）

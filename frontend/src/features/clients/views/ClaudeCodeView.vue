@@ -68,16 +68,18 @@
       <div class="agent-config-panel-header">
         <div>
           <h2 class="agent-config-panel-title">Fast 模式</h2>
-          <div class="agent-config-panel-subtitle">控制全局 fastMode 开关；关闭时不限制会话内使用 /fast 临时开启。</div>
+          <div class="agent-config-panel-subtitle">
+            控制全局默认是否开启 Fast 模式；关闭时仍可在会话内用 /fast 临时开启。
+          </div>
         </div>
       </div>
       <hr class="border-0 border-t border-border" />
       <div class="p-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-        <UiSwitch v-model="fastMode" label="开启 Fast 模式" hint="写入 fastMode = true" />
+        <UiSwitch v-model="fastMode" label="开启 Fast 模式" hint="开启后所有新会话默认启用 Fast 模式" />
         <UiSwitch
           v-model="skipFastModeOrgCheck"
           label="跳过代理组织检查"
-          hint="写入 CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = 1，经代理使用令牌认证时建议开启"
+          hint="经代理使用令牌认证时建议开启，避免因组织校验拒绝 Fast 模式"
         />
       </div>
     </UiCard>

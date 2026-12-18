@@ -155,7 +155,6 @@ const launchCommand = computed(() => (baseUrl.value && apiKey.value ? buildLaunc
 const launchCommandPreview = computed(() => buildLaunchCommand('<代理访问密钥>'))
 
 async function copyCommand() {
-  const ok = await copyText(launchCommand.value)
-  showToast(ok ? '启动命令已复制' : '复制失败，请检查剪贴板权限', ok ? 'success' : 'error')
+  await copyText(launchCommand.value, '启动命令已复制')
 }
 </script>

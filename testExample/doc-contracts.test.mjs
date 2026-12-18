@@ -1,15 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { documentedPostRoutes, headingAnchors, readmeFacts, satisfies } from '../scripts/doc-contracts.mjs'
-
-test('README 提取健康端点、所有变量及相对文档路径', () => {
-  const facts = readmeFacts(
-    '`GET /health` `ENABLE_WEB_UI` `GOMEMLIMIT` `ENV` [Windows](docs/开发说明.md#windows无-make手动构建)'
-  )
-  assert.deepEqual(facts.endpoints, ['GET /health'])
-  assert.deepEqual(facts.variables, ['ENABLE_WEB_UI', 'ENV', 'GOMEMLIMIT'])
-  assert.deepEqual(facts.links, ['docs/开发说明.md'])
-})
+import { headingAnchors, satisfies } from '../scripts/doc-contracts.mjs'
 
 test('标题锚点保留中文、编译标记和重复标题序号', () => {
   assert.deepEqual(
@@ -19,24 +10,6 @@ test('标题锚点保留中文、编译标记和重复标题序号', () => {
       )
     ],
     ['思考强度reasoningeffort', 'windows无-make手动构建', 'windows无-make手动构建-1']
-  )
-})
-
-test('代理端点展开图片路径并区分 GET 和 POST', () => {
-  const routes = documentedPostRoutes(
-    '`POST /v1/images/{generations,edits,variations}` `/v1/responses/compact` `POST /v1beta/models/*` `GET /health`'
-  )
-  assert.deepEqual([...routes].sort(), [
-    '/v1/images/edits',
-    '/v1/images/generations',
-    '/v1/images/variations',
-    '/v1/responses/compact',
-    '/v1beta/models/*'
-  ])
-  assert.throws(() => documentedPostRoutes('`POST /v1/{images,models}/{new,old}`'), /未支持的 README 端点表达式/)
-  assert.equal(
-    documentedPostRoutes('| `GET /v1beta/models`、`/v1beta/models/*model` | 模型目录 |\n`/v1/responses/compact`').size,
-    0
   )
 })
 

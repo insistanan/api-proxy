@@ -37,7 +37,7 @@ type saveMCPRequest struct {
 // Toggle 只切换一个应用中的一条 MCP，保留其它列表草稿和应用配置。
 func (api *MCPAPI) Toggle() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		var req struct {
 			Revision      *string          `json:"revision"`
 			AgentRevision *string          `json:"agentRevision"`
@@ -57,7 +57,7 @@ func (api *MCPAPI) Toggle() gin.HandlerFunc {
 // List 返回统一列表、版本号与各智能体配置文件的状态。
 func (api *MCPAPI) List() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		state, err := api.service.State()
 		if err != nil {
 			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 MCP 列表失败: %v", err)})
@@ -72,7 +72,7 @@ func (api *MCPAPI) List() gin.HandlerFunc {
 // 智能体配置无法解析时整体中止，不写入任何文件。
 func (api *MCPAPI) Save() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		var req saveMCPRequest
 		if !common.BindJSON(c, &req, "MCP 配置请求无效") {
 			return

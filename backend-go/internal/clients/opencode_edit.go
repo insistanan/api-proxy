@@ -3,6 +3,7 @@ package clients
 import (
 	"fmt"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
@@ -13,7 +14,7 @@ func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, e
 	openCodeConfigMu.Lock()
 	defer openCodeConfigMu.Unlock()
 
-	path, err := resolveOpenCodeConfigPath()
+	path, err := agentpaths.OpenCodeConfig()
 	if err != nil {
 		return "", "", err
 	}

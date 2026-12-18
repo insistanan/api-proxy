@@ -464,7 +464,7 @@ func TestRunProxyRequest_ManualBindingKeepsTheSelectedChannel(t *testing.T) {
 			server := newRecordingUpstreamServer(t, nil)
 			addTestUpstream(t, env, "bound", server.URL(), "bound-key")
 			addTestUpstream(t, env, "default", server.URL(), "default-key")
-			defaultChannel, defaultIndex, err := env.cfgManager.GetCurrentUpstreamWithIndexForModelForKind("messages", "test-model")
+			defaultChannel, defaultIndex, err := env.cfgManager.CurrentChannelForModel("messages", "test-model")
 			require.NoError(t, err)
 			require.Equal(t, "default", defaultChannel.Name)
 			channels, _, err := env.cfgManager.GetChannelConfig("messages")

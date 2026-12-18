@@ -272,7 +272,7 @@
         }}</span>
         <PoolChannelActivity :activity="channel.id ? channelStore.poolActivityByID.get(channel.id) : undefined" />
         <UiBadge size="x-small" variant="outlined">
-          <UiIcon start size="x-small">mdi-key</UiIcon>{{ channel.apiKeys?.length || 0 }}
+          <UiIcon size="x-small">mdi-key</UiIcon>{{ channel.apiKeys?.length || 0 }}
         </UiBadge>
         <div class="vision-channel-actions" @click.stop>
           <slot name="vision-actions" :channel="channel"></slot>

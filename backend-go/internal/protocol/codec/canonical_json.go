@@ -1,8 +1,6 @@
 package codec
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -36,25 +34,6 @@ func CanonicalJSON(v interface{}) (string, error) {
 		canonicalBufPool.Put(bp)
 	}
 	return result, nil
-}
-
-// CanonicalSHA256Hex 对规范化后的 JSON 直接计算 SHA-256 十六进制摘要，避免为指纹分配大字符串。
-func CanonicalSHA256Hex(v interface{}) (string, error) {
-	bp := canonicalBufPool.Get().(*[]byte)
-	buf, err := AppendCanonicalJSON((*bp)[:0], v)
-	if err != nil {
-		if cap(buf) <= 64*1024 {
-			*bp = buf[:0]
-			canonicalBufPool.Put(bp)
-		}
-		return "", err
-	}
-	sum := sha256.Sum256(buf)
-	if cap(buf) <= 64*1024 {
-		*bp = buf[:0]
-		canonicalBufPool.Put(bp)
-	}
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // AppendCanonicalJSON 将 v 的键排序规范化 JSON 追加写入 dst，避免递归字符串拼接与重复编解码。

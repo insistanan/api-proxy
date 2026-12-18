@@ -274,19 +274,6 @@ const deleteUnreferencedBodySQL = `DELETE FROM traffic_bodies WHERE body_hash = 
 	AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = ?)
 	RETURNING base_hash`
 
-// deleteUnreferencedBody 删除不再被引用、也不是差分基准的正文行。
-func deleteUnreferencedBody(ctx context.Context, tx *sql.Tx, hash string) error {
-	if hash == "" {
-		return nil
-	}
-	stmt, err := tx.PrepareContext(ctx, deleteUnreferencedBodySQL)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stmt.Close() }()
-	return deleteUnreferencedBodyStmt(ctx, stmt, hash)
-}
-
 // deleteUnreferencedBodyStmt 删除不再被引用、也不是差分基准的正文行。删掉的是差分行时，
 // 它的基准可能随之失去最后一个依赖，接着按同一条件尝试删除基准；基准自身不是差分，最多两轮。
 func deleteUnreferencedBodyStmt(ctx context.Context, stmt *sql.Stmt, hash string) error {

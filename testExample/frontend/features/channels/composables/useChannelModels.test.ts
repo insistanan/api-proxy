@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, reactive, ref } from 'vue'
 import type { ModelsResponse } from '@/types'
-import { channelsApi } from '@/api/channels'
+import { channelsApi } from '@/features/channels'
 import { defaultChannelForm } from '@/features/channels/composables/useChannelEditor'
 import { useChannelModels } from '@/features/channels/composables/useChannelModels'
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'

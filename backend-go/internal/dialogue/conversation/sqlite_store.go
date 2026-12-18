@@ -147,15 +147,11 @@ func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 	})
 }
 
-type sqlExecer interface {
-	ExecContext(context.Context, string, ...interface{}) (sql.Result, error)
-}
-
-func upsertLineage(ctx context.Context, execer sqlExecer, conversationID string, lineage lineageState) error {
+func upsertLineage(ctx context.Context, tx *sql.Tx, conversationID string, lineage lineageState) error {
 	if strings.TrimSpace(conversationID) == "" {
 		return nil
 	}
-	_, err := execer.ExecContext(ctx, `INSERT INTO conversation_lineages (
+	_, err := tx.ExecContext(ctx, `INSERT INTO conversation_lineages (
 		conversation_id, client_family, identity_source, scope_hash, lane_hash, frontier_hash,
 		frontier_depth, parent_conversation_id, updated_at
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

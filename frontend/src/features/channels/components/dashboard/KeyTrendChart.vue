@@ -22,12 +22,10 @@
         </UiButton>
       </div>
       <UiToggleGroup v-model="selectedView" :disabled="isLoading">
-        <UiButton value="traffic" size="small"> <UiIcon start size="14">mdi-chart-line</UiIcon>流量 </UiButton>
-        <UiButton value="tokens" size="small">
-          <UiIcon start size="14">mdi-chart-areaspline</UiIcon>Token I/O
-        </UiButton>
+        <UiButton value="traffic" size="small"> <UiIcon size="14">mdi-chart-line</UiIcon>流量 </UiButton>
+        <UiButton value="tokens" size="small"> <UiIcon size="14">mdi-chart-areaspline</UiIcon>Token I/O </UiButton>
         <UiButton v-if="isConversationProtocol(channelType)" value="cache" size="small">
-          <UiIcon start size="14">mdi-database</UiIcon>缓存
+          <UiIcon size="14">mdi-database</UiIcon>缓存
         </UiButton>
       </UiToggleGroup>
     </div>

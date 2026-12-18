@@ -131,41 +131,6 @@ function checkCompatibility(problems) {
   }
 }
 
-export function documentedPostRoutes(text) {
-  return new Set(
-    text.split(/\r?\n/).flatMap(line => {
-      let method
-      return [...line.matchAll(/`(?:(GET|POST|PUT|PATCH|DELETE|HEAD) )?(\/[a-z][^`\r\n]*)`/g)].flatMap(
-        ([, declared, endpoint]) => {
-          method = declared ?? method
-          if (method !== 'POST') return []
-          const route = endpoint.replace(/\*[^/]*/, '*')
-          const variants = route.match(/\{([^{}]+)\}/)
-          const routes = variants ? variants[1].split(',').map(value => route.replace(variants[0], value)) : [route]
-          if (routes.some(value => /[{}]/.test(value))) throw new Error(`未支持的 README 端点表达式：${endpoint}`)
-          return routes
-        }
-      )
-    })
-  )
-}
-
-export function readmeFacts(text) {
-  const code = [...text.matchAll(/`([^`\r\n]+)`/g)].map(match => match[1])
-  const endpoints = sorted(code.filter(value => /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD) )?\/[a-z]/.test(value)))
-  const variables = sorted([
-    ...code.filter(value => /^[A-Z][A-Z0-9_]*$/.test(value)),
-    ...[...text.matchAll(/\$env:([A-Z][A-Z0-9_]*)/g)].map(match => match[1])
-  ])
-  const links = sorted(
-    [...text.matchAll(/\]\(([^)]+)\)/g)]
-      .map(match => match[1])
-      .filter(link => !/^(?:https?:|#)/.test(link))
-      .map(link => link.split('#')[0])
-  )
-  return { endpoints, variables, links }
-}
-
 function checkReadmes(problems) {
   const allLinks = sorted(
     [read('README.md'), read('README-en.md')].flatMap(text =>

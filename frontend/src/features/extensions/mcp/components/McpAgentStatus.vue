@@ -13,7 +13,7 @@
       {{ result.name }}：{{
         result.ok
           ? '已写入'
-          : `${result.committed ? '已写入但收尾失败' : '未更新'}（${result.error || '后端未返回错误原因'}）`
+          : `${result.committed ? '已写入但后续同步失败' : '未更新'}（${result.error || '未能获取具体原因'}）`
       }}
       <TooltipButton
         v-if="result.path"

@@ -4,7 +4,6 @@
  */
 import type { BlockedLogEntry } from '@/types/logs'
 import type { BlockedLogType, ContentSafetyAPIType } from '@/types'
-import { formatDateTimeOr } from '@/shared/utils/datetime'
 
 export interface BlockedLogSnippet {
   mode: string
@@ -186,5 +185,3 @@ export const groupAriaLabel = (
   group: { conversationId?: string; latestLog?: BlockedLogEntry; count: number },
   expanded: boolean
 ) => `${groupIdentityLabel(group)}，${group.count} 条记录，${expanded ? '已展开' : '已折叠'}`
-
-export const formatBlockedLogTime = (value?: string) => formatDateTimeOr(value)

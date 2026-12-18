@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 	"unsafe"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 var (
@@ -180,11 +182,6 @@ func (s *Store) trafficSelect() string {
 		t.status_code, t.stream, t.headers_json, ` + body + `, t.truncated, t.original_bytes, ` + state + extras + ` FROM traffic_logs t` + join
 }
 
-// rowScanner 抽象 *sql.Rows 的读取，三个查询入口共用同一套正文还原逻辑。
-type rowScanner interface {
-	Scan(dest ...any) error
-}
-
 // bodyColumns 保存差分层额外取回的列；bodyHash 为 NULL 表示该行正文内联在 traffic_logs。
 // encoding 列 NOT NULL，LEFT JOIN 后为 NULL 即表示对应正文行不存在。
 type bodyColumns struct {
@@ -198,7 +195,7 @@ type bodyColumns struct {
 	baseEncoding sql.NullString
 }
 
-func (s *Store) scanTrafficRow(scanner rowScanner) (TrafficLog, error) {
+func (s *Store) scanTrafficRow(scanner sqlitedb.Scanner) (TrafficLog, error) {
 	var entry TrafficLog
 	var streamValue, truncatedValue int
 	targets := []any{

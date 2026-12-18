@@ -38,10 +38,6 @@
 <script setup lang="ts">
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
-/**
- * 渠道的模型映射摘要块。渠道行副行、备用资源池、弃用池共用这一份，
- * 三处此前各写一遍同样的 chip + tooltip，改一处忘另一处的成本比抽组件高。
- */
 import { computed } from 'vue'
 import type { ApiTab, Channel } from '@/types'
 

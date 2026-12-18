@@ -99,40 +99,6 @@ func AnalyzeResponsesRequestTokens(bodyBytes []byte) (int, bool) {
 	return analyzeRequest(bodyBytes, true)
 }
 
-// RequestContainsOpaqueMedia 判断请求是否含图片、PDF、文件等不透明媒体。
-// 这类内容的真实 token 只能由上游计量，本地估算不得覆盖客户端 usage。
-func RequestContainsOpaqueMedia(bodyBytes []byte) bool {
-	trimmed := bytes.TrimSpace(bodyBytes)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return false
-	}
-	if trimmed[0] != '{' || !gjson.ValidBytes(trimmed) {
-		return isDataURLBytes(bodyBytes)
-	}
-	root := gjson.ParseBytes(trimmed)
-	var systemRes, messagesRes, instructionsRes, inputRes gjson.Result
-	root.ForEach(func(key, value gjson.Result) bool {
-		switch key.Str {
-		case "system":
-			systemRes = value
-		case "messages":
-			messagesRes = value
-		case "instructions":
-			instructionsRes = value
-		case "input":
-			inputRes = value
-		}
-		return true
-	})
-	if gjsonValueContainsOpaque(systemRes) || gjsonValueContainsOpaque(messagesRes) {
-		return true
-	}
-	if instructionsRes.Type == gjson.String && isDataURL(instructionsRes.Str) {
-		return true
-	}
-	return gjsonResponsesInputContainsOpaque(inputRes)
-}
-
 func analyzeRequest(bodyBytes []byte, responses bool) (int, bool) {
 	if len(bodyBytes) == 0 {
 		return 0, false

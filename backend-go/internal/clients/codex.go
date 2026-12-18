@@ -18,6 +18,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tidwall/sjson"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
@@ -158,15 +159,7 @@ func SaveCodexSettings(req SaveCodexSettingsRequest) (string, string, error) {
 }
 
 func resolveCodexPaths() (string, string, string, error) {
-	configDir := strings.TrimSpace(os.Getenv("CODEX_HOME"))
-	if configDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", "", "", err
-		}
-		configDir = filepath.Join(home, ".codex")
-	}
-	configDir, err := filepath.Abs(configDir)
+	configDir, err := agentpaths.Root("codex")
 	if err != nil {
 		return "", "", "", err
 	}

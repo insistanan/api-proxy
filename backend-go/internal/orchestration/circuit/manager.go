@@ -12,7 +12,6 @@ type Manager struct {
 	enabled     bool
 	enabledFor  func(kind string) bool // 动态按协议读取开关；nil 时回落到 enabled
 	breakers    map[channelKey]*Breaker
-	names       map[channelKey]string
 	lastEnabled map[string]bool // 上次观察到的各协议开关，用于识别关闭瞬间
 }
 
@@ -27,7 +26,6 @@ func NewManager(config Config, enabled bool) *Manager {
 		config:      config.withDefaults(),
 		enabled:     enabled,
 		breakers:    make(map[channelKey]*Breaker),
-		names:       make(map[channelKey]string),
 		lastEnabled: make(map[string]bool),
 	}
 }
@@ -186,8 +184,7 @@ func (m *Manager) RecordNeutralGeneration(kind string, channelIndex int, generat
 func (m *Manager) Reset(kind string, channelIndex int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := channelKey{kind, channelIndex}
-	breaker, exists := m.breakers[key]
+	breaker, exists := m.breakers[channelKey{kind, channelIndex}]
 	if !exists {
 		return false
 	}
@@ -195,18 +192,10 @@ func (m *Manager) Reset(kind string, channelIndex int) bool {
 	return true
 }
 
-// SetChannelName 登记渠道名（API 展示用；重复设置以后者为准）。
-func (m *Manager) SetChannelName(kind string, channelIndex int, name string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.names[channelKey{kind, channelIndex}] = name
-}
-
-// Entry Snapshot 的单条导出（附带 kind/channelIndex/channelName）。
+// Entry Snapshot 的单条导出（附带 kind/channelIndex）。
 type Entry struct {
 	Kind         string   `json:"kind"`
 	ChannelIndex int      `json:"channelIndex"`
-	ChannelName  string   `json:"channelName,omitempty"`
 	Snapshot     Snapshot `json:"snapshot"`
 }
 
@@ -240,7 +229,6 @@ func (m *Manager) snapshot(kind string, filter bool) []Entry {
 		entries = append(entries, Entry{
 			Kind:         key.kind,
 			ChannelIndex: key.index,
-			ChannelName:  m.names[key],
 			Snapshot:     breaker.Snapshot(),
 		})
 	}
@@ -253,13 +241,10 @@ func (m *Manager) SnapshotEntry(kind string, channelIndex int) Snapshot {
 	key := channelKey{kind, channelIndex}
 	m.mu.RLock()
 	breaker, exists := m.breakers[key]
-	name := m.names[key]
 	enabled := m.isEnabledFor(kind)
 	m.mu.RUnlock()
 	if !exists || !enabled {
 		return Snapshot{State: StateClosed}
 	}
-	snap := breaker.Snapshot()
-	snap.ChannelName = name
-	return snap
+	return breaker.Snapshot()
 }

@@ -22,7 +22,7 @@
         as-child
         :align="align"
         side="bottom"
-        :side-offset="overlapTrigger ? -anchorHeight : sideOffset"
+        :side-offset="sideOffset"
         :side-flip="false"
         :collision-padding="12"
         hide-when-detached
@@ -62,7 +62,6 @@ const props = withDefaults(
     role?: 'dialog' | 'menu'
     align?: 'start' | 'end'
     sideOffset?: number
-    overlapTrigger?: boolean
     openDelay?: number
     closeDelay?: number
     panelClass?: string
@@ -74,7 +73,6 @@ const anchor = ref<HTMLElement>()
 const panel = ref<{ $el: HTMLElement }>()
 const panelId = useId()
 const isOpen = ref(false)
-const anchorHeight = ref(0)
 let opening: ReturnType<typeof setTimeout> | undefined
 let closing: ReturnType<typeof setTimeout> | undefined
 let restoringFocus = false
@@ -100,7 +98,6 @@ function show() {
   clearTimers()
   if (hasActiveModal()) return
   if (!isOpen.value) closeAllMenus(close)
-  anchorHeight.value = anchor.value?.getBoundingClientRect().height ?? 0
   isOpen.value = true
 }
 function pointerEnter(event: PointerEvent) {

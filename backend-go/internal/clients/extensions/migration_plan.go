@@ -163,34 +163,6 @@ func resumePreparedMigration(source, target string) (bool, func() error, error) 
 	return true, migrationRollback(record), nil
 }
 
-type MigrationState struct {
-	Source     string `json:"source"`
-	Target     string `json:"target"`
-	Stage      string `json:"stage"`
-	RecordPath string `json:"recordPath"`
-}
-
-// MigrationStatus 暴露当前目标的持久阶段，供管理页在重启后核对未完成的源清理。
-func MigrationStatus(target string) (*MigrationState, error) {
-	identity, err := filetxn.Identity(target)
-	if err != nil {
-		return nil, err
-	}
-	path := migrationRecordPath(identity)
-	raw, err := filetxn.Read(path)
-	if err != nil || raw == nil {
-		return nil, err
-	}
-	var record migrationRecord
-	if err := json.Unmarshal(raw, &record); err != nil {
-		return nil, err
-	}
-	if record.Version != 1 || record.Target != identity {
-		return nil, errors.New("迁移阶段记录无效")
-	}
-	return &MigrationState{Source: record.Source, Target: record.Target, Stage: record.Stage, RecordPath: path}, nil
-}
-
 // FinalizeSkillsMigration 仅在配置已指向 target 后调用；源清理失败不再影响活动目录。
 func FinalizeSkillsMigration(source, target string) error {
 	source, err := filetxn.Identity(source)

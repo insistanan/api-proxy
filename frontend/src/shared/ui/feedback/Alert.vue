@@ -6,7 +6,7 @@
   >
     <Icon
       v-if="icon !== false"
-      :icon="typeof icon === 'string' ? icon : icons[type ?? 'info']"
+      :icon="typeof icon === 'string' ? icon : (toastIcons[(type ?? 'info') as ToastType] ?? toastIcons.info)"
       :size="18"
       class="mt-0.5"
     />
@@ -28,6 +28,7 @@
 </template>
 <script setup lang="ts">
 import Icon from '@/shared/ui/icon/Icon.vue'
+import { toastIcons, type ToastType } from '@/shared/composables/useToast'
 import { toneClass } from '@/shared/ui/variants'
 withDefaults(
   defineProps<{
@@ -40,10 +41,4 @@ withDefaults(
   { icon: undefined }
 )
 const emit = defineEmits<{ 'click:close': [] }>()
-const icons: Record<string, string> = {
-  success: 'mdi-check-circle',
-  error: 'mdi-alert-circle',
-  warning: 'mdi-alert',
-  info: 'mdi-information'
-}
 </script>

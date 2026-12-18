@@ -49,7 +49,7 @@
               >
                 <template #activator>
                   <UiBadge size="x-small" color="primary" variant="flat" class="ml-2 vision-default-chip">
-                    <UiIcon start size="12">mdi-image-search-outline</UiIcon>
+                    <UiIcon size="12">mdi-image-search-outline</UiIcon>
                     图片
                   </UiBadge>
                 </template>
@@ -74,7 +74,7 @@
           <!-- API密钥数量 -->
           <div class="channel-keys">
             <UiBadge size="x-small" variant="outlined" color="grey" class="keys-chip" @click="$emit('edit', channel)">
-              <UiIcon start size="x-small">mdi-key</UiIcon>
+              <UiIcon size="x-small">mdi-key</UiIcon>
               {{ channel.apiKeys?.length || 0 }}
             </UiBadge>
           </div>
@@ -83,7 +83,7 @@
           <div class="channel-actions">
             <template v-if="pool.status === 'disabled'">
               <UiButton size="small" color="success" variant="tonal" @click="emit('enable', channel)">
-                <UiIcon start size="small">mdi-play-circle</UiIcon>
+                <UiIcon size="small">mdi-play-circle</UiIcon>
                 启用
               </UiButton>
 
@@ -127,11 +127,11 @@
             </template>
             <template v-else>
               <UiButton size="small" color="grey" variant="tonal" @click="emit('status', channel, 'disabled')">
-                <UiIcon start size="small">mdi-archive-outline</UiIcon>
+                <UiIcon size="small">mdi-archive-outline</UiIcon>
                 转备用
               </UiButton>
               <UiButton size="small" color="error" variant="text" @click="$emit('delete', channel.index)">
-                <UiIcon start size="small">mdi-delete</UiIcon>
+                <UiIcon size="small">mdi-delete</UiIcon>
                 删除
               </UiButton>
             </template>

@@ -421,7 +421,3 @@ func defaultIdentityKindForProtocol(serviceType string) string {
 	}
 	return upstreamreq.IdentityKindCodex
 }
-
-func cloneEffectiveConcurrency(limits []EffectiveConcurrencyLimit) []EffectiveConcurrencyLimit {
-	return slices.Clone(limits)
-}

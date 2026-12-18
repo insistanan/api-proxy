@@ -30,7 +30,7 @@ func TestRunProxyRequest_BranchCapacityRespectsFailoverSwitch(t *testing.T) {
 						}})
 						require.NoError(t, err)
 					}
-					primary, primaryIndex, err := env.cfgManager.GetCurrentUpstreamWithIndexForModelForKind(string(kind), "test-model")
+					primary, primaryIndex, err := env.cfgManager.CurrentChannelForModel(string(kind), "test-model")
 					require.NoError(t, err)
 					limit := primary.BranchConcurrencyLimit()
 					for i := 0; i < limit; i++ {

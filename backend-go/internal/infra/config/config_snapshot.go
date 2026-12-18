@@ -145,20 +145,6 @@ func (cm *ConfigManager) GetSchedulableChannels(kind, poolID string) ([]ChannelS
 	return view.slotsByPool[poolID], nil
 }
 
-// SelectPoolRoute 基于已发布快照的预规范化分组视图计算有序分组路由，
-// 避免热路径重复拷贝分组列表及反复执行 normalizeChannelPools。
-func (cm *ConfigManager) SelectPoolRoute(kind, model, poolID string) ([]ChannelPool, error) {
-	snapshot := cm.readSnapshot()
-	view, ok := snapshot.channelViews[kind]
-	if !ok {
-		if _, err := snapshot.config.channelSetFor(kind); err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("未配置 %s 分组", kind)
-	}
-	return selectPoolRouteFromView(view, model, poolID)
-}
-
 // GetChannelCopyByIndex 返回指定协议下标对应的单个渠道深拷贝，不克隆其余渠道。
 func (cm *ConfigManager) GetChannelCopyByIndex(kind string, index int) (*UpstreamConfig, error) {
 	snapshot := cm.readSnapshot()

@@ -51,11 +51,6 @@ func Open(path string, embed Embed) (*Store, error) {
 		return &Store{db: db, Embed: embed}, nil
 	})
 }
-func (s *Store) Missing(ctx context.Context, key string) (bool, error) {
-	var exists bool
-	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM docs WHERE NOT EXISTS (SELECT 1 FROM vectors WHERE key=? AND doc=docs.id))", key).Scan(&exists)
-	return exists, err
-}
 func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) Settings(ctx context.Context) (Settings, error) {
 	var v Settings

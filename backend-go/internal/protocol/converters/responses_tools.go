@@ -7,6 +7,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -224,7 +225,7 @@ func normalizeResponsesToolDefinition(tool map[string]interface{}) normalizedRes
 
 	if spec.ToolType == "custom" {
 		spec.Function = map[string]interface{}{
-			"name":        extractNamedToolChoice(tool),
+			"name":        contract.ExtractNamedToolChoice(tool),
 			"description": customResponsesToolDescription(tool),
 			"parameters":  customResponsesToolParameters(tool),
 		}
@@ -236,24 +237,6 @@ func normalizeResponsesToolDefinition(tool map[string]interface{}) normalizedRes
 	spec.Parameters = spec.Function["parameters"]
 	spec.Strict = spec.Function["strict"]
 	return spec
-}
-
-func extractNamedToolChoice(raw map[string]interface{}) string {
-	name, _ := raw["name"].(string)
-	if name != "" {
-		return strings.TrimSpace(name)
-	}
-	if fn, ok := raw["function"].(map[string]interface{}); ok {
-		if name, _ := fn["name"].(string); name != "" {
-			return strings.TrimSpace(name)
-		}
-	}
-	if tool, ok := raw["tool"].(map[string]interface{}); ok {
-		if name, _ := tool["name"].(string); name != "" {
-			return strings.TrimSpace(name)
-		}
-	}
-	return ""
 }
 
 func isResponsesToolOutputType(itemType string) bool {

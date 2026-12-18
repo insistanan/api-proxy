@@ -219,7 +219,7 @@ func TestMoveAPIKeyToBottomForKindWritesCorrectPool(t *testing.T) {
 	require.NoError(t, err, "NewConfigManager() error = %v", err)
 	defer cm.Close()
 
-	require.NoError(t, cm.MoveAPIKeyToBottomForKind("chat", 0, "key-a"), "MoveAPIKeyToBottomForKind() error =")
+	require.NoError(t, cm.MoveChannelKeyBottom("chat", 0, "key-a"), "MoveChannelKeyBottom() error =")
 
 	cfg := cm.GetConfig()
 	if got, want := cfg.ChatUpstream[0].APIKeys[0], "key-b"; got != want {

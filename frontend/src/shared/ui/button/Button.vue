@@ -39,7 +39,6 @@ import Icon from '@/shared/ui/icon/Icon.vue'
 import { cn } from '@/shared/utils/classes'
 import { colorClass, toneClass } from '@/shared/ui/variants'
 import { toggleKey } from '@/shared/ui/button/context'
-defineOptions({ inheritAttrs: true })
 const props = defineProps<{
   icon?: boolean | string
   prependIcon?: string

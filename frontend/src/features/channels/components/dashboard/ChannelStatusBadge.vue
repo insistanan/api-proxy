@@ -66,8 +66,8 @@
                 >（连续失败 {{ metrics.circuitConsecutiveFailures }}）</template
               >
             </div>
-            <div v-if="metrics.lastSuccessAt">最后成功: {{ formatTime(metrics.lastSuccessAt) }}</div>
-            <div v-if="metrics.lastFailureAt">最后失败: {{ formatTime(metrics.lastFailureAt) }}</div>
+            <div v-if="metrics.lastSuccessAt">最后成功: {{ formatRelativeTime(metrics.lastSuccessAt) }}</div>
+            <div v-if="metrics.lastFailureAt">最后失败: {{ formatRelativeTime(metrics.lastFailureAt) }}</div>
           </div>
         </template>
         <div v-else class="text-xs text-muted-foreground">暂无指标数据</div>
@@ -150,8 +150,6 @@ const iconSize = computed(() => {
       return 18
   }
 })
-
-const formatTime = (dateStr: string): string => formatRelativeTime(dateStr)
 </script>
 
 <style scoped>

@@ -6,7 +6,7 @@
           <UiIcon size="18">mdi-text</UiIcon>
           全局提示词 · {{ info?.displayName || agent }}
           <UiBadge v-if="statusChip" :color="statusChip.color" size="x-small" label>
-            <UiIcon start size="12">{{ statusChip.icon }}</UiIcon>
+            <UiIcon size="12">{{ statusChip.icon }}</UiIcon>
             {{ statusChip.text }}
           </UiBadge>
         </div>

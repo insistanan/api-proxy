@@ -57,7 +57,7 @@
             :disabled="saving"
             @click="toggleMode"
           >
-            <UiIcon start size="16">{{ isQuickMode ? 'mdi-form-textbox' : 'mdi-lightning-bolt' }}</UiIcon>
+            <UiIcon size="16">{{ isQuickMode ? 'mdi-form-textbox' : 'mdi-lightning-bolt' }}</UiIcon>
             {{ isQuickMode ? '详细配置' : '快速添加' }}
           </UiButton>
           <UiButton

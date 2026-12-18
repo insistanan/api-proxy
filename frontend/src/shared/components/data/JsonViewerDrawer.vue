@@ -1,12 +1,11 @@
 <template>
-  <UiOverlay
+  <UiDialog
     :model-value="isOpen"
+    overlay
     :scrim="false"
     :z-index="200025"
     class="inset-y-0 right-0 h-dvh w-[min(660px,94vw)]"
     persistent
-    scroll-strategy="none"
-    :close-on-back="false"
   >
     <aside class="json-viewer-drawer" aria-label="JSON 查看器">
       <header class="drawer-header">
@@ -106,7 +105,7 @@
         >
       </div>
     </aside>
-  </UiOverlay>
+  </UiDialog>
 </template>
 
 <script setup lang="ts">
@@ -114,7 +113,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
-import UiOverlay from '@/shared/ui/overlay/Overlay.vue'
+import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import JsonTreeNode from '@/shared/components/data/JsonTreeNode.vue'
 import { useJsonViewerDrawer } from '@/shared/composables/useJsonViewerDrawer'

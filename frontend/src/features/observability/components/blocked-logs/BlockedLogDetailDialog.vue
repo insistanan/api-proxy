@@ -20,7 +20,7 @@
         <dd>{{ selectedLog.hitCount }} 次</dd>
       </template>
       <dt>最近命中</dt>
-      <dd>{{ formatBlockedLogTime(selectedLog.timestamp) }}</dd>
+      <dd>{{ formatDateTimeOr(selectedLog.timestamp) }}</dd>
       <dt>API 类型</dt>
       <dd>{{ apiTypeLabel(selectedLog.apiType) }}</dd>
       <dt>规则</dt>
@@ -127,6 +127,7 @@ import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useAuthStore } from '@/shared/stores/auth'
 import type { BlockedLogEntry, BlockedLogSecret } from '@/types'
 import { observabilityApi } from '@/api/observability'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
 import {
   apiTypeLabel,
   blockTypeColor,
@@ -134,7 +135,6 @@ import {
   blockedLogSnippetPreview,
   dispositionLabel,
   hasSensitiveValue,
-  formatBlockedLogTime,
   isDangerousCmdType,
   parseBlockedLogSnippet,
   revealSecretActionLabel,

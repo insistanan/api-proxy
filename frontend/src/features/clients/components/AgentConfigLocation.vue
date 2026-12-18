@@ -13,17 +13,14 @@
 <script setup lang="ts">
 import UiButton from '@/shared/ui/button/Button.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
-import { useToast } from '@/shared/composables/useToast'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 defineProps<{
   label: string
   path?: string
 }>()
 const { copyText } = useClipboard()
-const { showToast } = useToast()
 async function copyPath(path: string) {
-  const copied = await copyText(path)
-  showToast(copied ? '路径已复制' : '复制失败，请检查剪贴板权限', copied ? 'success' : 'error')
+  await copyText(path, '路径已复制')
 }
 </script>
 

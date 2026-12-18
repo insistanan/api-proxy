@@ -42,7 +42,6 @@
   --ring: var(--primary);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
-  --ease-io: cubic-bezier(0.4, 0, 0.2, 1);
   --chart-1: #5c6bc8;
   --chart-2: #c1804a;
   --chart-3: #2fa478;

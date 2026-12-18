@@ -32,7 +32,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 		c.JSON(202, snapshot)
 	}
 	group.GET("/plugins", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		if c.Query("runtime") == "true" {
 			if c.Query("agent") != "dsh" {
 				c.JSON(400, gin.H{"error": "仅 DSH 支持运行实例"})
@@ -67,7 +67,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 		})
 	})
 	group.POST("/plugins/runtime/connect", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		var request struct {
 			Address string `json:"address"`
 			Token   string `json:"token"`
@@ -79,7 +79,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 		common.WriteJSON(c, 200, status, err, clientBadRequest)
 	})
 	group.DELETE("/plugins/runtime", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		if err := service.DisconnectRuntime(c.Query("id")); err != nil {
 			c.JSON(409, gin.H{"error": err.Error()})
 			return
@@ -87,12 +87,12 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 		c.JSON(200, gin.H{"message": "已清除运行实例连接凭据"})
 	})
 	group.GET("/plugins/runtime/versions", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		result, err := service.RuntimeVersions(c.Request.Context(), c.Query("name"), c.Query("id"))
 		common.WriteJSON(c, 200, result, err, clientBadRequest)
 	})
 	group.GET("/plugins/tasks", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		c.JSON(200, gin.H{"tasks": manager.Tasks(c.Query("agent"))})
 	})
 	group.DELETE("/plugins/tasks/:id", func(c *gin.Context) {

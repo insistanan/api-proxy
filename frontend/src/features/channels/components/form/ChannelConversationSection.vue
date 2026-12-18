@@ -104,13 +104,11 @@
                       ? '隐藏后客户端无法保存思考；缓存失效时，严格上游可能无法续接历史。'
                       : undefined
                   "
-                  :persistent-hint="form.reasoningOutputMode === 'hide'"
                 />
                 <UiSwitch
                   v-model="form.parseEmbeddedReasoning"
                   label="解析正文中的思考标签"
                   hint="仅用于上游通过 <think> 或 <thinking> 标签返回思考的情况。"
-                  persistent-hint
                 />
               </template>
             </div>

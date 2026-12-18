@@ -307,11 +307,6 @@ export interface PiAgentCredential {
   hasEnvValues: boolean
 }
 
-export interface PiAgentCredentialsResponse {
-  revision: string
-  credentials: PiAgentCredential[]
-}
-
 export interface PiAgentModelSettings {
   defaultProvider: string
   defaultModel: string
@@ -331,10 +326,6 @@ export interface PiAgentBackup {
   created: string
   revision: string
   sensitive: boolean
-}
-
-export interface PiAgentBackupsResponse {
-  backups: PiAgentBackup[]
 }
 
 export interface PiAgentProbeResult {

@@ -210,7 +210,7 @@ export function apiJSONEndpoint<I, T>(
   url: string,
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 ): (value: I) => Promise<T> {
-  return async value => apiJSON(url, method, value)
+  return value => apiJSON(url, method, value)
 }
 
 /** 写入已完成和读取刷新失败必须在提示中保留提交边界。 */
