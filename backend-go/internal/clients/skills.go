@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/piagent"
@@ -280,14 +281,14 @@ func (s *SkillsAPI) GetLatestBackup(req SkillReferenceRequest) (any, error) {
 	})
 }
 
-// UpdateSkillNote 保存项目级备注。同名 Skill 无论位于哪个 Agent 目录都会读取这份备注。
+// UpdateNote 保存项目级备注。同名 Skill 无论位于哪个 Agent 目录都会读取这份备注。
 // 备注保存为读改写，避免覆盖已设置的分组。
 func (s *SkillsAPI) UpdateNote(req SkillNoteRequest) (any, error) {
 	if !skills.ValidName(req.Name) {
 		return nil, operationFailure("invalid", "Skill 名称必须为小写字母、数字和连字符", "")
 	}
 	note := strings.TrimSpace(req.Note)
-	if len([]rune(note)) > 500 {
+	if utf8.RuneCountInString(note) > 500 {
 		return nil, operationFailure("invalid", "备注不能超过 500 个字符", "")
 	}
 	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
@@ -304,7 +305,7 @@ func (s *SkillsAPI) UpdateNote(req SkillNoteRequest) (any, error) {
 	})
 }
 
-// SetSkillGroup 把一批 Skill 归入同一分组，group 为空表示清除分组。
+// SetGroup 把一批 Skill 归入同一分组，group 为空表示清除分组。
 func (s *SkillsAPI) SetGroup(req SkillGroupRequest) (any, error) {
 	group, err := skills.NormalizeGroupName(req.Group)
 	if err != nil {

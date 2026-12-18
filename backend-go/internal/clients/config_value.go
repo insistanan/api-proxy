@@ -1,6 +1,7 @@
 package clients
 
 import (
+	"maps"
 	"strings"
 
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -26,11 +27,10 @@ func stringMapValue(value interface{}) map[string]string {
 }
 
 func copyObject(source map[string]interface{}) map[string]interface{} {
-	copy := make(map[string]interface{}, len(source))
-	for key, value := range source {
-		copy[key] = value
+	if source == nil {
+		return map[string]interface{}{}
 	}
-	return copy
+	return maps.Clone(source)
 }
 
 func intValue(value interface{}) int {

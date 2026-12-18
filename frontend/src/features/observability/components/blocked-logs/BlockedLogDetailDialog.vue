@@ -14,7 +14,7 @@
       {{ blockTypeLabel(selectedLog.blockType) }}
     </UiBadge>
     <UiProgress v-if="loading" indeterminate color="primary" />
-    <dl v-else-if="selectedLog" class="detail-grid">
+    <dl v-else-if="selectedLog" class="blocked-log-detail-grid">
       <template v-if="selectedLog.hitCount > 1">
         <dt>累计命中</dt>
         <dd>{{ selectedLog.hitCount }} 次</dd>
@@ -184,5 +184,3 @@ const reveal = () => {
   )
 }
 </script>
-
-<style scoped src="@/features/observability/styles/blocked-logs.css"></style>

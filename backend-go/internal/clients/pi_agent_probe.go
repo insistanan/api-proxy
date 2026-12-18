@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/clients/piagent"
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 // 模型发现与连通性测试
@@ -109,7 +110,7 @@ func probeOpenAIModels(ctx context.Context, baseURL, apiKey string, provider pia
 		return nil, "", err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
+	body, err := utils.ReadAllWithLimit(response.Body, response.ContentLength, 1<<20)
 	if err != nil {
 		return nil, "", err
 	}

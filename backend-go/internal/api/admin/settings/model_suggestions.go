@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
 )
 
@@ -20,7 +21,7 @@ func GetModelSuggestions(store *modelsuggestions.Store) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取模型建议失败: " + err.Error()})
 			return
 		}
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		c.JSON(http.StatusOK, entries)
 	}
 }

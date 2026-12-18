@@ -3,9 +3,9 @@ package sensitive
 import (
 	"context"
 	"fmt"
-	"insistanan/api-proxy/internal/storage/sqlitedb"
-	"strings"
 	"time"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // 会话授权与加密原文分离。旧映射不会自动取得任意会话的恢复权限。
@@ -92,7 +92,7 @@ func (s *MappingStore) loadScope(ctx context.Context, scope string, v *Vault) er
 		if err := row.Scan(&placeholder, &encrypted, &accessed); err != nil {
 			return fmt.Errorf("读取脱敏会话失败: %w", err)
 		}
-		accessedAt, err := time.Parse(mappingTimeLayout, accessed)
+		accessedAt, err := time.Parse(auditTimeLayout, accessed)
 		if err != nil {
 			return fmt.Errorf("读取脱敏映射有效期失败: %w", err)
 		}
@@ -176,7 +176,7 @@ func (v *Vault) CommitScope() error {
 		for _, placeholder := range pending[:n] {
 			args = append(args, placeholder)
 		}
-		clause := " IN (" + strings.Repeat("?,", n-1) + "?)"
+		clause := " IN (" + sqlitedb.InPlaceholders(n) + ")"
 		result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO redaction_scope_mappings(scope, placeholder)
 			SELECT ?, placeholder FROM redaction_mappings WHERE placeholder`+clause, args...)
 		if err != nil {

@@ -145,5 +145,3 @@ const endpointPreviews = computed(() =>
   })
 )
 </script>
-
-<style scoped src="@/features/channels/styles/channel-modal.css"></style>

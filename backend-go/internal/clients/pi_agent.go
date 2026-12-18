@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -71,11 +72,7 @@ func (p *PiAgentAPI) ListProviders() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(providers))
-	for id := range providers {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := slices.Sorted(maps.Keys(providers))
 	response := make([]piAgentProviderResponse, 0, len(ids))
 	for _, id := range ids {
 		response = append(response, piAgentProviderResponseView(id, providers[id], credentialInfo[id]))

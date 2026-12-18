@@ -1,4 +1,4 @@
-import { observabilityApi } from '@/features/observability/services/observability'
+import { observabilityApi } from '@/api/observability'
 import { getRequestDelta, logConversationKey, traceContent } from '@/features/observability/utils/logConversation'
 import type { SystemLogDetail, TrafficLog } from '@/types/logs'
 

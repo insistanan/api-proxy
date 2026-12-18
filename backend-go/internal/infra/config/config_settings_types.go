@@ -49,9 +49,7 @@ func NormalizeGlobalAISettings(settings GlobalAISettings) GlobalAISettings {
 
 func ValidateGlobalAISettings(settings GlobalAISettings) error {
 	settings = NormalizeGlobalAISettings(settings)
-	switch settings.Protocol {
-	case "messages", "responses", "chat", "gemini":
-	default:
+	if !IsConversationChannelKind(settings.Protocol) {
 		return fmt.Errorf("全局 AI 协议无效: %q", settings.Protocol)
 	}
 	if len(settings.ChannelID) > 256 || len(settings.Model) > 256 || strings.ContainsAny(settings.ChannelID+settings.Model, "\r\n\x00") {

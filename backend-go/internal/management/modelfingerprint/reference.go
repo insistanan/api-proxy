@@ -31,7 +31,7 @@ type cachedReference struct {
 func (d *cachedReference) DataSHA256() string { return d.digest }
 
 // decodeAndCache 校验并加载数据；写缓存失败会让整轮检测失败，因为不持久化的刷新会在下次加载时重复下载。
-func decodeAndCache(ctx context.Context, cachePath string, data []byte) (analyzer, error) {
+func decodeAndCache(ctx context.Context, cachePath string, data []byte) (*cachedReference, error) {
 	detector, digest, err := decodeReference(ctx, data)
 	if err != nil {
 		return nil, err
@@ -45,7 +45,7 @@ func decodeAndCache(ctx context.Context, cachePath string, data []byte) (analyze
 	return &cachedReference{Detector: detector, digest: digest}, nil
 }
 
-func loadReference(ctx context.Context, cfg *config.ConfigManager) (analyzer, time.Time, error) {
+func loadReference(ctx context.Context, cfg *config.ConfigManager) (*cachedReference, time.Time, error) {
 	cachePath, err := filepath.Abs(filepath.Join(DataDirectory, "data.bin"))
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("解析指纹参考库路径失败：%w", err)
@@ -55,7 +55,7 @@ func loadReference(ctx context.Context, cfg *config.ConfigManager) (analyzer, ti
 	})
 }
 
-func loadReferenceAt(ctx context.Context, cachePath string, now time.Time, download func(context.Context) ([]byte, error)) (analyzer, time.Time, error) {
+func loadReferenceAt(ctx context.Context, cachePath string, now time.Time, download func(context.Context) ([]byte, error)) (*cachedReference, time.Time, error) {
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0700); err != nil {
 		return nil, time.Time{}, fmt.Errorf("创建指纹参考库目录失败：%w", err)
 	}

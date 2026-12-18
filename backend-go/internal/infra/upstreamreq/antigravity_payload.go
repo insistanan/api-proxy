@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 
 	"github.com/tidwall/gjson"
 
@@ -89,11 +90,7 @@ func decodeAntigravityPayload(body []byte, format string) (map[string]interface{
 // 原始字段已由解码入口验证，只复制原始字段；交给 json.Encoder 会再次扫描
 // 整段历史进行压缩与转义，即使没有改动历史也会增加随历史长度增长的开销。
 func encodeAntigravityPayload(payload map[string]interface{}, bodySize int) ([]byte, error) {
-	keys := make([]string, 0, len(payload))
-	for key := range payload {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(payload))
 	out := make([]byte, 0, bodySize+len(antigravityIdentityPrompt)+256)
 	out = append(out, '{')
 	for index, key := range keys {

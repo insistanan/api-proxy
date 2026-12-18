@@ -1,6 +1,7 @@
 // 渠道日志查看：维护一次弹窗查询与趋势派生，渠道配置仍由 store 管理。
 import { computed, ref } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { apiErrorText } from '@/shared/services/http'
 import type { ApexOptions } from 'apexcharts'
 import type { ApiTab, Channel, ChannelLogEntry } from '@/types'
 import { channelsApi } from '@/features/channels/services/channels'
@@ -230,8 +231,7 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
       },
       error => {
         if (!showLogsDialog.value) return
-        console.error('加载渠道日志失败', error)
-        logsError.value = error instanceof Error ? error.message : '加载请求日志失败'
+        logsError.value = apiErrorText(error, '加载请求日志失败')
       }
     )
   }

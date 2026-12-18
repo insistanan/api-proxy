@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { ApiError } from '@/shared/services/http'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 import { channelApiByType } from '@/features/channels/services/channels'
 import type { ApiTab, Channel, ChannelMetrics, ChannelStatus } from '@/types'
 import { useChannelStore } from '@/features/channels/stores/channel'
@@ -32,14 +32,14 @@ export function useChannelStatusActions(
         emit('success', paused ? '已暂停此渠道的缓存保活' : '已恢复缓存保活，等待下一条用户消息')
       } catch (error) {
         if (!(error instanceof ApiError && error.committed)) {
-          emit('error', error instanceof Error ? error.message : '切换缓存保活失败')
+          emit('error', apiErrorText(error, '切换缓存保活失败'))
           return
         }
-        emit('error', `${error.message}（保活状态已写入，请勿重复提交）`)
+        emit('error', apiErrorText(error))
       }
       await channelStore.refreshChannels(tab)
     } catch (error) {
-      emit('error', `保活状态已写入，但刷新渠道失败：${error instanceof Error ? error.message : '未知错误'}`)
+      emit('error', `保活状态已写入，但刷新渠道失败：${apiErrorText(error, '未知错误')}`)
     } finally {
       pendingKeepalive.value.delete(id)
     }
@@ -56,11 +56,10 @@ export function useChannelStatusActions(
     } catch (error) {
       if (error instanceof ApiError && error.committed) {
         emit('refresh')
-        emit('error', `${error.message}（图片理解能力已写入，请刷新核对，请勿重复提交）`)
+        emit('error', apiErrorText(error))
         return
       }
-      const errorMessage = error instanceof Error ? error.message : '未知错误'
-      emit('error', `设置图片理解能力失败: ${errorMessage}`)
+      emit('error', `设置图片理解能力失败: ${apiErrorText(error, '未知错误')}`)
     }
   }
 
@@ -71,13 +70,12 @@ export function useChannelStatusActions(
       await channelApiByType(kind).setStatus(channel.index, status, channel.id)
       emit('refresh')
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : '未知错误'
       if (error instanceof ApiError && error.committed) {
         emit('refresh')
-        emit('error', `${errorMessage}（状态已写入，请刷新查看实际状态，请勿重复提交）`)
+        emit('error', apiErrorText(error))
         return
       }
-      emit('error', `设置渠道状态失败: ${errorMessage}`)
+      emit('error', `设置渠道状态失败: ${apiErrorText(error, '未知错误')}`)
     }
   }
 

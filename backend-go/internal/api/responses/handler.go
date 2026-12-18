@@ -211,7 +211,7 @@ func handleSuccess(
 	if err != nil {
 		return &metricsUsage, fmt.Errorf("序列化 Responses 响应失败: %w", err)
 	}
-	checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), responseBody)
+	checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.ProxyContext(c), responseBody)
 	if err != nil {
 		return &metricsUsage, err
 	}

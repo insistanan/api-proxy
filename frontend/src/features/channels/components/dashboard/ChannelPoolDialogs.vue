@@ -20,15 +20,7 @@
   </AppDialog>
 
   <DraftGuard :dirty="poolDialog && poolDirty" :busy="saving" />
-  <ConfirmDialog v-bind="discardDialog" />
-  <ConfirmDialog
-    v-model="deletePoolDialog"
-    title="删除分组"
-    :message="deletePoolMessage"
-    confirm-text="删除"
-    :loading="saving"
-    @confirm="deletePool"
-  />
+  <ConfirmDialog v-bind="confirmDialog" />
 </template>
 
 <script setup lang="ts">
@@ -36,8 +28,8 @@ import { computed, ref, watch } from 'vue'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { ApiError } from '@/shared/services/http'
-import type { ApiTab, ChannelPool, ChannelDeletionImpact } from '@/types'
+import { ApiError, apiErrorText } from '@/shared/services/http'
+import type { ApiTab, ChannelPool } from '@/types'
 import { channelsApi } from '@/features/channels/services/channels'
 import { deletionImpactWarning } from '@/features/channels/utils/deletionImpact'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
@@ -50,15 +42,11 @@ const emit = defineEmits<{ success: [message: string]; error: [message: string];
 
 const saving = ref(false)
 const poolDialog = ref(false)
-const deletePoolDialog = ref(false)
 const editingPool = ref<ChannelPool | null>(null)
-const deletingPool = ref<ChannelPool | null>(null)
-const deletingPoolKind = ref<ApiTab>(props.channelType)
-const deletingPoolImpact = ref<ChannelDeletionImpact | null>(null)
 const preparingDelete = ref(false)
 const poolName = ref('')
 const poolMatcher = ref<string | null>('')
-const { askConfirm, dialog: discardDialog } = useConfirm()
+const { pending: pendingConfirm, askConfirm, cancelConfirm, dialog: confirmDialog } = useConfirm()
 const poolDirty = computed(
   () =>
     poolName.value !== (editingPool.value?.name ?? '') ||
@@ -79,13 +67,7 @@ function requestClosePool() {
   })
 }
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const normalizedPoolMatcher = computed(() => String(poolMatcher.value ?? '').trim())
-const deletePoolMessage = computed(() => {
-  const impact = deletingPoolImpact.value
-  if (!impact) return ''
-  return `确定删除分组“${impact.name}”吗？该分组下的全部 ${impact.channelCount} 个渠道也将一并删除（含暂停、备用、弃用及图片理解渠道），此操作不可撤销。${deletionImpactWarning(impact)}`
-})
 
 const matcherOptions = computed(() => {
   if (props.channelType === 'messages') return ['claude']
@@ -130,55 +112,54 @@ const savePool = async () => {
     async error => {
       if (error instanceof ApiError && error.committed) {
         poolDialog.value = false
-        emit('error', `${errorMessage(error)}（分组已写入，请刷新核对，请勿重复创建）`)
+        emit('error', apiErrorText(error))
         await props.loadPools()
         return
       }
-      emit('error', `保存分组失败：${errorMessage(error)}`)
+      emit('error', `保存分组失败：${apiErrorText(error)}`)
     }
   )
 }
 
 const openDeletePoolDialog = async (pool: ChannelPool) => {
-  if (preparingDelete.value || saving.value || deletePoolDialog.value) return
+  if (preparingDelete.value || saving.value || pendingConfirm.value) return
   const kind = props.channelType
   return runWithBusy(
     preparingDelete,
     async () => {
       const impact = await channelsApi.getChannelPoolDeletionImpact(kind, pool.id)
       if (kind !== props.channelType) return
-      deletingPool.value = pool
-      deletingPoolKind.value = kind
-      deletingPoolImpact.value = impact
-      deletePoolDialog.value = true
+      askConfirm({
+        title: '删除分组',
+        message: `确定删除分组“${impact.name}”吗？该分组下的全部 ${impact.channelCount} 个渠道也将一并删除（含暂停、备用、弃用及图片理解渠道），此操作不可撤销。${deletionImpactWarning(impact)}`,
+        confirmText: '删除',
+        action: () => deletePool(kind, pool)
+      })
     },
     error => {
-      emit('error', `读取分组删除影响失败：${errorMessage(error)}`)
+      emit('error', `读取分组删除影响失败：${apiErrorText(error)}`)
     }
   )
 }
 
-const deletePool = async () => {
-  const pool = deletingPool.value
-  if (!pool || saving.value) return
+const deletePool = async (kind: ApiTab, pool: ChannelPool) => {
+  if (saving.value) return
   return runWithBusy(
     saving,
     async () => {
-      await channelsApi.deleteChannelPool(deletingPoolKind.value, pool.id)
-      deletePoolDialog.value = false
+      await channelsApi.deleteChannelPool(kind, pool.id)
       emit('success', '分组及其渠道已删除')
       emit('refresh')
       await props.loadPools()
     },
     async error => {
       if (error instanceof ApiError && error.committed) {
-        deletePoolDialog.value = false
         emit('refresh')
         await props.loadPools()
-        emit('error', `${errorMessage(error)}（分组及渠道删除已写入，请刷新核对，请勿重复提交）`)
+        emit('error', apiErrorText(error))
         return
       }
-      emit('error', `删除分组失败：${errorMessage(error)}`)
+      emit('error', `删除分组失败：${apiErrorText(error)}`)
     }
   )
 }
@@ -186,7 +167,7 @@ const deletePool = async () => {
 watch(
   () => props.channelType,
   () => {
-    deletePoolDialog.value = false
+    cancelConfirm()
   }
 )
 defineExpose({ openCreateDialog, openEditDialog, openDeletePoolDialog })

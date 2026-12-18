@@ -301,5 +301,3 @@ const decisionFor = (entry: BlockedLogEntry) =>
     ? tableProps.conversationDecisions.get(commandDecisionKey(entry.conversationId, entry.commandHash))
     : undefined
 </script>
-
-<style scoped src="@/features/observability/styles/blocked-logs.css"></style>

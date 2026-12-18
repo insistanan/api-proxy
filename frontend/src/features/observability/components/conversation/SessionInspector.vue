@@ -219,11 +219,11 @@ async function copyCurlCommand() {
 }
 
 .trace-label {
-  @apply [font-family:ui-monospace,_SFMono-Regular,_Menlo,_Consolas,_monospace] [font-size:12px] font-bold [color:var(--trace-color)];
+  @apply font-mono [font-size:12px] font-bold [color:var(--trace-color)];
 }
 
 .trace-meta {
-  @apply [font-family:ui-monospace,_SFMono-Regular,_Menlo,_Consolas,_monospace] [font-size:11px] [color:color-mix(in_srgb,_var(--foreground)_55%,_transparent)] overflow-hidden text-ellipsis whitespace-nowrap;
+  @apply font-mono [font-size:11px] [color:color-mix(in_srgb,_var(--foreground)_55%,_transparent)] overflow-hidden text-ellipsis whitespace-nowrap;
 }
 
 .trace-history {

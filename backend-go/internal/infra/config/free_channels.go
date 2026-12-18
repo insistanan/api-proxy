@@ -41,7 +41,7 @@ func (k *KiloFreeConfig) UnmarshalJSON(data []byte) error {
 }
 
 func SupportsFreeChannels(kind string) bool {
-	return kind == "messages" || kind == "responses" || kind == "chat" || kind == "gemini"
+	return IsConversationChannelKind(kind)
 }
 
 func IsFreeModel(model string) bool { return model == FreeModelID || strings.HasPrefix(model, "free/") }
@@ -202,7 +202,7 @@ func materializeFreeChannels(candidate *Config) error {
 	}
 	// free 是统一入口，模型候选与显式调用映射来自同一份配置快照。
 	mapping[FreeModelID] = slices.Clone(kilo.Models)
-	for _, kind := range []string{"messages", "responses", "chat", "gemini"} {
+	for _, kind := range conversationChannelKinds {
 		cs, err := candidate.channelSetFor(kind)
 		if err != nil {
 			return err

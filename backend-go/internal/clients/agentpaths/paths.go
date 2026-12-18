@@ -50,7 +50,7 @@ func Within(root, path string) error {
 		return err
 	}
 	relative, err := filepath.Rel(base, target)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
+	if err != nil || !filepath.IsLocal(relative) {
 		return fmt.Errorf("路径不在已配置的数据目录内")
 	}
 	return nil

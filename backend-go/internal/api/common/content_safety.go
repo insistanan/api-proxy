@@ -7,7 +7,7 @@ import (
 )
 
 func WriteAttachedContentSafetyError(c *gin.Context, err error) error {
-	payload, encodeErr := pipeline.ContentSafetyJSON(SafetyContext(c), err)
+	payload, encodeErr := pipeline.ContentSafetyJSON(ProxyContext(c), err)
 	if encodeErr != nil {
 		return encodeErr
 	}
@@ -21,7 +21,7 @@ func WriteAttachedStreamHookError(c *gin.Context, err error) error {
 	return writeAttachedSafetyStream(c, err, true)
 }
 func writeAttachedSafetyStream(c *gin.Context, err error, hook bool) error {
-	body, encodeErr := pipeline.ContentSafetySSE(SafetyContext(c), err, hook)
+	body, encodeErr := pipeline.ContentSafetySSE(ProxyContext(c), err, hook)
 	if encodeErr != nil {
 		return encodeErr
 	}

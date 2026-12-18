@@ -8,16 +8,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// RecordSuccess 记录渠道成功（使用 baseURL + apiKey + channelIndex）
-func (s *ChannelScheduler) RecordSuccess(baseURL, apiKey string, channelIndex int, kind ChannelKind) {
-	s.getMetricsManager(kind).RecordSuccess(baseURL, apiKey, channelIndex)
-}
-
-// RecordSuccessWithUsage 记录渠道成功（带 Usage 数据）
-func (s *ChannelScheduler) RecordSuccessWithUsage(baseURL, apiKey string, channelIndex int, usage *types.Usage, kind ChannelKind) {
-	s.getMetricsManager(kind).RecordSuccessWithUsage(baseURL, apiKey, channelIndex, usage)
-}
-
 // RecordFailure 记录渠道失败（使用 baseURL + apiKey + channelIndex）
 func (s *ChannelScheduler) RecordFailure(baseURL, apiKey string, channelIndex int, kind ChannelKind) {
 	s.getMetricsManager(kind).RecordFailure(baseURL, apiKey, channelIndex)

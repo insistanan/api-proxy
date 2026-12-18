@@ -22,7 +22,7 @@ func Register(group *gin.RouterGroup, manager *config.ConfigManager, store *insi
 
 func GetSettings(manager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		c.JSON(http.StatusOK, manager.GetInsightsSettings())
 	}
 }
@@ -46,7 +46,7 @@ func UpdateSettings(manager *config.ConfigManager, wake func()) gin.HandlerFunc 
 		if wake != nil {
 			wake()
 		}
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		c.JSON(http.StatusOK, manager.GetInsightsSettings())
 	}
 }

@@ -57,5 +57,3 @@ const props = defineProps<{ editor: ReturnType<typeof useConfigTransfer> }>()
 const { saving, exporting, importing, notice, fileInput, downloadConfig, triggerImport, handleFileSelected } =
   props.editor
 </script>
-
-<style scoped src="@/features/settings/styles/settings.css"></style>

@@ -4,7 +4,6 @@ package proxycore
 import (
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"insistanan/api-proxy/internal/dialogue/conversation"
@@ -13,6 +12,7 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
 )
@@ -125,15 +125,14 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) candidateOutco
 
 	var usage *types.Usage
 	startedDelivery := time.Now()
-	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
-	sse := strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream")
+	isSSE := sse.IsEventStreamContentType(resp.Header.Get("Content-Type"))
 	a.observeResponseModel(resp)
 	err := adaptUpstreamStreamMode(c.Request.Context(), resp, upstreamCopy, a.IsStream, int64(a.EnvConfig.Current().MaxRequestBodySize))
 	if err == nil {
 		usage, err = a.HandleSuccess(c, resp, upstreamCopy, apiKey)
 	}
 	deliveredAt := time.Now()
-	if sse {
+	if isSSE {
 		log.Printf("[%s-SSE] attemptId=%s 流处理耗时=%s 成功=%t", apiType, logger.AttemptIDFromContext(c.Request.Context()),
 			deliveredAt.Sub(startedDelivery).Round(time.Millisecond), err == nil)
 	}

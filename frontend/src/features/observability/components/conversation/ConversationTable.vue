@@ -22,10 +22,10 @@
               {{ displayConversationName(item) }}
             </button>
             <span
-              v-if="conversationPrompts(item).length > 1"
+              v-if="normalizeConversationPrompts(item).length > 1"
               class="shrink-0 rounded-badge bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
             >
-              {{ conversationPrompts(item).length }} 轮
+              {{ normalizeConversationPrompts(item).length }} 轮
             </span>
           </div>
           <div
@@ -168,7 +168,7 @@ import UiDataTable from '@/shared/ui/data/DataTable.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import type { ConversationEntry } from '@/types'
 import {
-  conversationPrompts,
+  normalizeConversationPrompts,
   displayConversationName,
   formatConversationDateTime,
   formatConversationID,
@@ -191,7 +191,7 @@ const emit = defineEmits<{
 }>()
 
 const secondaryPrompt = (item: ConversationEntry) => {
-  const first = conversationPrompts(item)[0]?.trim() || ''
+  const first = normalizeConversationPrompts(item)[0]?.trim() || ''
   if (!first) return ''
   const title = displayConversationName(item).trim()
   return first === title ? '' : first
@@ -207,5 +207,3 @@ const headers = [
   { title: '操作', key: 'actions', sortable: false, width: 196 }
 ]
 </script>
-
-<style scoped src="@/features/observability/styles/conversations.css"></style>

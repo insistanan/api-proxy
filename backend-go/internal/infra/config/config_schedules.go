@@ -147,7 +147,7 @@ func ValidateScheduleSettings(s ScheduleSettings) error {
 	}
 	seen := map[string]bool{}
 	for _, protocol := range s.Fingerprint.Protocols {
-		if !slices.Contains([]string{"messages", "responses", "gemini", "chat"}, protocol) || seen[protocol] {
+		if !IsConversationChannelKind(protocol) || seen[protocol] {
 			return proxyConfigErrorf("指纹检测协议无效或重复")
 		}
 		seen[protocol] = true
@@ -244,7 +244,7 @@ func (cm *ConfigManager) UpdateScheduleConfig(s ScheduleConfig) error {
 	return cm.mutateConfig(func(c *Config) error {
 		seen := make(map[string]struct{}, len(s.CacheKeepalives))
 		for _, schedule := range s.CacheKeepalives {
-			if schedule.Protocol != "messages" && schedule.Protocol != "responses" && schedule.Protocol != "chat" && schedule.Protocol != "gemini" {
+			if !IsConversationChannelKind(schedule.Protocol) {
 				return proxyConfigErrorf("缓存保活协议无效")
 			}
 			if schedule.ChannelID == "" {

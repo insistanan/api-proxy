@@ -38,3 +38,13 @@ func DedupeSortedStrings(items []string) []string {
 	sort.Strings(result)
 	return result
 }
+
+// FirstNonEmptyTrimmed 返回首个去除首尾空白后非空的字符串；全部为空时返回空串。
+func FirstNonEmptyTrimmed(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}

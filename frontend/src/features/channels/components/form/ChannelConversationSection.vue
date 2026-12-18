@@ -145,5 +145,3 @@ const compatibilitySummary = computed(() => {
   return items.join(' · ')
 })
 </script>
-
-<style scoped src="@/features/channels/styles/channel-modal.css"></style>

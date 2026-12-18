@@ -138,3 +138,17 @@ func Backup(dir, name string, raw []byte) (string, error) {
 	}
 	return file.Name(), nil
 }
+
+// ProbeDirWritable 在已存在目录中创建并清理临时探针文件，分别返回创建失败与清理失败。
+func ProbeDirWritable(dir, pattern string) (createErr, cleanupErr error) {
+	probe, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return err, nil
+	}
+	closeErr := probe.Close()
+	removeErr := os.Remove(probe.Name())
+	if err := errors.Join(closeErr, removeErr); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}

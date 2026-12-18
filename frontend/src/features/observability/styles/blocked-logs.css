@@ -1,199 +1,192 @@
 @reference "@/styles/index.css";
 
+/* 拦截记录页面与弹窗共享样式，由 BlockedLogsView 统一导入并通过页面容器与专属类名隔离。 */
 .blocked-logs-view {
   @apply flex flex-col gap-4 w-full;
 }
 
-.pagination-bar,
-.dialog-title,
-.action-cell {
+.blocked-logs-view .pagination-bar,
+.blocked-logs-view .action-cell {
   @apply flex items-center;
 }
 
-.dialog-title,
-.action-cell {
+.blocked-logs-view .action-cell {
   @apply gap-2.5;
 }
 
-.filters {
+.blocked-logs-view .filters {
   @apply grid [grid-template-columns:repeat(auto-fit,_minmax(min(100%,_185px),_1fr))] gap-3 items-end p-3.5;
 }
 
-.filters-tail {
+.blocked-logs-view .filters-tail {
   @apply flex items-center justify-between gap-3 min-h-10;
 }
 
-.filter-switch {
+.blocked-logs-view .filter-switch {
   @apply whitespace-nowrap;
 }
 
-.filter-action {
+.blocked-logs-view .filter-action {
   @apply shrink-0;
 }
 
-.table-action {
+.blocked-logs-view .table-action {
   @apply min-h-9 min-w-9;
 }
 
-.table-frame {
+.blocked-logs-view .table-frame {
   @apply panel-surface overflow-x-auto;
 }
 
-.blocked-logs-table {
+.blocked-logs-view .blocked-logs-table {
   @apply min-w-265;
 }
 
-.blocked-logs-table :deep(th) {
+.blocked-logs-view .blocked-logs-table th {
   @apply text-muted-foreground bg-muted/45 text-xs font-medium whitespace-nowrap;
 }
 
-.blocked-logs-table :deep(td) {
+.blocked-logs-view .blocked-logs-table td {
   @apply h-14.5 [font-size:13px] [vertical-align:middle];
 }
 
-.group-row {
+.blocked-logs-view .group-row {
   @apply cursor-pointer [outline:none];
 }
 
-.group-row:hover,
-.group-row:focus-visible {
+.blocked-logs-view .group-row:hover,
+.blocked-logs-view .group-row:focus-visible {
   @apply [background:color-mix(in_srgb,_var(--primary)_5.5%,_transparent)];
 }
 
-.group-row:focus-visible {
+.blocked-logs-view .group-row:focus-visible {
   @apply [box-shadow:inset_3px_0_var(--primary)];
 }
 
-.detail-row {
+.blocked-logs-view .detail-row {
   @apply [background:color-mix(in_srgb,_var(--surface-variant)_18%,_transparent)];
 }
 
-.detail-state-row .detail-state-cell {
+.blocked-logs-view .detail-state-row .detail-state-cell {
   @apply h-11 pl-2!;
 }
 
-.detail-more-row .detail-more-cell {
+.blocked-logs-view .detail-more-row .detail-more-cell {
   @apply h-12 pl-2!;
 }
 
-.expand-column,
-.expand-cell,
-.detail-marker {
+.blocked-logs-view .expand-column,
+.blocked-logs-view .expand-cell,
+.blocked-logs-view .detail-marker {
   @apply w-11 min-w-11 pr-0! text-center;
 }
 
-.detail-marker span {
+.blocked-logs-view .detail-marker span {
   @apply inline-block w-3 h-5 [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_70%,_transparent)] [border-left:1px_solid_color-mix(in_srgb,_var(--outline)_70%,_transparent)];
 }
 
-.sr-only {
-  @apply absolute [width:1px] [height:1px] p-0 overflow-hidden [clip:rect(0,_0,_0,_0)] whitespace-nowrap border-0;
-}
-
-.time-cell {
+.blocked-logs-view .time-cell {
   @apply w-42 whitespace-nowrap;
 }
 
-.type-cell,
-.metadata-cell {
+.blocked-logs-view .type-cell,
+.blocked-logs-view .metadata-cell {
   @apply min-w-37.5;
 }
 
-.identity-cell,
-.request-id-cell {
+.blocked-logs-view .identity-cell,
+.blocked-logs-view .request-id-cell {
   @apply max-w-52.5 overflow-hidden text-ellipsis whitespace-nowrap;
 }
 
-.chip-list {
+.blocked-logs-view .chip-list,
+.blocked-log-detail-grid .chip-list {
   @apply flex flex-wrap gap-1;
 }
 
-.request-id-cell {
-  @apply [font-family:ui-monospace,_SFMono-Regular,_Consolas,_monospace];
+.blocked-logs-view .request-id-cell {
+  @apply font-mono;
 }
 
-.snippet-cell {
+.blocked-logs-view .snippet-cell {
   @apply max-w-85 overflow-hidden text-ellipsis whitespace-nowrap;
 }
 
-.command-text {
-  @apply [font-family:ui-monospace,_SFMono-Regular,_Consolas,_monospace];
+.blocked-logs-view .command-text,
+.blocked-log-detail-grid .command-text {
+  @apply font-mono;
 }
 
-.action-column,
-.action-cell {
+.blocked-logs-view .action-column,
+.blocked-logs-view .action-cell {
   @apply w-52;
 }
 
-.action-cell {
+.blocked-logs-view .action-cell {
   @apply flex-wrap justify-end;
 }
 
-.decision-chip {
+.blocked-logs-view .decision-chip {
   @apply mr-1;
 }
 
-.pagination-bar {
+.blocked-logs-view .pagination-bar {
   @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-muted/15 px-3.5 py-2.5;
 }
 
-.pagination-bar__controls {
+.blocked-logs-view .pagination-bar__controls {
   @apply flex flex-wrap items-center gap-3;
 }
 
-.page-size-select {
+.blocked-logs-view .page-size-select {
   @apply w-36;
 }
 
-.dialog-title {
-  @apply justify-between;
-}
-
-.detail-grid {
+.blocked-log-detail-grid {
   @apply grid [grid-template-columns:92px_minmax(0,_1fr)] [gap:12px_18px] m-0;
 }
 
-.detail-grid dt {
+.blocked-log-detail-grid dt {
   @apply text-muted-foreground [font-size:13px];
 }
 
-.detail-grid dd {
+.blocked-log-detail-grid dd {
   @apply min-w-0 m-0;
 }
 
-.break-text,
-.snippet-detail {
+.blocked-log-detail-grid .break-text,
+.blocked-log-detail-grid .snippet-detail {
   @apply [overflow-wrap:anywhere];
 }
 
-.snippet-detail {
-  @apply max-h-60 m-0 p-3 overflow-auto [border:1px_solid_var(--border)] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_35%,_transparent)] [font:inherit] [font-family:ui-monospace,_SFMono-Regular,_Consolas,_monospace] whitespace-pre-wrap;
+.blocked-log-detail-grid .snippet-detail {
+  @apply max-h-60 m-0 p-3 overflow-auto [border:1px_solid_var(--border)] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_35%,_transparent)] [font:inherit] font-mono whitespace-pre-wrap;
 }
 
 @media (max-width: 1100px) {
-  .filters {
+  .blocked-logs-view .filters {
     @apply [grid-template-columns:repeat(2,_minmax(0,_1fr))];
   }
 }
 
 @media (max-width: 700px) {
-  .filters {
+  .blocked-logs-view .filters {
     @apply [grid-template-columns:1fr];
   }
 
-  .pagination-bar {
+  .blocked-logs-view .pagination-bar {
     @apply [grid-template-columns:1fr] [justify-items:center];
   }
 
-  .page-size-select {
+  .blocked-logs-view .page-size-select {
     @apply [justify-self:center];
   }
 
-  .detail-grid {
+  .blocked-log-detail-grid {
     @apply [grid-template-columns:1fr] gap-1;
   }
 
-  .detail-grid dd + dt {
+  .blocked-log-detail-grid dd + dt {
     @apply mt-2.5;
   }
 }
@@ -202,14 +195,14 @@
   @apply m-0 p-0 list-none flex flex-col gap-2;
 }
 
-.secret-item {
+.secret-list .secret-item {
   @apply flex flex-wrap items-start justify-between gap-2 p-2.5 [border:1px_solid_var(--border)] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_28%,_transparent)];
 }
 
-.secret-item__code {
-  @apply flex-1 min-w-0 text-xs [font-family:ui-monospace,_SFMono-Regular,_Consolas,_monospace] whitespace-pre-wrap break-all;
+.secret-list .secret-item__code {
+  @apply flex-1 min-w-0 text-xs font-mono whitespace-pre-wrap break-all;
 }
 
-.secret-item__actions {
+.secret-list .secret-item__actions {
   @apply flex items-center gap-1 shrink-0;
 }

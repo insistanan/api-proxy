@@ -178,7 +178,7 @@ func HandleStreamResponse(
 ) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
 	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
-	stopVeto := pipeline.BindAttachedStreamVeto(common.SafetyContext(c), resp.Body)
+	stopVeto := pipeline.BindAttachedStreamVeto(common.ProxyContext(c), resp.Body)
 	defer stopVeto()
 	streamCtx, cancelStream := context.WithCancel(c.Request.Context())
 	defer cancelStream()
@@ -264,7 +264,7 @@ func (s *upstreamMessageEvents) next(c *gin.Context, terminalDelivered bool) (st
 	if terminalDelivered {
 		cancelled = nil
 	}
-	safety := common.SafetyContext(c)
+	safety := common.ProxyContext(c)
 	for s.data != nil || s.failures != nil {
 		select {
 		case <-cancelled:
@@ -344,7 +344,7 @@ func processStreamEvents(
 	if events.pendingErr != nil {
 		return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, events.pendingErr)
 	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(c))
+	remaining, err := pipeline.DrainAttachedStreamRestoration(common.ProxyContext(c))
 	if err != nil {
 		return ctx.upstreamUsageSnapshot(), err
 	}
@@ -353,7 +353,7 @@ func processStreamEvents(
 			return ctx.upstreamUsageSnapshot(), err
 		}
 	}
-	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(c)); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.ProxyContext(c)); err != nil {
 		return ctx.upstreamUsageSnapshot(), err
 	}
 	if ctx.onDemandCompact && !ctx.Compaction.Complete {

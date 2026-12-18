@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -16,6 +15,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 type dshRuntime struct {
@@ -180,7 +181,7 @@ func (r *dshRuntime) rpc(ctx context.Context, method string, args any, destinati
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("DSH RPC 返回 HTTP %d，请核对连接凭据与运行实例", response.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20+1))
+	raw, err := utils.ReadAllWithLimit(response.Body, response.ContentLength, 4<<20)
 	if err != nil {
 		return err
 	}

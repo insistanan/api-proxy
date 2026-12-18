@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // decodeJSONObject 解析 JSON 对象；只有不存在（nil）视为空对象，损坏文件明确报错。
@@ -32,16 +34,13 @@ func decodeJSONObject(raw []byte) (map[string]any, error) {
 	return root, nil
 }
 
-// marshalJSON 以两空格缩进输出，并保留 <、>、& 原样（URL 中常见，避免被转义成 < 等形式）。
+// marshalJSON 以两空格缩进输出，并保留 <、>、& 原样（URL 中常见，避免被转义成 \u003c 等形式）。
 func marshalJSON(value any) ([]byte, error) {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(value); err != nil {
+	data, err := codec.MarshalJSONIndentNoEscape(value, "", "  ")
+	if err != nil {
 		return nil, fmt.Errorf("序列化 JSON 失败: %w", err)
 	}
-	return buffer.Bytes(), nil
+	return data, nil
 }
 
 // objectField 读取对象字段。字段不存在返回 nil；字段存在但不是对象时返回错误，避免覆盖用户数据。

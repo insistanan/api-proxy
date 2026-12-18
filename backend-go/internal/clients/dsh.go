@@ -296,24 +296,15 @@ func nodeValue(mapping *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// checkDSHWritable 检查 DSH home 目录是否可写（尝试创建临时文件）。
+// checkDSHWritable 检查 DSH home 目录是否可写（尝试创建并清理临时文件）。
 func checkDSHWritable(path string) bool {
 	dir := filepath.Dir(path)
 	info, err := os.Stat(dir)
-	if err != nil {
+	if err != nil || !info.IsDir() {
 		return false
 	}
-	if !info.IsDir() {
-		return false
-	}
-	// 尝试创建临时文件来确认可写
-	tmp, err := os.CreateTemp(dir, ".dsh-writable-test-*")
-	if err != nil {
-		return false
-	}
-	tmp.Close()
-	os.Remove(tmp.Name())
-	return true
+	createErr, cleanupErr := filetxn.ProbeDirWritable(dir, ".dsh-writable-test-*")
+	return createErr == nil && cleanupErr == nil
 }
 
 // 保存

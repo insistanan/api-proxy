@@ -2,7 +2,8 @@
 package decisions
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -33,12 +34,7 @@ func extractDecisionPrompts(payload map[string]interface{}) []string {
 	var prompts []string
 	collectStrings(payload["state"], &prompts)
 	questions, _ := payload["questions"].(map[string]interface{})
-	keys := make([]string, 0, len(questions))
-	for key := range questions {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
+	for _, key := range slices.Sorted(maps.Keys(questions)) {
 		question, _ := questions[key].(map[string]interface{})
 		if question == nil {
 			continue
@@ -60,12 +56,7 @@ func collectStrings(value interface{}, out *[]string) {
 			collectStrings(item, out)
 		}
 	case map[string]interface{}:
-		keys := make([]string, 0, len(typed))
-		for key := range typed {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
+		for _, key := range slices.Sorted(maps.Keys(typed)) {
 			collectStrings(typed[key], out)
 		}
 	}

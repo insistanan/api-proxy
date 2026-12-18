@@ -1,220 +1,196 @@
 @reference "@/styles/index.css";
 
-.conversation-filters {
+/* 对话列表与详情共享样式，由 ConversationsView 统一导入并通过页面与详情容器隔离。 */
+.conversation-view .conversation-filters {
   @apply flex flex-wrap items-center gap-3;
 }
 
-.search-field {
+.conversation-view .search-field {
   @apply [flex:1_1_280px] max-w-95;
 }
 
-.filter-field {
+.conversation-view .filter-field {
   @apply [flex:0_1_170px];
 }
 
-.order-field {
+.conversation-view .order-field {
   @apply [flex:0_1_200px];
 }
 
-.conversation-count {
+.conversation-view .conversation-count {
   @apply ml-auto whitespace-nowrap;
 }
 
-.conversation-table :deep(.ui-table-scroll) {
+.conversation-view .conversation-table .ui-table-scroll {
   @apply overflow-x-auto;
 }
 
-.conversation-table :deep(table) {
+.conversation-view .conversation-table table {
   @apply min-w-310 [table-layout:fixed];
 }
 
-.conversation-table :deep(th) {
+.conversation-view .conversation-table th {
   @apply whitespace-nowrap;
 }
 
-.conversation-table :deep(td) {
+.conversation-view .conversation-table td {
   @apply pt-2.5! pb-2.5! [vertical-align:middle];
 }
 
-.conversation-identity,
-.protocol-model,
-.request-stats,
-.routing-summary,
-.timestamp-summary,
-.activity-active {
+.conversation-view
+  :is(.conversation-identity, .protocol-model, .request-stats, .routing-summary, .timestamp-summary, .activity-active) {
   @apply flex flex-col gap-1 min-w-0;
 }
 
-.conversation-title {
+.conversation-view .conversation-title {
   @apply block [width:fit-content] max-w-full overflow-hidden text-foreground [font:inherit] font-semibold text-left text-ellipsis whitespace-nowrap cursor-pointer;
 }
 
-.conversation-title:hover,
-.conversation-title:focus-visible {
+.conversation-view .conversation-title:hover,
+.conversation-view .conversation-title:focus-visible {
   @apply text-primary underline;
 }
 
-.conversation-id-row {
+.conversation-view .conversation-id-row {
   @apply flex items-center gap-0.5 min-h-6;
 }
 
-.conversation-id {
+.conversation-view .conversation-id {
   @apply overflow-hidden [color:color-mix(in_srgb,_var(--foreground)_62%,_transparent)] [font-size:11px] text-ellipsis whitespace-nowrap;
 }
 
-.conversation-prompts {
+.conversation-view .conversation-prompts {
   @apply max-w-full;
 }
 
-.image-fingerprint-list {
+.conversation-view .image-fingerprint-list,
+.conversation-detail-content .image-fingerprint-list {
   @apply flex flex-col gap-1.5;
 }
 
-.image-fingerprint-item {
+.conversation-view .image-fingerprint-item,
+.conversation-detail-content .image-fingerprint-item {
   @apply flex items-center gap-1.5 [padding:6px_8px] [border:1px_solid_color-mix(in_srgb,_var(--foreground)_14%,_transparent)] rounded-badge [background:color-mix(in_srgb,_var(--foreground)_3.5%,_transparent)] [font-size:11px] overflow-hidden;
 }
 
-.prompt-empty {
+.conversation-view .prompt-empty,
+.conversation-detail-content .prompt-empty {
   @apply [border:1px_dashed_color-mix(in_srgb,_var(--foreground)_20%,_transparent)] [background:color-mix(in_srgb,_var(--foreground)_2.5%,_transparent)];
 }
 
-.image-fingerprint-item > span {
+.conversation-view .image-fingerprint-item > span,
+.conversation-detail-content .image-fingerprint-item > span {
   @apply overflow-hidden text-ellipsis whitespace-nowrap [flex:1];
 }
 
-.conversation-prompt-text {
+.conversation-view .conversation-prompt-text {
   @apply [display:-webkit-box] overflow-hidden [line-height:1.45] text-ellipsis whitespace-normal [-webkit-box-orient:vertical] [-webkit-line-clamp:2];
 }
 
-.prompt-count {
-  @apply mt-1 [color:color-mix(in_srgb,_var(--foreground)_58%,_transparent)] [font-size:11px];
-}
-
-.clickable-prompt {
-  @apply cursor-pointer;
-}
-.clickable-prompt:hover {
-  @apply underline text-primary;
-}
-
-.info-card {
+.conversation-detail-content .info-card {
   @apply [background:color-mix(in_srgb,_var(--foreground)_2.5%,_transparent)] [border:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)] rounded-control [padding:10px_12px] flex flex-col h-full;
 }
 
-.info-card--horizontal {
+.conversation-detail-content .info-card--horizontal {
   @apply flex-row items-baseline justify-between gap-4;
 }
 
-.info-label {
+.conversation-detail-content .info-label {
   @apply [font-size:11px] [color:color-mix(in_srgb,_var(--foreground)_62%,_transparent)] font-medium [text-transform:uppercase] mb-0.5;
 }
 
-.info-value {
+.conversation-detail-content .info-value {
   @apply [font-size:13px] text-foreground font-semibold [word-break:break-all];
 }
 
-.error-pre {
+.conversation-detail-content .error-pre {
   @apply whitespace-pre-wrap [word-break:break-all] font-mono [font-size:11px] max-h-30 overflow-y-auto [flex:1];
 }
 
-.prompt-detail-card {
+.conversation-detail-content .prompt-detail-card {
   @apply [border:1px_solid_color-mix(in_srgb,_var(--foreground)_14%,_transparent)] rounded-control overflow-hidden [background:var(--surface)];
 }
 
-.prompt-section-marker {
+.conversation-detail-content .prompt-section-marker {
   @apply inline-block w-1 h-4 rounded-badge bg-primary [flex:0_0_auto];
 }
 
-.prompt-card-header {
+.conversation-detail-content .prompt-card-header {
   @apply [background:color-mix(in_srgb,_var(--foreground)_3.5%,_transparent)] [border-bottom:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)] [padding:6px_12px] flex items-center;
 }
 
-.prompt-length {
+.conversation-detail-content .prompt-length {
   @apply mr-1 whitespace-nowrap;
 }
 
-.prompt-card-body {
+.conversation-detail-content .prompt-card-body {
   @apply p-3 [font-family:inherit] [font-size:13px] [line-height:1.6] text-foreground whitespace-pre-wrap [overflow-wrap:anywhere];
 }
 
-.model-name {
+.conversation-view .model-name {
   @apply block overflow-hidden font-mono [font-size:12px] text-ellipsis whitespace-nowrap;
 }
 
-.request-stats strong {
+.conversation-view .request-stats strong {
   @apply tabular-nums;
 }
 
-.routing-line {
+.conversation-view .routing-line {
   @apply flex items-baseline gap-1.5 min-w-0;
 }
 
-.routing-line > span:last-child {
+.conversation-view .routing-line > span:last-child {
   @apply overflow-hidden text-ellipsis whitespace-nowrap;
 }
 
-.routing-label {
+.conversation-view .routing-label {
   @apply [flex:0_0_auto] [color:color-mix(in_srgb,_var(--foreground)_56%,_transparent)] [font-size:11px];
 }
 
-.timestamp-summary {
+.conversation-view .timestamp-summary {
   @apply tabular-nums whitespace-nowrap;
 }
 
-.conversation-actions {
+.conversation-view .conversation-actions {
   @apply flex items-center min-h-10;
 }
 
-.conversation-detail-id {
+.conversation-detail-content .conversation-detail-id {
   @apply [overflow-wrap:anywhere];
 }
 
-.detail-dialog-card {
-  @apply [max-height:calc(100vh_-_48px)];
-}
-
-.sending-chip :deep(.ui-icon) {
-  @apply [animation:spin_1s_linear_infinite];
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+.conversation-view .sending-chip .ui-icon,
+.conversation-detail-content .sending-chip .ui-icon {
+  @apply animate-spin;
 }
 
 @media (max-width: 960px) {
-  .search-field {
+  .conversation-view .search-field {
     @apply [max-width:none];
   }
 
-  .conversation-count {
+  .conversation-view .conversation-count {
     @apply [flex-basis:100%] ml-0;
   }
 }
 
 @media (max-width: 600px) {
-  .conversation-toolbar {
+  .conversation-view .conversation-toolbar {
     @apply p-3!;
   }
 
-  .search-field,
-  .filter-field,
-  .order-field {
+  .conversation-view :is(.search-field, .filter-field, .order-field) {
     @apply [flex:1_1_100%];
   }
 
-  .detail-dialog-card {
-    @apply [max-height:calc(100vh_-_24px)];
-  }
-
-  .info-card--horizontal {
+  .conversation-detail-content .info-card--horizontal {
     @apply items-start flex-col gap-0.5;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sending-chip :deep(.ui-icon) {
+  .conversation-view .sending-chip .ui-icon,
+  .conversation-detail-content .sending-chip .ui-icon {
     @apply [animation:none];
   }
 }

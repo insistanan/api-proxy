@@ -59,7 +59,7 @@ func (ctx *Context) tryFastProcessContentBlockDelta(
 		return true, fmt.Errorf("Messages 流在 message_start 前收到 content_block_delta")
 	}
 
-	safety := common.SafetyContext(c)
+	safety := common.ProxyContext(c)
 	delta := root.Get("delta")
 	if delta.IsObject() {
 		deltaType := delta.Get("type").Str
@@ -102,21 +102,6 @@ func (ctx *Context) tryFastProcessContentBlockDelta(
 			}
 		}
 
-		safetyText := textVal
-		if deltaType == "compaction_delta" {
-			if cc := delta.Get("content"); cc.Type == gjson.String && cc.Str != "" {
-				if safetyText == "" {
-					safetyText = cc.Str
-				} else {
-					safetyText = cc.Str + safetyText
-				}
-			}
-		}
-		if safetyText != "" {
-			if err := pipeline.FeedAttachedStreamText(safety, safetyText); err != nil {
-				return true, err
-			}
-		}
 		if partialJSON != "" {
 			key := "messages.content_block.default"
 			if idxRes := root.Get("index"); idxRes.Exists() {

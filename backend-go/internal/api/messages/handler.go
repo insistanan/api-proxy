@@ -248,7 +248,7 @@ func handleNormalResponse(
 			return nil, fmt.Errorf("序列化 Messages 响应失败: %w", err)
 		}
 	}
-	clientBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), clientBody)
+	clientBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.ProxyContext(c), clientBody)
 	if err != nil {
 		return nil, err
 	}

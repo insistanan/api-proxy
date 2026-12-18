@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   appendTags,
   decodeShare,
-  encodeShare,
   importPreview,
   packageJson,
+  prepareShare,
   validatePrompt
 } from '@/features/extensions/prompts/utils/promptShare'
 
@@ -18,7 +18,7 @@ const prompt = {
 describe('提示词分享格式', () => {
   it('中文、emoji、标签和正文空白经过 JSON / gzip 分享码往返后保持一致', async () => {
     const prompts = [prompt, { ...prompt, title: '长正文', content: '中文🌲'.repeat(5000) }]
-    const code = await encodeShare(prompts)
+    const code = await prepareShare(prompts).encode()
     expect(code.startsWith('APXP1.')).toBe(true)
     expect(await decodeShare(code)).toEqual(prompts)
     expect(await decodeShare(code.match(/.{1,60}/g)!.join('\n '))).toEqual(prompts)

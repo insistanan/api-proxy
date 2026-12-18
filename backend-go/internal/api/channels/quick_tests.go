@@ -37,7 +37,7 @@ func RegisterQuickTestRoutes(group *gin.RouterGroup, cfg *config.ConfigManager, 
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "后台测试尚未初始化"})
 			return
 		}
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		task, err := jobs.Latest(c.Request.Context(), c.Query("protocol"), c.Query("channelId"), c.Query("mode"))
 		common.WriteJSON(c, http.StatusOK, gin.H{"task": task}, err, quickTestError)
 	})

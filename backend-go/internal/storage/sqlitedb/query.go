@@ -5,7 +5,24 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 )
+
+// BoolToInt 将布尔值转换为 SQLite 整型标记（0 或 1）。
+func BoolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// InPlaceholders 返回 n 个逗号分隔的 SQL 占位符（n <= 0 时返回空串）。
+func InPlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("?,", n-1) + "?"
+}
 
 type Scanner = interface{ Scan(...any) error }
 

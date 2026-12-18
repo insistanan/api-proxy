@@ -25,7 +25,7 @@
       {{ filters.sortOrder === 'desc' ? '降序' : '升序' }}
     </UiButton>
     <span class="logs-count text-xs text-muted-foreground" role="status"
-      >共 {{ loading && !hasRows ? '…' : totalLogs.toLocaleString() }} 次</span
+      >共 {{ loading && !hasRows ? '…' : formatNumber(totalLogs) }} 次</span
     >
     <UiButton
       color="primary"
@@ -75,6 +75,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatNumber } from '@/shared/utils/format'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'

@@ -762,7 +762,7 @@ func parseSelection(raw string, itemCount, limit int) ([]choice, error) {
 	}
 	seen := map[int]bool{}
 	for _, r := range v.Selected {
-		if r.ID < 1 || r.ID > itemCount || seen[r.ID] || strings.TrimSpace(r.Reason) == "" || len([]rune(r.Reason)) > 1000 {
+		if r.ID < 1 || r.ID > itemCount || seen[r.ID] || strings.TrimSpace(r.Reason) == "" || utf8.RuneCountInString(r.Reason) > 1000 {
 			return nil, fmt.Errorf("AI 搜索结果包含无效编号或理由")
 		}
 		seen[r.ID] = true

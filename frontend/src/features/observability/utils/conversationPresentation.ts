@@ -1,5 +1,6 @@
 // 对话列表与详情共用的展示格式化，避免视图与拆分子组件重复实现。
 import type { ConversationEntry, ConversationKind } from '@/types'
+import { formatShortDateTime } from '@/shared/utils/datetime'
 
 export type ConversationStatusFilter = 'all' | 'active' | 'idle'
 export type ConversationOrderMode = 'created' | 'status'
@@ -25,10 +26,8 @@ export const normalizeConversationPrompts = (item?: ConversationEntry | null): s
     .slice(0, 3)
 }
 
-export const conversationPrompts = (item?: ConversationEntry | null): string[] => normalizeConversationPrompts(item)
-
 export const displayConversationName = (item: ConversationEntry): string =>
-  item.name || item.firstPrompt || conversationPrompts(item)[0] || '未命名对话'
+  item.name || item.firstPrompt || normalizeConversationPrompts(item)[0] || '未命名对话'
 
 export const fallbackModelLabel = (kind: ConversationKind): string => {
   if (kind === 'messages') return 'claude'
@@ -71,15 +70,7 @@ export const formatConversationID = (id: string): string => {
   return `${id.slice(0, 9)}…${id.slice(-6)}`
 }
 
-const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false
-})
-
 export const formatConversationDateTime = (value?: string): string => {
   const timestamp = timestampOf(value)
-  return timestamp ? dateTimeFormatter.format(timestamp) : '--'
+  return timestamp ? formatShortDateTime(timestamp) : '--'
 }

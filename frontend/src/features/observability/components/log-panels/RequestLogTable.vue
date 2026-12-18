@@ -122,7 +122,7 @@
     </UiTable>
     <div class="logs-table-footer">
       <span class="text-xs tabular-nums text-muted-foreground"
-        >共 {{ totalLogs.toLocaleString() }} 条 · 第 {{ page }} / {{ totalPages }} 页</span
+        >共 {{ formatNumber(totalLogs) }} 条 · 第 {{ page }} / {{ totalPages }} 页</span
       >
       <div class="flex flex-wrap items-center gap-3">
         <UiSelect v-model="pageSize" :items="[25, 50, 100]" label="每页" class="page-size-select" />
@@ -147,7 +147,7 @@ import ResponseModelLine from '@/features/observability/components/log-panels/Re
 import { modelSummary } from '@/features/observability/utils/responseModel'
 import { logProtocol } from '@/features/observability/utils/logFilters'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
-import { formatDuration, formatTokenCount } from '@/shared/utils/format'
+import { formatDuration, formatNumber, formatTokenCount } from '@/shared/utils/format'
 import { cacheHitRate, totalInputTokens } from '@/shared/utils/tokens'
 import type { RequestLogEntry } from '@/types/logs'
 

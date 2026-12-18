@@ -19,8 +19,6 @@ const (
 	// GateDecisionAllow / GateDecisionBlock 是会话内同命令的白/黑名单决定。
 	GateDecisionAllow = "allow"
 	GateDecisionBlock = "block"
-
-	gateTimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 )
 
 // GatePending 表示一条等待用户决定的危险命令命中。
@@ -166,9 +164,9 @@ func (s *GateStore) RecordPending(ctx context.Context, entry GatePending) (GateP
 		CASE (SELECT decision FROM gate_decisions WHERE conversation_id = ? AND command_hash = ? AND command_hash <> '' ORDER BY id DESC LIMIT 1)
 			WHEN 'allow' THEN 'allowed' WHEN 'block' THEN 'blocked' ELSE 'waiting' END
 		WHERE (SELECT COUNT(*) FROM gate_pending WHERE status = 'waiting' AND expires_at > ?) < 256`,
-		entry.CreatedAt.Format(gateTimeLayout), entry.ConversationID, entry.RequestID, entry.APIType,
+		entry.CreatedAt.Format(auditTimeLayout), entry.ConversationID, entry.RequestID, entry.APIType,
 		entry.Model, entry.Rule, entry.Command, entry.CommandHash, entry.ToolName, entry.ExecutionContext, entry.Source, entry.AIVerdict, entry.AIReason,
-		entry.ExpiresAt.Format(gateTimeLayout), entry.ConversationID, entry.CommandHash, time.Now().UTC().Format(gateTimeLayout),
+		entry.ExpiresAt.Format(auditTimeLayout), entry.ConversationID, entry.CommandHash, time.Now().UTC().Format(auditTimeLayout),
 	)
 	if err != nil {
 		return GatePending{}, fmt.Errorf("写入闸门待确认记录失败: %w", err)
@@ -190,7 +188,7 @@ func (s *GateStore) ListWaiting(ctx context.Context) ([]GatePending, error) {
 	if err := s.ensureOpen(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, selectGatePending+` WHERE status = 'waiting' AND expires_at > ? ORDER BY id ASC LIMIT 256`, time.Now().UTC().Format(gateTimeLayout))
+	rows, err := s.db.QueryContext(ctx, selectGatePending+` WHERE status = 'waiting' AND expires_at > ? ORDER BY id ASC LIMIT 256`, time.Now().UTC().Format(auditTimeLayout))
 	if err != nil {
 		return nil, fmt.Errorf("查询闸门待确认记录失败: %w", err)
 	}
@@ -286,7 +284,7 @@ func resolveCommandPendings(ctx context.Context, tx *sql.Tx, entry GateDecision)
 	status := pendingStatusForDecision(entry.Decision)
 	rows, err := tx.QueryContext(ctx, `UPDATE gate_pending SET status = ?
 		WHERE conversation_id = ? AND command_hash = ? AND status = 'waiting' AND expires_at > ? RETURNING id`,
-		status, entry.ConversationID, entry.CommandHash, time.Now().UTC().Format(gateTimeLayout))
+		status, entry.ConversationID, entry.CommandHash, time.Now().UTC().Format(auditTimeLayout))
 	if err != nil {
 		return nil, fmt.Errorf("同步正在等待的命令决定失败: %w", err)
 	}
@@ -326,7 +324,7 @@ func writeGateDecision(ctx context.Context, tx *sql.Tx, entry GateDecision) (Gat
 		return GateDecision{}, fmt.Errorf("%w: 命令授权已达 10000 条上限，请先解除不再使用的授权", ErrGateConflict)
 	}
 	result, err := tx.ExecContext(ctx, "INSERT INTO gate_decisions (conversation_id, decision, rule, command_snippet, command_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		entry.ConversationID, entry.Decision, entry.Rule, entry.CommandSnippet, entry.CommandHash, entry.CreatedAt.Format(gateTimeLayout))
+		entry.ConversationID, entry.Decision, entry.Rule, entry.CommandSnippet, entry.CommandHash, entry.CreatedAt.Format(auditTimeLayout))
 	if err != nil {
 		return GateDecision{}, fmt.Errorf("写入闸门名单决定失败: %w", err)
 	}
@@ -365,7 +363,7 @@ func (s *GateStore) DecidePending(ctx context.Context, id int64, decision string
 		return GatePending{}, nil, fmt.Errorf("%w: AI 已放行的命令只接受否决", ErrGateConflict)
 	}
 	status := pendingStatusForDecision(decision)
-	result, err := tx.ExecContext(ctx, "UPDATE gate_pending SET status = ? WHERE id = ? AND status = 'waiting' AND expires_at > ?", status, id, time.Now().UTC().Format(gateTimeLayout))
+	result, err := tx.ExecContext(ctx, "UPDATE gate_pending SET status = ? WHERE id = ? AND status = 'waiting' AND expires_at > ?", status, id, time.Now().UTC().Format(auditTimeLayout))
 	if err != nil {
 		return GatePending{}, nil, fmt.Errorf("保存命令决定失败: %w", err)
 	}
@@ -439,10 +437,10 @@ func (s *GateStore) Purge(ctx context.Context) error {
 		return err
 	}
 	now := time.Now().UTC()
-	if _, err := s.db.ExecContext(ctx, `UPDATE gate_pending SET status = 'expired' WHERE status = 'waiting' AND expires_at <= ?`, now.Format(gateTimeLayout)); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE gate_pending SET status = 'expired' WHERE status = 'waiting' AND expires_at <= ?`, now.Format(auditTimeLayout)); err != nil {
 		return fmt.Errorf("清理过期待确认记录失败: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM gate_pending WHERE status <> 'waiting' AND (created_at < ? OR id <= (SELECT COALESCE(MAX(id), 0) - 10000 FROM gate_pending))`, now.Add(-7*24*time.Hour).Format(gateTimeLayout)); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM gate_pending WHERE status <> 'waiting' AND (created_at < ? OR id <= (SELECT COALESCE(MAX(id), 0) - 10000 FROM gate_pending))`, now.Add(-7*24*time.Hour).Format(auditTimeLayout)); err != nil {
 		return fmt.Errorf("清理命令确认历史失败: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM gate_decisions WHERE command_hash = '' OR id NOT IN (SELECT MAX(id) FROM gate_decisions GROUP BY conversation_id, command_hash)`); err != nil {
@@ -488,10 +486,10 @@ func (s *GateStore) Close() error {
 }
 
 func (s *GateStore) ensureOpen() error {
-	if s == nil || !s.isOpen() {
+	if s == nil {
 		return ErrGateStoreClosed
 	}
-	return nil
+	return s.auditDB.ensureOpen(ErrGateStoreClosed)
 }
 
 func validGatePendingStatus(status string) bool {
@@ -512,10 +510,10 @@ func scanGatePending(scanner sqlitedb.Scanner) (GatePending, error) {
 		return GatePending{}, err
 	}
 	var err error
-	if entry.CreatedAt, err = time.Parse(gateTimeLayout, createdAt); err != nil {
+	if entry.CreatedAt, err = time.Parse(auditTimeLayout, createdAt); err != nil {
 		return GatePending{}, fmt.Errorf("解析闸门待确认创建时间失败: %w", err)
 	}
-	if entry.ExpiresAt, err = time.Parse(gateTimeLayout, expiresAt); err != nil {
+	if entry.ExpiresAt, err = time.Parse(auditTimeLayout, expiresAt); err != nil {
 		return GatePending{}, fmt.Errorf("解析闸门待确认截止时间失败: %w", err)
 	}
 	return entry, nil
@@ -529,7 +527,7 @@ func scanGateDecision(scanner sqlitedb.Scanner) (GateDecision, error) {
 		return GateDecision{}, err
 	}
 	var err error
-	if entry.CreatedAt, err = time.Parse(gateTimeLayout, createdAt); err != nil {
+	if entry.CreatedAt, err = time.Parse(auditTimeLayout, createdAt); err != nil {
 		return GateDecision{}, fmt.Errorf("解析闸门名单决定时间失败: %w", err)
 	}
 	return entry, nil

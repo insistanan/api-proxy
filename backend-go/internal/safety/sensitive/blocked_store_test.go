@@ -331,7 +331,7 @@ func TestBlockedStore_MigrateRepeatedHistoryOnce(t *testing.T) {
 	ctx := t.Context()
 	_, err := store.db.Exec("DROP INDEX idx_blocked_logs_repeat_key")
 	require.NoError(t, err)
-	stamp := time.Now().UTC().Format(blockedLogTimeLayout)
+	stamp := time.Now().UTC().Format(auditTimeLayout)
 	// 相同事件跨过 256 条迁移边界。同一时间下保留 ID 最大的请求。
 	const repeats = 257
 	_, err = store.db.ExecContext(ctx, `WITH RECURSIVE sequence(n) AS (
@@ -399,7 +399,7 @@ func TestBlockedStore_UpgradeIndexedHistoryAndReopen(t *testing.T) {
 		{BlockTypeCredential, "api_key", hidden, "", "", "", 1},
 	}
 	for i, row := range history {
-		stamp := base.Add(time.Duration(i) * time.Minute).Format(blockedLogTimeLayout)
+		stamp := base.Add(time.Duration(i) * time.Minute).Format(auditTimeLayout)
 		_, err := db.ExecContext(ctx, `INSERT INTO blocked_logs (timestamp, created_at, api_type, conversation_id,
 			block_type, rule_name, prompt_snippet, mask_ref, repeat_key, hit_count)
 			VALUES (?, ?, 'responses', 'legacy', ?, ?, ?, ?, ?, ?)`, stamp, stamp, row.kind, row.rule, row.snippet, row.ref, row.key, row.hits)

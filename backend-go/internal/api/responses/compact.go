@@ -122,7 +122,7 @@ func finishCompactResponse(c *gin.Context, resp *http.Response, requestBody []by
 	if err := c.Request.Context().Err(); err != nil {
 		return usage, err
 	}
-	respBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), respBody)
+	respBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.ProxyContext(c), respBody)
 	if err != nil {
 		return usage, err
 	}

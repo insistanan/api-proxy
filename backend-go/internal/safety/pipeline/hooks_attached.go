@@ -23,7 +23,6 @@ type attachedHookPipeline struct {
 	metadataMu      sync.RWMutex
 	metadata        HookContext
 	streamMu        sync.Mutex
-	stream          *sensitive.StreamCmdScanner
 	toolArgs        map[string]*streamToolArgumentState
 	toolDelivery    []string
 	restorers       map[string]*sensitive.StreamRestorer
@@ -300,7 +299,6 @@ func (a *attachedHookPipeline) resetStreamAttemptLocked() {
 	a.restoreErr = nil
 	a.toolArgs = nil
 	a.toolDelivery = nil
-	a.stream = nil
 	a.responsePolicy = nil
 	a.allowedCommands = nil
 }

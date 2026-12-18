@@ -49,20 +49,6 @@ func TestRunProxyRequest_AuthenticatesBeforeParsing(t *testing.T) {
 	}
 }
 
-func TestSafetyContext_UsesCurrentCoreRequest(t *testing.T) {
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	core := ProxyContext(c)
-	ctx, cancel := context.WithCancel(core.Request.Context())
-	defer cancel()
-	core.Request = core.Request.WithContext(ctx)
-	// 核心已替换请求但尚未进入 HTTP 回调；读取安全上下文不能用旧请求覆盖它。
-	binding := SafetyContext(c)
-	cancel()
-	require.ErrorIs(t, binding.RequestContext().Err(), context.Canceled)
-	require.Same(t, core, binding)
-}
-
 func TestProxyContext_PreservesCoreRequestUntilHTTPDelivery(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)

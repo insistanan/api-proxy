@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -299,10 +300,8 @@ func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter
 }
 
 func sortedFacetKeys(set map[string]struct{}) []string {
-	keys := make([]string, 0, len(set))
-	for k := range set {
-		keys = append(keys, k)
+	if len(set) == 0 {
+		return []string{}
 	}
-	slices.Sort(keys)
-	return keys
+	return slices.Sorted(maps.Keys(set))
 }

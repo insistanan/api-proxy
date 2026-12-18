@@ -14,9 +14,11 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
 )
@@ -245,7 +247,7 @@ func (c *Caller) sendRequest(
 	if requestErr == nil {
 		defer response.Body.Close()
 		statusCode, errorType = response.StatusCode, "read_response"
-		if statusCode >= 200 && statusCode < 300 && strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+		if statusCode >= 200 && statusCode < 300 && sse.IsEventStreamContentType(response.Header.Get("Content-Type")) {
 			trace.stream = true
 			streamed, requestErr = collectStream(request.Context(), response, upstream.ServiceType, trace, attemptStart)
 			if requestErr == nil {
@@ -328,7 +330,7 @@ func (c *Caller) sendRequest(
 
 func readBoundedResponse(response *http.Response) ([]byte, error) {
 	read := func(reader io.Reader) ([]byte, error) {
-		body, err := io.ReadAll(io.LimitReader(reader, maxResponseBodyBytes+1))
+		body, err := utils.ReadAllWithLimit(reader, -1, maxResponseBodyBytes)
 		if err != nil {
 			return nil, fmt.Errorf("读取内部调用响应失败: %w", err)
 		}

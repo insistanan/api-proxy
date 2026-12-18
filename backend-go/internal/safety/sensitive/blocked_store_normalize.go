@@ -3,6 +3,7 @@ package sensitive
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/utils"
@@ -37,7 +38,7 @@ func normalizeBlockedLog(entry BlockedLog) (BlockedLog, error) {
 		"规则名": entry.RuleName, "渠道名": entry.ChannelName, "模型": entry.Model,
 		"请求 ID": entry.RequestID, "会话 ID": entry.ConversationID,
 	} {
-		if len([]rune(value)) > 256 {
+		if utf8.RuneCountInString(value) > 256 {
 			return BlockedLog{}, fmt.Errorf("%s不能超过 256 个字符", label)
 		}
 	}
@@ -71,13 +72,6 @@ func validateBlockedLogDisposition(entry BlockedLog) error {
 		return fmt.Errorf("不支持的引用类型 %q", entry.MaskRefKind)
 	}
 	return nil
-}
-
-func boolToInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }
 
 func normalizeBlockedLogListOptions(options BlockedLogListOptions) (BlockedLogListOptions, error) {

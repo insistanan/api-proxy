@@ -130,4 +130,3 @@ async function importLegacy() {
   }
 }
 </script>
-<style scoped src="@/features/settings/styles/settings.css"></style>

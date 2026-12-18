@@ -10,15 +10,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// RecordSuccess 记录没有预先登记连接的成功请求。
-func (m *MetricsManager) RecordSuccess(baseURL, apiKey string, channelIndex int) {
-	m.RecordSuccessWithUsage(baseURL, apiKey, channelIndex, nil)
-}
-
-func (m *MetricsManager) RecordSuccessWithUsage(baseURL, apiKey string, channelIndex int, usage *types.Usage) {
-	m.recordDirectResult(baseURL, apiKey, channelIndex, true, usage)
-}
-
 func (m *MetricsManager) RecordFailure(baseURL, apiKey string, channelIndex int) {
 	m.recordDirectResult(baseURL, apiKey, channelIndex, false, nil)
 }
@@ -37,11 +28,10 @@ func (m *MetricsManager) recordDirectResult(baseURL, apiKey string, channelIndex
 // RecordRequestConnected 记录“开始发起上游请求（TCP 建连阶段）”的请求（用于更实时的活跃度统计）。
 // 返回 requestID，用于后续在请求结束时回写成功/失败与 token。
 func (m *MetricsManager) RecordRequestConnected(baseURL, apiKey string, channelIndex int, model string) uint64 {
-	return m.RecordRequestConnectedAt(baseURL, apiKey, channelIndex, model, time.Now())
+	return m.recordRequestConnectedAt(baseURL, apiKey, channelIndex, model, time.Now())
 }
 
-// RecordRequestConnectedAt 与 RecordRequestConnected 相同，但允许注入时间戳（用于测试）。
-func (m *MetricsManager) RecordRequestConnectedAt(baseURL, apiKey string, channelIndex int, model string, timestamp time.Time) uint64 {
+func (m *MetricsManager) recordRequestConnectedAt(baseURL, apiKey string, channelIndex int, model string, timestamp time.Time) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

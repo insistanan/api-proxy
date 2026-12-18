@@ -56,7 +56,7 @@ func TestAuditSecretRefs_EncryptedAndIsolatedFromRestoration(t *testing.T) {
 	require.Equal(t, "value="+secret, vault.MaskKnown("value="+secret))
 
 	// Purge 清理过期审计引用。
-	expired := time.Now().UTC().Add(-(mappingTTL + time.Hour)).Format(mappingTimeLayout)
+	expired := time.Now().UTC().Add(-(mappingTTL + time.Hour)).Format(auditTimeLayout)
 	_, err = store.db.Exec(`UPDATE audit_secret_refs SET last_access = ? WHERE ref = ?`, expired, ref)
 	require.NoError(t, err)
 	beforePurge, err := store.LookupRevealRefContext(t.Context(), ref)

@@ -458,8 +458,7 @@ func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface
 
 func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRequest, source conversion.ConversionSource) ([]byte, error) {
 	upstream := conversion.ConversionOptionsOf(source)
-	converter := &ClaudeConverter{Upstream: upstream}
-	convertedReq, err := converter.ToProviderRequest(sess, req)
+	convertedReq, err := ResponsesToClaudeRequest(sess, req, upstream)
 	if err != nil {
 		return nil, fmt.Errorf("转换请求失败: %w", err)
 	}

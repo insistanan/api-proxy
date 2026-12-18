@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,12 +18,7 @@ func ConversationChannelKinds() []string {
 
 // IsConversationChannelKind 判断 kind 是否属于共享图片理解池覆盖的会话协议。
 func IsConversationChannelKind(kind string) bool {
-	for _, candidate := range conversationChannelKinds {
-		if candidate == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(conversationChannelKinds, kind)
 }
 
 // VisionChannelRef 是跨协议定位到的图片理解渠道。

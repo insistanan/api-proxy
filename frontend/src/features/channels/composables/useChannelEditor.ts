@@ -19,8 +19,6 @@ import {
   syncModelMappingOrder
 } from '@/features/channels/utils/modelMappingState'
 
-export { cloneModelMapping, cloneModelMappingChannels, syncModelMappingOrder }
-
 function normalizeUpstreamProtocol(value: string): Channel['serviceType'] {
   if (value === 'chat') return 'openai'
   if (value === 'openai' || value === 'claude' || value === 'responses' || value === 'gemini') return value

@@ -4,7 +4,6 @@ package settings
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"insistanan/api-proxy/internal/clients/extensions"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
@@ -108,7 +108,7 @@ func readConfigImportPayload(c *gin.Context) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("读取上传文件失败: %w", err)
 		}
-		data, readErr := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		data, readErr := utils.ReadAllWithLimit(f, header.Size, maxBytes)
 		closeErr := f.Close()
 		if err := errors.Join(readErr, closeErr); err != nil {
 			return nil, fmt.Errorf("读取上传文件失败: %w", err)
@@ -118,7 +118,7 @@ func readConfigImportPayload(c *gin.Context) ([]byte, error) {
 		}
 		return data, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBytes+1))
+	data, err := utils.ReadAllWithLimit(c.Request.Body, c.Request.ContentLength, maxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("读取配置内容失败: %w", err)
 	}

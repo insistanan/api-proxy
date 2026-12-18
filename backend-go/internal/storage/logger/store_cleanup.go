@@ -118,7 +118,7 @@ func (s *Store) cleanupLoop() {
 }
 
 func (s *Store) cleanupExpired() (bool, int64, error) {
-	if s == nil || s.db == nil {
+	if s.db == nil {
 		return false, 0, fmt.Errorf("日志存储不可清理")
 	}
 	policy := s.storagePolicy()
@@ -395,7 +395,7 @@ func (s *Store) compactionLoop() {
 
 // requestCompaction 非阻塞地请求一次后台收缩；重复请求合并为一次。
 func (s *Store) requestCompaction() {
-	if s == nil || s.readOnly || s.compactRequest == nil {
+	if s.readOnly || s.compactRequest == nil {
 		return
 	}
 	select {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 type geminiCacheResource struct {
@@ -64,7 +64,7 @@ func renewGeminiCache(ctx context.Context, cfg *config.ConfigManager, s *snapsho
 			return geminiCacheResource{}, errors.New("Gemini 缓存资源请求失败或已取消，不重试")
 		}
 		result.statusCode = resp.StatusCode
-		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+		data, readErr := utils.ReadAllWithLimit(resp.Body, resp.ContentLength, 64<<10)
 		if err := errors.Join(readErr, resp.Body.Close()); err != nil || len(data) > 64<<10 {
 			return geminiCacheResource{}, errors.New("缓存资源响应不完整或超过大小上限")
 		}

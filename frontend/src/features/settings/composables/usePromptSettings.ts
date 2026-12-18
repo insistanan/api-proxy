@@ -86,7 +86,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
       } else {
         const parts = [`已完成 ${succeeded.length}/${result.results.length} 个 Agent`]
         if (committedPending.length > 0) {
-          const detail = committedPending.map(item => `${item.displayName}：${item.error || '收尾失败'}`).join('；')
+          const detail = committedPending.map(item => `${item.displayName}：${item.error || '后续处理失败'}`).join('；')
           parts.push(`已写入待核对（${committedPending.length} 个，请核对文件勿盲目重试）：${detail}`)
         }
         if (failed.length > 0) {

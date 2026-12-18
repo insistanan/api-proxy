@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"path"
 	"path/filepath"
@@ -14,6 +13,8 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 func ParseImported(fileName string, content []byte, modes ...map[string]fs.FileMode) (map[string][]byte, string, error) {
@@ -95,7 +96,7 @@ func parseZip(content []byte, modes ...map[string]fs.FileMode) (map[string][]byt
 		if err != nil {
 			return nil, "", err
 		}
-		data, readErr := io.ReadAll(io.LimitReader(input, MaxImportBytes+1))
+		data, readErr := utils.ReadAllWithLimit(input, -1, MaxImportBytes)
 		if err := errors.Join(readErr, input.Close()); err != nil {
 			return nil, "", fmt.Errorf("读取 ZIP 内容失败: %w", err)
 		}

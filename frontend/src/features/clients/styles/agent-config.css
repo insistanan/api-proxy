@@ -98,14 +98,6 @@
   @apply shrink-0 text-sm text-destructive;
 }
 
-.agent-config-tabs {
-  @apply mb-5;
-}
-
-.agent-config-tabs [role='tab'] {
-  @apply min-h-10 font-medium;
-}
-
 /* 侧栏占用的宽度也计入断点，避免窗口较宽但编辑区仍然拥挤。 */
 @container client-config (max-width: 1000px) {
   .provider-list-card .ui-list {
@@ -149,9 +141,5 @@
 
   .agent-config-panel-actions {
     @apply w-full justify-start;
-  }
-
-  .agent-config-tabs {
-    @apply overflow-x-auto;
   }
 }

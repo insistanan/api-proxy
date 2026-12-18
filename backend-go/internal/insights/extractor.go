@@ -63,12 +63,7 @@ func StartExtractor(store *Store, source ExtractSource, enabled func() bool, sch
 				return
 			case <-timer.C:
 			case <-e.wake:
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+				timer.Stop()
 			}
 		}
 	}()

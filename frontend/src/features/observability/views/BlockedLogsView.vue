@@ -4,13 +4,7 @@
       <UiBadge size="small" variant="tonal">{{ total }}</UiBadge>
       <UiButton variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
       <span class="mx-1 h-5 w-px bg-border/80" aria-hidden="true"></span>
-      <UiButton
-        color="error"
-        variant="tonal"
-        prepend-icon="mdi-delete"
-        :disabled="total === 0"
-        @click="clearDialog = true"
-      >
+      <UiButton color="error" variant="tonal" prepend-icon="mdi-delete" :disabled="total === 0" @click="openClear">
         清空全部
       </UiButton>
     </PageHeader>
@@ -73,33 +67,14 @@
       </template>
     </AppDialog>
 
-    <ConfirmDialog
-      v-model="deleteDialog"
-      title="删除拦截记录"
-      :message="
-        deletingLog && deletingLog.hitCount > 1
-          ? `确定删除这条记录及其累计的 ${deletingLog.hitCount} 次命中吗？${deletionScope}`
-          : `确定删除这条拦截记录吗？${deletionScope}`
-      "
-      confirm-text="删除"
-      :loading="deleting"
-      @confirm="confirmDelete"
-    />
-
-    <ConfirmDialog
-      v-model="clearDialog"
-      title="清空拦截记录"
-      :message="`确定清空全部 ${total} 条拦截记录吗？此操作无法撤销。${deletionScope}`"
-      confirm-text="清空全部"
-      :loading="deleting"
-      @confirm="confirmClear"
-    />
+    <ConfirmDialog v-bind="confirmDialog" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
+import { apiErrorText } from '@/shared/services/http'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -114,6 +89,7 @@ import BlockedLogsTable from '@/features/observability/components/blocked-logs/B
 import BlockedLogDetailDialog from '@/features/observability/components/blocked-logs/BlockedLogDetailDialog.vue'
 import BlockedLogSecretList from '@/features/observability/components/blocked-logs/BlockedLogSecretList.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import {
   commandDecisionKey,
@@ -164,9 +140,7 @@ const error = ref('')
 const detailDialog = ref(false)
 const detailLoading = ref(false)
 const selectedLog = ref<BlockedLogEntry | null>(null)
-const deleteDialog = ref(false)
-const deletingLog = ref<BlockedLogEntry | null>(null)
-const clearDialog = ref(false)
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const listReads = useLatestLoad(loading)
 const detailReads = useLatestLoad(detailLoading)
 watch(
@@ -215,7 +189,7 @@ const loadLogs = async () => {
       }
     },
     cause => {
-      error.value = cause instanceof Error ? cause.message : '加载拦截记录失败'
+      error.value = apiErrorText(cause, '加载拦截记录失败')
       groups.value = []
       total.value = 0
       totalGroups.value = 0
@@ -292,7 +266,7 @@ const openSecret = (entry: BlockedLogEntry) => {
       if (!secretItems.value.length) secretError.value = '这条记录没有可查看的原文'
     },
     cause => {
-      secretError.value = cause instanceof Error ? cause.message : '查看原文失败'
+      secretError.value = apiErrorText(cause, '查看原文失败')
     }
   )
 }
@@ -307,19 +281,24 @@ const openDetail = async (id: number) => {
     },
     cause => {
       detailDialog.value = false
-      error.value = cause instanceof Error ? cause.message : '加载拦截详情失败'
+      error.value = apiErrorText(cause, '加载拦截详情失败')
     }
   )
 }
 
 const openDelete = (entry: BlockedLogEntry) => {
-  deletingLog.value = entry
-  deleteDialog.value = true
+  askConfirm({
+    title: '删除拦截记录',
+    message:
+      entry.hitCount > 1
+        ? `确定删除这条记录及其累计的 ${entry.hitCount} 次命中吗？${deletionScope}`
+        : `确定删除这条拦截记录吗？${deletionScope}`,
+    confirmText: '删除',
+    action: () => confirmDelete(entry)
+  })
 }
 
-const confirmDelete = async () => {
-  const target = deletingLog.value
-  if (!target) return
+const confirmDelete = async (target: BlockedLogEntry) => {
   error.value = ''
   return runWithBusy(
     deleting,
@@ -328,14 +307,21 @@ const confirmDelete = async () => {
       listReads.invalidate(false)
       detailReads.invalidate(false)
       detailDialog.value = false
-      deleteDialog.value = false
-      deletingLog.value = null
       await loadLogs()
     },
     err => {
-      error.value = err instanceof Error ? err.message : '删除拦截记录失败'
+      error.value = apiErrorText(err, '删除拦截记录失败')
     }
   )
+}
+
+const openClear = () => {
+  askConfirm({
+    title: '清空拦截记录',
+    message: `确定清空全部 ${total.value} 条拦截记录吗？此操作无法撤销。${deletionScope}`,
+    confirmText: '清空全部',
+    action: confirmClear
+  })
 }
 
 const confirmClear = async () => {
@@ -347,12 +333,11 @@ const confirmClear = async () => {
       listReads.invalidate(false)
       detailReads.invalidate(false)
       detailDialog.value = false
-      clearDialog.value = false
       if (page.value === 1) await loadLogs()
       else page.value = 1
     },
     err => {
-      error.value = err instanceof Error ? err.message : '清空拦截记录失败'
+      error.value = apiErrorText(err, '清空拦截记录失败')
     }
   )
 }
@@ -389,7 +374,7 @@ const loadEntriesPage = async (key: string) => {
     detail.logs.push(...response.logs)
     detail.total = response.total
   } catch (err) {
-    detail.error = err instanceof Error ? err.message : '加载会话明细失败'
+    detail.error = apiErrorText(err, '加载会话明细失败')
   } finally {
     detail.loading = false
   }
@@ -430,7 +415,7 @@ const loadDecisions = async () => {
     }
     conversationDecisions.value = map
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载会话名单失败'
+    error.value = apiErrorText(err, '加载会话名单失败')
   }
 }
 
@@ -451,7 +436,7 @@ const applyGateDecision = async (entry: BlockedLogEntry, decision: 'allow' | 'bl
       await loadDecisions()
     },
     err => {
-      error.value = err instanceof Error ? err.message : '写入会话名单失败'
+      error.value = apiErrorText(err, '写入会话名单失败')
     }
   )
 }
@@ -467,7 +452,7 @@ const removeGateDecision = async (entry: BlockedLogEntry) => {
       await loadDecisions()
     },
     err => {
-      error.value = err instanceof Error ? err.message : '解除会话名单失败'
+      error.value = apiErrorText(err, '解除会话名单失败')
     }
   )
 }
@@ -493,4 +478,4 @@ onMounted(() => {
 })
 </script>
 
-<style scoped src="@/features/observability/styles/blocked-logs.css"></style>
+<style src="@/features/observability/styles/blocked-logs.css"></style>

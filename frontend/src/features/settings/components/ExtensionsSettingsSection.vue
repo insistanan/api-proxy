@@ -52,5 +52,3 @@ import type { useExtensionsSettings } from '@/features/settings/composables/useE
 const props = defineProps<{ editor: ReturnType<typeof useExtensionsSettings> }>()
 const { extensionsFormRef, skillsDir, extensionsDirty, extensionsNotice, saveExtensionsSettings, saving } = props.editor
 </script>
-
-<style scoped src="@/features/settings/styles/settings.css"></style>

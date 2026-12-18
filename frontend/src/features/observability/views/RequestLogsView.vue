@@ -110,6 +110,7 @@ import RequestLogToolbar from '@/features/observability/components/log-panels/Re
 import RequestLogTable from '@/features/observability/components/log-panels/RequestLogTable.vue'
 import RequestLogDialog from '@/features/observability/components/log-panels/RequestLogDialog.vue'
 import LogPurgeDialog from '@/features/observability/components/log-panels/LogPurgeDialog.vue'
+import { formatNumber } from '@/shared/utils/format'
 
 type LogsTab = 'request' | 'stats' | 'system' | 'runtime' | 'review'
 const route = useRoute()
@@ -212,7 +213,7 @@ async function onPurged(total: number) {
   runtimeVisited.value = false
   statsVisited.value = false
   drilled.value = false
-  purgeNotice.value = `清理完成，共删除 ${total.toLocaleString()} 条日志记录`
+  purgeNotice.value = `清理完成，共删除 ${formatNumber(total)} 条日志记录`
 }
 
 const purgeNotice = ref('')

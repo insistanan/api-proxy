@@ -17,8 +17,6 @@ import (
 // 也避免原文随配置导出和自动备份外泄。
 type AllowlistStore struct{ auditDB }
 
-const allowlistTimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
-
 // ErrAllowlistStoreClosed 表示放行列表存储已关闭。
 var ErrAllowlistStoreClosed = errors.New("放行列表存储已关闭")
 
@@ -154,7 +152,7 @@ func (s *AllowlistStore) ResolveAllowlist(commitID string) error {
 }
 
 func replaceAllowlistRows(ctx context.Context, tx *sql.Tx, entries, patterns []string) error {
-	now := time.Now().UTC().Format(allowlistTimeLayout)
+	now := time.Now().UTC().Format(auditTimeLayout)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM safety_allowlist_entries`); err != nil {
 		return fmt.Errorf("清理旧放行列表失败: %w", err)
 	}
@@ -186,8 +184,8 @@ func (s *AllowlistStore) Close() error {
 }
 
 func (s *AllowlistStore) ensureOpen() error {
-	if s == nil || !s.isOpen() {
+	if s == nil {
 		return ErrAllowlistStoreClosed
 	}
-	return nil
+	return s.auditDB.ensureOpen(ErrAllowlistStoreClosed)
 }

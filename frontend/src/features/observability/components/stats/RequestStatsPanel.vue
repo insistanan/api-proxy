@@ -177,6 +177,8 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
+import { useChartPreference } from '@/shared/composables/useChartPreference'
+import { apiErrorText } from '@/shared/services/http'
 import type { LogAPIType, RequestStatsDrill, RequestStatsParams, RequestStatsResponse, StatsDuration } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import type { RequestStatsDimensionSort } from '@/types/metrics'
@@ -230,7 +232,17 @@ const stats = computed(() => loaded.value?.result ?? null)
 const loading = ref(false)
 const lastUpdated = ref(0)
 const errorMessage = ref('')
-const selectedDuration = ref<StatsDuration>(props.defaultDuration)
+const {
+  selectedView: trendMode,
+  selectedDuration,
+  loadPreferences
+} = useChartPreference<StatsTrendMode, StatsDuration>(
+  'requestStats',
+  () => props.apiType || 'all',
+  ['traffic', 'tokens', 'cache', 'latency', 'errors', 'rates'],
+  { view: 'traffic', duration: props.defaultDuration },
+  { durations: ['1h', '6h', '24h', 'today', '7d', '30d'], viewKey: 'mode' }
+)
 const dimensions = reactive(requestDimensions({ type: props.apiType }))
 const showFilters = ref(false)
 const dimensionSort = ref<RequestStatsDimensionSort>('failures')
@@ -261,37 +273,13 @@ function clearFilters() {
 }
 
 const comparePrevious = ref(true)
-const trendMode = ref<StatsTrendMode>('traffic')
 const autoRefreshSeconds = ref(0)
 const fromTime = ref(toDateTimeLocal(Date.now() - 3600000))
 const toTime = ref(toDateTimeLocal(Date.now()))
-const appliedDuration = ref<StatsDuration>(props.defaultDuration)
+const appliedDuration = ref<StatsDuration>(selectedDuration.value)
 const appliedRange = shallowRef<{ from: string; to: string } | null>(null)
 const statsReads = useLatestLoad(loading)
 const queries = useDebouncedAction(() => loadStats(), 200)
-
-function readPreferences() {
-  if (typeof window === 'undefined') return
-  try {
-    const key = `requestStats:${props.apiType || 'all'}`
-    const savedDuration = window.localStorage.getItem(`${key}:duration`) as StatsDuration | null
-    if (savedDuration && savedDuration !== 'custom' && durationItems.some(item => item.value === savedDuration))
-      selectedDuration.value = savedDuration
-    const savedMode = window.localStorage.getItem(`${key}:mode`) as StatsTrendMode | null
-    if (savedMode && ['traffic', 'tokens', 'cache', 'latency', 'errors', 'rates'].includes(savedMode))
-      trendMode.value = savedMode
-  } catch {
-    /* 隐私模式下使用默认偏好 */
-  }
-}
-function savePreference(name: string, value: string) {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(`requestStats:${props.apiType || 'all'}:${name}`, value)
-  } catch {
-    /* 存储不可用时不影响查询 */
-  }
-}
 
 function queryParams(filters: RequestStatsDrill): RequestStatsParams {
   const params: RequestStatsParams = { ...filters, compare: comparePrevious.value }
@@ -322,7 +310,7 @@ async function loadStats(silent = false) {
       lastUpdated.value = Date.now()
     },
     error => {
-      errorMessage.value = error instanceof Error ? error.message : '读取调用统计失败'
+      errorMessage.value = apiErrorText(error, '读取调用统计失败')
     },
     silent
   )
@@ -420,15 +408,10 @@ function exportStats() {
   )
 }
 
-readPreferences()
-appliedDuration.value = selectedDuration.value
-
 watch([...Object.values(toRefs(dimensions)), comparePrevious, appliedDuration, appliedRange], scheduleLoad)
 watch(selectedDuration, value => {
-  savePreference('duration', value)
   if (value !== 'custom') appliedDuration.value = value
 })
-watch(trendMode, value => savePreference('mode', value))
 watch(autoRefreshSeconds, (seconds, _previous, onCleanup) => {
   if (!seconds) return
   const timer = window.setInterval(() => {
@@ -441,9 +424,7 @@ watch(
   value => {
     Object.assign(dimensions, requestDimensions({ type: value }))
     loaded.value = null
-    selectedDuration.value = props.defaultDuration
-    trendMode.value = 'traffic'
-    readPreferences()
+    loadPreferences()
     appliedDuration.value = selectedDuration.value
     scheduleLoad()
   }

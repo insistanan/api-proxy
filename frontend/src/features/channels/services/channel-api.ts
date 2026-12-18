@@ -7,7 +7,6 @@ import type {
   ChannelStatus,
   ChannelsResponse,
   CreatedChannelResponse,
-  GlobalStatsHistoryResponse,
   MappingTargetChannelsResponse,
   ModelsResponse,
   PingResult
@@ -52,7 +51,6 @@ export interface ChannelApi {
     channelId: number,
     duration?: '1h' | '6h' | '24h' | 'today'
   ): Promise<ChannelKeyMetricsHistoryResponse>
-  getGlobalStats(duration?: '1h' | '6h' | '24h' | 'today'): Promise<GlobalStatsHistoryResponse>
   getChannelDashboard(signal?: AbortSignal): Promise<ChannelDashboardResponse>
   listMappingTargets(excludeId?: string): Promise<MappingTargetChannelsResponse>
   listMappingTargetModels(channelId: string): Promise<ModelsResponse>

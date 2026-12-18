@@ -113,7 +113,7 @@ func (s *BlockedStore) ListGrouped(ctx context.Context, options BlockedLogListOp
 			_ = rows.Close()
 			return BlockedLogGroupPage{}, fmt.Errorf("读取拦截记录会话失败: %w", err)
 		}
-		group.LatestTimestamp, err = time.Parse(blockedLogTimeLayout, latest)
+		group.LatestTimestamp, err = time.Parse(auditTimeLayout, latest)
 		if err != nil {
 			_ = rows.Close()
 			return BlockedLogGroupPage{}, fmt.Errorf("解析拦截记录会话时间失败: %w", err)
@@ -162,14 +162,12 @@ func (s *BlockedStore) ListGroupEntries(ctx context.Context, options BlockedLogL
 
 // blockedLogsByIDs 按 ID 批量读取记录，返回 ID 到记录的映射。
 func (s *BlockedStore) blockedLogsByIDs(ctx context.Context, ids []int64) (map[int64]BlockedLog, error) {
-	placeholders := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for index, id := range ids {
-		placeholders[index] = "?"
 		args[index] = id
 	}
 	result := make(map[int64]BlockedLog, len(ids))
-	err := s.visitBlockedLogs(ctx, "拦截记录代表记录", blockedLogSelect+` WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args, func(entry BlockedLog) {
+	err := s.visitBlockedLogs(ctx, "拦截记录代表记录", blockedLogSelect+` WHERE id IN (`+sqlitedb.InPlaceholders(len(ids))+`)`, args, func(entry BlockedLog) {
 		result[entry.ID] = entry
 	})
 	if err != nil {
@@ -227,33 +225,30 @@ func blockedLogWhere(options BlockedLogListOptions) (string, []any) {
 		args = append(args, options.BlockType)
 	}
 	if options.Category != "" {
-		placeholders := make([]string, 0, len(blockCategoryTypes[options.Category]))
-		for _, blockType := range blockCategoryTypes[options.Category] {
-			placeholders = append(placeholders, "?")
+		blockTypes := blockCategoryTypes[options.Category]
+		for _, blockType := range blockTypes {
 			args = append(args, blockType)
 		}
-		conditions = append(conditions, "block_type IN ("+strings.Join(placeholders, ",")+")")
+		conditions = append(conditions, "block_type IN ("+sqlitedb.InPlaceholders(len(blockTypes))+")")
 	}
 	if options.Conversations != nil {
 		if len(options.Conversations) == 0 {
 			// 显式空集：不匹配任何记录（活跃会话为空时的语义）。
 			conditions = append(conditions, "1=0")
 		} else {
-			placeholders := make([]string, 0, len(options.Conversations))
 			for _, conversationID := range options.Conversations {
-				placeholders = append(placeholders, "?")
 				args = append(args, conversationID)
 			}
-			conditions = append(conditions, "conversation_id IN ("+strings.Join(placeholders, ",")+")")
+			conditions = append(conditions, "conversation_id IN ("+sqlitedb.InPlaceholders(len(options.Conversations))+")")
 		}
 	}
 	if !options.From.IsZero() {
 		conditions = append(conditions, "timestamp >= ?")
-		args = append(args, options.From.Format(blockedLogTimeLayout))
+		args = append(args, options.From.Format(auditTimeLayout))
 	}
 	if !options.To.IsZero() {
 		conditions = append(conditions, "timestamp <= ?")
-		args = append(args, options.To.Format(blockedLogTimeLayout))
+		args = append(args, options.To.Format(auditTimeLayout))
 	}
 	if len(conditions) == 0 {
 		return "", args
@@ -283,11 +278,11 @@ func scanBlockedLog(scanner sqlitedb.Scanner) (BlockedLog, error) {
 		}
 	}
 	var err error
-	entry.Timestamp, err = time.Parse(blockedLogTimeLayout, timestamp)
+	entry.Timestamp, err = time.Parse(auditTimeLayout, timestamp)
 	if err != nil {
 		return BlockedLog{}, fmt.Errorf("解析拦截时间失败: %w", err)
 	}
-	entry.CreatedAt, err = time.Parse(blockedLogTimeLayout, createdAt)
+	entry.CreatedAt, err = time.Parse(auditTimeLayout, createdAt)
 	if err != nil {
 		return BlockedLog{}, fmt.Errorf("解析创建时间失败: %w", err)
 	}

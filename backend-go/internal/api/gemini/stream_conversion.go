@@ -18,7 +18,7 @@ func streamConvertedToGemini(c *gin.Context, resp *http.Response, protocol strin
 	}
 	reader := codec.NewSSEEventReader(c.Request.Context(), resp.Body)
 	for !converter.Terminated() {
-		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(c)); err != nil {
 			return converter.Usage(), err
 		}
 		if !reader.Scan() {

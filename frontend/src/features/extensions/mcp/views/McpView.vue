@@ -141,13 +141,6 @@
     </UiCard>
 
     <McpServerEditor :key="auth.generation" ref="editor" :servers="servers" :apply-draft="applyDraft" />
-    <ConfirmDialog
-      v-model="deleteDialog"
-      title="删除 MCP"
-      :message="`将删除「${deletingServer?.name || ''}」${deletingSource ? `（来源：${sourceLabels(deletingSource.sources)}）` : ''}。点击页面「保存」后，会从对应应用中移除配置并清理停用记录。`"
-      confirm-text="删除"
-      @confirm="deleteServer"
-    />
     <ConfirmDialog v-bind="confirmDialog" />
   </div>
 </template>
@@ -184,12 +177,7 @@ import {
   configForAgent,
   configKey
 } from '@/features/extensions/mcp/utils/mcpForm'
-import {
-  discoverRows,
-  sourceKey,
-  withDetectedConfigs,
-  type DiscoveredRow
-} from '@/features/extensions/mcp/utils/mcpDiscovery'
+import { discoverRows, sourceKey, withDetectedConfigs } from '@/features/extensions/mcp/utils/mcpDiscovery'
 import { buildMcpRows, filterMcpRows, mcpSearchItem, type McpTableRow } from '@/features/extensions/mcp/utils/mcpTable'
 import type { AgentResult, AgentStatus, DetectedMcpServer, McpAdoption, McpAgentKey, McpServer } from '@/types'
 import McpAgentStatus from '@/features/extensions/mcp/components/McpAgentStatus.vue'
@@ -216,11 +204,8 @@ const servers = ref<McpServer[]>([])
 const aiSelectedIds = ref<string[] | null>(null)
 const agentStatuses = ref<AgentStatus[]>([])
 const saveResults = ref<AgentResult[] | null>(null)
-const deleteDialog = ref(false)
-const deletingIndex = ref<number | null>(null)
 const search = ref<string | null>('')
 const detected = ref<DetectedMcpServer[]>([])
-const deletingSource = ref<DiscoveredRow | null>(null)
 const pendingChanges = ref<McpAdoption[]>([])
 const toggling = ref('')
 const toggleNotice = ref('')
@@ -230,10 +215,6 @@ const dirty = computed(
   () =>
     pendingChanges.value.length > 0 ||
     JSON.stringify(servers.value.map(toPayload)) !== JSON.stringify(baseline.value.map(toPayload))
-)
-const deletingServer = computed(
-  () =>
-    deletingSource.value?.server ?? (deletingIndex.value === null ? null : (servers.value[deletingIndex.value] ?? null))
 )
 
 const discoveredRows = computed(() => discoverRows(detected.value, baseline.value, servers.value, pendingChanges.value))
@@ -340,7 +321,7 @@ const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: bool
       revision.value = result.revision
       const outcome = result.agents.find(item => item.key === agent)
       if (!outcome?.ok)
-        saveError.value = `${outcome?.committed ? '目标配置已写入，但收尾失败：' : ''}${outcome?.error || '后端未确认应用配置写入结果'}；请刷新核对后再操作。`
+        saveError.value = `${outcome?.committed ? '目标配置已写入，但后续处理失败：' : ''}${outcome?.error || '未能确认应用配置写入结果'}；请刷新核对后再操作。`
       else toggleNotice.value = `${server.name} 已在 ${status.name} 中${enabled ? '启用' : '禁用'}`
       if (outcome?.ok) applyToggleToDrafts(target, agent, enabled)
       await refreshAfterToggle(signal, hadDrafts, previousNames, !!outcome?.ok)
@@ -483,23 +464,23 @@ const commitList = async () => {
 
 const confirmDelete = (row: McpTableRow) => {
   if (!editable.value || !row.server) return
-  deletingSource.value = row.discovery ?? null
-  deletingIndex.value = row.discovery ? null : row.index
-  deleteDialog.value = true
-}
-
-const deleteServer = () => {
-  try {
-    const server = deletingServer.value
-    if (!server) return
-    stageChanges(server, '', deletingSource.value?.sources)
-    if (deletingIndex.value !== null) servers.value.splice(deletingIndex.value, 1)
-    deletingIndex.value = null
-    deletingSource.value = null
-    deleteDialog.value = false
-  } catch (error) {
-    saveError.value = error instanceof Error ? error.message : '删除 MCP 草稿失败'
-  }
+  const source = row.discovery ?? null
+  const index = row.discovery ? null : row.index
+  const server = source?.server ?? (index === null ? null : (servers.value[index] ?? null))
+  if (!server) return
+  askConfirm({
+    title: '删除 MCP',
+    message: `将删除「${server.name || ''}」${source ? `（来源：${sourceLabels(source.sources)}）` : ''}。点击页面「保存」后，会从对应应用中移除配置并清理停用记录。`,
+    confirmText: '删除',
+    action: () => {
+      try {
+        stageChanges(server, '', source?.sources)
+        if (index !== null) servers.value.splice(index, 1)
+      } catch (error) {
+        saveError.value = apiErrorText(error, '删除 MCP 草稿失败')
+      }
+    }
+  })
 }
 
 onMounted(loadList)
@@ -522,8 +503,6 @@ watch(
     loadError.value = ''
     saveError.value = ''
     toggleNotice.value = ''
-    deleteDialog.value = false
-    deletingSource.value = null
     cancelConfirm()
   }
 )

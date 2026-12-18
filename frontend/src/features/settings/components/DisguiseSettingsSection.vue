@@ -283,5 +283,3 @@ function fillLatestVersion(
   if (value) versions[version] = value
 }
 </script>
-
-<style scoped src="@/features/settings/styles/settings.css"></style>

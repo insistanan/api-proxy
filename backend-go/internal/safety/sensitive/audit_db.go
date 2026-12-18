@@ -9,6 +9,9 @@ import (
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
+// auditTimeLayout 是内容安全各 SQLite 表的统一纳秒级 RFC3339 时间格式。
+const auditTimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
 // auditDB lets each store close its own handle without closing a borrowed connection.
 type auditDB struct {
 	db        *sql.DB
@@ -34,6 +37,13 @@ func (a *auditDB) isOpen() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.db != nil && !a.closed
+}
+
+func (a *auditDB) ensureOpen(closedErr error) error {
+	if a == nil || !a.isOpen() {
+		return closedErr
+	}
+	return nil
 }
 
 type auditTextField struct{ name, failure string }

@@ -1,4 +1,5 @@
 import type { ApiTab } from '@/types/channel'
+import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
 export const specialTestDefaults = {
   images: '画一只坐在窗边晒太阳的橘猫，水彩插画，柔和的暖色光线，无文字。',
@@ -23,11 +24,8 @@ function objectOf(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 function parseObject(text: string, name: string): Record<string, unknown> {
-  try {
-    return objectOf(JSON.parse(text))
-  } catch (error) {
-    throw new Error(`${name}必须是有效的 JSON 对象：${error instanceof Error ? error.message : String(error)}`)
-  }
+  if (!text.trim()) throw new Error(`${name}必须是有效的 JSON 对象`)
+  return parseJSONObject(text, name)
 }
 export function decisionCriteria(options: SpecialTestOptions): Record<string, string> {
   const criteria = parseObject(options.decisionCriteria ?? defaultDecisionCriteria, '决策选项')

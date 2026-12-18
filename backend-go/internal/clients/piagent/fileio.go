@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // ErrLocked 表示 pi-agent（proper-lockfile）正持有目标文件锁。
@@ -178,12 +179,5 @@ func WriteFileAtomic(path string, data []byte, sensitive bool, backupDir string,
 
 // MarshalIndent 以两空格缩进序列化 JSON，并保证以换行结尾。
 func MarshalIndent(root map[string]json.RawMessage) ([]byte, error) {
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(root); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return codec.MarshalJSONIndentNoEscape(root, "", "  ")
 }

@@ -74,8 +74,10 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { LocalAgent, HistorySource } from '@/types/agent-history'
 import ConversationsView from '@/features/observability/views/ConversationsView.vue'
 import LocalHistoryPanel, {
@@ -139,13 +141,12 @@ const countedTabs = computed(() =>
   }))
 )
 
-let request: AbortController | undefined
-let debounce: ReturnType<typeof setTimeout> | undefined
+const localReads = useLatestLoad(searching)
+const debouncedSearch = useDebouncedAction(() => searchLocal(), 350)
 
 watch(tab, () => {
-  request?.abort()
-  clearTimeout(debounce)
-  searching.value = false
+  localReads.invalidate()
+  debouncedSearch.cancel()
 })
 
 function submitUnifiedSearch() {
@@ -155,42 +156,37 @@ function submitUnifiedSearch() {
 }
 
 async function searchLocal(selectFirst = true) {
-  clearTimeout(debounce)
-  request?.abort()
+  debouncedSearch.cancel()
   const text = localQuery.value.trim()
   if (!text) {
     clearLocalResults()
     return
   }
-  const active = new AbortController()
-  request = active
-  searching.value = true
   error.value = ''
-  try {
-    const result = await localHistory.list('', active.signal, { query: text, limit: 1 })
-    if (active.signal.aborted) return
-    counts.value = result.counts
-    sourceProblems.value = result.sources.filter(source => source.errorCount || source.errors.length)
-    appliedQuery.value = text
-    if (selectFirst) {
-      tab.value =
-        tabs.find(item => item.value !== 'gateway' && (result.counts[item.value as LocalAgent] ?? 0) > 0)?.value ??
-        'claude'
+  return localReads.run(
+    signal => localHistory.list('', signal, { query: text, limit: 1 }),
+    result => {
+      counts.value = result.counts
+      sourceProblems.value = result.sources.filter(source => source.errorCount || source.errors.length)
+      appliedQuery.value = text
+      if (selectFirst) {
+        tab.value =
+          tabs.find(item => item.value !== 'gateway' && (result.counts[item.value as LocalAgent] ?? 0) > 0)?.value ??
+          'claude'
+      }
+    },
+    cause => {
+      error.value = apiErrorText(cause)
     }
-  } catch (cause) {
-    if (!active.signal.aborted) error.value = apiErrorText(cause)
-  } finally {
-    if (request === active) searching.value = false
-  }
+  )
 }
 
 function clearLocalResults() {
-  clearTimeout(debounce)
-  request?.abort()
+  debouncedSearch.cancel()
+  localReads.invalidate()
   appliedQuery.value = ''
   counts.value = {}
   sourceProblems.value = []
-  searching.value = false
   error.value = ''
 }
 
@@ -205,15 +201,12 @@ function refreshSearch() {
 
 watch(localQuery, () => {
   if (searchScope.value !== 'local') return
-  request?.abort()
+  localReads.invalidate()
   if (!query.value.trim()) {
     clearLocalResults()
     return
   }
-  clearTimeout(debounce)
-  debounce = setTimeout(() => {
-    void searchLocal()
-  }, 350)
+  debouncedSearch.schedule()
 })
 watch(
   () => auth.requestSignal,
@@ -224,8 +217,4 @@ watch(
     clearLocalResults()
   }
 )
-onUnmounted(() => {
-  clearTimeout(debounce)
-  request?.abort()
-})
 </script>

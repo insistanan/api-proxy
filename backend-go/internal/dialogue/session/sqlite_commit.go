@@ -120,7 +120,7 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, write historyWr
 			}
 			committed.ID = id
 			_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions(id,conversation_id,messages_json,history_format,message_count,last_response_id,created_at,last_access_at,total_tokens,has_vision_content,version,parent_id,prefix_count,head_hash,history_hash) VALUES (?,?,'[]',?,?,?,?,?,?,?,?,?,?,?,?)`,
-				id, next.ConversationID, historyFormatItems, len(next.Messages), next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version, parentID, prefix, headHash, historyHash)
+				id, next.ConversationID, historyFormatItems, len(next.Messages), next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, sqlitedb.BoolToInt(next.HasVisionContent), next.Version, parentID, prefix, headHash, historyHash)
 			if err != nil {
 				return err
 			}
@@ -133,7 +133,7 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, write historyWr
 	if sameVersion {
 		_, err := tx.ExecContext(ctx, `UPDATE response_sessions SET conversation_id=?,messages_json='[]',history_format=?,message_count=?,last_response_id=?,last_access_at=?,total_tokens=?,has_vision_content=?,version=?,parent_id=?,prefix_count=?,head_hash=?,history_hash=? WHERE id=?`,
 			next.ConversationID, historyFormatItems, len(next.Messages), next.LastResponseID, next.LastAccessAt.Unix(), next.TotalTokens,
-			boolToInt(next.HasVisionContent), next.Version, parentID, prefix, headHash, historyHash, committed.ID)
+			sqlitedb.BoolToInt(next.HasVisionContent), next.Version, parentID, prefix, headHash, historyHash, committed.ID)
 		if err != nil {
 			return err
 		}

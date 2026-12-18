@@ -95,10 +95,6 @@ export function prepareShare(prompts: SharedPrompt[]) {
   return { json, encode: () => encodePackage(json) }
 }
 
-export function encodeShare(prompts: SharedPrompt[]): Promise<string> {
-  return prepareShare(prompts).encode()
-}
-
 async function encodePackage(json: string): Promise<string> {
   if (!globalThis.CompressionStream) throw new Error('此浏览器不支持压缩分享码，请使用下载文件')
   const compressed = await readBounded(new Blob([json]).stream().pipeThrough(new globalThis.CompressionStream('gzip')))

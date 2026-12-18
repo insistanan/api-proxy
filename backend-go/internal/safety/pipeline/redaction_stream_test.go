@@ -34,7 +34,7 @@ func TestToolDelivery_LargeOutputWaitsForReviewAndPreservesOrder(t *testing.T) {
 			settings.SensitiveInfo.Enabled = true
 			tool := &streamToolArgumentState{name: "lookup", scanned: true}
 			attached := &attachedHookPipeline{
-				pipeline: NewPipeline(), stream: sensitive.NewStreamCmdScanner(nil),
+				pipeline:       NewPipeline(),
 				responsePolicy: &responseSafetySnapshot{settings: settings},
 				toolArgs:       map[string]*streamToolArgumentState{"messages.content_block.0": tool},
 			}
@@ -64,7 +64,7 @@ func TestToolDelivery_LargeOutputWaitsForReviewAndPreservesOrder(t *testing.T) {
 
 func TestRestoreAttachedSSEEventAcrossChunksAndFlushesIncompletePrefix(t *testing.T) {
 	c := &RequestBinding{Ctx: t.Context()}
-	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
+	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), responsePolicy: &responseSafetySnapshot{}}
 	c.Set(contentSafetyPipelineKey, attached)
 	original := "18012345523"
 	placeholder, err := attached.vault.Mask(original, []sensitive.RedactionMatch{{
@@ -111,7 +111,7 @@ func TestRestoreAttachedSSEEventAcrossChunksAndFlushesIncompletePrefix(t *testin
 
 func TestRestoreAttachedSSEEventIsolatesParallelToolCallStreams(t *testing.T) {
 	c := &RequestBinding{Ctx: t.Context()}
-	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
+	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), responsePolicy: &responseSafetySnapshot{}}
 	c.Set(contentSafetyPipelineKey, attached)
 
 	firstOriginal := "first-secret-value"
@@ -155,7 +155,7 @@ func TestRestoreAttachedSSEEventIsolatesParallelToolCallStreams(t *testing.T) {
 
 func TestResetAttachedStreamRestorationKeepsVaultAndDropsAttemptFragments(t *testing.T) {
 	c := &RequestBinding{Ctx: t.Context()}
-	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
+	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), responsePolicy: &responseSafetySnapshot{}}
 	c.Set(contentSafetyPipelineKey, attached)
 	original := "retry-secret-value"
 	placeholder := maskTestValue(t, attached.vault, "SECRET", original)
@@ -180,7 +180,7 @@ func TestResetAttachedStreamRestorationKeepsVaultAndDropsAttemptFragments(t *tes
 
 func TestRestoreAttachedResponseBodyRestoresJSONAndPlainErrorBodies(t *testing.T) {
 	c := &RequestBinding{Ctx: t.Context()}
-	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
+	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), responsePolicy: &responseSafetySnapshot{}}
 	c.Set(contentSafetyPipelineKey, attached)
 	original := "upstream-secret-value"
 	placeholder := maskTestValue(t, attached.vault, "SECRET", original)
@@ -326,7 +326,7 @@ func TestRestorationKeepsLogicalChoiceWhenArrayPositionChanges(t *testing.T) {
 	vault := sensitive.NewVault()
 	placeholder := maskTestValue(t, vault, "TEST", "original-value")
 	c := &RequestBinding{Ctx: t.Context()}
-	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: vault, stream: sensitive.NewStreamCmdScanner(nil)}
+	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: vault, responsePolicy: &responseSafetySnapshot{}}
 	c.Set(contentSafetyPipelineKey, attached)
 	defer ClearAttachedSensitiveData(c)
 	split := len(placeholder) / 2

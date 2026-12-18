@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/infra/config"
@@ -79,7 +78,7 @@ func MigrateSkillsDir(oldDir, newDir string) (bool, func() error, error) {
 
 func isNestedPath(parent, child string) bool {
 	rel, err := filepath.Rel(parent, child)
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 func copyDirRecursive(src, dst string) error {
 	return filepath.WalkDir(src, func(current string, entry fs.DirEntry, walkErr error) error {

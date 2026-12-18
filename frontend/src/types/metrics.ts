@@ -2,22 +2,6 @@
 
 import type { LogAPIType } from '@/types/logs'
 
-// 历史数据点（用于时间序列图表）
-export interface HistoryDataPoint {
-  timestamp: string
-  requestCount: number
-  successCount: number
-  failureCount: number
-  successRate: number
-}
-
-// 渠道历史指标响应
-export interface MetricsHistoryResponse {
-  channelIndex: number
-  channelName: string
-  dataPoints: HistoryDataPoint[]
-}
-
 // Key 级别历史数据点（包含 Token 数据）
 export interface KeyHistoryDataPoint {
   timestamp: string
@@ -165,12 +149,6 @@ export interface RequestStatsDrill {
   errorType?: string
   upstream?: string
   keyMask?: string
-}
-
-// 全局统计响应
-export interface GlobalStatsHistoryResponse {
-  dataPoints: GlobalHistoryDataPoint[]
-  summary: GlobalStatsSummary
 }
 
 // ============== 渠道实时活跃度类型 ==============

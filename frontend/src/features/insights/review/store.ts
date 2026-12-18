@@ -219,7 +219,6 @@ export const useInsightsReviewStore = defineStore('insights-review', () => {
     cursor,
     search,
     filter,
-    selectedKey,
     loading,
     detailLoading,
     error,

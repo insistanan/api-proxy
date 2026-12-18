@@ -217,7 +217,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ApiError } from '@/shared/services/http'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -295,13 +295,12 @@ const overviewTokens = computed(() =>
 )
 const totalTrees = computed(() => countTrees(world.value?.counts ?? {}))
 const rows = computed(() => (detail.value ? reportRows(detail.value) : []))
-const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 async function go(value: Tab) {
   try {
     await router.push({ path: '/usage-journal', query: value === 'overview' ? {} : { tab: value } })
   } catch (cause) {
-    error.value = message(cause)
+    error.value = apiErrorText(cause)
   }
 }
 async function moveTab(event: KeyboardEvent) {
@@ -322,7 +321,7 @@ async function loadForest() {
   try {
     await forest.load()
   } catch (cause) {
-    forestError.value = `森林读取失败：${message(cause)}`
+    forestError.value = `森林读取失败：${apiErrorText(cause)}`
   }
 }
 async function refresh(targetYear = year.value || undefined, date = detail.value?.date) {
@@ -333,7 +332,7 @@ async function refresh(targetYear = year.value || undefined, date = detail.value
     await journal.load(targetYear, date)
     ticketDate.value = ''
   } catch (cause) {
-    error.value = message(cause)
+    error.value = apiErrorText(cause)
   }
   if (status.value?.enabledAt) {
     forestError.value = ''
@@ -356,7 +355,7 @@ async function enable() {
     await journal.enable(journalTimeZone)
     await loadForest()
   } catch (cause) {
-    error.value = message(cause)
+    error.value = apiErrorText(cause)
   } finally {
     loading.value = false
   }
@@ -379,14 +378,14 @@ async function openTicket(date: string) {
     await journal.select(date)
     ticketReady.value = true
   } catch (cause) {
-    ticketError.value = message(cause)
+    ticketError.value = apiErrorText(cause)
     ticketLoading.value = false
     return
   }
   try {
     growth.value = await forestApi.day(date)
   } catch (cause) {
-    growthError.value = `森林记录读取失败：${message(cause)}`
+    growthError.value = `森林记录读取失败：${apiErrorText(cause)}`
   } finally {
     ticketLoading.value = false
   }
@@ -398,7 +397,7 @@ async function download() {
   try {
     await exportTicket(detail.value)
   } catch (cause) {
-    ticketError.value = message(cause)
+    ticketError.value = apiErrorText(cause)
   } finally {
     exporting.value = false
   }
@@ -424,10 +423,10 @@ async function closeEvent(value: boolean) {
     try {
       await forest.refreshTimer()
     } catch (cause) {
-      forestError.value = `计时状态读取失败：${message(cause)}`
+      forestError.value = `计时状态读取失败：${apiErrorText(cause)}`
     }
   } catch (cause) {
-    eventError.value = message(cause)
+    eventError.value = apiErrorText(cause)
   }
 }
 let eventRevision = 0
@@ -454,7 +453,7 @@ watch(
     } catch (cause) {
       if (revision === eventRevision) {
         if (readingEvent && cause instanceof ApiError && cause.status === 404) await closeEvent(false)
-        else eventError.value = message(cause)
+        else eventError.value = apiErrorText(cause)
       }
     } finally {
       if (revision === eventRevision) eventLoading.value = false

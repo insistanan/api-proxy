@@ -16,6 +16,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 const maxReferenceBytes = 256 << 20
@@ -30,7 +31,7 @@ func readReferenceFile(path string) ([]byte, error) {
 }
 
 func readReferenceBytes(reader io.Reader, limit int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	data, err := utils.ReadAllWithLimit(reader, -1, limit)
 	if err != nil {
 		return nil, err
 	}

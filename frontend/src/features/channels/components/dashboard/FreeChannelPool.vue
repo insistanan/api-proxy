@@ -369,17 +369,7 @@ onMounted(() => {
   @apply [flex:none] ml-1;
 }
 [data-surface='antique'] .free-pool-header {
-  --foreground: #f3e7d2;
-  --muted-foreground: #dfcbb0;
-  --primary: #ebca96;
-  --primary-foreground: #38252c;
-  --border: #b48f5680;
   --muted: #ffffff1f;
-  --control-surface: color-mix(in srgb, #291a1e 72%, transparent);
-  --control-muted-surface: color-mix(in srgb, #291a1e 62%, transparent);
-  color: var(--foreground);
-  background-color: var(--antique-band, #49373a);
-  background-image: var(--paper-grain);
 }
 [data-surface='antique'] .free-pool-actions :deep(.ui-button[data-variant='outlined']) {
   border-color: color-mix(in srgb, var(--primary) 65%, transparent);

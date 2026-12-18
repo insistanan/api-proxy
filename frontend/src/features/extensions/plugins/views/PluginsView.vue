@@ -407,7 +407,7 @@ function operate(operation: 'install' | 'update' | 'remove' | 'toggle', entry: P
     if (operation === 'install' || operation === 'update')
       messages.push('原生包管理器可能下载依赖并运行包声明的安装步骤。')
     if (operation === 'remove')
-      messages.push('确认后由客户端移除。依赖该插件的功能可能不可用；本页面不会另外清理插件私有数据。')
+      messages.push('确认后由客户端移除。依赖该插件的功能可能不可用，插件的本地私有数据不会一并清理。')
   }
   if (operation === 'remove' && entry.distribution === 'runtime')
     messages.push('这是 OpenAI 运行时插件，移除可能影响对应的文档、表格或其他能力。若只是暂时不用，可以先停用。')

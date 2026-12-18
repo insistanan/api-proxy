@@ -14,13 +14,13 @@ import (
 // onSetupSuccess 可选回调在密钥初始化提交成功后触发（如同步本机内置技能连接文件）。
 func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig, onSetupSuccess ...func()) {
 	r.GET("/api/auth/status", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		current := env.Current()
 		accessRequired, loginRequired := current.ProxyAccessKey == "", current.ProxyLoginKey == ""
 		c.JSON(http.StatusOK, gin.H{"setupRequired": accessRequired || loginRequired, "accessKeyRequired": accessRequired, "loginKeyRequired": loginRequired})
 	})
 	r.POST("/api/auth/setup", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 		var input struct {
 			AccessKey string `json:"accessKey"`

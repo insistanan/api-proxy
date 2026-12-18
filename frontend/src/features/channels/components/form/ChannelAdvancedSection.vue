@@ -122,5 +122,3 @@ const advancedSummary = computed(() => {
   return items.length ? items.join(' · ') : '未开启高级选项；可填写官网和备注。'
 })
 </script>
-
-<style scoped src="@/features/channels/styles/channel-modal.css"></style>

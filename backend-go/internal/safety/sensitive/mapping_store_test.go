@@ -150,7 +150,7 @@ func TestScopedVault_ExpiredGrantInvalidatesWarmSnapshot(t *testing.T) {
 	require.Equal(t, token, active.MaskKnown(text))
 
 	// 回拨一条映射的访问时间触发授权修订变化，避免依赖实际时钟等待过期。
-	expired := time.Now().UTC().Add(-mappingTTL - time.Hour).Format(mappingTimeLayout)
+	expired := time.Now().UTC().Add(-mappingTTL - time.Hour).Format(auditTimeLayout)
 	_, err = store.db.ExecContext(ctx, `UPDATE redaction_mappings SET last_access = ? WHERE placeholder = ?`, expired, token)
 	require.NoError(t, err)
 	lookup, err := store.LookupRevealRefContext(ctx, token)

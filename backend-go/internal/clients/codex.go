@@ -20,6 +20,7 @@ import (
 
 	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/clients/piagent"
 )
 
 const codexAPIKeyField = "OPENAI_API_KEY"
@@ -136,7 +137,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 		ActiveProvider:       strings.TrimSpace(config.ModelProvider),
 		SelectedProvider:     selectedProvider,
 		Providers:            providers,
-		APIKeyMasked:         maskOpenCodeSecret(apiKey),
+		APIKeyMasked:         piagent.MaskSecret(apiKey),
 		APIKeyPresent:        strings.TrimSpace(apiKey) != "",
 		Model:                strings.TrimSpace(config.Model),
 		ModelCatalogJSON:     strings.TrimSpace(config.ModelCatalogJSON),

@@ -7,12 +7,14 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/insights"
 )
 
 func clearHandler(store *insights.Store, chat bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		var body struct {
 			Confirm string `json:"confirm"`
 		}

@@ -471,5 +471,3 @@ const identitySummary = computed(() => {
   return [identity ? `身份：${identity}` : undefined, proxy ? `代理：${proxy}` : undefined].filter(Boolean).join(' · ')
 })
 </script>
-
-<style scoped src="@/features/channels/styles/channel-modal.css"></style>

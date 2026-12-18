@@ -388,18 +388,15 @@ func (s *SQLiteStore) DeleteRecordsByMetricsKeys(metricsKeys []string, apiType s
 		}
 		batch := metricsKeys[i:end]
 
-		// 构建 IN 子句的占位符
-		placeholders := make([]string, len(batch))
 		args := make([]interface{}, 0, len(batch)+1)
-		args = append(args, apiType) // 第一个参数是 api_type
-		for j, key := range batch {
-			placeholders[j] = "?"
+		args = append(args, apiType)
+		for _, key := range batch {
 			args = append(args, key)
 		}
 
 		query := fmt.Sprintf(
 			"DELETE FROM request_records WHERE api_type = ? AND metrics_key IN (%s)",
-			strings.Join(placeholders, ","),
+			sqlitedb.InPlaceholders(len(batch)),
 		)
 
 		result, err := tx.ExecContext(ctx, query, args...)

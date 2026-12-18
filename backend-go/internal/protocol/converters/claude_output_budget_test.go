@@ -34,9 +34,9 @@ func TestResponsesClaudeBudget_InvalidChannelBudget(t *testing.T) {
 	for _, value := range []string{"0", "-1", "1.5", "null", "true", `"8192"`, "{}", "9223372036854775808"} {
 		t.Run(value, func(t *testing.T) {
 			upstream := &conversion.ConversionOptions{ExtraParams: map[string]string{"max_tokens": value}}
-			_, err := (&ClaudeConverter{Upstream: upstream}).ToProviderRequest(nil, &types.ResponsesRequest{
+			_, err := ResponsesToClaudeRequest(nil, &types.ResponsesRequest{
 				Model: "deepseek", Input: "hello", MaxOutputTokens: 4096,
-			})
+			}, upstream)
 			var invalid *conversion.OptionsError
 			require.ErrorAs(t, err, &invalid, "非法渠道预算应明确报配置错误")
 		})
@@ -56,9 +56,9 @@ func TestClaudeOutputBudget_DefaultAndExplicit(t *testing.T) {
 		{"precedence", 2048, 4096, 2048},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := (&ClaudeConverter{}).ToProviderRequest(nil, &types.ResponsesRequest{
+			result, err := ResponsesToClaudeRequest(nil, &types.ResponsesRequest{
 				Model: "deepseek", Input: "hello", MaxOutputTokens: tc.output, MaxTokens: tc.legacy,
-			})
+			}, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, result.(map[string]interface{})["max_tokens"])
 		})
@@ -110,10 +110,9 @@ func TestResponsesClaudeBudget_InvalidClientBudgetRemainsExplicit(t *testing.T) 
 
 func BenchmarkResponsesClaudeBudget(b *testing.B) {
 	req := &types.ResponsesRequest{Model: "deepseek", Input: "hello", MaxOutputTokens: 8192}
-	converter := &ClaudeConverter{}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := converter.ToProviderRequest(nil, req); err != nil {
+		if _, err := ResponsesToClaudeRequest(nil, req, nil); err != nil {
 			b.Fatal(err)
 		}
 	}

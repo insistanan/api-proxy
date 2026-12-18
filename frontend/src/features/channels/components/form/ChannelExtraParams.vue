@@ -56,5 +56,3 @@ const add = () => (props.images ? props.editor.addImagesExtraParam : props.edito
 const remove = (index: number) =>
   (props.images ? props.editor.removeImagesExtraParam : props.editor.removeExtraParam)(index)
 </script>
-
-<style scoped src="@/features/channels/styles/channel-modal.css"></style>

@@ -77,5 +77,3 @@ const orderItems: Array<{ title: string; value: ConversationOrderMode }> = [
   { title: '按状态', value: 'status' }
 ]
 </script>
-
-<style scoped src="@/features/observability/styles/conversations.css"></style>

@@ -484,11 +484,9 @@ func (s *Store) adjustLifecycleStatus(summary *SystemLogSummary, rows []trafficR
 }
 
 func sqlInPlaceholders(values []string) (string, []any) {
-	placeholders := make([]string, 0, len(values))
-	args := make([]any, 0, len(values))
-	for _, value := range values {
-		placeholders = append(placeholders, "?")
-		args = append(args, value)
+	args := make([]any, len(values))
+	for i, value := range values {
+		args[i] = value
 	}
-	return strings.Join(placeholders, ","), args
+	return sqlitedb.InPlaceholders(len(values)), args
 }

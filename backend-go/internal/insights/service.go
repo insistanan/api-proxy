@@ -159,12 +159,7 @@ func (s *Service) loop(ctx context.Context, wake <-chan struct{}, name string, r
 		if err := run(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("[Insights] %s处理失败: %v", name, err)
 		}
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
+		timer.Stop()
 		timer.Reset(time.Duration(s.schedule().InsightsPollSeconds) * time.Second)
 		select {
 		case <-ctx.Done():

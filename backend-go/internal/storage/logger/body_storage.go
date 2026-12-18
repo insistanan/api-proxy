@@ -72,7 +72,7 @@ type cachedDeltaBase struct {
 }
 
 func (s *Store) rememberDeltaBaseLocked(requestID, hash, body string) {
-	if s == nil || requestID == "" || hash == "" || len(body) < minDeltaBaseBytes || len(body) > 1<<20 {
+	if requestID == "" || hash == "" || len(body) < minDeltaBaseBytes || len(body) > 1<<20 {
 		return
 	}
 	for i := range s.deltaBases {
@@ -106,7 +106,7 @@ func (s *Store) evictDeltaBasesLocked() {
 }
 
 func (s *Store) lookupDeltaBaseLocked(requestID string) (string, string, bool) {
-	if s == nil || requestID == "" {
+	if requestID == "" {
 		return "", "", false
 	}
 	for i := len(s.deltaBases) - 1; i >= 0; i-- {
@@ -125,9 +125,6 @@ func (s *Store) lookupDeltaBaseLocked(requestID string) (string, string, bool) {
 }
 
 func (s *Store) clearDeltaBases() {
-	if s == nil {
-		return
-	}
 	s.mu.Lock()
 	s.clearDeltaBasesLocked()
 	s.mu.Unlock()
@@ -140,9 +137,6 @@ func (s *Store) clearDeltaBasesLocked() {
 }
 
 func (s *Store) hasDeltaBases() bool {
-	if s == nil {
-		return false
-	}
 	s.mu.Lock()
 	has := len(s.deltaBases) > 0
 	s.mu.Unlock()

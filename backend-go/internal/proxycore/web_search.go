@@ -17,6 +17,7 @@ import (
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/search"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -116,7 +117,7 @@ func searchResponse(resp *http.Response, q search.Query, c config.SearchChannel,
 		return nil, &SearchFailure{502, "upstream_error", fmt.Sprintf("搜索服务返回 HTTP %d", resp.StatusCode)}
 	}
 	const maxBytes = 8 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	data, err := utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maxBytes)
 	if err != nil {
 		return nil, searchFailure(resp.Request.Context(), err, "读取搜索服务响应")
 	}

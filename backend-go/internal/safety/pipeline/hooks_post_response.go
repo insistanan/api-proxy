@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -256,14 +257,7 @@ func collectResponseToolCommands(value interface{}, vault *sensitive.Vault, scan
 }
 
 func sortedMapKeys(value map[string]interface{}) []string {
-	keys := make([]string, 0, len(value))
-	for key := range value {
-		keys = append(keys, key)
-	}
-	if len(keys) > 1 {
-		sort.Strings(keys)
-	}
-	return keys
+	return slices.Sorted(maps.Keys(value))
 }
 
 func dangerousCommandError(match sensitive.CommandMatch) *ContentSafetyError {

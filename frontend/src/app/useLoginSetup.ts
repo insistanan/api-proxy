@@ -78,7 +78,7 @@ export function useLoginSetup() {
         resetFields()
         await refreshStatus()
         throw new Error(
-          error.committed ? '密码已写入，但持久化收尾失败。请使用浏览器密码登录，不要重复设置。' : error.message
+          error.committed ? '密码已写入，但后续处理失败。请尝试使用新密码登录，请勿重复设置。' : error.message
         )
       }
       if (error instanceof ApiError && error.status === 401)

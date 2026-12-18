@@ -150,7 +150,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 	defer r.attachUsageFallback(&usage, &resultErr)
 
 	for {
-		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(r.in.GinCtx)); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(r.in.GinCtx)); err != nil {
 			return nil, err
 		}
 
@@ -161,7 +161,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 		if skip {
 			continue
 		}
-		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(r.in.GinCtx)); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(r.in.GinCtx)); err != nil {
 			return nil, err
 		}
 		r.collectReportedUsage(line)
@@ -386,7 +386,7 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 			common.RequestState(r.in.GinCtx).PreviousIDDropped) {
 		eventToSend = clearResponsesPreviousIDsFromCompletedEvent(eventToSend)
 	}
-	safety := common.SafetyContext(r.in.GinCtx)
+	safety := common.ProxyContext(r.in.GinCtx)
 	return pipeline.InspectAttachedSSEEvent(safety, eventToSend, func(index int, data map[string]any) error {
 		fragments, err := responsesToolFragments(index, data)
 		if err != nil {

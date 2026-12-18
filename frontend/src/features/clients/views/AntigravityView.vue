@@ -83,6 +83,8 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import { fetchProxyBaseUrl } from '@/features/clients/composables/useProxyProtocolPick'
+import { apiErrorText } from '@/shared/services/http'
+import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
 const settingsText = ref('')
 const model = ref('')
@@ -93,11 +95,7 @@ const connecting = ref(false)
 const { showToast } = useToast()
 const { copyText } = useClipboard()
 
-function parseSettings(): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(settingsText.value)
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('配置必须是 JSON 对象')
-  return parsed as Record<string, unknown>
-}
+const parseSettings = () => parseJSONObject(settingsText.value, '配置')
 
 const editor = useClientConfig({
   read: clientConfigApi.getAntigravitySettings,
@@ -137,7 +135,7 @@ async function connectToProxy() {
       showToast('已填入地址，请核对 Gemini 配置并在终端启动区填写代理 API 密钥', 'success')
     },
     cause => {
-      showToast(cause instanceof Error ? cause.message : '连接本代理失败', 'error')
+      showToast(apiErrorText(cause, '连接本代理失败'), 'error')
     }
   )
 }

@@ -297,16 +297,6 @@ export interface PiAgentProvidersResponse {
   rawExists: boolean
 }
 
-export interface PiAgentCredential {
-  id: string
-  type: 'api_key' | 'oauth' | 'unknown'
-  keyMasked: string
-  keyPresent: boolean
-  hasOAuth: boolean
-  envMasked: Record<string, string>
-  hasEnvValues: boolean
-}
-
 export interface PiAgentModelSettings {
   defaultProvider: string
   defaultModel: string
@@ -317,15 +307,6 @@ export interface PiAgentModelSettings {
 export interface PiAgentModelSettingsResponse {
   revision: string
   settings: PiAgentModelSettings
-}
-
-export interface PiAgentBackup {
-  id: string
-  file: string
-  size: number
-  created: string
-  revision: string
-  sensitive: boolean
 }
 
 export interface PiAgentProbeResult {

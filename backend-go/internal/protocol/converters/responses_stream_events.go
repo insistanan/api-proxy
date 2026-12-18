@@ -308,7 +308,7 @@ func (s *responsesStreamState) captureUsage(usage gjson.Result) {
 		}
 		// 流式累积快照可能合法地出现 cached >= input（跨请求累积），此时保留原值
 		// 不做钳制归零；只在确定可减时走 tokenusage 的 subset 扣减。
-		if s.Usage.InputTokens > cachedTokens && usage.Get("cache_read_input_tokens").Exists() == false {
+		if s.Usage.InputTokens > cachedTokens && !usage.Get("cache_read_input_tokens").Exists() {
 			s.Usage.InputTokens = tokenusage.UncachedInputTokens(s.Usage.InputTokens, cachedTokens)
 		}
 	}

@@ -39,7 +39,7 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 	defer closeUpstream()
 
 	reader := codec.NewSSEEventReader(c.Request.Context(), resp.Body)
-	safety := common.SafetyContext(c)
+	safety := common.ProxyContext(c)
 	var streamUsage *types.Usage
 	completion := chatStreamCompletion{choices: make(map[int]bool)}
 

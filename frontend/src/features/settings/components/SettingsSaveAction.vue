@@ -19,5 +19,3 @@ import UiButton from '@/shared/ui/button/Button.vue'
 defineProps<{ type?: 'button' | 'submit'; loading: boolean; disabled: boolean }>()
 const emit = defineEmits<{ click: [event: MouseEvent] }>()
 </script>
-
-<style scoped src="@/features/settings/styles/settings.css"></style>

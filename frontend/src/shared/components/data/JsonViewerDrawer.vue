@@ -101,7 +101,7 @@
           size="small"
           class="m-3"
           @click="rawLimit += RAW_PAGE_CHARS"
-          >继续显示原文（剩余 {{ (formatted.text.length - rawLimit).toLocaleString() }} 字符）</UiButton
+          >继续显示原文（剩余 {{ formatNumber(formatted.text.length - rawLimit) }} 字符）</UiButton
         >
       </div>
     </aside>
@@ -130,7 +130,7 @@ import {
   jsonType,
   type JsonTreeRow
 } from '@/shared/utils/jsonViewer'
-import { formatBytes } from '@/shared/utils/format'
+import { formatBytes, formatNumber } from '@/shared/utils/format'
 
 const { isOpen, source, close } = useJsonViewerDrawer()
 const { copyText } = useClipboard()

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ApiError } from '@/shared/services/http'
 import { API_TABS } from '@/features/channels/services/channel-api'
 import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
+import { LATENCY_VALID_DURATION } from '@/features/channels/utils/channelMetricsFormat'
 import type {
   ApiTab,
   Channel,
@@ -26,7 +27,6 @@ const perTab = <T>(create: () => T) => Object.fromEntries(API_TABS.map(tab => [t
 const emptyChannels = (): ChannelsResponse => ({ channels: [], current: -1, loadBalance: 'failover' })
 const emptyDashboard = (): DashboardCache => ({ metrics: [], recentActivity: undefined })
 
-const LATENCY_VALID_DURATION = 5 * 60 * 1000 // 5 分钟有效期
 const ACTIVE_REFRESH_INTERVAL = 2000
 const IDLE_REFRESH_INTERVAL = 6000 // 与后端活跃度分段间隔一致
 
@@ -116,7 +116,7 @@ async function saveChannelWith(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : '未知错误'
-    const detail = err instanceof ApiError && err.committed ? '促销已写入，但收尾失败' : '促销设置失败'
+    const detail = err instanceof ApiError && err.committed ? '促销已保存，但后续处理失败' : '促销设置失败'
     return { ...result, warning: `${detail}: ${message}。渠道已创建，请勿重复添加` }
   }
 }

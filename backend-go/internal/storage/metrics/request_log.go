@@ -4,16 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"log"
 	"strings"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/availability"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/storage/logger"
 )
-
-const defaultRequestLogLimit = 50
 
 type RequestLogEntry struct {
 	AttemptLog
@@ -41,14 +39,6 @@ type RequestLogEntry struct {
 	UpstreamResponseModelConflict bool   `json:"upstreamResponseModelConflict,omitempty"`
 
 	Availability *availability.Sample `json:"availability,omitempty"`
-}
-
-type RequestLogListOptions struct {
-	APIType string
-	Limit   int
-	// From/To 为 unix 毫秒时间范围（0 表示不限制）；与 Limit 同时使用时返回区间内最近 Limit 条。
-	From int64
-	To   int64
 }
 
 type RequestLogStore struct {
@@ -104,27 +94,6 @@ func (s *RequestLogStore) Record(entry RequestLogEntry) {
 	}
 }
 
-// List 读取最近的流量日志。
-func (s *RequestLogStore) List(opts RequestLogListOptions) ([]RequestLogEntry, error) {
-	if s == nil || s.logStore == nil {
-		return nil, nil
-	}
-	limit := opts.Limit
-	if limit <= 0 || limit > defaultRequestLogLimit {
-		limit = defaultRequestLogLimit
-	}
-	payloads, err := s.logStore.QueryRequestLogs(context.Background(), logger.QueryOptions{
-		APIType: normalizeRequestLogAPIType(opts.APIType),
-		Limit:   limit,
-		From:    opts.From,
-		To:      opts.To,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return decodeRequestLogEntries(payloads), nil
-}
-
 func decodeRequestLogEntries(payloads []json.RawMessage) []RequestLogEntry {
 	entries := make([]RequestLogEntry, 0, len(payloads))
 	for _, payload := range payloads {
@@ -158,9 +127,6 @@ func (s *RequestLogStore) ListPage(ctx context.Context, opts logger.RequestLogPa
 		return nil, 0, err
 	}
 	return decodeRequestLogEntries(page.Payloads), page.Total, nil
-}
-
-func (s *RequestLogStore) Close() {
 }
 
 func normalizeRequestLogAPIType(value string) string {

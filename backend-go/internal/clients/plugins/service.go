@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -17,6 +16,7 @@ import (
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 type Service struct {
@@ -323,7 +323,7 @@ func (s *Service) fetch(ctx context.Context, address string, destination any) er
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("市场返回 HTTP %d", response.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 16<<20+1))
+	raw, err := utils.ReadAllWithLimit(response.Body, response.ContentLength, 16<<20)
 	if err != nil {
 		return err
 	}

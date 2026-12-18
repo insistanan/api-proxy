@@ -9,7 +9,7 @@ import (
 
 func GetSchedules(manager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		c.JSON(http.StatusOK, manager.GetScheduleConfig())
 	}
 }

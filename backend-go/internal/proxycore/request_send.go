@@ -13,6 +13,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logbody"
@@ -183,7 +184,7 @@ func logRequestDetails(req *http.Request, envCfg *config.EnvConfig, apiType stri
 				reader = copyReader
 			}
 			var err error
-			bodyBytes, err = io.ReadAll(io.LimitReader(reader, int64(policy.BodyLimit)+1))
+			bodyBytes, err = utils.ReadAllWithLimit(reader, -1, int64(policy.BodyLimit))
 			if req.GetBody != nil {
 				err = errors.Join(err, reader.Close())
 			} else {

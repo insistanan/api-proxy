@@ -10,6 +10,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/search"
@@ -35,7 +37,7 @@ func bind(c *gin.Context, v any) error {
 }
 
 func RegisterAdmin(group *gin.RouterGroup, cm *config.ConfigManager, logs *metrics.RequestLogStore) {
-	g := group.Group("/search", func(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() })
+	g := group.Group("/search", common.NoStore)
 	g.GET("/config", func(c *gin.Context) {
 		s := cm.GetSearchSettings()
 		c.JSON(200, settingsForm{s, s.Revision()})

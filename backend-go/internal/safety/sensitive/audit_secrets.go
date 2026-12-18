@@ -56,7 +56,7 @@ func (s *MappingStore) PutAuditSecret(ctx context.Context, original, typeTag str
 	}
 	digest := s.hmacAuditOriginal(original)
 	ref := s.buildAuditSecretRef(kind, digest)
-	now := time.Now().UTC().Format(mappingTimeLayout)
+	now := time.Now().UTC().Format(auditTimeLayout)
 
 	ioCtx, cancel := context.WithTimeout(ctx, mappingIOTimeout)
 	defer cancel()
@@ -105,7 +105,7 @@ func (s *MappingStore) lookupAuditSecret(ctx context.Context, ref string) (Mappi
 	now := time.Now().UTC()
 	row := s.db.QueryRowContext(ioCtx, `UPDATE audit_secret_refs SET last_access = ?
 		WHERE ref = ? AND last_access > ? RETURNING original_ct`,
-		now.Format(mappingTimeLayout), ref, now.Add(-mappingTTL).Format(mappingTimeLayout))
+		now.Format(auditTimeLayout), ref, now.Add(-mappingTTL).Format(auditTimeLayout))
 	var ciphertext []byte
 	if err := row.Scan(&ciphertext); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

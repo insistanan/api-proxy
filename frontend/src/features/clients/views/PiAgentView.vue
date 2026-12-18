@@ -505,7 +505,7 @@ const handleApiError = (error: unknown, fallback: string) => {
   notice.value = {
     visible: true,
     type: apiError?.committed ? 'warning' : 'error',
-    message: error instanceof Error ? apiErrorText(error) : fallback
+    message: apiErrorText(error, fallback)
   }
   return notice.value.message
 }

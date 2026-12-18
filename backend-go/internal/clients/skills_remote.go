@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"insistanan/api-proxy/internal/clients/skills"
 )
@@ -128,13 +129,13 @@ type remoteSkillFile struct {
 	relative string
 }
 
-// SearchSkills 对接 skills.sh 的公开搜索接口。搜索由后端发起，避免浏览器端的 CORS 和网络错误分散处理。
+// Search 对接 skills.sh 的公开搜索接口。搜索由后端发起，避免浏览器端的 CORS 和网络错误分散处理。
 func (s *SkillsAPI) Search(ctx context.Context, query string) (any, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, operationFailure("invalid", "搜索关键词不能为空", "")
 	}
-	if len([]rune(query)) > 100 {
+	if utf8.RuneCountInString(query) > 100 {
 		return nil, operationFailure("invalid", "搜索关键词不能超过 100 个字符", "")
 	}
 

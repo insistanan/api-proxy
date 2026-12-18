@@ -10,7 +10,7 @@ import (
 	"mime"
 	"net/textproto"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -287,14 +287,8 @@ func appendImagesMultipartParams(parts []codec.MultipartPart, extra map[string]i
 	if len(extra) == 0 {
 		return parts, false, nil
 	}
-	keys := make([]string, 0, len(extra))
-	for key := range extra {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
 	changed := false
-	for _, key := range keys {
+	for _, key := range slices.Sorted(maps.Keys(extra)) {
 		text, err := formatImagesExtraParamText(extra[key])
 		if err != nil {
 			return nil, false, err

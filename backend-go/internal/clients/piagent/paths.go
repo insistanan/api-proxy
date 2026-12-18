@@ -5,11 +5,12 @@
 package piagent
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
 // FileKind 标识 pi-agent 目录下的三种配置文件。
@@ -104,14 +105,12 @@ func dirWritable(dir string) (bool, error) {
 		// 不为状态探测创建配置目录；实际保存时再创建。
 		return false, nil
 	}
-	f, err := os.CreateTemp(dir, ".piagent-write-probe-*")
-	if err != nil {
+	createErr, cleanupErr := filetxn.ProbeDirWritable(dir, ".piagent-write-probe-*")
+	if createErr != nil {
 		return false, nil
 	}
-	closeErr := f.Close()
-	removeErr := os.Remove(f.Name())
-	if err := errors.Join(closeErr, removeErr); err != nil {
-		return false, fmt.Errorf("清理 pi-agent 写权限探针失败: %w", err)
+	if cleanupErr != nil {
+		return false, fmt.Errorf("清理 pi-agent 写权限探针失败: %w", cleanupErr)
 	}
 	return true, nil
 }

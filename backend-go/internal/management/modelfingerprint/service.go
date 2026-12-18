@@ -63,27 +63,21 @@ type Event struct {
 	Error      string          `json:"error,omitempty"`
 }
 
-type analyzer interface {
-	Analyze([]lmfpd.Output, bool) (*lmfpd.Analysis, error)
-	BuiltAt() string
-	DataSHA256() string
-}
-
 // DataDirectory 与其他运行数据一样，相对于启动工作目录保存。
 const DataDirectory = ".config/model-fingerprint"
 
 type Service struct {
 	cfg       *config.ConfigManager
 	loadGate  chan struct{}
-	detector  analyzer
+	detector  *cachedReference
 	refreshAt time.Time
-	load      func(context.Context) (analyzer, time.Time, error)
+	load      func(context.Context) (*cachedReference, time.Time, error)
 	now       func() time.Time
 }
 
 func New(cfg *config.ConfigManager) *Service {
 	return &Service{cfg: cfg, loadGate: make(chan struct{}, 1), now: time.Now,
-		load: func(ctx context.Context) (analyzer, time.Time, error) { return loadReference(ctx, cfg) }}
+		load: func(ctx context.Context) (*cachedReference, time.Time, error) { return loadReference(ctx, cfg) }}
 }
 
 func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
@@ -171,7 +165,7 @@ func (s *Service) restoreTarget(previous *Target) (*Target, error) {
 	return target, nil
 }
 
-func (s *Service) reference(ctx context.Context) (analyzer, error) {
+func (s *Service) reference(ctx context.Context) (*cachedReference, error) {
 	select {
 	case s.loadGate <- struct{}{}:
 		defer func() { <-s.loadGate }()
@@ -290,7 +284,7 @@ func sampleOutputs(samples []Sample) []lmfpd.Output {
 	return outputs
 }
 
-func emitAnalysis(ctx context.Context, detector analyzer, samples []Sample, emit func(Event)) {
+func emitAnalysis(ctx context.Context, detector *cachedReference, samples []Sample, emit func(Event)) {
 	if ctx.Err() != nil {
 		return
 	}

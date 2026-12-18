@@ -143,6 +143,7 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { apiErrorText } from '@/shared/services/http'
 import type { ForestPoint, ForestTree } from '@/types/forest'
 import { formatNumber } from '@/shared/utils/format'
 import { countTrees } from '@/features/usage-journal/presentation'
@@ -197,7 +198,6 @@ const preview = computed(() =>
 const placementError = computed(() =>
   scene.value && placing.value ? placementIssue(placing.value, selectedId.value, scene.value) : ''
 )
-const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 let active = true
 let refreshing: Promise<boolean> | undefined
 function resetDraft(tree?: ForestTree) {
@@ -257,7 +257,7 @@ async function locate(id: number) {
     if (tree.id === selectedId.value) map.value?.flyTo(tree)
     else chooseTree(tree)
   } catch (cause) {
-    if (active) loadError.value = message(cause)
+    if (active) loadError.value = apiErrorText(cause)
   }
 }
 function nextCare() {
@@ -277,7 +277,7 @@ async function refresh(committed = false): Promise<boolean> {
       if (active) await forest.loadScene(committed)
       return true
     } catch (cause) {
-      if (active) loadError.value = `${committed ? '已保存，刷新失败：' : ''}${message(cause)}`
+      if (active) loadError.value = `${committed ? '已保存，刷新失败：' : ''}${apiErrorText(cause)}`
       return false
     }
   })()
@@ -300,14 +300,14 @@ async function mutate(action: () => Promise<unknown>, done?: () => Promise<void>
       try {
         await done()
       } catch (cause) {
-        operationError.value = `已保存，界面更新失败：${message(cause)}`
+        operationError.value = `已保存，界面更新失败：${apiErrorText(cause)}`
       }
     }
     const refreshed = await refresh(true)
     if (refreshed && selected.value) resetDraft(selected.value)
     return true
   } catch (cause) {
-    operationError.value = message(cause)
+    operationError.value = apiErrorText(cause)
     return false
   } finally {
     saving.value = false
@@ -322,7 +322,7 @@ async function saveTree() {
     try {
       await clearEquip()
     } catch (cause) {
-      operationError.value = `已保存，界面更新失败：${message(cause)}`
+      operationError.value = `已保存，界面更新失败：${apiErrorText(cause)}`
     }
   }
 }
@@ -368,7 +368,7 @@ function cancelEquip() {
     void nextTick()
       .then(clearEquip)
       .catch(cause => {
-        operationError.value = message(cause)
+        operationError.value = apiErrorText(cause)
       })
   })
 }
@@ -383,7 +383,7 @@ watch(
   () => {
     if (active)
       void forest.loadScene().catch(cause => {
-        loadError.value = message(cause)
+        loadError.value = apiErrorText(cause)
       })
   }
 )
@@ -398,14 +398,14 @@ watch(timerOpen, async value => {
     try {
       await forest.refreshTimer()
     } catch (cause) {
-      if (active) operationError.value = `计时状态读取失败：${message(cause)}`
+      if (active) operationError.value = `计时状态读取失败：${apiErrorText(cause)}`
     }
   }
   if (active && !timerOpen.value && route.query.timer === '1') {
     try {
       await router.replace({ query: { ...route.query, timer: undefined } })
     } catch (cause) {
-      operationError.value = message(cause)
+      operationError.value = apiErrorText(cause)
     }
   }
 })

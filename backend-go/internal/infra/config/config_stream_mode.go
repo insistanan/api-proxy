@@ -23,7 +23,7 @@ func validateChannelStreamMode(kind string, upstream *UpstreamConfig) error {
 	case "", "inherit":
 		return nil
 	case "stream", "non_stream":
-		if kind == "messages" || kind == "responses" || kind == "chat" || kind == "gemini" {
+		if IsConversationChannelKind(kind) {
 			return nil
 		}
 		return proxyConfigErrorf("%s 渠道不支持对话流式模式", kind)

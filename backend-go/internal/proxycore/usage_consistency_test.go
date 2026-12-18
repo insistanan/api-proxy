@@ -48,7 +48,7 @@ func TestAttemptInputTotalMatchesLedgerAndRequestLog(t *testing.T) {
 			a.finish("https://example.invalid", "key", "req-usage", start, attemptResult{status: attemptCompleted, statusCode: 200, usage: tc.usage})
 
 			require.NoError(t, logStore.Flush())
-			entries, err := requestLogs.List(metrics.RequestLogListOptions{Limit: 10})
+			entries, _, err := requestLogs.ListPage(context.Background(), logger.RequestLogPageOptions{PageSize: 10})
 			require.NoError(t, err)
 			require.Len(t, entries, 1)
 			require.Equal(t, tc.want, entries[0].InputTotalTokens)

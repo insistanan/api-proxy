@@ -136,7 +136,7 @@ func writeGeminiFailoverError(c *gin.Context, failure *proxycore.FailoverError, 
 	}
 	message, status := "Upstream rate limit reached", "UNAVAILABLE"
 	if failure.Status != http.StatusTooManyRequests || !fuzzy {
-		body, err := pipeline.RestoreAttachedResponseBody(common.SafetyContext(c), failure.Body)
+		body, err := pipeline.RestoreAttachedResponseBody(common.ProxyContext(c), failure.Body)
 		if err != nil {
 			writeGeminiError(c, http.StatusInternalServerError, "Sensitive data restoration failed", "INTERNAL")
 			return
@@ -179,7 +179,7 @@ func parseModelAction(param string) (model string, action string) {
 	return param, ""
 }
 
-// buildProviderRequest 构建上游请求。
+// buildPreparedProviderRequest 解析终态正文并构建上游请求。
 // action 必须是 ParseRequest 已放行的对话方法（generateContent / streamGenerateContent），
 // 直接用于上游 URL，不再由流式标记反推，避免再次出现「静默改写方法」的问题。
 func buildPreparedProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
@@ -313,7 +313,7 @@ func handleSuccess(
 	}
 
 	writeResponse := func(body []byte) error {
-		checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), body)
+		checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.ProxyContext(c), body)
 		if err != nil {
 			return err
 		}

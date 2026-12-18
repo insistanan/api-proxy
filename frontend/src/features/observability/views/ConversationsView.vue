@@ -79,14 +79,7 @@
       />
     </AppDialog>
 
-    <ConfirmDialog
-      v-model="deleteDialog"
-      title="删除对话"
-      :message="`确定删除“${deletingConversation?.name || deletingConversation?.firstPrompt || deletingConversation?.id}”吗？此操作会删除该对话的提示词、图片指纹、图片理解结果、固定渠道设置和 Responses 持久化会话链，且无法恢复。`"
-      confirm-text="删除此对话"
-      :loading="saving"
-      @confirm="deleteConversation"
-    />
+    <ConfirmDialog v-bind="confirmDialog" />
 
     <AppDialog
       v-model="deleteAllDialog"
@@ -121,11 +114,13 @@
 
 <script setup lang="ts">
 import { runWithBusy } from '@/shared/composables/runWithBusy'
+import { apiErrorText } from '@/shared/services/http'
 
 const props = defineProps<{ embedded?: boolean; hideSearch?: boolean; externalSearch?: string }>()
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -189,8 +184,7 @@ const selectedChannelId = ref<string | null>(null)
 const nameDialog = ref(false)
 const editingNameConversation = ref<ConversationEntry | null>(null)
 const conversationName = ref('')
-const deleteDialog = ref(false)
-const deletingConversation = ref<ConversationEntry | null>(null)
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const deleteAllDialog = ref(false)
 const deleteAllConfirmation = ref('')
 const routeOptions = ref(emptyRouteOptions())
@@ -204,7 +198,7 @@ const detailName = ref('')
 const savingName = ref(false)
 const traceDialog = ref(false)
 const showOperationError = (error: unknown, message: string) => {
-  showToast(error instanceof Error ? `${message}：${error.message}` : message, 'error')
+  showToast(error instanceof Error ? `${message}：${apiErrorText(error)}` : message, 'error')
 }
 
 const openDetailDialog = (item: ConversationEntry) => {
@@ -271,13 +265,15 @@ const saveDetailName = async () => {
 }
 
 const openDeleteDialog = (item: ConversationEntry) => {
-  deletingConversation.value = item
-  deleteDialog.value = true
+  askConfirm({
+    title: '删除对话',
+    message: `确定删除“${item.name || item.firstPrompt || item.id}”吗？此操作会删除该对话的提示词、图片指纹、图片理解结果、固定渠道设置和 Responses 持久化会话链，且无法恢复。`,
+    confirmText: '删除此对话',
+    action: () => deleteConversation(item)
+  })
 }
 
-const deleteConversation = async () => {
-  const target = deletingConversation.value
-  if (!target) return
+const deleteConversation = async (target: ConversationEntry) => {
   return runWithBusy(
     saving,
     async () => {
@@ -289,11 +285,10 @@ const deleteConversation = async () => {
         detailDialog.value = false
         selectedConversation.value = null
       }
-      deleteDialog.value = false
       showToast('对话已删除', 'success')
     },
     error => {
-      showToast(error instanceof Error ? error.message : '删除对话失败', 'error')
+      showToast(apiErrorText(error, '删除对话失败'), 'error')
     }
   )
 }
@@ -319,7 +314,7 @@ const deleteAllConversations = async () => {
       showToast('已清空全部对话', 'success')
     },
     error => {
-      showToast(error instanceof Error ? error.message : '清空全部对话失败', 'error')
+      showToast(apiErrorText(error, '清空全部对话失败'), 'error')
     }
   )
 }
@@ -349,7 +344,7 @@ const loadRouteOptions = async () => {
     }
     routeOptions.value = next
   } catch (error) {
-    routeOptionsError.value = error instanceof Error ? error.message : '加载渠道选项失败'
+    routeOptionsError.value = apiErrorText(error, '加载渠道选项失败')
   }
 }
 
@@ -383,7 +378,7 @@ const loadConversations = async (silent = false) => {
       }
     },
     cause => {
-      loadError.value = cause instanceof Error ? cause.message : '加载对话失败'
+      loadError.value = apiErrorText(cause, '加载对话失败')
     },
     silent
   )
@@ -529,4 +524,4 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped src="@/features/observability/styles/conversations.css"></style>
+<style src="@/features/observability/styles/conversations.css"></style>

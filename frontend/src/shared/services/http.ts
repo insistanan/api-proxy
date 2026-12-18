@@ -214,8 +214,8 @@ export function apiJSONEndpoint<I, T>(
 }
 
 /** 写入已完成和读取刷新失败必须在提示中保留提交边界。 */
-export function apiErrorText(error: unknown): string {
-  let message = error instanceof Error ? error.message : String(error)
+export function apiErrorText(error: unknown, fallback?: string): string {
+  let message = error instanceof Error ? error.message || (fallback ?? '') : (fallback ?? String(error))
   if (
     error instanceof ApiError &&
     error.details &&

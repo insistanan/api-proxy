@@ -203,7 +203,7 @@ func RevealBlockedLogSecrets(store *sensitive.BlockedStore, mappings *sensitive.
 			c.JSON(http.StatusNotFound, gin.H{"error": "拦截记录不存在"})
 			return
 		}
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		secrets := make([]gin.H, 0, 1)
 		refs, overflow := parseMaskRefs(entry.MaskRef)
 		truncated := entry.MaskRefTruncated || overflow

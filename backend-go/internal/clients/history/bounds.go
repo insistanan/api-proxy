@@ -10,6 +10,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 // 摘要只读有界头尾；尾部从完整行开始，不把截断片段当作损坏记录。
@@ -127,7 +129,7 @@ func readBoundedFile(path string) ([]byte, error) {
 	if before.Size() > maxSourceBytes {
 		return nil, ErrSessionTooLarge
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, maxSourceBytes+1))
+	raw, err := utils.ReadAllWithLimit(file, -1, maxSourceBytes)
 	if err != nil {
 		return nil, err
 	}

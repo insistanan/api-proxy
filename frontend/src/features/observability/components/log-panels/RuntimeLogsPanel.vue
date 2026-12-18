@@ -40,7 +40,9 @@ import { observabilityApi } from '@/api/observability'
 import type { RuntimeLogEntry } from '@/types/logs'
 import { formatDateTime } from '@/shared/utils/datetime'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
+import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { apiErrorText } from '@/shared/services/http'
 
 const search = ref('')
 const entries = shallowRef<RuntimeLogEntry[]>([])
@@ -48,7 +50,9 @@ const nextCursor = ref('')
 const loading = ref(false)
 const error = ref('')
 const logReads = useLatestLoad(loading)
+const debouncedSearch = useDebouncedAction(() => load(), 300)
 function load(more = false) {
+  debouncedSearch.cancel()
   error.value = ''
   return logReads.run(
     signal =>
@@ -64,20 +68,17 @@ function load(more = false) {
       nextCursor.value = page.nextCursor || ''
     },
     failure => {
-      error.value = failure instanceof Error ? failure.message : '读取运行日志失败'
+      error.value = apiErrorText(failure, '读取运行日志失败')
     }
   )
 }
-watch(search, (_value, _previous, onCleanup) => {
+watch(search, () => {
   logReads.invalidate(false)
   entries.value = []
   nextCursor.value = ''
   error.value = ''
   loading.value = true
-  const timer = setTimeout(() => {
-    void load()
-  }, 300)
-  onCleanup(() => clearTimeout(timer))
+  debouncedSearch.schedule()
 })
 onMounted(() => {
   void load()
@@ -106,7 +107,7 @@ onMounted(() => {
   @apply [overflow-wrap:anywhere] text-primary;
 }
 pre {
-  @apply whitespace-pre-wrap [overflow-wrap:anywhere] [font:inherit] [font-family:monospace];
+  @apply whitespace-pre-wrap [overflow-wrap:anywhere] [font:inherit] font-mono;
 }
 @media (max-width: 700px) {
   .runtime-line {

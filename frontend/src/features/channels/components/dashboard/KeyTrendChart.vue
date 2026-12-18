@@ -66,7 +66,7 @@
               <tr v-for="point in series.data" :key="point.x">
                 <td>{{ formatShortDateTime(point.x) }}</td>
                 <td>{{ series.name }}</td>
-                <td>{{ point.y.toLocaleString() }}</td>
+                <td>{{ formatNumber(point.y) }}</td>
               </tr>
             </tbody>
           </UiTable>
@@ -83,20 +83,21 @@ import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
-import VueApexCharts from 'vue3-apexcharts'
-import type { ApexOptions } from 'apexcharts'
+import type { ApexOptions, ApexTooltipCustomOpts } from 'apexcharts'
 import { channelApiByType } from '@/features/channels/services/channels'
 import type { ChannelKeyMetricsHistoryResponse, KeyHistoryDataPoint } from '@/types'
 import { isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import { useChartPreference, type ChartDuration } from '@/shared/composables/useChartPreference'
 import { useToast } from '@/shared/composables/useToast'
+import { apiErrorText } from '@/shared/services/http'
 import { useChartColors } from '@/shared/theme'
 import { formatShortDateTime } from '@/shared/utils/datetime'
-import { formatTokenCount } from '@/shared/utils/format'
+import { formatNumber, formatTokenCount } from '@/shared/utils/format'
+import { defineLazyChart } from '@/shared/utils/lazyChart'
 import { totalInputTokens } from '@/shared/utils/tokens'
 
-const apexchart = VueApexCharts
+const apexchart = defineLazyChart(() => import('vue3-apexcharts'))
 
 const props = defineProps<{
   channelId: number
@@ -201,7 +202,7 @@ const failureAnnotations = computed(() => {
   if (rates.length === 0) return []
   const DEFAULT_INTERVAL = AGGREGATION_INTERVALS[selectedDuration.value]
   const MAX_INTERVAL = DEFAULT_INTERVAL * 2
-  const annotations: any[] = []
+  const annotations: NonNullable<NonNullable<ApexOptions['annotations']>['xaxis']> = []
   rates.forEach((point, index) => {
     if (point.failureRate >= FAILURE_RATE_THRESHOLD) {
       let interval = DEFAULT_INTERVAL
@@ -286,7 +287,7 @@ const tooltipKeyStats = (timestamp: number) => {
   })
 }
 
-const buildTrafficTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
+const buildTrafficTooltip = ({ seriesIndex, dataPointIndex, w }: ApexTooltipCustomOpts): string => {
   if (!historyData.value?.keys) return ''
   const timestamp = w.globals.seriesX[seriesIndex][dataPointIndex]
   const timeStr = formatShortDateTime(timestamp)
@@ -323,7 +324,7 @@ const buildTrafficTooltip = ({ seriesIndex, dataPointIndex, w }: any): string =>
   return html
 }
 
-const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
+const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: ApexTooltipCustomOpts): string => {
   if (!historyData.value?.keys) return ''
   const timestamp = w.globals.seriesX[seriesIndex][dataPointIndex]
   const timeStr = formatShortDateTime(timestamp)
@@ -494,10 +495,10 @@ const refreshData = async (isAutoRefresh = false) => {
     historyData.value = newData
   } catch (error) {
     if (requestId !== refreshRequestId) return
-    loadError.value = error instanceof Error ? error.message : '获取密钥趋势失败'
+    loadError.value = apiErrorText(error, '获取密钥趋势失败')
     // 2 秒自动刷新失败时不弹 toast、不清空图表，避免断连期间持续刷屏；手动刷新才提示。
     if (!isAutoRefresh) {
-      showToast(error instanceof Error ? error.message : '获取 Key 历史数据失败', 'error')
+      showToast(apiErrorText(error, '获取 Key 历史数据失败'), 'error')
       historyData.value = null
     }
   } finally {

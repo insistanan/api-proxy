@@ -443,9 +443,10 @@ func TestContentSafetyStreamOnlyChecksExecutionTools(t *testing.T) {
 	pipeline := NewContentSafetyPipeline(configManager)
 	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Stream: true})
-	require.NoError(t, FeedAttachedStreamText(c, "```sh\nrm -rf"), "前缀不应立即拦截")
-	err = FeedAttachedStreamText(c, " /\n```")
+	markdownEvent := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"```sh\\nrm -rf /\\n```\"}}\n\n"
+	sentMarkdown, err := RestoreAttachedSSEEvent(c, markdownEvent)
 	require.NoError(t, err, "完整 Markdown 示例应直接放行: %v", err)
+	require.Equal(t, markdownEvent, sentMarkdown)
 	start := "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{}}}\n\n"
 	require.NoError(t, FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.1", "", "Bash"))
 	if sent, err := RestoreAttachedSSEEvent(c, start); err != nil || sent != "" {
@@ -691,27 +692,6 @@ func TestStreamCandidateFinishKeepsOtherArgumentsPending(t *testing.T) {
 			require.NoError(t, finish(1))
 		})
 	}
-}
-
-func TestStreamCandidatesKeepIndependentCodeBlocks(t *testing.T) {
-	manager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	require.NoError(t, err)
-	defer manager.Close()
-	enableDangerousCmdForTest(t, manager)
-	c := &RequestBinding{Ctx: t.Context()}
-	AttachHookPipeline(c, NewContentSafetyPipeline(manager), HookContext{APIType: "chat", Stream: true})
-	defer ClearAttachedSensitiveData(c)
-	for _, fragment := range []struct{ key, text string }{
-		{"chat.choice.0.", "```sh\n"},
-		{"chat.choice.1.", "rm -rf /\n"},
-		{"chat.choice.0.", "echo ok\n```"},
-		{"chat.choice.1.", "```sh\nrm -rf /\n"},
-	} {
-		require.NoError(t, FeedAttachedStreamTextForKey(c, fragment.key, fragment.text), "不同候选的代码块不能互相拼接或提前结束")
-	}
-	require.NoError(t, FinishAttachedStreamSafetyEvent(c, `data: {"choices":[{"index":0,"finish_reason":"stop"}]}`), "候选 0 结束不应触发候选 1 的未闭合代码块")
-	err = FinishAttachedStreamSafetyEvent(c, `data: {"choices":[{"index":1,"finish_reason":"stop"}]}`)
-	require.NoError(t, err, "不同候选的正文示例均应放行: %v", err)
 }
 
 // TestCustomRulesOverlapMaskWithoutLeakOrFailure 锁定两条自定义规则命中区间重叠时：

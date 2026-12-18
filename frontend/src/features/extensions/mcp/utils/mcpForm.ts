@@ -1,5 +1,6 @@
 // MCP 编辑表单的纯映射与校验，不持有页面或请求状态。
 import type { McpAgentKey, McpConnection, McpServer, McpTransport } from '@/types'
+import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
 export const AGENT_OPTIONS: { key: McpAgentKey; label: string }[] = [
   { key: 'claude-code', label: 'Claude Code' },
@@ -42,13 +43,11 @@ const recordToText = (record?: Record<string, string>) => JSON.stringify(record 
 // 解析 KEY=VALUE 多行文本。格式错误或重复键直接抛错，由表单展示，不静默丢弃。
 export const parseKeyValueLines = (text: string, label: string): Record<string, string> => {
   if (text.trim().startsWith('{')) {
-    const parsed: unknown = JSON.parse(text)
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
-      throw new Error(`${label}必须是 JSON 对象`)
+    const parsed = parseJSONObject(text, label)
     const entries = Object.entries(parsed)
     if (entries.some(([key, value]) => !key || typeof value !== 'string'))
       throw new Error(`${label}的键不能为空，值必须是字符串`)
-    return Object.fromEntries(entries)
+    return Object.fromEntries(entries) as Record<string, string>
   }
   const entries = new Map<string, string>()
   const lines = text.split(/\r?\n/)

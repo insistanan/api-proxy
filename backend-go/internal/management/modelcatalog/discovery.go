@@ -219,7 +219,7 @@ func fetchModelsBody(
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelListBodyBytes+1))
+	body, err := utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maxModelListBodyBytes)
 	if err != nil {
 		return nil, err
 	}

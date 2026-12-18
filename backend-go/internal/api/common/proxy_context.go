@@ -75,11 +75,3 @@ func RunProxyRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigMa
 	proxycore.RunProxyRequest(state, env, cfg, sch, spec)
 	HTTPContext(state)
 }
-
-// SafetyContext 返回当前请求的安全绑定，不以尚未同步的 c.Request 覆盖已存在的 core.Request。
-func SafetyContext(c *gin.Context) *proxycore.ProxyContext {
-	if core := RequestState(c).Core; core != nil {
-		return core
-	}
-	return ProxyContext(c)
-}

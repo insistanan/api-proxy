@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
 	official "insistanan/api-proxy/internal/clients/officialskills"
 	"insistanan/api-proxy/internal/infra/config"
@@ -47,7 +48,7 @@ func RefreshOfficial(env *config.EnvConfig, cfg *config.ConfigManager) {
 // 仅返回业务参数，不包含连接密钥或宿主机路径。
 func RegisterOfficialProxyConfig(r gin.IRoutes, env *config.EnvConfig, cfg *config.ConfigManager) {
 	r.GET("/v1/official-skills/:id/config", middleware.ProxyAuthMiddleware(env), func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		settings := cfg.GetOfficialSkillsSettings()
 		switch c.Param("id") {
 		case "generate-image":
@@ -61,7 +62,7 @@ func RegisterOfficialProxyConfig(r gin.IRoutes, env *config.EnvConfig, cfg *conf
 }
 
 func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *config.EnvConfig, cfg *config.ConfigManager) {
-	g := api.Group("/skills", func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
+	g := api.Group("/skills", common.NoStore)
 	g.POST("/official/:id/check", officialEditOperation(env, cfg, func(c *gin.Context, id string, local official.Local, input official.Edit) (any, error) {
 		p, _, err := official.Resolve(id, local, cfg.GetOfficialSkillsSettings(), input)
 		if err != nil {

@@ -152,6 +152,7 @@ import type { SettingsNotice } from '@/features/settings/composables/types'
 import { LogStorageStatus, useLogsStore } from '@/features/observability'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
+import { formatNumber } from '@/shared/utils/format'
 
 const props = defineProps<{ editor: ReturnType<typeof useGatewaySettings> }>()
 const {
@@ -184,7 +185,7 @@ function confirmClearLogs() {
       purgeNotice.value = null
       try {
         const total = await logs.purgeLogs({ scope: 'all' })
-        purgeNotice.value = { type: 'success', message: `已清理 ${total.toLocaleString()} 条日志记录。` }
+        purgeNotice.value = { type: 'success', message: `已清理 ${formatNumber(total)} 条日志记录。` }
       } catch (error) {
         purgeNotice.value = {
           type: 'error',
@@ -195,5 +196,3 @@ function confirmClearLogs() {
   })
 }
 </script>
-
-<style scoped src="@/features/settings/styles/settings.css"></style>

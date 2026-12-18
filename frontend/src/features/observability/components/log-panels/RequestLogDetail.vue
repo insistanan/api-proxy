@@ -60,7 +60,7 @@
                   <UiBadge size="x-small" :color="attempt.success ? 'success' : 'error'" variant="tonal">{{
                     attempt.success ? '成功' : attempt.status || '失败'
                   }}</UiBadge>
-                  <time>{{ formatAttemptTime(attempt.timestamp) }}</time>
+                  <time>{{ formatClockTimeMs(attempt.timestamp) }}</time>
                 </span>
                 <span class="attempt-timeline__meta"
                   >{{ attempt.channelName || '无渠道' }} · {{ attempt.resolvedModel ? '映射目标' : '请求模型' }}
@@ -89,7 +89,7 @@
         <span v-if="detail.contextChange.comparable"
           >与前序调用相比：新增 {{ detail.contextChange.added }} 块 · 移除 {{ detail.contextChange.removed }} 块 ·
           估算净变化 {{ detail.contextChange.estimatedDelta > 0 ? '+' : ''
-          }}{{ detail.contextChange.estimatedDelta.toLocaleString() }} Token</span
+          }}{{ formatNumber(detail.contextChange.estimatedDelta) }} Token</span
         >
         <p>{{ detail.contextChange.notice }}</p>
         <p v-if="detail.contextChange.orderChanged">内容块相同，但排列顺序发生变化。</p>
@@ -190,7 +190,9 @@ import ThinkingSummaryPanel from '@/features/observability/components/log-panels
 import ResponseModelLine from '@/features/observability/components/log-panels/ResponseModelLine.vue'
 import ToolTraceLinks from '@/features/observability/components/conversation/ToolTraceLinks.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
-import { formatDuration } from '@/shared/utils/format'
+import { apiErrorText } from '@/shared/services/http'
+import { formatClockTimeMs } from '@/shared/utils/datetime'
+import { formatDuration, formatNumber } from '@/shared/utils/format'
 
 const props = defineProps<{ requestId: string; sourceVersion?: string }>()
 const emit = defineEmits<{ locate: [requestId: string] }>()
@@ -253,7 +255,7 @@ async function load(force = false) {
       selectedCallAttemptId.value = result.requestLogs?.[result.requestLogs.length - 1]?.attemptId || ''
     },
     failure => {
-      error.value = failure instanceof Error ? failure.message : '加载请求详情失败'
+      error.value = apiErrorText(failure, '加载请求详情失败')
     }
   )
 }
@@ -276,10 +278,6 @@ function selectCallAttempt(attempt: RequestLogEntry) {
     selectedAttempt.value = index
     phase.value = 'upstream'
   }
-}
-function formatAttemptTime(value: string): string {
-  const date = new Date(value)
-  return `${date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.${String(date.getMilliseconds()).padStart(3, '0')}`
 }
 watch(selectedAttempt, index => {
   const id = attempts.value[index]?.request?.attemptId || attempts.value[index]?.response?.attemptId

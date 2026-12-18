@@ -1,3 +1,5 @@
+import { formatNumber } from '@/shared/utils/format'
+
 export const contextKinds: Record<string, { label: string; color: string }> = {
   system: { label: '系统与开发者指令', color: '#a694d6' },
   tools: { label: '工具定义', color: '#cfad78' },
@@ -9,4 +11,4 @@ export const contextKinds: Record<string, { label: string; color: string }> = {
 }
 
 export const contextKind = (kind: string) => contextKinds[kind] || { label: kind, color: '#93969f' }
-export const estimatedLabel = (value: number) => `≈${value.toLocaleString()} Token`
+export const estimatedLabel = (value: number) => `≈${formatNumber(value)} Token`

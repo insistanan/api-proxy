@@ -134,7 +134,7 @@
 
 <script setup lang="ts">
 import { ExtensionTransfer } from '@/features/extensions'
-import OfficialSkills from '../components/OfficialSkills.vue'
+import OfficialSkills from '@/features/extensions/skills/components/OfficialSkills.vue'
 import { computed, ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'

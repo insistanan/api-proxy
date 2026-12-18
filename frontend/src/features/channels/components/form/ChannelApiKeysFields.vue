@@ -166,5 +166,3 @@ function setKeyEnabled(key: string, enabled: boolean) {
   if (!enabled) form.disabledApiKeys.push(key)
 }
 </script>
-
-<style scoped src="@/features/channels/styles/channel-modal.css"></style>

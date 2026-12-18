@@ -1,173 +1,169 @@
 @reference "@/styles/index.css";
 
-/* 设置页与各设置分区共享的外观规则，由 SFC 保持 scoped 作用域。 */
+/* 设置页与各设置分区共享样式，由 SettingsView 统一导入并通过 .settings-page 隔离作用域。 */
 .settings-page {
   @apply w-full;
 }
 
-.settings-layout {
+.settings-page .settings-layout {
   @apply grid [grid-template-columns:208px_minmax(0,_1fr)] gap-6 items-start;
 }
 
-.settings-nav {
+.settings-page .settings-nav {
   @apply panel-surface sticky [top:calc(var(--app-header-height)_+_12px)] p-2 overflow-auto [max-height:calc(100dvh_-_var(--app-header-height)_-_24px)];
 }
 
-.settings-content {
+.settings-page .settings-content {
   @apply min-w-0 panel-surface p-6;
 }
 
-.settings-content :deep(details:has([aria-invalid='true']) > summary)::after {
+.settings-page .settings-content details:has([aria-invalid='true']) > summary::after {
   content: '请检查';
   @apply shrink-0 text-sm text-destructive;
 }
 
-.section-heading {
+.settings-page .section-heading {
   @apply flex flex-wrap items-start justify-between gap-3 mb-6;
 }
 
-.proxy-editor {
+.settings-page .proxy-editor {
   @apply pt-4 max-w-[40rem];
 }
 
-.safety-group + .safety-group {
+.settings-page .safety-group + .safety-group {
   @apply mt-7;
 }
 
-.mode-setting-row {
+.settings-page .mode-setting-row {
   @apply flex items-center justify-between gap-4;
 }
 
 /* 二选一切换器：选中项用实色背景 + 反色文字，亮/暗主题都一眼可辨。
    颜色走主题 token 而非写死，主题切换时自动适配。 */
-.mode-toggle :deep(.disposal-toggle__block) {
+.settings-page .mode-toggle .disposal-toggle__block {
   @apply bg-destructive text-destructive-foreground opacity-100;
 }
 
-.mode-toggle :deep(.disposal-toggle__mask) {
+.settings-page .mode-toggle .disposal-toggle__mask {
   @apply bg-primary text-primary-foreground opacity-100;
 }
 
-.mode-toggle :deep(.scope-toggle__selected) {
+.settings-page .mode-toggle .scope-toggle__selected {
   @apply bg-primary text-primary-foreground opacity-100;
 }
 
-.ip-scope-row {
+.settings-page .ip-scope-row {
   @apply [margin:10px_16px_12px];
 }
 
 /* 危险命令 AI 闸门子面板：与规则勾选区分层（边框 + 浅底），亮暗主题都用主题 token */
-.ai-gate-panel {
+.settings-page .ai-gate-panel {
   @apply [margin:10px_16px_12px] [padding:12px_16px] [border:1px_solid_var(--border)] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_24%,_transparent)];
 }
 
-.ai-gate-options {
+.settings-page .ai-gate-options {
   @apply flex items-start gap-4 flex-wrap;
 }
 
-.ai-gate-select {
+.settings-page .ai-gate-select {
   @apply [flex:1_1_260px] max-w-95;
 }
 
-.ai-gate-channel-picker {
+.settings-page .ai-gate-channel-picker {
   @apply [flex:1_1_100%];
 }
 
-.ai-gate-wait {
+.settings-page .ai-gate-wait {
   @apply [flex:0_1_160px];
 }
 
 /* 自定义规则编辑器：每行 名称 | 类型前缀 | 正则 | 删除 */
-.custom-rules-editor {
+.settings-page .custom-rules-editor {
   @apply [padding:10px_16px_12px] flex flex-col gap-2;
 }
 
-.custom-rule-row {
+.settings-page .custom-rule-row {
   @apply flex items-center gap-2 flex-wrap;
 }
 
-.custom-rule-name {
+.settings-page .custom-rule-name {
   @apply [flex:0_1_140px];
 }
 
-.custom-rule-type {
+.settings-page .custom-rule-type {
   @apply [flex:0_1_140px];
 }
 
-.custom-rule-pattern {
+.settings-page .custom-rule-pattern {
   @apply [flex:1_1_240px];
 }
 
-.option-grid {
+.settings-page .option-grid {
   @apply grid [grid-template-columns:repeat(2,_minmax(0,_1fr))] [gap:2px_24px] min-h-26 [padding:10px_16px_12px] [border:1px_solid_var(--border)] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_24%,_transparent)] [transition:opacity_180ms_ease];
 }
 
-.options-disabled {
-  @apply opacity-58;
-}
-
-.settings-actions {
+.settings-page .settings-actions {
   @apply flex flex-wrap justify-end gap-2 mt-5 pt-4 border-t border-border/70;
 }
 
 /* 通用提示词分区：版本条与内容编辑器 */
-.prompt-version-select {
+.settings-page .prompt-version-select {
   @apply min-w-55;
 }
 
-.prompt-content-editor :deep(textarea) {
+.settings-page .prompt-content-editor textarea {
   @apply [font-family:inherit] [line-height:1.6];
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .option-grid {
+  .settings-page .option-grid {
     @apply [transition:none];
   }
 }
 
-.settings-mobile-nav {
+.settings-page .settings-mobile-nav {
   display: none;
 }
 
 @media (max-width: 900px) {
-  .settings-layout {
+  .settings-page .settings-layout {
     @apply [grid-template-columns:minmax(0,_1fr)] gap-5;
   }
 
-  .settings-nav {
+  .settings-page .settings-nav {
     @apply sticky z-20 min-w-0 overflow-x-auto overscroll-x-contain max-w-full p-1.5 [top:var(--app-header-height,_56px)] bg-background;
   }
 
-  .settings-nav :deep(.settings-desktop-nav) {
+  .settings-page .settings-nav .settings-desktop-nav {
     display: none;
   }
-  .settings-mobile-nav {
+  .settings-page .settings-mobile-nav {
     display: block;
   }
 
-  .mode-setting-row {
+  .settings-page .mode-setting-row {
     @apply items-start flex-col;
   }
 
-  .section-heading {
+  .settings-page .section-heading {
     @apply items-start flex-col;
   }
 }
 
 @media (max-width: 480px) {
-  .option-grid {
+  .settings-page .option-grid {
     @apply [grid-template-columns:1fr];
   }
 }
 
-.settings-dirty-dot {
+.settings-page .settings-dirty-dot {
   @apply [width:7px] [height:7px] ml-2 rounded-full bg-warning;
 }
-.settings-nav :deep(.ui-list-item) {
+.settings-page .settings-nav .ui-list-item {
   @apply min-h-11;
 }
 @media (max-width: 600px) {
-  .settings-content {
+  .settings-page .settings-content {
     @apply p-4;
   }
 }

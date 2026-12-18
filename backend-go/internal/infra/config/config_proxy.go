@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mar0ls/go-sysproxy"
 	"golang.org/x/net/http/httpproxy"
@@ -444,7 +445,7 @@ func ValidateAllowlistItem(entry string, mode AllowlistRuleMode) error {
 	if strings.TrimSpace(entry) == "" {
 		return proxyConfigErrorf("放行条目不能为空或纯空白")
 	}
-	if len([]rune(entry)) > MaxAllowlistEntryRunes {
+	if utf8.RuneCountInString(entry) > MaxAllowlistEntryRunes {
 		return proxyConfigErrorf("单条放行条目不能超过 %d 个字符", MaxAllowlistEntryRunes)
 	}
 	switch mode {
@@ -606,7 +607,7 @@ func validateCustomRulesConfig(rules CustomRulesConfig, sensitiveDataMode string
 		if strings.TrimSpace(rule.Name) == "" {
 			return proxyConfigErrorf("自定义规则名不能为空")
 		}
-		if len([]rune(rule.Name)) > 64 {
+		if utf8.RuneCountInString(rule.Name) > 64 {
 			return proxyConfigErrorf("自定义规则名不能超过 64 个字符")
 		}
 		if _, exists := seenNames[rule.Name]; exists {
@@ -730,10 +731,10 @@ func ValidatePromptSettings(prompts PromptSettings) error {
 		if version == "" {
 			return proxyConfigErrorf("通用提示词版本号不能为空")
 		}
-		if len([]rune(version)) > maxPromptVersionLen {
+		if utf8.RuneCountInString(version) > maxPromptVersionLen {
 			return proxyConfigErrorf("通用提示词版本号 %q 不能超过 %d 个字符", version, maxPromptVersionLen)
 		}
-		if len([]rune(entry.Note)) > maxPromptNoteLen {
+		if utf8.RuneCountInString(entry.Note) > maxPromptNoteLen {
 			return proxyConfigErrorf("通用提示词 %q 的备注不能超过 %d 个字符", version, maxPromptNoteLen)
 		}
 		if len(entry.Content) > maxPromptContentByte {

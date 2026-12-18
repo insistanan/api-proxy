@@ -171,7 +171,7 @@ const fullLines = computed<string[]>(() => {
   @apply min-w-50 max-w-105 [font-size:12px] [line-height:1.6] text-foreground;
 }
 .mapping-tooltip-line {
-  @apply [padding:3px_0] [font-family:'Fira_Code',_'JetBrains_Mono',_monospace] [font-size:11px] [color:color-mix(in_srgb,_var(--foreground)_85%,_transparent)] [word-break:break-all];
+  @apply [padding:3px_0] font-mono [font-size:11px] [color:color-mix(in_srgb,_var(--foreground)_85%,_transparent)] [word-break:break-all];
 }
 .mapping-tooltip-line:not(:last-child) {
   @apply [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_15%,_transparent)];

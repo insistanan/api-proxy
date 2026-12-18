@@ -142,7 +142,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 			return nil, err
 		}
 	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(r.in.GinCtx))
+	remaining, err := pipeline.DrainAttachedStreamRestoration(common.ProxyContext(r.in.GinCtx))
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 			return nil, r.streamWriteErr
 		}
 	}
-	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(r.in.GinCtx)); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.ProxyContext(r.in.GinCtx)); err != nil {
 		return nil, err
 	}
 

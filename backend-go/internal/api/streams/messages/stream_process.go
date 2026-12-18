@@ -24,7 +24,7 @@ func ProcessStreamEvent(
 	requestBody []byte,
 ) error {
 	ctx.bindCompaction(requestBody)
-	if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
+	if err := pipeline.AttachedStreamVetoError(common.ProxyContext(c)); err != nil {
 		return err
 	}
 	if err := streamEventError(event); err != nil {
@@ -81,7 +81,7 @@ func ProcessStreamEvent(
 	ctx.recordStreamEventLog(event, eventData, hasEventData)
 
 	eventToSend := ctx.prepareStreamEventOutput(event, eventData, hasEventData, eventType, hasUsage, preserveCompactionUsage, envCfg, requestBody)
-	eventToSend, err := pipeline.RestoreAttachedSSEEvent(common.SafetyContext(c), eventToSend)
+	eventToSend, err := pipeline.RestoreAttachedSSEEvent(common.ProxyContext(c), eventToSend)
 	if err != nil {
 		return err
 	}
@@ -258,18 +258,14 @@ func logSSEDebugEvent(ctx *Context, envCfg *config.EnvConfig, event string) {
 	}
 }
 
-// feedStreamSafety 把事件中的文本与工具参数片段送入内容安全流式检查。
+// feedStreamSafety 把事件中的工具参数片段送入内容安全流式检查。
 func feedStreamSafety(c *gin.Context, eventData map[string]interface{}) error {
-	text, toolArguments := streamSafetyFragments(eventData)
-	if err := pipeline.FeedAttachedStreamText(common.SafetyContext(c), text); err != nil {
-		return err
-	}
-	for _, toolArgument := range toolArguments {
+	for _, toolArgument := range streamSafetyFragments(eventData) {
 		var err error
 		if toolArgument.snapshot {
-			err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
+			err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.ProxyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
 		} else {
-			err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
+			err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.ProxyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
 		}
 		if err != nil {
 			return err
@@ -285,9 +281,9 @@ type streamToolArgumentFragment struct {
 	snapshot bool
 }
 
-func streamSafetyFragments(data map[string]interface{}) (string, []streamToolArgumentFragment) {
+func streamSafetyFragments(data map[string]interface{}) []streamToolArgumentFragment {
 	if data == nil {
-		return "", nil
+		return nil
 	}
 	key := func() string {
 		if index, exists := data["index"]; exists {
@@ -295,13 +291,8 @@ func streamSafetyFragments(data map[string]interface{}) (string, []streamToolArg
 		}
 		return "messages.content_block.default"
 	}
-	var text string
 	var toolArguments []streamToolArgumentFragment
 	if block, ok := data["content_block"].(map[string]interface{}); ok {
-		text, _ = block["text"].(string)
-		if block["type"] == "compaction" {
-			text, _ = block["content"].(string)
-		}
 		if block["type"] == "tool_use" {
 			name, _ := block["name"].(string)
 			fragment := streamToolArgumentFragment{key: key(), name: name}
@@ -313,16 +304,9 @@ func streamSafetyFragments(data map[string]interface{}) (string, []streamToolArg
 		}
 	}
 	if delta, ok := data["delta"].(map[string]interface{}); ok {
-		if delta["type"] == "compaction_delta" {
-			fragment, _ := delta["content"].(string)
-			text += fragment
-		}
-		if deltaText, _ := delta["text"].(string); deltaText != "" {
-			text += deltaText
-		}
 		if fragment, _ := delta["partial_json"].(string); fragment != "" {
 			toolArguments = append(toolArguments, streamToolArgumentFragment{key: key(), fragment: fragment})
 		}
 	}
-	return text, toolArguments
+	return toolArguments
 }

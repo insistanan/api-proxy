@@ -65,7 +65,7 @@ func readUpstreamErrorBody(resp *http.Response) ([]byte, error) {
 // readImagesErrorEnvelopePrefix 只缓冲有限前缀。超过预算时立即恢复完整响应流，
 // 让 Images 适配器继续处理大块 base64，而不在共享错误信封检查阶段整包缓存。
 func readImagesErrorEnvelopePrefix(resp *http.Response) ([]byte, bool, error) {
-	prefix, err := io.ReadAll(io.LimitReader(resp.Body, maxImagesEnvelopeSniffBytes+1))
+	prefix, err := utils.ReadAllWithLimit(resp.Body, -1, maxImagesEnvelopeSniffBytes)
 	// 最后一批数据可能同时带有连接错误，不能被前缀长度判断覆盖。
 	if err != nil {
 		return nil, false, fmt.Errorf("读取 Images 上游错误信封失败: %w", err)

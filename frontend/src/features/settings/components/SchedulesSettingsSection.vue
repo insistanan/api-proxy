@@ -383,5 +383,3 @@ onUnmounted(() => {
   if (timer) clearInterval(timer)
 })
 </script>
-
-<style scoped src="@/features/settings/styles/settings.css"></style>

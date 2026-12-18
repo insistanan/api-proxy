@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,7 +31,7 @@ func CommandIdentity(match CommandMatch) string {
 	return fmt.Sprintf("%x", sha256.Sum256(codec.MustMarshal(parts)))
 }
 
-// CmdDetector 只对代码块或工具参数执行危险命令检测。
+// CmdDetector 对执行工具参数执行危险命令检测。
 type CmdDetector struct {
 	enabled bool
 	rules   []commandRule
@@ -54,18 +56,6 @@ func NewCmdDetector(settings config.DangerousCmdConfig) (*CmdDetector, error) {
 		}
 	}
 	return detector, nil
-}
-
-// Find 检测 Markdown 代码围栏内的危险命令，普通文本不会触发匹配。
-func (d *CmdDetector) Find(text string) []CommandMatch {
-	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
-		return nil
-	}
-	matches := make([]CommandMatch, 0)
-	for _, span := range codeBlockSpans(text) {
-		matches = append(matches, d.findInSegment(text[span.start:span.end], "code_block", span.start)...)
-	}
-	return matches
 }
 
 // FindInToolArguments 保留无工具名的显式命令检测入口；网关应使用具名入口筛选执行工具。
@@ -124,12 +114,7 @@ func collectToolCommands(toolName string, value any, scan func(string) []Command
 				}
 				return
 			}
-			keys := make([]string, 0, len(typed))
-			for key := range typed {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			for _, key := range keys {
+			for _, key := range slices.Sorted(maps.Keys(typed)) {
 				walk(typed[key], isCommandFieldKey(key))
 			}
 		}
@@ -193,11 +178,6 @@ func IsExecutionTool(name string) bool {
 	}
 }
 
-// Contains 返回文本代码块或工具参数中是否命中危险命令。
-func (d *CmdDetector) Contains(text string) bool {
-	return len(d.Find(text)) > 0
-}
-
 func (d *CmdDetector) findInSegment(segment, context string, base int) []CommandMatch {
 	var matches []CommandMatch
 	lower := strings.ToLower(segment)
@@ -227,33 +207,6 @@ func (d *CmdDetector) findInSegment(segment, context string, base int) []Command
 	return matches
 }
 
-type codeSpan struct {
-	start int
-	end   int
-}
-
-func codeBlockSpans(text string) []codeSpan {
-	spans := make([]codeSpan, 0)
-	searchFrom := 0
-	for searchFrom < len(text) {
-		opening := strings.Index(text[searchFrom:], "```")
-		if opening < 0 {
-			break
-		}
-		opening += searchFrom
-		contentStart := opening + len("```")
-		closing := strings.Index(text[contentStart:], "```")
-		if closing < 0 {
-			spans = append(spans, codeSpan{start: contentStart, end: len(text)})
-			break
-		}
-		closing += contentStart
-		spans = append(spans, codeSpan{start: contentStart, end: closing})
-		searchFrom = closing + len("```")
-	}
-	return spans
-}
-
 func validateCommandRules(rules []string) error {
 	allowed := make(map[string]struct{}, len(builtinCommandRules))
 	for _, rule := range builtinCommandRules {
@@ -273,130 +226,4 @@ func validateCommandRules(rules []string) error {
 		seen[rule] = struct{}{}
 	}
 	return nil
-}
-
-// StreamCmdScanner 保留完整代码块，闭合围栏或流结束后检查；不截断命令或批准未完成的前缀。
-type StreamCmdScanner struct {
-	detector *CmdDetector
-	window   string
-	pending  string
-	inCode   bool
-	blocked  *CommandMatch
-	queued   []CommandMatch
-	seen     map[string]struct{}
-	buffer   strings.Builder
-}
-
-// NewStreamCmdScanner 创建流式危险命令扫描器。
-func NewStreamCmdScanner(detector *CmdDetector) *StreamCmdScanner {
-	return &StreamCmdScanner{detector: detector}
-}
-
-// Feed 输入一个响应片段；命中后后续调用仍返回同一命中。
-func (s *StreamCmdScanner) Feed(chunk string) (*CommandMatch, bool) {
-	if s == nil || s.detector == nil || !s.detector.enabled || len(s.detector.rules) == 0 {
-		return nil, false
-	}
-	if s.blocked != nil {
-		return s.blocked, true
-	}
-	input := s.pending + chunk
-	s.pending = ""
-	body, suffix := splitFenceSuffix(input)
-	s.pending = strings.Clone(suffix)
-	for position := 0; position < len(body); {
-		fence := strings.Index(body[position:], "```")
-		if fence < 0 {
-			if s.inCode {
-				s.appendCode(body[position:], false)
-			}
-			break
-		}
-		fence += position
-		if s.inCode {
-			s.appendCode(body[position:fence], true)
-		}
-		s.inCode = !s.inCode
-		if !s.inCode {
-			s.window = ""
-			s.buffer.Reset()
-		}
-		position = fence + len("```")
-	}
-	return s.nextMatch()
-}
-
-// Allow 在调用方放行当前命中后继续取同一片段中的下一条命令。
-// 只有经过闸门放行才能推进，避免第一条放行后整个流都停止检测。
-func (s *StreamCmdScanner) Allow() (*CommandMatch, bool) {
-	if s == nil {
-		return nil, false
-	}
-	s.blocked = nil
-	return s.nextMatch()
-}
-
-func (s *StreamCmdScanner) nextMatch() (*CommandMatch, bool) {
-	if len(s.queued) == 0 {
-		return nil, false
-	}
-	match := s.queued[0]
-	s.queued[0] = CommandMatch{}
-	s.queued = s.queued[1:]
-	if len(s.queued) == 0 {
-		s.queued = nil
-	}
-	s.blocked = &match
-	return s.blocked, true
-}
-
-// Flush 处理流末尾未闭合的围栏前缀。
-func (s *StreamCmdScanner) Flush() (*CommandMatch, bool) {
-	if s == nil {
-		return nil, false
-	}
-	if s.blocked != nil {
-		return s.blocked, s.blocked != nil
-	}
-	if s.inCode {
-		s.appendCode(s.pending, true)
-	}
-	s.inCode = false
-	s.window = ""
-	s.buffer.Reset()
-	s.pending = ""
-	return s.nextMatch()
-}
-
-func (s *StreamCmdScanner) appendCode(fragment string, final bool) {
-	s.buffer.WriteString(fragment)
-	s.window = s.buffer.String()
-	if !final {
-		return
-	}
-	for _, match := range s.detector.findInSegment(s.window, "code_block", 0) {
-		key := match.Rule + "\x00" + CommandIdentity(match)
-		if _, ok := s.seen[key]; ok {
-			continue
-		}
-		if s.seen == nil {
-			s.seen = make(map[string]struct{})
-		}
-		s.seen[key] = struct{}{}
-		s.queued = append(s.queued, match)
-	}
-}
-
-func splitFenceSuffix(input string) (string, string) {
-	if strings.HasSuffix(input, "```") {
-		return input, ""
-	}
-	backticks := 0
-	for backticks < 2 && backticks < len(input) && input[len(input)-1-backticks] == '`' {
-		backticks++
-	}
-	if backticks == 0 {
-		return input, ""
-	}
-	return input[:len(input)-backticks], input[len(input)-backticks:]
 }

@@ -92,7 +92,7 @@ const bodyStyle = computed(() => ({
 }
 
 .font-mono {
-  @apply [font-family:ui-monospace,_SFMono-Regular,_Menlo,_Consolas,_monospace];
+  @apply font-mono;
 }
 
 .clamp-footer {

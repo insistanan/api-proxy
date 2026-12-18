@@ -9,7 +9,7 @@
       >共 {{ total }} 个会话 · 每页 {{ HISTORY_LIST_PAGE_SIZE }} 个</span
     >
   </div>
-  <p class="text-xs text-muted-foreground">读取后端所在机器的原生历史，容器需挂载数据目录。</p>
+  <p class="text-xs text-muted-foreground">读取运行网关所在主机的客户端本地历史；使用容器部署时需挂载对应目录。</p>
   <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
   <details v-if="sources.length" class="rounded-control border border-border p-3 text-sm">
     <summary class="cursor-pointer">

@@ -3,11 +3,11 @@ package cachekeepalive
 import (
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -22,7 +22,7 @@ func prepareBody(s *snapshot) ([]byte, string, time.Duration, error) {
 	if reader == nil {
 		return nil, "", 0, errors.New("保活候选未提供正文 reader")
 	}
-	body, readErr := io.ReadAll(io.LimitReader(reader, MaxBodyBytes+1))
+	body, readErr := utils.ReadAllWithLimit(reader, -1, MaxBodyBytes)
 	err = errors.Join(readErr, reader.Close())
 	if err != nil {
 		return nil, "", 0, fmt.Errorf("读取保活候选正文失败: %w", err)

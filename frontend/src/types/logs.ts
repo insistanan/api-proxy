@@ -278,11 +278,6 @@ export interface ToolLinks {
   notice: string
 }
 
-export interface SystemLogsResponse {
-  logs: SystemLogSummary[]
-  limit: number
-}
-
 export interface LogConversationSummary {
   key: string
   latest: SystemLogSummary

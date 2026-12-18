@@ -201,5 +201,3 @@ const confirmAdd = async (placeholder: string, revision: string, choice: 'enable
   await submitAllowlist(pending.original, pending.placeholder, choice, revision)
 }
 </script>
-
-<style scoped src="@/features/observability/styles/blocked-logs.css"></style>

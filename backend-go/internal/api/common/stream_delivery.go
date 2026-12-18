@@ -100,7 +100,7 @@ func SetSSEHeaders(c *gin.Context) {
 // OpenUpstreamStream manages the original body and any decoded reader as one lifecycle.
 func OpenUpstreamStream(c *gin.Context, resp *http.Response, protocol string) (func(), error) {
 	body := resp.Body
-	stopVeto := pipeline.BindAttachedStreamVeto(SafetyContext(c), body)
+	stopVeto := pipeline.BindAttachedStreamVeto(ProxyContext(c), body)
 	stopBody := codec.BindStreamBody(c.Request.Context(), body)
 	wrapper, err := DecodeUpstreamStream(c, resp, protocol)
 	if err != nil {
@@ -147,14 +147,14 @@ func CloseUpstreamStream(body io.Closer, protocol string) {
 
 // VerifyUpstreamSSE 优先报告内容否决，再检查读取错误与协议终态。
 func VerifyUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
-	if err := pipeline.AttachedStreamVetoError(SafetyContext(c)); err != nil {
+	if err := pipeline.AttachedStreamVetoError(ProxyContext(c)); err != nil {
 		return err
 	}
 	return codec.CheckStreamCompletion(c.Request.Context(), completed, readErr)
 }
 
 func DeliverRestoredSSE(c *gin.Context, wire, suffix string, markFirstToken bool) error {
-	event, err := pipeline.RestoreAttachedSSEEvent(SafetyContext(c), wire)
+	event, err := pipeline.RestoreAttachedSSEEvent(ProxyContext(c), wire)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func FinishUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
 }
 
 func FlushStreamRestoration(c *gin.Context) error {
-	safety := SafetyContext(c)
+	safety := ProxyContext(c)
 	events, err := pipeline.DrainAttachedStreamRestoration(safety)
 	if err != nil {
 		return err

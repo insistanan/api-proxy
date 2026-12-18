@@ -324,7 +324,7 @@ function requestReload() {
   if (!dirtyNames.value.length) return loadSettings()
   askConfirm({
     title: '重新加载设置？',
-    message: `以下分类有修改，请先核对。重新读取会覆盖重新加载的分类草稿。
+    message: `以下分类有未保存的修改，请先核对。重新加载会覆盖这些未保存修改：
 ${dirtyNames.value.join('、')}`,
     confirmText: '重新加载',
     action: loadSettings
@@ -443,4 +443,4 @@ onMounted(() => {
 })
 </script>
 
-<style scoped src="@/features/settings/styles/settings.css"></style>
+<style src="@/features/settings/styles/settings.css"></style>

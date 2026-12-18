@@ -25,15 +25,6 @@ function normalizePromotionValue(value: unknown): number {
   return parsed
 }
 
-export function fetchUpstreamModels(
-  baseUrl: string,
-  apiKey: string = '',
-  serviceType?: string,
-  options: Omit<UpstreamModelsRequest, 'baseUrl' | 'apiKey' | 'serviceType'> = {}
-): Promise<ModelsResponse> {
-  return channelsApi.discoverUpstreamModels({ baseUrl, apiKey, serviceType, ...options })
-}
-
 export function channelApiByType(type: ApiTab): ChannelApi {
   return channelsApi.channelApi(type)
 }
@@ -74,7 +65,6 @@ export const channelsApi = {
       pingAllChannels: () => apiRequest(`${p}/ping`),
       getChannelKeyMetricsHistory: (channelId, duration = '6h') =>
         apiRequest(`${p}/channels/${channelId}/keys/metrics/history?duration=${duration}`),
-      getGlobalStats: (duration = '24h') => apiRequest(`${p}/global/stats/history?duration=${duration}`),
       getChannelDashboard: signal => apiRequest(`${p}/channels/dashboard`, { signal }),
       listMappingTargets: excludeId => {
         const query = excludeId ? `?excludeId=${encodeURIComponent(excludeId)}` : ''

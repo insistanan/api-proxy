@@ -241,7 +241,7 @@ func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig
 	if usage == nil {
 		usage = &types.Usage{InputTokens: tokenusage.EstimateTokens(string(originalBody)), Estimated: true}
 	}
-	bodyBytes, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), bodyBytes)
+	bodyBytes, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.ProxyContext(c), bodyBytes)
 	if err != nil {
 		return nil, err
 	}

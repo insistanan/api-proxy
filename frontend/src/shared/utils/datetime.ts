@@ -17,7 +17,8 @@ export function formatShortDateTime(value: DateInput): string {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
+    hour12: false
   })
 }
 
@@ -30,6 +31,12 @@ export function formatClockTime(value: DateInput, timeZone?: string, showSeconds
     hourCycle: 'h23',
     timeZone
   })
+}
+
+/** 24 小时时钟带毫秒，用于同秒内多次尝试的精确排障。 */
+export function formatClockTimeMs(value: DateInput, timeZone?: string): string {
+  const date = new Date(value)
+  return `${formatClockTime(date, timeZone, true)}.${String(date.getMilliseconds()).padStart(3, '0')}`
 }
 
 /** 空值（含 0）返回 fallback，无法解析时返回原值便于排查，否则按 format 格式化。 */

@@ -199,7 +199,7 @@ func pathsRevision(ctx context.Context, root string, paths []string) (string, er
 	count := 0
 	for _, path := range paths {
 		rel, err := filepath.Rel(root, path)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			return "", fmt.Errorf("删除目标不能是来源根目录或外部路径")
 		}
 		if err := agentpaths.Within(root, path); err != nil {
@@ -377,7 +377,7 @@ func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, e
 		remove := key == id
 		for _, path := range plan.paths {
 			rel, err := filepath.Rel(path, candidate.Source)
-			if err == nil && (rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)) {
+			if err == nil && filepath.IsLocal(rel) {
 				remove = true
 			}
 		}

@@ -14,23 +14,11 @@ type attemptObservation struct {
 	RequestID        uint64
 }
 
-// requestActivityRecorder 是生命周期收尾所需的最小调度能力，不暴露日志和会话存储。
-type requestActivityRecorder interface {
-	RecordRequestEnd(baseURL, apiKey string, channelIndex int, kind scheduler.ChannelKind)
-}
-
-// profileRecorder 是单次尝试所需的画像能力；收尾不再经调度器取回整个画像管理器。
-type profileRecorder interface {
-	RecordFirstByte(requestID uint64)
-	EndRequest(requestID uint64, success bool, outputTokens int64)
-	EndRequestNeutral(requestID uint64)
-}
-
 // attemptLifecycle 绑定单次候选尝试的观测身份和终结责任。
 // 该对象只存在于当前请求的单次尝试范围内，不跨请求保存。
 type attemptLifecycle struct {
-	activity     requestActivityRecorder
-	profiles     profileRecorder
+	activity     *scheduler.ChannelScheduler
+	profiles     *metrics.ProfileManager
 	metrics      *metrics.MetricsManager
 	kind         scheduler.ChannelKind
 	channelIndex int
@@ -89,14 +77,9 @@ func (a UpstreamAttempt) startAttemptObservation(baseURL, apiKey string) attempt
 }
 
 func (a UpstreamAttempt) startAttemptLifecycle(baseURL, apiKey string) attemptLifecycle {
-	// 可选画像先转换为接口，避免 nil 指针进入接口后被误判为已启用。
-	var profiles profileRecorder
-	if manager := a.ChannelScheduler.GetProfileManager(); manager != nil {
-		profiles = manager
-	}
 	return attemptLifecycle{
 		activity:     a.ChannelScheduler,
-		profiles:     profiles,
+		profiles:     a.ChannelScheduler.GetProfileManager(),
 		metrics:      a.MetricsManager,
 		kind:         a.Kind,
 		channelIndex: a.LogContext.ChannelIndex,

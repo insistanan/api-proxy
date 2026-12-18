@@ -134,7 +134,7 @@ func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 		last_request_at=excluded.last_request_at, last_completed_at=excluded.last_completed_at, request_count=excluded.request_count,
 		error_count=excluded.error_count, last_error=excluded.last_error, route_override_json=excluded.route_override_json,
 		last_resolved_json=excluded.last_resolved_json, image_fingerprints_json=excluded.image_fingerprints_json`,
-			rec.ID, rec.identityKey, rec.APIKind, rec.Name, rec.LastModel, rec.LastResolvedModel, rec.FirstPrompt, string(prompts), boolToInt(rec.Stream),
+			rec.ID, rec.identityKey, rec.APIKind, rec.Name, rec.LastModel, rec.LastResolvedModel, rec.FirstPrompt, string(prompts), sqlitedb.BoolToInt(rec.Stream),
 			rec.FirstSeenAt.Unix(), rec.LastSeenAt.Unix(), rec.LastRequestAt.Unix(), rec.LastCompletedAt.Unix(), rec.RequestCount, rec.ErrorCount,
 			rec.LastError, route, resolved, string(fingerprints))
 		if err != nil {
@@ -183,7 +183,7 @@ func (s *SQLiteStore) UpdateState(ctx context.Context, rec *Record) (bool, error
 		SET api_kind=?, last_model=?, last_resolved_model=?, stream=?,
 		    last_seen_at=?, last_completed_at=?, error_count=?, last_error=?, last_resolved_json=?
 		WHERE id=?`,
-		rec.APIKind, rec.LastModel, rec.LastResolvedModel, boolToInt(rec.Stream),
+		rec.APIKind, rec.LastModel, rec.LastResolvedModel, sqlitedb.BoolToInt(rec.Stream),
 		rec.LastSeenAt.Unix(), rec.LastCompletedAt.Unix(), rec.ErrorCount, rec.LastError, resolved, rec.ID)
 	if err != nil {
 		return false, err
@@ -299,12 +299,6 @@ func marshalOptional[T any](v *T) (string, error) {
 func optionalJSONPresent(value string) bool {
 	value = strings.TrimSpace(value)
 	return value != "" && !strings.EqualFold(value, "null")
-}
-func boolToInt(v bool) int {
-	if v {
-		return 1
-	}
-	return 0
 }
 func unixTime(v int64) time.Time {
 	if v <= 0 {

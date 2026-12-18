@@ -54,5 +54,3 @@ import type { useSearchSettings } from '@/features/settings/composables/useSearc
 const props = defineProps<{ editor: ReturnType<typeof useSearchSettings>; saving: boolean }>()
 const { loading, load, draft, choices, notice, save, dirty } = props.editor
 </script>
-
-<style scoped src="@/features/settings/styles/settings.css"></style>

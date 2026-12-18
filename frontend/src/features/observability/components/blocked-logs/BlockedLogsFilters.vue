@@ -63,5 +63,3 @@ const categoryItems: Array<{ title: string; value: 'dangerous_cmd' | '' }> = [
   { title: '命令审批历史', value: 'dangerous_cmd' }
 ]
 </script>
-
-<style scoped src="@/features/observability/styles/blocked-logs.css"></style>

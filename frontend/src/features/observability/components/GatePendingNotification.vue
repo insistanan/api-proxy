@@ -423,7 +423,7 @@ onBeforeUnmount(() => {
 }
 
 .gate-notif__command {
-  @apply [margin:10px_0_8px] [padding:8px_10px] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_50%,_transparent)] [font-family:'Cascadia_Code',_'JetBrains_Mono',_Consolas,_monospace] [font-size:0.8rem] whitespace-pre-wrap [word-break:break-all] max-h-30 overflow-y-auto;
+  @apply [margin:10px_0_8px] [padding:8px_10px] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_50%,_transparent)] font-mono [font-size:0.8rem] whitespace-pre-wrap [word-break:break-all] max-h-30 overflow-y-auto;
 }
 
 .gate-notif__reason {

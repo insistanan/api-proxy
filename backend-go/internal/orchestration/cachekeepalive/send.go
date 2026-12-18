@@ -6,17 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -132,9 +132,9 @@ func newSender(cfg *config.ConfigManager, recorders ...func(tokenusage.Fact)) fu
 			return
 		}
 		result.statusCode = resp.StatusCode
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+		body, readErr := utils.ReadAllWithLimit(resp.Body, resp.ContentLength, 1<<20)
 		closeErr := resp.Body.Close()
-		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") || bytes.HasPrefix(bytes.TrimSpace(body), []byte("data:")) || bytes.HasPrefix(bytes.TrimSpace(body), []byte("event:")) {
+		if sse.IsEventStreamContentType(resp.Header.Get("Content-Type")) || bytes.HasPrefix(bytes.TrimSpace(body), []byte("data:")) || bytes.HasPrefix(bytes.TrimSpace(body), []byte("event:")) {
 			result.usage, result.err = parseStreamResponse(s.source.Upstream.ServiceType, body, resp.StatusCode)
 		} else {
 			result.usage, result.err = parseProtocolResponse(s.source.Upstream.ServiceType, body, resp.StatusCode)

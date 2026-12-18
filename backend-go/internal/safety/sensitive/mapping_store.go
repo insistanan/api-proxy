@@ -30,7 +30,6 @@ import (
 const (
 	mappingTTL           = 90 * 24 * time.Hour
 	mappingMaxRows       = 100_000
-	mappingTimeLayout    = "2006-01-02T15:04:05.000000000Z07:00"
 	mappingPurgeEvery    = 24 * time.Hour
 	masterKeyFilePerm    = 0600
 	mappingIOTimeout     = 2 * time.Second
@@ -275,7 +274,7 @@ func (s *MappingStore) lookupOriginals(ctx context.Context, originals []string) 
 func (s *MappingStore) lookupOriginalBatch(ctx context.Context, originals []string, stored map[string]string) error {
 	byHMAC := make(map[string]string, len(originals))
 	args := make([]any, 1, len(originals)+1)
-	args[0] = time.Now().UTC().Format(mappingTimeLayout)
+	args[0] = time.Now().UTC().Format(auditTimeLayout)
 	for _, original := range originals {
 		digest := s.hmacOriginal(original)
 		byHMAC[string(digest)] = original
@@ -284,7 +283,7 @@ func (s *MappingStore) lookupOriginalBatch(ctx context.Context, originals []stri
 	ctx, cancel := context.WithTimeout(ctx, mappingIOTimeout)
 	defer cancel()
 	rows, err := s.db.QueryContext(ctx, `UPDATE redaction_mappings SET last_access = ? WHERE original_hmac IN (`+
-		strings.Repeat("?,", len(originals)-1)+`?) RETURNING original_hmac, placeholder`, args...)
+		sqlitedb.InPlaceholders(len(originals))+`) RETURNING original_hmac, placeholder`, args...)
 	if err != nil {
 		return fmt.Errorf("批量查询持久映射失败: %w", err)
 	}
@@ -324,7 +323,7 @@ func (s *MappingStore) lookupPlaceholder(ctx context.Context, placeholder string
 	now := time.Now().UTC()
 	row := s.db.QueryRowContext(ctx, `UPDATE redaction_mappings SET last_access = ?
 		WHERE placeholder = ? AND last_access > ? RETURNING original_ct`,
-		now.Format(mappingTimeLayout), placeholder, now.Add(-mappingTTL).Format(mappingTimeLayout))
+		now.Format(auditTimeLayout), placeholder, now.Add(-mappingTTL).Format(auditTimeLayout))
 	var ciphertext []byte
 	if err := row.Scan(&ciphertext); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -379,7 +378,7 @@ func (s *MappingStore) putMappings(ctx context.Context, batch []mappingWrite) er
 func (s *MappingStore) writeMappingBatch(ctx context.Context, batch []mappingWrite) error {
 	args := make([]any, 0, 6*len(batch))
 	indices := make(map[string]int, len(batch))
-	now := time.Now().UTC().Format(mappingTimeLayout)
+	now := time.Now().UTC().Format(auditTimeLayout)
 	for i, item := range batch {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -435,7 +434,7 @@ func (s *MappingStore) Purge() error {
 	if err := s.ensureOpen(); err != nil {
 		return err
 	}
-	cutoff := time.Now().UTC().Add(-mappingTTL).Format(mappingTimeLayout)
+	cutoff := time.Now().UTC().Add(-mappingTTL).Format(auditTimeLayout)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM redaction_mappings WHERE last_access <= ?`, cutoff); err != nil {

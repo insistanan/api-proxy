@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -36,7 +37,6 @@ const (
 	defaultBlockedLogPageSize = 20
 	maxBlockedLogPageSize     = 100
 	maxPromptSnippetRunes     = 500
-	blockedLogTimeLayout      = "2006-01-02T15:04:05.000000000Z07:00"
 )
 
 var ErrBlockedStoreClosed = errors.New("拦截记录存储已关闭")
@@ -331,9 +331,9 @@ func recordBlockedLog(ctx context.Context, entry BlockedLog, query func(context.
 		reviewJSON = string(encoded)
 	}
 	stored, err := scanBlockedLog(query(ctx,
-		entry.Timestamp.Format(blockedLogTimeLayout), entry.APIType, entry.BlockType, entry.RuleName,
-		entry.PromptSnippet, entry.Command, entry.ChannelName, entry.Model, entry.RequestID, entry.ConversationID, entry.CreatedAt.Format(blockedLogTimeLayout), reviewJSON, entry.CommandHash, blockedLogRepeatKey(entry), entry.MaskRef,
-		entry.ConfigMode, entry.Stage, entry.ActualAction, entry.MaskRefKind, boolToInt(entry.MaskRefTruncated),
+		entry.Timestamp.Format(auditTimeLayout), entry.APIType, entry.BlockType, entry.RuleName,
+		entry.PromptSnippet, entry.Command, entry.ChannelName, entry.Model, entry.RequestID, entry.ConversationID, entry.CreatedAt.Format(auditTimeLayout), reviewJSON, entry.CommandHash, blockedLogRepeatKey(entry), entry.MaskRef,
+		entry.ConfigMode, entry.Stage, entry.ActualAction, entry.MaskRefKind, sqlitedb.BoolToInt(entry.MaskRefTruncated),
 	))
 	if err != nil {
 		return BlockedLog{}, fmt.Errorf("写入或更新拦截记录失败: %w", err)
@@ -355,7 +355,7 @@ func (s *BlockedStore) AssignConversation(ctx context.Context, requestID, conver
 	if conversationID == "" {
 		return fmt.Errorf("关联拦截记录时会话 ID 不能为空")
 	}
-	if len([]rune(requestID)) > 256 || len([]rune(conversationID)) > 256 {
+	if utf8.RuneCountInString(requestID) > 256 || utf8.RuneCountInString(conversationID) > 256 {
 		return fmt.Errorf("关联拦截记录的请求 ID 或会话 ID 不能超过 256 个字符")
 	}
 	return sqlitedb.WithWriteTx(ctx, s.db, "BlockedLogs", func(tx *sql.Tx) error {
@@ -403,7 +403,7 @@ func (s *BlockedStore) Purge(ctx context.Context) error {
 	if err := s.ensureOpen(); err != nil {
 		return err
 	}
-	cutoff := time.Now().UTC().Add(-90 * 24 * time.Hour).Format(blockedLogTimeLayout)
+	cutoff := time.Now().UTC().Add(-90 * 24 * time.Hour).Format(auditTimeLayout)
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM blocked_logs WHERE timestamp < ?`, cutoff); err != nil {
 		return fmt.Errorf("清理内容安全审计历史失败: %w", err)
 	}
@@ -419,8 +419,8 @@ func (s *BlockedStore) Close() error {
 }
 
 func (s *BlockedStore) ensureOpen() error {
-	if s == nil || !s.isOpen() {
+	if s == nil {
 		return ErrBlockedStoreClosed
 	}
-	return nil
+	return s.auditDB.ensureOpen(ErrBlockedStoreClosed)
 }

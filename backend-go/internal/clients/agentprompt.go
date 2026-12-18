@@ -291,17 +291,10 @@ func probeAgentPromptWriteError(path string) string {
 			if !info.IsDir() {
 				return fmt.Sprintf("路径不是目录: %s", dir)
 			}
-			probe, err := os.CreateTemp(dir, ".agent-prompt-writable-test-*")
-			if err != nil {
-				return fmt.Sprintf("目录 %s 无法创建临时文件: %v", dir, err)
-			}
-			name := probe.Name()
-			closeErr := probe.Close()
-			if err := os.Remove(name); err != nil {
-				return fmt.Sprintf("目录 %s 无法删除临时文件: %v", dir, err)
-			}
-			if closeErr != nil {
-				return fmt.Sprintf("目录 %s 无法关闭临时文件: %v", dir, closeErr)
+			if createErr, cleanupErr := filetxn.ProbeDirWritable(dir, ".agent-prompt-writable-test-*"); createErr != nil {
+				return fmt.Sprintf("目录 %s 无法创建临时文件: %v", dir, createErr)
+			} else if cleanupErr != nil {
+				return fmt.Sprintf("目录 %s 无法清理临时文件: %v", dir, cleanupErr)
 			}
 			return ""
 		}

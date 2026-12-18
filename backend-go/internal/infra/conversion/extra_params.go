@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -121,12 +123,7 @@ func collectExtraParams(params map[string]string, kind extraParamKind, parse boo
 }
 
 func sortedParamKeys(params map[string]string) []string {
-	keys := make([]string, 0, len(params))
-	for key := range params {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(params))
 }
 
 func validateImageParamKey(key string) error {

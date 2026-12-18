@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"insistanan/api-proxy/internal/clients/piagent"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -250,7 +251,7 @@ func openCodeProviderViews(root map[string]interface{}, format string) []OpenCod
 		result = append(result, OpenCodeProviderView{
 			ID: id, Name: codec.StringValue(provider["name"]), Protocol: protocol, NPM: sdk,
 			Headers: stringMapValue(fields.headers(provider, options)["headers"]),
-			BaseURL: codec.StringValue(options["baseURL"]), APIKeyMasked: maskOpenCodeSecret(apiKey),
+			BaseURL: codec.StringValue(options["baseURL"]), APIKeyMasked: piagent.MaskSecret(apiKey),
 			APIKeyPresent: apiKey != "", Options: viewOptions,
 			Models: models,
 		})
@@ -363,17 +364,4 @@ func stringListValue(value interface{}) []string {
 		}
 	}
 	return result
-}
-
-func maskOpenCodeSecret(secret string) string {
-	if secret == "" {
-		return ""
-	}
-	if strings.HasPrefix(secret, "{env:") && strings.HasSuffix(secret, "}") {
-		return secret
-	}
-	if len(secret) <= 8 {
-		return "已配置"
-	}
-	return secret[:4] + "..." + secret[len(secret)-4:]
 }

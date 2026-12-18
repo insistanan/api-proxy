@@ -113,20 +113,8 @@
   border-color: var(--border);
 }
 [data-surface='antique'] .pool-card .pool-card-header {
-  --foreground: #f3e7d2;
-  --muted-foreground: #dfcbb0;
-  --primary: #ebca96;
-  --primary-foreground: #38252c;
-  --ring: var(--primary);
-  --destructive: #f1a199;
-  --muted: #ffffff19;
-  --control-surface: color-mix(in srgb, #291a1e 72%, transparent);
-  --control-muted-surface: color-mix(in srgb, #291a1e 62%, transparent);
-  color: var(--foreground);
   padding-inline: 16px;
   border-bottom-color: #b48f5680;
-  background-color: var(--antique-band, #49373a);
-  background-image: var(--paper-grain);
 }
 [data-surface='antique'] .pool-name {
   color: var(--primary);

@@ -10,6 +10,7 @@ import (
 
 	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/clients/piagent"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -88,7 +89,7 @@ func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 		JSONC:                isJSONC(raw),
 		BaseURL:              codec.StringValue(env["ANTHROPIC_BASE_URL"]),
 		CredentialKind:       credentialKind,
-		CredentialMasked:     maskOpenCodeSecret(credential),
+		CredentialMasked:     piagent.MaskSecret(credential),
 		CredentialPresent:    credential != "",
 		FastMode:             claudeCodeFastMode(root),
 		SkipFastModeOrgCheck: claudeCodeEnvTruthy(env[claudeCodeSkipFastModeOrgCheckEnv]),

@@ -157,6 +157,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 // 页面只编排选择、筛选和可见期间的刷新；日志状态由 store 统一持有。
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
 import ConversationExportButton from '@/features/observability/components/conversation/ConversationExportButton.vue'
 import LogConversationList from '@/features/observability/components/log-panels/LogConversationList.vue'
@@ -310,8 +311,7 @@ async function locate(id?: string) {
   try {
     await logs.locateRequest(id)
   } catch (error) {
-    if (revision === locateRevision && !disposed)
-      locateError.value = error instanceof Error ? error.message : '定位请求失败'
+    if (revision === locateRevision && !disposed) locateError.value = apiErrorText(error, '定位请求失败')
   }
 }
 function locateRelated(id: string) {
@@ -332,21 +332,21 @@ function scheduleRefresh() {
   )
 }
 
+const debouncedSearch = useDebouncedAction(() => logs.loadConversations(), 300)
+
 watch(
   () => props.requestId,
   id => {
     void locate(id)
   }
 )
-watch(search, (value, _previous, onCleanup) => {
+watch(search, value => {
   logs.searchFilter = (value || '').trim()
   logs.reset()
-  const pending = setTimeout(() => {
-    void logs.loadConversations()
-  }, 300)
-  onCleanup(() => clearTimeout(pending))
+  debouncedSearch.schedule()
 })
 watch([() => logs.typeFilter, () => logs.statusFilter, days], () => {
+  debouncedSearch.cancel()
   logs.reset()
   logs.searchFilter = (search.value || '').trim()
   logs.fromFilter = days.value ? new Date(Date.now() - days.value * 86400000).toISOString() : ''

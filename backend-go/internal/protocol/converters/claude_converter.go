@@ -5,28 +5,18 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// Claude Messages API 转换器
-
-// ClaudeConverter 实现 Responses → Claude Messages API 转换
-type ClaudeConverter struct {
-	// Upstream 由请求分发入口传入，提供历史思考和缓存等渠道选项。
-	Upstream conversion.ConversionSource
-}
-
-// ToProviderRequest 将 Responses 请求转换为 Claude Messages 格式
-func (c *ClaudeConverter) ToProviderRequest(sess *types.Session, req *types.ResponsesRequest) (interface{}, error) {
+// ResponsesToClaudeRequest 将 Responses 请求转换为 Claude Messages 格式。
+func ResponsesToClaudeRequest(sess *types.Session, req *types.ResponsesRequest, upstream conversion.ConversionSource) (interface{}, error) {
 	includeHistoryThinking := false
-	if options := conversion.ConversionOptionsOf(c.Upstream); options != nil {
+	if options := conversion.ConversionOptionsOf(upstream); options != nil {
 		includeHistoryThinking = options.IncludeHistoryThinking
 	}
 
-	// 转换 messages 和 system
 	messages, system, err := ResponsesToClaudeMessagesWithOptions(sess, req.Input, req.Instructions, includeHistoryThinking)
 	if err != nil {
 		return nil, err
 	}
 
-	// 构建 Claude 请求
 	claudeReq := map[string]interface{}{
 		"model":    req.Model,
 		"messages": messages,
@@ -37,7 +27,7 @@ func (c *ClaudeConverter) ToProviderRequest(sess *types.Session, req *types.Resp
 	if effectiveMaxTokens <= 0 {
 		effectiveMaxTokens = req.MaxTokens
 	}
-	channelMaxTokens, err := claudeOutputBudgetFromSource(c.Upstream)
+	channelMaxTokens, err := claudeOutputBudgetFromSource(upstream)
 	if err != nil {
 		return nil, err
 	}

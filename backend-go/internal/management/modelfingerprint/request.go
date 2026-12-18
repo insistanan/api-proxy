@@ -17,8 +17,10 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/sse"
 )
 
 const sampleTimeout = 180 * time.Second
@@ -142,11 +144,11 @@ func (s *Service) sample(ctx context.Context, target *Target, challenge lmfpd.Ch
 	}
 	var text, model string
 	var truncated bool
-	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+	if sse.IsEventStreamContentType(resp.Header.Get("Content-Type")) {
 		text, model, truncated, err = readStream(ctx, resp.Body, target.Protocol)
 	} else {
 		var data []byte
-		data, err = io.ReadAll(io.LimitReader(resp.Body, maxSampleBytes+1))
+		data, err = utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maxSampleBytes)
 		if err == nil && len(data) > maxSampleBytes {
 			err = fmt.Errorf("上游回答超过 2 MiB 限制")
 		}

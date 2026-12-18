@@ -78,12 +78,7 @@ func (s *Store) writeLoop() {
 	defer s.clearDeltaBases()
 	batch := make([]queuedWrite, 0, maxWriteBatchEntries)
 	idleTimer := time.NewTimer(deltaBaseIdleTTL)
-	if !idleTimer.Stop() {
-		select {
-		case <-idleTimer.C:
-		default:
-		}
-	}
+	idleTimer.Stop()
 	defer idleTimer.Stop()
 	timerArmed := false
 	for {
@@ -99,24 +94,14 @@ func (s *Store) writeLoop() {
 				}
 				select {
 				case first = <-s.queue:
-					if !idleTimer.Stop() {
-						select {
-						case <-idleTimer.C:
-						default:
-						}
-					}
+					idleTimer.Stop()
 					timerArmed = false
 				case <-idleTimer.C:
 					timerArmed = false
 					s.clearDeltaBases()
 					continue
 				case <-s.done:
-					if !idleTimer.Stop() {
-						select {
-						case <-idleTimer.C:
-						default:
-						}
-					}
+					idleTimer.Stop()
 					timerArmed = false
 					select {
 					case first = <-s.queue:

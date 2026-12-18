@@ -276,7 +276,7 @@ async function buy() {
       await forestApi.redeem(id)
     } catch (cause) {
       if (!(cause instanceof ApiError && cause.committed)) throw cause
-      purchaseError.value = `已兑换，收尾失败，请核对收藏。${cause.message}`
+      purchaseError.value = `已兑换，但后续处理失败，请核对收藏。${cause.message}`
     }
     selectedItem.value = { ...selectedItem.value, owned: true }
     if (world.value) {

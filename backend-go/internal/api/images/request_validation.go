@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"strings"
 
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
 )
@@ -44,7 +45,7 @@ func validateNativeImagesMultipartOutput(contentType string, body []byte) error 
 		if _, exists := payload[name]; exists {
 			return fmt.Errorf("Images 请求重复包含输出参数 %q", name)
 		}
-		text, err := io.ReadAll(io.LimitReader(part, 64*1024+1))
+		text, err := utils.ReadAllWithLimit(part, -1, 64*1024)
 		if err != nil {
 			return fmt.Errorf("读取 Images 参数 %s 失败: %w", name, err)
 		}

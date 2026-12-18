@@ -527,12 +527,7 @@ func firstMapString(values map[string]interface{}, keys ...string) string {
 }
 
 func firstConversationValue(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
+	return utils.FirstNonEmptyTrimmed(values...)
 }
 
 func extractCodexTurnIdentity(value string) (string, string) {

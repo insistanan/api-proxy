@@ -83,9 +83,7 @@ func applyInsightsDefaults(settings *InsightsSettings, raw json.RawMessage) (boo
 
 // ValidateInsightsSettings 拒绝越界值，避免后台 ticker 以异常间隔空转或突破调用预算。
 func ValidateInsightsSettings(settings InsightsSettings) error {
-	switch settings.FallbackProtocol {
-	case "", "messages", "responses", "chat", "gemini":
-	default:
+	if settings.FallbackProtocol != "" && !IsConversationChannelKind(settings.FallbackProtocol) {
 		return fmt.Errorf("无来源任务入口协议必须为 messages、responses、chat 或 gemini")
 	}
 	chat := settings.GroupChat

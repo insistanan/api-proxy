@@ -24,7 +24,7 @@
             <span class="readout-label">{{ snapshotLabel }}</span>
             <template v-if="displayPoint?.peak">
               <div class="readout-value">
-                <strong>≈{{ displayPoint.peak.estimatedTokens.toLocaleString() }}</strong
+                <strong>≈{{ formatNumber(displayPoint.peak.estimatedTokens) }}</strong
                 ><span>Token</span>
               </div>
               <p class="readout-meta">
@@ -46,7 +46,7 @@
                   <dt>
                     <i :style="{ backgroundColor: contextKind(part.kind).color }"></i>{{ contextKind(part.kind).label }}
                   </dt>
-                  <dd>{{ part.estimatedTokens.toLocaleString() }}</dd>
+                  <dd>{{ formatNumber(part.estimatedTokens) }}</dd>
                 </div>
               </dl>
             </template>
@@ -85,7 +85,7 @@
               class="trend-delta"
               :class="selectedDelta > 0 ? 'delta-up' : selectedDelta < 0 ? 'delta-down' : ''"
             >
-              较前一快照 {{ selectedDelta > 0 ? '+' : '' }}{{ selectedDelta.toLocaleString() }} Token
+              较前一快照 {{ selectedDelta > 0 ? '+' : '' }}{{ formatNumber(selectedDelta) }} Token
             </p>
           </div>
         </div>
@@ -150,7 +150,7 @@ import { observabilityApi } from '@/api/observability'
 import type { ContextOverview, ContextTrendPoint } from '@/types/logs'
 import { contextKind, estimatedLabel } from '@/features/observability/utils/contextPresentation'
 import { formatDateTime } from '@/shared/utils/datetime'
-import { formatCompactNumber } from '@/shared/utils/format'
+import { formatCompactNumber, formatNumber } from '@/shared/utils/format'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
 import { useChartColors } from '@/shared/theme'
 

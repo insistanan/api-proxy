@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"time"
 
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/protocol/search"
@@ -98,7 +99,7 @@ func Register(group *gin.RouterGroup, env *config.EnvConfig, cm *config.ConfigMa
 		g.POST(path, func(c *gin.Context) {
 			id := uuid.NewString()
 			c.Header("X-Request-Id", id)
-			c.Header("Cache-Control", "no-store")
+			common.NoStore(c)
 			q, err := decode(c, op)
 			if err != nil {
 				c.JSON(400, gin.H{"requestId": id, "error": gin.H{"code": "invalid_request", "message": err.Error()}})

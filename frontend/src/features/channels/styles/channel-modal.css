@@ -1,37 +1,24 @@
 @reference "@/styles/index.css";
 
-/* 渠道弹窗共享样式，各模板分区通过 scoped 引用。 */
-.animate-pulse {
+/* 渠道弹窗共享样式，由 AddChannelModal 统一导入并通过 .dialog-card-shell 隔离作用域。 */
+.dialog-card-shell .animate-pulse {
   @apply [outline:2px_solid_var(--destructive)] [outline-offset:-2px];
 }
 
-:deep(.key-tooltip) {
+.key-tooltip {
   @apply [color:color-mix(in_srgb,_var(--foreground)_92%,_transparent)] [background-color:color-mix(in_srgb,_var(--surface)_98%,_transparent)] [border:1px_solid_color-mix(in_srgb,_var(--primary)_45%,_transparent)] font-semibold [letter-spacing:0.2px] shadow-popover;
 }
 
 /* 快速添加模式样式 */
-.quick-channel-fields {
+.dialog-card-shell .quick-channel-fields {
   @apply grid gap-3 mt-3 md:grid-cols-2;
 }
 
-.quick-input-textarea :deep(textarea) {
-  @apply [font-family:'SF_Mono',_Monaco,_'Cascadia_Code',_monospace] [font-size:13px] [line-height:1.6];
+.dialog-card-shell .quick-input-textarea textarea {
+  @apply font-mono [font-size:13px] [line-height:1.6];
 }
 
-.detection-status-card {
-  @apply [background:color-mix(in_srgb,_var(--surface-variant)_30%,_transparent)];
-}
-
-/* 多 Base URL 项目样式 */
-.base-url-item {
-  @apply [padding:6px_10px] [background:color-mix(in_srgb,_var(--surface-variant)_40%,_transparent)] rounded-badge [border-left:2px_solid_var(--success)];
-}
-
-.base-url-item + .base-url-item {
-  @apply mt-1;
-}
-
-.mode-toggle-btn {
+.dialog-card-shell .mode-toggle-btn {
   @apply [text-transform:none];
 }
 
@@ -39,42 +26,42 @@
   @apply relative flex min-h-0 flex-col [max-height:var(--dialog-max-height)] overflow-hidden;
 }
 
-.dialog-card-body {
+.dialog-card-shell .dialog-card-body {
   @apply [flex:1_1_auto] min-h-0 p-6 overflow-y-auto overscroll-contain;
 }
 
-.dialog-card-actions {
+.dialog-card-shell .dialog-card-actions {
   @apply shrink-0 flex-wrap gap-2 px-6 py-4 border-t border-border bg-muted/20;
 }
 
-.header-action-btn {
+.dialog-card-shell .header-action-btn {
   @apply [color:inherit];
 }
 
-.dialog-card-header {
+.dialog-card-shell .dialog-card-header {
   @apply shrink-0 flex-wrap px-6 py-5 border-b border-border/70 whitespace-normal;
 }
-.dialog-card-header > .grow {
+.dialog-card-shell .dialog-card-header > .grow {
   @apply min-w-0;
 }
-.header-actions {
+.dialog-card-shell .header-actions {
   @apply ms-auto max-w-full flex-wrap justify-end;
 }
 
-.dialog-card-subtitle {
+.dialog-card-shell .dialog-card-subtitle {
   @apply mt-1 [line-height:1.5];
 }
 
-.form-section-heading {
+.dialog-card-shell .form-section-heading {
   @apply [padding:4px_0_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)];
 }
-.form-section-heading h3 {
+.dialog-card-shell .form-section-heading h3 {
   @apply m-0 [font-size:0.9375rem] [font-weight:650] text-foreground;
 }
-.form-section-heading p {
+.dialog-card-shell .form-section-heading p {
   @apply [margin:5px_0_0] [font-size:0.8125rem] [line-height:1.6] text-muted-foreground;
 }
-.quick-form-note {
+.dialog-card-shell .quick-form-note {
   @apply [margin:12px_0_0] text-muted-foreground [font-size:0.8125rem] [line-height:1.6];
 }
 
@@ -82,22 +69,22 @@
   .dialog-card-shell {
     @apply [max-height:var(--dialog-max-height)];
   }
-  .dialog-card-header {
+  .dialog-card-shell .dialog-card-header {
     @apply p-4 flex-wrap;
   }
-  .dialog-header-avatar {
+  .dialog-card-shell .dialog-header-avatar {
     @apply hidden;
   }
-  .header-actions {
+  .dialog-card-shell .header-actions {
     @apply ms-auto;
   }
-  .dialog-card-body {
+  .dialog-card-shell .dialog-card-body {
     @apply [padding:20px_16px];
   }
-  .dialog-card-actions {
+  .dialog-card-shell .dialog-card-actions {
     @apply [padding:12px_16px_max(12px,_env(safe-area-inset-bottom))];
   }
-  :deep(.ui-card-title) {
+  .dialog-card-shell .ui-card-title {
     @apply whitespace-normal flex-wrap gap-2;
   }
 }

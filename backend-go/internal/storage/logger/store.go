@@ -422,13 +422,6 @@ func OpenReadOnly(path string) (*Store, error) {
 	return store, nil
 }
 
-func (s *Store) Path() string {
-	if s == nil {
-		return ""
-	}
-	return s.dbPath
-}
-
 // BootID 用于识别上次进程遗留且没有收尾的请求。
 func (s *Store) BootID() string {
 	if s == nil {

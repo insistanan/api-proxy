@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ThinkingSummary } from '@/types/logs'
+import { formatNumber } from '@/shared/utils/format'
 
 const props = defineProps<{
   input?: ThinkingSummary
@@ -38,7 +39,7 @@ function summarize(stats?: ThinkingSummary) {
   if (!stats) return '无完整的 Messages 记录'
   const parts = [`${stats.blocks} 块`]
   if (stats.blocks) {
-    parts.push(`${stats.characters.toLocaleString()} 字符`)
+    parts.push(`${formatNumber(stats.characters)} 字符`)
     const missing = stats.blocks - stats.signed - stats.emptySignature
     if (stats.signed) parts.push(`有签名 ${stats.signed}`)
     if (stats.emptySignature) parts.push(`空签名 ${stats.emptySignature}`)

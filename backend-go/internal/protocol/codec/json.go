@@ -47,6 +47,18 @@ func MarshalJSONNoEscape(v interface{}) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
+// MarshalJSONIndentNoEscape 以指定缩进序列化 JSON 并禁用 HTML 转义，保留末尾换行符（适用于配置文件写出）。
+func MarshalJSONIndentNoEscape(v interface{}, prefix, indent string) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent(prefix, indent)
+	if err := encoder.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 // MaskSensitiveHeaderValue 脱敏单个敏感请求头的值。
 func MaskSensitiveHeaderValue(key, value string) string {
 	switch {

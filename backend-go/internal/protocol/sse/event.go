@@ -7,10 +7,21 @@ package sse
 import (
 	"encoding/json"
 	"fmt"
+	"mime"
 	"strconv"
+	"strings"
 
 	"insistanan/api-proxy/internal/protocol/codec"
 )
+
+// IsEventStreamContentType 判断 Content-Type 是否表示 text/event-stream（SSE）。
+func IsEventStreamContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "text/event-stream")
+	}
+	return strings.EqualFold(mediaType, "text/event-stream")
+}
 
 // Event 是一个结构化 SSE 事件。Payload 为类型化结构体（见 responses_events.go）
 // 或 map[string]any（字段集合动态的信封），由 Encode 统一编码。

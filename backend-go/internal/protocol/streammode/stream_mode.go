@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 )
@@ -302,11 +304,10 @@ func validateNativeStreamPayload(protocol string, payload map[string]any, body [
 }
 
 func cloneStreamMap(value map[string]any) map[string]any {
-	result := make(map[string]any, len(value))
-	for key, item := range value {
-		result[key] = item
+	if value == nil {
+		return map[string]any{}
 	}
-	return result
+	return maps.Clone(value)
 }
 
 func streamMap(value any) map[string]any { result, _ := value.(map[string]any); return result }

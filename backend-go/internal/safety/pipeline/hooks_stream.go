@@ -74,16 +74,6 @@ func (s *streamToolArgumentState) append(fragment string) error {
 	return nil
 }
 
-// FeedAttachedStreamText 保留调用入口；正文和 Markdown 示例不参与执行命令审核。
-func FeedAttachedStreamText(c requestContextGetter, text string) error {
-	return FeedAttachedStreamTextForKey(c, "", text)
-}
-
-// FeedAttachedStreamTextForKey 只检查事后否决，普通正文可以直接流式下发。
-func FeedAttachedStreamTextForKey(c requestContextGetter, key, text string) error {
-	return AttachedStreamVetoError(c)
-}
-
 func (a *attachedHookPipeline) finishStreamBranch(c requestContextGetter, key string) error {
 	for toolKey, tool := range a.toolArgs {
 		if strings.HasPrefix(toolKey, key) {
@@ -586,7 +576,7 @@ func lockAttachedStreamScanner(c requestContextGetter) (*attachedHookPipeline, e
 }
 
 func ensureAttachedStreamScanner(attached *attachedHookPipeline) error {
-	if attached.stream != nil {
+	if attached.responsePolicy != nil {
 		return nil
 	}
 	if hook := attached.pipeline.postResponse; hook != nil {
@@ -595,7 +585,6 @@ func ensureAttachedStreamScanner(attached *attachedHookPipeline) error {
 		if err != nil {
 			return err
 		}
-		attached.stream = sensitive.NewStreamCmdScanner(snapshot.detector)
 		// 响应策略快照在扫描器初始化时一次性固化，流式与非流式共用同一只读策略对象。
 		attached.responsePolicy = snapshot
 		return nil

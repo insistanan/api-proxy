@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"unsafe"
 
 	"insistanan/api-proxy/internal/protocol/types"
@@ -214,7 +213,7 @@ func loadOwnItemsBatch(ctx context.Context, q sessionQuerier, sessionIDs []strin
 		for i, id := range batch {
 			args[i] = id
 		}
-		placeholders := strings.Repeat("?,", len(batch)-1) + "?"
+		placeholders := sqlitedb.InPlaceholders(len(batch))
 		rows, err := q.QueryContext(ctx, `SELECT session_id, seq, item_json FROM response_session_items WHERE session_id IN (`+placeholders+`) ORDER BY session_id, seq`, args...)
 		if err != nil {
 			return nil, err

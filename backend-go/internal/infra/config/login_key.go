@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/joho/godotenv"
 	"insistanan/api-proxy/internal/storage/atomicfile"
@@ -87,10 +88,10 @@ func (c *EnvConfig) SetupLoginKey(accessKey, loginKey string) error {
 		(oldLogin != "" && subtle.ConstantTimeCompare([]byte(loginKey), []byte(oldLogin)) != 1) {
 		return ErrLoginSetupUnauthorized
 	}
-	if oldAccess == "" && (accessKey == "" || len([]rune(accessKey)) > 256 || strings.TrimSpace(accessKey) != accessKey || strings.ContainsFunc(accessKey, unicode.IsControl) || (c.IsProduction() && isPublicExampleCredential(accessKey))) {
+	if oldAccess == "" && (accessKey == "" || utf8.RuneCountInString(accessKey) > 256 || strings.TrimSpace(accessKey) != accessKey || strings.ContainsFunc(accessKey, unicode.IsControl) || (c.IsProduction() && isPublicExampleCredential(accessKey))) {
 		return ErrAccessKeyInvalid
 	}
-	if loginKey == accessKey || (oldLogin == "" && (len([]rune(loginKey)) < 12 || len([]rune(loginKey)) > 256 || strings.TrimSpace(loginKey) != loginKey || strings.ContainsFunc(loginKey, unicode.IsControl) || (c.IsProduction() && isPublicExampleCredential(loginKey)))) {
+	if loginKey == accessKey || (oldLogin == "" && (utf8.RuneCountInString(loginKey) < 12 || utf8.RuneCountInString(loginKey) > 256 || strings.TrimSpace(loginKey) != loginKey || strings.ContainsFunc(loginKey, unicode.IsControl) || (c.IsProduction() && isPublicExampleCredential(loginKey)))) {
 		return ErrLoginKeyInvalid
 	}
 	before, err := os.ReadFile(state.path)

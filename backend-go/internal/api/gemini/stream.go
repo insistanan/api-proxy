@@ -72,7 +72,7 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 	completed := false
 
 	for scanner.Scan() {
-		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(c)); err != nil {
 			return totalUsage, err
 		}
 		line, err := scanner.DataLine()
@@ -191,7 +191,7 @@ func feedGeminiStreamChunk(c *gin.Context, chunk *types.GeminiStreamChunk) error
 	if chunk == nil {
 		return nil
 	}
-	safety := common.SafetyContext(c)
+	safety := common.ProxyContext(c)
 	for _, candidate := range chunk.Candidates {
 		if candidate.Content == nil {
 			continue
@@ -202,11 +202,6 @@ func feedGeminiStreamChunk(c *gin.Context, chunk *types.GeminiStreamChunk) error
 			branch = "gemini.candidate." + strconv.Itoa(candidateIndex) + "."
 		}
 		for _, part := range candidate.Content.Parts {
-			if part.Text != "" {
-				if err := pipeline.FeedAttachedStreamTextForKey(safety, branch, part.Text); err != nil {
-					return err
-				}
-			}
 			if part.FunctionCall != nil {
 				arguments, err := json.Marshal(part.FunctionCall.Args)
 				if err != nil {

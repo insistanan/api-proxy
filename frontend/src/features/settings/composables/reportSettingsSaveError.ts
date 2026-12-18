@@ -34,7 +34,7 @@ export function settingsSaver(
         if (error instanceof ApiError && error.committed) reloadRequired.value = true
         notice.value = {
           type: reloadRequired.value ? (options.committedType ?? 'warning') : 'error',
-          message: error instanceof Error ? apiErrorText(error) : (options.unknownErrorText ?? apiErrorText(error))
+          message: apiErrorText(error, options.unknownErrorText)
         }
       }
     )

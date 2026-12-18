@@ -322,7 +322,13 @@ func TestGateOnlyReviewsRuleMatchesAcrossResponseModes(t *testing.T) {
 						toolIndex++
 						err = FeedAttachedStreamToolArgumentsForKey(c, fmt.Sprintf("tool-%d", toolIndex), string(arguments), "Bash")
 					} else {
-						err = FeedAttachedStreamText(c, text)
+						payload, marshalErr := json.Marshal(map[string]any{
+							"type":  "content_block_delta",
+							"index": 0,
+							"delta": map[string]string{"type": "text_delta", "text": text},
+						})
+						require.NoError(t, marshalErr)
+						_, err = RestoreAttachedSSEEvent(c, "event: content_block_delta\ndata: "+string(payload)+"\n\n")
 					}
 					require.NoError(t, err)
 					return

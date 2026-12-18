@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math/rand"
 	"net"
 	"net/url"
@@ -39,35 +40,22 @@ func newCandidateRetryState(apiKeyCount int) *candidateRetryState {
 // FailedKeys 返回已失败 Key 集合的快照（供 NextAPIKey 排除选取）。
 // 每次调用拷贝一份，避免调用方直接修改内部状态。
 func (s *candidateRetryState) FailedKeys() map[string]bool {
-	if s == nil {
-		return nil
-	}
-	snapshot := make(map[string]bool, len(s.failedKeys))
-	for key, failed := range s.failedKeys {
-		snapshot[key] = failed
-	}
-	return snapshot
+	return maps.Clone(s.failedKeys)
 }
 
 // MaxRetries 返回本候选集的总尝试上限。
 func (s *candidateRetryState) MaxRetries() int {
-	if s == nil {
-		return 0
-	}
 	return s.maxRetries
 }
 
 // MarkKeyFailed 标记 Key 失败（本候选集内不再选取）。
 func (s *candidateRetryState) MarkKeyFailed(apiKey string) {
-	if s == nil {
-		return
-	}
 	s.failedKeys[apiKey] = true
 }
 
 // CanRetryCandidate 判断同候选是否还可就地重试（含 context 取消检查）。
 func (s *candidateRetryState) CanRetryCandidate(candidate string, ctx context.Context) bool {
-	if s == nil || s.sameCandidateRetries[candidate] >= s.maxSameCandidate {
+	if s.sameCandidateRetries[candidate] >= s.maxSameCandidate {
 		return false
 	}
 	return ctx != nil && ctx.Err() == nil
@@ -75,9 +63,6 @@ func (s *candidateRetryState) CanRetryCandidate(candidate string, ctx context.Co
 
 // RecordCandidateRetry 记录一次同候选重试并返回已重试次数。
 func (s *candidateRetryState) RecordCandidateRetry(candidate string) int {
-	if s == nil {
-		return 0
-	}
 	s.sameCandidateRetries[candidate]++
 	return s.sameCandidateRetries[candidate]
 }

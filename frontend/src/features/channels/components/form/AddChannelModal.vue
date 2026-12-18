@@ -281,4 +281,4 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped src="@/features/channels/styles/channel-modal.css"></style>
+<style src="@/features/channels/styles/channel-modal.css"></style>

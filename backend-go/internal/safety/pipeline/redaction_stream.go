@@ -3,7 +3,8 @@ package pipeline
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -231,11 +232,7 @@ func drainStreamRestorationLocked(attached *attachedHookPipeline, branches []str
 	if attached == nil || len(attached.restorePending) == 0 {
 		return nil, nil
 	}
-	keys := make([]string, 0, len(attached.restorePending))
-	for key := range attached.restorePending {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(attached.restorePending))
 	result := make([]string, 0, len(keys))
 	for _, key := range keys {
 		template := attached.restorePending[key]

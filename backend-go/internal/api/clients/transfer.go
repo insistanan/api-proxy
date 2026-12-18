@@ -10,7 +10,7 @@ import (
 )
 
 func RegisterTransfer(group *gin.RouterGroup, s *clients.SkillsAPI, m *mcpsync.Service) {
-	routes := group.Group("/extensions", func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
+	routes := group.Group("/extensions", common.NoStore)
 	routes.GET("/inventory", common.JSONHandler(200, func(_ *gin.Context) (clients.Selection, error) {
 		return s.ExtensionInventory(m)
 	}, respondClientInternalError))

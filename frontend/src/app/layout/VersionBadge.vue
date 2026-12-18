@@ -59,21 +59,26 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { storeToRefs } from 'pinia'
 import { fetchHealth } from '@/shared/services/health'
-import { compareVersions, releaseDownload, versionService } from '@/shared/services/version'
+import { compareVersions, releaseDownload, versionService, type VersionInfo } from '@/shared/services/version'
 import { useToast } from '@/shared/composables/useToast'
-import { useSystemStore } from '@/shared/stores/system'
 import { useNotificationStore } from '@/shared/stores/notifications'
 import { usePreferencesStore } from '@/shared/stores/preferences'
 
-const systemStore = useSystemStore()
 const notifications = useNotificationStore()
 const preferences = usePreferencesStore()
 const { showToast } = useToast()
 const downloadTarget = ref<ReturnType<typeof releaseDownload>>()
 const platformError = ref('')
-const { versionInfo } = storeToRefs(systemStore)
+const versionInfo = ref<VersionInfo>({
+  currentVersion: '',
+  latestVersion: null,
+  isLatest: false,
+  hasUpdate: false,
+  releaseUrl: null,
+  lastCheckTime: 0,
+  status: 'checking'
+})
 
 const statusIcon = computed(() => {
   switch (versionInfo.value.status) {
@@ -143,13 +148,13 @@ const checkVersion = async (forceRemote = false) => {
       platformError.value = error instanceof Error ? error.message : String(error)
     }
     if (!currentVersion) {
-      systemStore.setVersionInfo({ ...versionInfo.value, status: 'error', error: '当前网关未返回版本号' })
+      versionInfo.value = { ...versionInfo.value, status: 'error', error: '当前网关未返回版本号' }
       return
     }
     versionService.setCurrentVersion(currentVersion)
-    systemStore.setCurrentVersion(currentVersion)
+    versionInfo.value.currentVersion = currentVersion
     if (!forceRemote && !preferences.autoCheckVersion) {
-      systemStore.setVersionInfo({
+      versionInfo.value = {
         currentVersion,
         latestVersion: null,
         isLatest: false,
@@ -157,16 +162,16 @@ const checkVersion = async (forceRemote = false) => {
         releaseUrl: null,
         lastCheckTime: Date.now(),
         status: 'unavailable'
-      })
+      }
       return
     }
-    systemStore.setVersionInfo(await versionService.checkForUpdates())
+    versionInfo.value = await versionService.checkForUpdates()
   } catch (error) {
-    systemStore.setVersionInfo({
+    versionInfo.value = {
       ...versionInfo.value,
       status: 'error',
       error: error instanceof Error ? error.message : String(error)
-    })
+    }
   }
 }
 

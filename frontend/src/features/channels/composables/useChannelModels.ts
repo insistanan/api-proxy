@@ -1,7 +1,8 @@
 // 渠道编辑器的模型探测与候选缓存；只操作传入的草稿，不提交渠道配置。
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import { fetchUpstreamModels, channelApiByType } from '@/features/channels/services/channels'
+import { channelsApi, channelApiByType } from '@/features/channels/services/channels'
+import type { UpstreamModelsRequest } from '@/types'
 import { ApiError } from '@/shared/services/http'
 import { imagesProtocolLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
@@ -33,15 +34,15 @@ const sortedModelOptions = (ids: string[]): ModelOption[] => ids.sort().map(valu
 async function probeKeyModels(
   keys: string[],
   baseUrl: string,
-  serviceType: Parameters<typeof fetchUpstreamModels>[2],
-  requestOptions: Parameters<typeof fetchUpstreamModels>[3],
+  serviceType: UpstreamModelsRequest['serviceType'],
+  requestOptions: Omit<UpstreamModelsRequest, 'baseUrl' | 'apiKey' | 'serviceType'>,
   statuses: Map<string, KeyModelsStatus>,
   isCurrent: () => boolean
 ): Promise<Set<string>> {
   const fetchKeyModels = async (apiKey: string) => {
     statuses.set(apiKey, { loading: true, success: false })
     try {
-      const response = await fetchUpstreamModels(baseUrl, apiKey, serviceType, requestOptions)
+      const response = await channelsApi.discoverUpstreamModels({ baseUrl, apiKey, serviceType, ...requestOptions })
       if (!isCurrent()) return []
       if (!response.data.length) throw new Error('上游返回了空模型目录')
       statuses.set(apiKey, { loading: false, success: true, statusCode: 200, modelCount: response.data.length })

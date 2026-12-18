@@ -230,6 +230,21 @@
   --ring: var(--primary);
   --border: #b48f568c;
 }
+[data-surface='antique'] :is(.pool-card .pool-card-header, .free-pool-header) {
+  --foreground: #f3e7d2;
+  --muted-foreground: #dfcbb0;
+  --primary: #ebca96;
+  --primary-foreground: #38252c;
+  --ring: var(--primary);
+  --destructive: #f1a199;
+  --border: #b48f5680;
+  --muted: #ffffff19;
+  --control-surface: color-mix(in srgb, #291a1e 72%, transparent);
+  --control-muted-surface: color-mix(in srgb, #291a1e 62%, transparent);
+  color: var(--foreground);
+  background-color: var(--antique-band, #49373a);
+  background-image: var(--paper-grain);
+}
 [data-surface='antique'] :is(.app-dialog__actions, .dialog-card-actions) {
   background-color: #d1c0a5;
   background-image: var(--paper-grain);

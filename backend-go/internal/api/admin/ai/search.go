@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -474,7 +475,7 @@ func (s *Service) search(c *gin.Context) {
 		return
 	}
 	req.Query = sensitive.RedactAuditText(strings.TrimSpace(req.Query))
-	if req.Query == "" || len([]rune(req.Query)) > 4000 {
+	if req.Query == "" || utf8.RuneCountInString(req.Query) > 4000 {
 		c.JSON(400, gin.H{"error": "搜索内容应为 1 至 4000 字"})
 		return
 	}

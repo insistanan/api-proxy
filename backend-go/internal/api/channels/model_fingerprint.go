@@ -26,7 +26,7 @@ func RegisterModelFingerprintRoutes(group *gin.RouterGroup, service *modelfinger
 		common.WriteJSON(c, http.StatusAccepted, task, err, respondFingerprintError)
 	})
 	group.GET("/channels/:id/fingerprint", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+		common.NoStore(c)
 		task, err := jobs.Latest(c.Param("id"))
 		common.WriteJSON(c, http.StatusOK, task, err, respondFingerprintError)
 	})

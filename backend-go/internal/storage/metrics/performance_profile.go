@@ -141,12 +141,6 @@ func generateProfileKeyAndCreds(baseURL string, apiKeys []string, model string, 
 	return string(codec.MustMarshal(parts[:])), creds
 }
 
-// generateProfileKey 生成画像键（包含模型与渠道维度）
-func generateProfileKey(baseURL string, apiKeys []string, model string, identity ProfileIdentity) string {
-	key, _ := generateProfileKeyAndCreds(baseURL, apiKeys, model, identity)
-	return key
-}
-
 // GetOrCreateProfile 获取或创建性能画像（模型级别）
 func (pm *ProfileManager) GetOrCreateProfile(baseURL string, apiKeys []string, model string, identity ProfileIdentity) *PerformanceProfile {
 	key, creds := generateProfileKeyAndCreds(baseURL, apiKeys, model, identity)

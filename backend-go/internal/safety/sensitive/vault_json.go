@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // RestoreJSON 还原协议正文，保留协议身份、签名和不透明载荷。
@@ -97,13 +99,11 @@ func (v *Vault) validateAndRestoreToolValue(value any) (any, bool, error) {
 }
 
 func encodeRestoredJSON(value any) ([]byte, error) {
-	var output bytes.Buffer
-	encoder := json.NewEncoder(&output)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	data, err := codec.MarshalJSONNoEscape(value)
+	if err != nil {
 		return nil, fmt.Errorf("序列化已还原响应体失败: %w", err)
 	}
-	return bytes.TrimSuffix(output.Bytes(), []byte("\n")), nil
+	return data, nil
 }
 
 func (v *Vault) restoreJSONBody(body []byte, business bool) ([]byte, error) {
