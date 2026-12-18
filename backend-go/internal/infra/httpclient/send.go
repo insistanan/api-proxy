@@ -57,6 +57,8 @@ type SendOptions struct {
 	StreamContentIdleTimeout time.Duration
 	// StreamLabel 流式空闲超时日志的协议前缀（如 "Messages"）。
 	StreamLabel string
+	// ClassifyRateLimit 由调用方读取并解压 429 正文后区分模型满载与普通限流。
+	ClassifyRateLimit bool
 	// HeadersPrepared 为 true 表示调用方已对当前 req 完成 PrepareInferenceHeaders，避免重复清理与伪装。
 	HeadersPrepared bool
 }
@@ -120,7 +122,7 @@ func Send(req *http.Request, opts SendOptions) (response *http.Response, resultE
 		req = req.WithContext(withStreamIdleControl(req.Context(), idleControl))
 	}
 
-	resp, err := sendWithAdmission(client, req)
+	resp, err := sendWithAdmission(client, req, opts.ClassifyRateLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +195,7 @@ func SendForUpstream(req *http.Request, timeout time.Duration, cfgManager *confi
 	})
 }
 
-func sendWithAdmission(client *http.Client, req *http.Request) (*http.Response, error) {
+func sendWithAdmission(client *http.Client, req *http.Request, classifyRateLimit bool) (*http.Response, error) {
 	lease, waited, attempts, err := upstreamcontrol.AcquireRequest(req.Context())
 	if err == nil {
 		err = req.Context().Err()
@@ -224,9 +226,18 @@ func sendWithAdmission(client *http.Client, req *http.Request) (*http.Response, 
 		return nil, err
 	}
 	notifyResponseHeadersObserver(req.Context(), time.Since(started))
-	lease.RecordResponse(resp.StatusCode, resp.Header)
+	if lease != nil && resp.StatusCode == http.StatusTooManyRequests {
+		if classifyRateLimit && resp.Body != nil {
+			deferRateLimit(req, resp, lease)
+			return resp, nil
+		}
+		// 辅助调用不分类错误正文，保留原始等待，避免误缩短模型满载冷却。
+		lease.RecordRateLimit(resp.Header.Get("Retry-After"), time.Now(), true)
+	} else {
+		lease.RecordResponse(resp.StatusCode, resp.Header)
+	}
 	if lease != nil && resp.Body != nil {
-		resp.Body = newAdmissionBody(req.Context(), resp.Body, lease)
+		resp.Body = newAdmissionBody(req.Context(), resp.Body, lease, nil)
 	} else {
 		lease.Release()
 	}

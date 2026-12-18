@@ -3,6 +3,7 @@ package channels
 import (
 	"crypto/sha256"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -258,6 +259,24 @@ func channelHistoryKeys(upstream config.UpstreamConfig) []string {
 		}
 	}
 	return keys
+}
+
+// SkipUpstreamCooldown 仅接受渠道仪表盘返回的本次冷却标识。
+func SkipUpstreamCooldown(cfg *config.ConfigManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body struct {
+			CooldownID string `json:"cooldownId"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.CooldownID) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少有效的冷却标识，请刷新渠道列表"})
+			return
+		}
+		if !cfg.SkipUpstreamCooldown(body.CooldownID) {
+			c.JSON(http.StatusConflict, gin.H{"error": "本次冷却已结束或已更新，请查看最新状态"})
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
 }
 
 // GetChannelDashboard 获取渠道仪表盘数据（合并 channels + metrics + stats）

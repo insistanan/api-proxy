@@ -32,6 +32,12 @@ func (cm *ConfigManager) ChannelAdmission(upstream *UpstreamConfig) []UpstreamAd
 	return result
 }
 
+// SkipUpstreamCooldown 按仪表盘快照中的一次性标识解除共享冷却。
+func (cm *ConfigManager) SkipUpstreamCooldown(cooldownID string) bool {
+	controller := cm.readSnapshot().admission
+	return controller != nil && controller.SkipCooldown(cooldownID)
+}
+
 func (cm *ConfigManager) SearchAdmission(ch SearchChannel) upstreamcontrol.State {
 	controller := cm.readSnapshot().admission
 	if controller == nil {

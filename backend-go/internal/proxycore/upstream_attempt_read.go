@@ -4,11 +4,14 @@ package proxycore
 import (
 	"bytes"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/utils"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
+	"log"
 	"net/http"
 	"strings"
+
+	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // maxEnvelopeSniffBytes 是 2xx 错误信封检测的最大读取字节数。错误信封必然
@@ -49,6 +52,12 @@ func readUpstreamErrorBody(resp *http.Response) ([]byte, error) {
 	body, _, err = codec.DecompressBodyWithLimit(codec.GetContentEncoding(resp.Header), body, maxEnvelopeSniffBytes)
 	if err != nil {
 		return nil, fmt.Errorf("解压上游错误响应体失败: %w", err)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		if err := httpclient.FinishRateLimit(resp, IsUpstreamModelCapacityError(body)); err != nil {
+			// 正文已完整读完并解压、限流也已结算释放，保留 429 分类与正文，与其余状态码的 defer Close 对称。
+			log.Printf("[Upstream-RateLimit] 警告: 关闭已读取的 429 响应体失败: %v", err)
+		}
 	}
 	return body, nil
 }

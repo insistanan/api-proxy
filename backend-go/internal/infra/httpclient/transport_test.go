@@ -30,7 +30,7 @@ func TestHeaderTimeout_CancelsBlockedSendAndReleasesAdmission(t *testing.T) {
 			<-req.Context().Done()
 			return nil, req.Context().Err()
 		})}}
-		response, err := sendWithAdmission(client, request)
+		response, err := sendWithAdmission(client, request, false)
 		require.Nil(t, response)
 		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
 		require.ErrorContains(t, err, "获取连接")

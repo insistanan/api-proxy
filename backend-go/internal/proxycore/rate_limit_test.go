@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
@@ -54,7 +55,11 @@ func TestRateLimit_DecisionsBeforeRebuild(t *testing.T) {
 			require.JSONEq(t, tc.body, string(result.FailoverError.Body))
 			require.Error(t, result.LastError)
 			require.NotContains(t, result.LastError.Error(), tc.body)
-			sample := availabilitySample(attempt.Context, false, 429, "rate_limit", result.LastError.Error())
+			errorType := "rate_limit"
+			if tc.name == "capacity" {
+				errorType = availability.ModelCapacity
+			}
+			sample := availabilitySample(attempt.Context, false, 429, errorType, result.LastError.Error())
 			require.NotNil(t, sample)
 			switch {
 			case tc.rejected:
@@ -66,10 +71,18 @@ func TestRateLimit_DecisionsBeforeRebuild(t *testing.T) {
 			}
 			seconds, err := strconv.Atoi(result.FailoverError.RetryAfter())
 			require.NoError(t, err)
-			if tc.after == "120" {
-				require.Greater(t, seconds, 30)
+			switch tc.name {
+			case "capacity":
+				require.Greater(t, time.Until(time.UnixMilli(sample.CooldownUntil)), 110*time.Second)
+				require.Greater(t, seconds, 110)
 				require.LessOrEqual(t, seconds, 120)
-			} else {
+				states := env.cfgManager.ChannelAdmission(attempt.Upstream)
+				require.Len(t, states, 1)
+				require.Empty(t, states[0].CooldownID)
+			case "long":
+				require.Greater(t, seconds, 10)
+				require.LessOrEqual(t, seconds, 12)
+			default:
 				require.Zero(t, seconds)
 			}
 		})
@@ -139,14 +152,21 @@ func TestRateLimit_Keep429AcrossLocalCooldowns(t *testing.T) {
 			require.Equal(t, http.StatusTooManyRequests, response.Code)
 			delay, err := strconv.Atoi(response.Header().Get("Retry-After"))
 			require.NoError(t, err)
-			require.Greater(t, delay, 30)
-			require.LessOrEqual(t, delay, 120)
+			require.Positive(t, delay)
+			require.LessOrEqual(t, delay, 12)
 			_, _, builds, _ := rec.snapshot()
 			require.Equal(t, 1, builds, "已知冷却超出预算的候选不能再构建")
 			if scenario == "key" {
 				require.Contains(t, response.Body.String(), "upstream detail")
 			} else {
 				require.NotContains(t, response.Body.String(), "upstream detail")
+			}
+			// 新请求的剩余时间不足以等待当前冷却，纯本地拒绝仍返回 503。
+			spec.PreRoute = func(c *ProxyContext, _ []byte, _, _ string, _ time.Time) bool {
+				ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+				t.Cleanup(cancel)
+				c.Request = c.Request.WithContext(ctx)
+				return false
 			}
 			response = call()
 			require.Equal(t, http.StatusServiceUnavailable, response.Code)

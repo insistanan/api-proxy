@@ -7,15 +7,16 @@ import (
 
 // State 不含地址或凭据，可安全用于管理台与本地准入错误。
 type State struct {
-	Running       int   `json:"running"`
-	Limit         int   `json:"limit"`
-	Queued        int   `json:"queued"`
-	CooldownUntil int64 `json:"cooldownUntil,omitempty"`
+	Running       int    `json:"running"`
+	Limit         int    `json:"limit"`
+	Queued        int    `json:"queued"`
+	CooldownUntil int64  `json:"cooldownUntil,omitempty"`
+	CooldownID    string `json:"cooldownId,omitempty"`
 }
 
-func entryState(state *entry) State {
+func entryState(state *entry, now time.Time) State {
 	result := State{Running: state.running, Limit: state.limit, Queued: len(state.queue)}
-	if state.cooldown.After(time.Now()) {
+	if state.cooldown.After(now) {
 		result.CooldownUntil = state.cooldown.UnixMilli()
 	}
 	return result
@@ -28,7 +29,12 @@ func (c *Controller) State(id Identity) (State, bool) {
 	if state == nil || !state.active {
 		return State{}, false
 	}
-	return entryState(state), true
+	now := time.Now()
+	result := entryState(state, now)
+	if state.canSkipCooldown(now) {
+		result.CooldownID = state.backoff.cooldownID
+	}
+	return result, true
 }
 
 type AdmissionError struct {
@@ -47,5 +53,6 @@ func (e *AdmissionError) Error() string {
 }
 
 func admissionError(cause error, state *entry, started time.Time) error {
-	return &AdmissionError{Cause: cause, State: entryState(state), Waited: time.Since(started)}
+	now := time.Now()
+	return &AdmissionError{Cause: cause, State: entryState(state, now), Waited: now.Sub(started)}
 }

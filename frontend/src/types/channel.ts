@@ -62,6 +62,7 @@ export interface ChannelMetrics {
     running: number
     limit: number
     queued: number
+    cooldownId?: string
     cooldownUntil?: number
   }[]
   /** 有请求缺少稳定分支标识的活跃会话数，此时分支统计可能不完整。 */

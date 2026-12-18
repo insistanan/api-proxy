@@ -242,7 +242,8 @@ func TestRetryAfterOnlyCoolsMatchingTuple(t *testing.T) {
 	until := c.entries[first].cooldown
 	other := c.entries[second].cooldown
 	c.mu.Unlock()
-	require.GreaterOrEqual(t, until.Sub(started), time.Minute)
+	require.GreaterOrEqual(t, until.Sub(started), 6*time.Second)
+	require.LessOrEqual(t, time.Until(until), 6*time.Second)
 	require.True(t, other.IsZero())
 	two.RecordResponse(http.StatusTooManyRequests, http.Header{"Retry-After": {time.Now().Add(5 * time.Second).UTC().Format(http.TimeFormat)}})
 	c.mu.Lock()

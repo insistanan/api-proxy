@@ -170,6 +170,8 @@ export const channelsApi = {
     return apiRequest(`/${type}/channels/${channelId}/logs`, { signal })
   },
 
+  skipUpstreamCooldown: apiJSONEndpoint<{ cooldownId: string }, void>('/upstream/cooldown/skip', 'POST'),
+
   discoverUpstreamModels: apiJSONEndpoint<UpstreamModelsRequest, ModelsResponse>('/upstream/models', 'POST'),
 
   // ============== 历史指标 API ==============

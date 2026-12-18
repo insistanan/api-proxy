@@ -36,13 +36,14 @@ type waiter struct {
 }
 
 type entry struct {
-	limit    int
-	running  int
-	active   bool
-	queue    []*waiter
-	cooldown time.Time
-	wake     *time.Timer
-	backoff  rateLimitState
+	limit          int
+	running        int
+	active         bool
+	queue          []*waiter
+	cooldown       time.Time
+	protectedUntil time.Time // 与普通限流重叠时，跳过操作不能缩短这段等待。
+	wake           *time.Timer
+	backoff        rateLimitState
 }
 
 type Controller struct {

@@ -32,22 +32,39 @@
     <span
       v-for="state in sharedBadges"
       :key="state.key"
-      class="rounded px-1 text-xs"
+      class="inline-flex max-w-full flex-wrap items-center gap-x-1 rounded px-1 text-xs"
       :class="state.cooling ? 'bg-warning/10 text-warning' : 'text-muted-foreground'"
       :title="state.title"
     >
-      上游 {{ state.running }}/{{ state.limit }}<template v-if="state.queued"> · 排队 {{ state.queued }}</template
-      ><template v-if="state.cooling"> · 上游 429 冷却 {{ state.remainingSeconds }}s</template>
+      <span>上游 {{ state.running }}/{{ state.limit }}</span>
+      <span v-if="state.queued">· 排队 {{ state.queued }}</span>
+      <template v-if="state.cooling">
+        <span>· 429 冷却 {{ state.remainingSeconds }}s</span>
+        <UiButton
+          v-if="state.cooldownId"
+          size="x-small"
+          variant="tonal"
+          color="warning"
+          class="cursor-pointer pointer-coarse:min-h-11"
+          :aria-label="`跳过 ${channel.name} ${state.baseUrl} Key ${state.keyIndex + 1} 的本次 429 冷却`"
+          title="仅跳过共享此上游的渠道当前的限流等待。模型满载时仍需等待。"
+          :loading="pendingSkips.has(state.cooldownId)"
+          @click.stop="skipCooldown(state.cooldownId)"
+        >
+          跳过本次
+        </UiButton>
+      </template>
     </span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ApiError } from '@/shared/services/http'
-import { channelApiByType } from '@/features/channels/services/channels'
+import { ApiError, apiErrorText } from '@/shared/services/http'
+import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
 import type { ApiTab, Channel } from '@/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDateTime } from '@/shared/utils/datetime'
+import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
@@ -68,6 +85,28 @@ const editing = ref(false)
 const saving = ref(false)
 const error = ref('')
 let submitted: number | undefined
+
+const pendingSkips = ref(new Set<string>())
+
+async function skipCooldown(cooldownId?: string) {
+  if (!cooldownId || pendingSkips.value.has(cooldownId)) return
+  pendingSkips.value.add(cooldownId)
+  try {
+    await channelsApi.skipUpstreamCooldown({ cooldownId })
+    emit('success', '已跳过本次 429 冷却')
+  } catch (cause) {
+    if (cause instanceof Error && cause.name === 'AbortError') return
+    if (cause instanceof ApiError) {
+      emit('error', cause.message)
+      if (cause.status !== 409) return
+    } else {
+      emit('error', `未能确认冷却状态，请刷新核对：${apiErrorText(cause)}`)
+    }
+  } finally {
+    pendingSkips.value.delete(cooldownId)
+  }
+  emit('refresh')
+}
 
 const now = ref(Date.now())
 let cooldownTimer: ReturnType<typeof setTimeout> | undefined
@@ -106,12 +145,10 @@ const sharedBadges = computed(() =>
     const cooling = remainingSeconds > 0
     return {
       key: `${state.baseUrl}:${state.protocol}:${state.keyIndex}`,
-      running: state.running,
-      limit: state.limit,
-      queued: state.queued,
+      ...state,
       cooling,
       remainingSeconds,
-      title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；本地共享并发，包含同上游其他渠道及辅助调用，不代表服务商剩余容量。配置上限 ${props.channel.maxConcurrency ?? 5}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 上游返回 HTTP 429，并发未满也需等待；冷却至 ${formatDateTime(state.cooldownUntil)}。` : ''}`
+      title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；本地共享并发，包含同上游其他渠道及辅助调用，不代表服务商剩余容量。配置上限 ${props.channel.maxConcurrency ?? 5}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 上游返回 HTTP 429，当前共享冷却至 ${formatDateTime(state.cooldownUntil)}。` : ''}`
     }
   })
 )
