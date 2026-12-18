@@ -141,7 +141,7 @@ const directoryRegistry = {
 
 // 已物理删除的 internal 顶层模块。文档再出现这些名字会误导人和 AI。
 const REMOVED_INTERNAL_MODULES = ['eval', 'handlers', 'admin']
-const INTERNAL_MODULE_DOCS = ['backend-go/AGENTS.md', 'docs/架构说明.md']
+const INTERNAL_MODULE_DOCS = ['backend-go/AGENTS.md', 'docs/开发/架构说明.md']
 
 function checkDirectoryAndDocRegistries() {
   const gateName = '目录登记与文档引用'
@@ -185,7 +185,7 @@ function checkDirectoryAndDocRegistries() {
     const text = fs.readFileSync(docPath, 'utf8')
     for (const name of REMOVED_INTERNAL_MODULES) {
       // 兼容三种写法：表格/行内代码的 `eval/`、全路径 internal/eval、
-      // 以及 docs/架构说明.md 目录树里不带反引号的 `├── eval/`。
+      // 以及 docs/开发/架构说明.md 目录树里不带反引号的 `├── eval/`。
       const bareEntry = new RegExp('(^|[\\s`|│├└─-])' + name + '(/|\\s*模块)', 'm')
       if (text.includes('`' + name + '`') || text.includes('internal/' + name) || bareEntry.test(text)) {
         problems.push(`[反向校验] ${docPath} 仍登记已删除模块 ${name}/`)

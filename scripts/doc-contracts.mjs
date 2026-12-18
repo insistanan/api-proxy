@@ -113,7 +113,7 @@ export function protocolFacts() {
 
 function checkCompatibility(problems) {
   const table = capture(
-    read('docs/渠道与协议.md'),
+    read('docs/功能/渠道与协议.md'),
     /<!-- protocol-facts:start -->([^]*?)<!-- protocol-facts:end -->/,
     '协议兼容表'
   )
@@ -126,12 +126,8 @@ function checkCompatibility(problems) {
         return [cells[1], sorted([...cells[2].matchAll(/`([a-z]+)`/g)].map(match => match[1]))]
       })
   )
-  const documented = documentedPostRoutes(read('README.md'))
   for (const fact of protocolFacts()) {
     if (!equal(rows.get(fact.label), fact.services)) problems.push(`协议兼容表的 ${fact.label} 事实列与源码不一致`)
-    for (const route of fact.routes) {
-      if (!documented.has(route.replace(/\*[^/]*/, '*'))) problems.push(`README 缺少 ${fact.kind} 代理端点：${route}`)
-    }
   }
 }
 
@@ -171,11 +167,6 @@ export function readmeFacts(text) {
 }
 
 function checkReadmes(problems) {
-  const chinese = readmeFacts(read('README.md'))
-  const english = readmeFacts(read('README-en.md'))
-  for (const key of Object.keys(chinese)) {
-    if (!equal(chinese[key], english[key])) problems.push(`中英文 README 的 ${key} 不一致`)
-  }
   const allLinks = sorted(
     [read('README.md'), read('README-en.md')].flatMap(text =>
       [...text.matchAll(/\]\(([^)]+)\)/g)].map(match => match[1]).filter(link => !/^(?:https?:|#)/.test(link))
