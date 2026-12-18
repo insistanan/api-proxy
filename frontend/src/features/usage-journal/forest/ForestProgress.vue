@@ -6,8 +6,7 @@
   >
     <div v-for="item in items" :key="item.label" class="min-w-0 text-sm">
       <div class="mb-2 flex flex-wrap justify-between gap-x-2 gap-y-1">
-        <span class="text-muted-foreground">{{ item.label }}</span
-        ><span class="tabular-nums">{{ item.text }}</span>
+        <span class="text-muted-foreground">{{ item.label }}</span><span class="tabular-nums">{{ item.text }}</span>
       </div>
       <progress
         class="block h-1 w-full accent-primary"

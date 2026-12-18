@@ -49,7 +49,7 @@
       >
         <Icon icon="mdi-close" :size="14" />
       </button>
-      <slot name="append-inner"></slot>
+      <slot name="append-inner" />
       <button
         v-if="type === 'password' && passwordToggle"
         type="button"

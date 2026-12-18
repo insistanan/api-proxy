@@ -83,10 +83,12 @@
               class="border-b border-border py-5 last:border-0"
             >
               <div class="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <strong class="text-sm text-foreground">{{ roleName(message.role) }}</strong
-                ><span>#{{ page.offset + index + 1 }}</span>
-                <span v-if="message.time">{{ formatShortDateTime(message.time) }}</span
-                ><span v-if="message.model">{{ message.model }}</span>
+                <strong class="text-sm text-foreground">{{ roleName(message.role) }}</strong><span
+                  >#{{ page.offset + index + 1 }}</span
+                >
+                <span v-if="message.time">{{ formatShortDateTime(message.time) }}</span><span v-if="message.model">{{
+                  message.model
+                }}</span>
                 <span v-for="(value, name) in message.usage" :key="name"
                   >{{ usageName(String(name)) }} {{ value }}</span
                 >

@@ -15,8 +15,8 @@
       class="flex flex-wrap items-center gap-3 border-t border-border pt-3 text-sm"
     >
       <div class="min-w-0 flex-1">
-        <strong>{{ version.version }}</strong
-        ><span v-if="version.prerelease" class="ml-2 text-xs text-warning">预发布</span
+        <strong>{{ version.version }}</strong><span v-if="version.prerelease" class="ml-2 text-xs text-warning"
+          >预发布</span
         ><span v-if="version.publishedAt" class="ml-2 text-xs text-muted-foreground">{{
           formatShortDateTime(version.publishedAt)
         }}</span>

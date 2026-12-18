@@ -1,7 +1,7 @@
 <template>
   <div class="agent-config-header">
     <PageHeader :title="title" :description="description">
-      <slot></slot>
+      <slot />
     </PageHeader>
   </div>
 </template>

@@ -58,8 +58,7 @@
               target="_blank"
               rel="noreferrer"
               class="source-link"
-              >{{ result.source }}</a
-            ><span v-else>{{ result.source }}</span>
+              >{{ result.source }}</a><span v-else>{{ result.source }}</span>
           </td>
           <td class="install-count-cell">
             <span class="install-count">{{ formatInstalls(result.installs) }}</span>

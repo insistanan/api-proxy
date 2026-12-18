@@ -12,7 +12,7 @@
           :disabled="disabled"
         />
         <p class="mt-1 text-xs text-muted-foreground">选择后填入协议和地址。请核对代理 API 密钥，保存后生效。</p>
-        <div v-if="$slots.default" class="text-xs text-muted-foreground mt-1"><slot></slot></div>
+        <div v-if="$slots.default" class="text-xs text-muted-foreground mt-1"><slot /></div>
       </div>
     </template>
 

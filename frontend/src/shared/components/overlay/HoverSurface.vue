@@ -13,7 +13,7 @@
         @focusout="focusLeave"
         @keydown="triggerKeyDown"
       >
-        <slot name="trigger" :open="isOpen" :show="show" :close="close" :panel-id="panelId"></slot>
+        <slot name="trigger" :open="isOpen" :show="show" :close="close" :panel-id="panelId" />
       </div>
     </PopoverAnchor>
     <PopoverPortal>
@@ -43,7 +43,7 @@
           class="hover-surface-panel menu-surface"
           :class="panelClass"
         >
-          <slot name="panel" :close="close"></slot>
+          <slot name="panel" :close="close" />
         </div>
       </PopoverContent>
     </PopoverPortal>

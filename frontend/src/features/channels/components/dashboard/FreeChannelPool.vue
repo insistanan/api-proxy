@@ -2,7 +2,7 @@
   <div class="free-pool" :class="{ 'is-collapsed': collapsed, 'is-guided': showGuide }">
     <div class="free-pool-content">
       <header class="free-pool-header">
-        <slot name="activity"></slot>
+        <slot name="activity" />
         <button type="button" class="free-pool-toggle" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
           <UiIcon size="18">{{ collapsed ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</UiIcon>
           <div class="min-w-0 text-start">
@@ -13,7 +13,7 @@
               <span v-if="free.config" class="text-xs text-muted-foreground"
                 >{{ free.config.kilo.models.length }} 个模型</span
               >
-              <slot name="summary"></slot>
+              <slot name="summary" />
             </div>
             <div class="flex items-center gap-1 text-xs text-muted-foreground">
               <code>free</code>

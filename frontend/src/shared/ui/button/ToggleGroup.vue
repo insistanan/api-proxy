@@ -4,7 +4,7 @@
     :aria-disabled="disabled || undefined"
     class="ui-toggle-group inline-flex max-w-full flex-wrap items-center gap-1 rounded-control border border-border/90 bg-(--control-muted-surface) p-1"
   >
-    <slot></slot>
+    <slot />
   </div>
 </template>
 <script setup lang="ts" generic="T">

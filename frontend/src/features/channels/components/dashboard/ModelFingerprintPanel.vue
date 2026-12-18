@@ -222,8 +222,7 @@
                 <p class="mb-1.5 font-medium text-muted-foreground">原始回答</p>
                 <pre
                   class="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-card p-3 font-mono leading-6"
-                  >{{ sample.text || '尚未收到回答' }}</pre
-                >
+                  >{{ sample.text || '尚未收到回答' }}</pre>
               </div>
             </div>
           </details>

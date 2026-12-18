@@ -4,8 +4,7 @@ import { AGENT_OPTIONS, configForAgent } from './mcpForm'
 
 // 保留原数组下标，筛选后的编辑和删除仍作用于正确的草稿。
 export type McpTableRow = { key: string; name: string; target?: string; variants?: string } & (
-  | { server: McpServer; index: number; discovery?: undefined }
-  | { server?: McpServer; discovery: DiscoveredRow }
+  { server: McpServer; index: number; discovery?: undefined } | { server?: McpServer; discovery: DiscoveredRow }
 )
 
 const targetText = (server: McpServer) =>

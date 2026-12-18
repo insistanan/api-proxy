@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-3" @keydown="moveFocus($event, 'summary')"><slot></slot></div>
+  <div class="space-y-3" @keydown="moveFocus($event, 'summary')"><slot /></div>
 </template>
 <script setup lang="ts">
 import { moveFocus } from '@/shared/ui/navigation/moveFocus'

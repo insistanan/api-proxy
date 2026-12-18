@@ -12,8 +12,8 @@
     ><span class="min-w-0 flex-1 [overflow-wrap:anywhere]"
       ><slot>{{ title }}</slot
       ><span v-if="subtitle" class="block text-xs text-muted-foreground">{{ subtitle }}</span></span
-    ><slot name="append"></slot
-  ></component>
+    ><slot name="append"
+  /></component>
 </template>
 <script setup lang="ts">
 import { computed, inject } from 'vue'

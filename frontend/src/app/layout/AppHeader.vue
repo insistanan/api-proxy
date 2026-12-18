@@ -10,7 +10,7 @@
     @keydown="feedback.keyDown"
     @click="feedback.activate"
   >
-    <div class="header-row flex min-h-14 w-full items-center gap-2 px-3 sm:px-5"><slot></slot></div>
+    <div class="header-row flex min-h-14 w-full items-center gap-2 px-3 sm:px-5"><slot /></div>
   </header>
 </template>
 <script setup lang="ts">

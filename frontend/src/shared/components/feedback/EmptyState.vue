@@ -5,7 +5,7 @@
     >
     <p class="empty-state__title">{{ title }}</p>
     <p v-if="description" class="empty-state__desc">{{ description }}</p>
-    <div v-if="$slots.default" class="empty-state__action"><slot></slot></div>
+    <div v-if="$slots.default" class="empty-state__action"><slot /></div>
   </div>
 </template>
 

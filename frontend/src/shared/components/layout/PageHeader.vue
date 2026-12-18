@@ -6,7 +6,7 @@
       <p v-if="description" class="page-header__description">{{ description }}</p>
     </div>
     <div v-if="$slots.default" :class="compact ? 'flex flex-wrap items-center gap-2' : 'page-header__actions'">
-      <slot></slot>
+      <slot />
     </div>
   </header>
 </template>

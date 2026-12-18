@@ -4,7 +4,7 @@
     class="ui-tabs flex flex-wrap gap-1 rounded-control border border-border bg-muted/35 p-1"
     @keydown="moveFocus($event, '[role=tab]', true)"
   >
-    <slot></slot>
+    <slot />
   </div>
 </template>
 <script setup lang="ts" generic="T">

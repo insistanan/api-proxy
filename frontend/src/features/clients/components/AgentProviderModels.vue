@@ -28,7 +28,7 @@
         </div>
       </template>
       <div class="px-4 pb-4">
-        <slot :model="model"></slot>
+        <slot :model="model" />
         <div class="flex justify-end" :class="removeSpacing">
           <UiButton
             size="small"

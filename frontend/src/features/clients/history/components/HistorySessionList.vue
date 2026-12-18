@@ -43,8 +43,8 @@
   <div v-for="group in groups" :key="group.name" class="overflow-hidden rounded-card border border-border">
     <details :open="groupOpen(group.name)" class="group/history" @toggle="rememberGroup(group.name, $event)">
       <summary class="flex cursor-pointer items-center justify-between gap-3 bg-muted/50 px-4 py-3 font-medium">
-        <span class="min-w-0 truncate" :title="group.name">{{ group.name }}</span
-        ><span class="shrink-0 text-sm text-muted-foreground"
+        <span class="min-w-0 truncate" :title="group.name">{{ group.name }}</span><span
+          class="shrink-0 text-sm text-muted-foreground"
           >本页 {{ group.items.length }} 个<span v-if="grouping === 'project'">
             · 项目共 {{ projects[group.project] ?? group.items.length }} 个</span
           ></span
@@ -61,10 +61,9 @@
           :data-session-key="session.key"
           @click="emit('open', session)"
         >
-          <strong class="block truncate">{{ session.title }}</strong
-          ><span class="mt-1 block truncate text-sm text-muted-foreground">{{
-            session.summary || session.project || session.id
-          }}</span
+          <strong class="block truncate">{{ session.title }}</strong><span
+            class="mt-1 block truncate text-sm text-muted-foreground"
+            >{{ session.summary || session.project || session.id }}</span
           ><span class="mt-2 block font-mono text-xs text-muted-foreground"
             >{{ session.id }} · {{ formatShortDateTime(session.updated) }}</span
           >

@@ -26,7 +26,7 @@
     }}</UiAlert>
     <ToolInstallBanner :tool="tool" />
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-5" />
-    <slot v-if="settings"></slot>
+    <slot v-if="settings" />
 
     <AgentPromptCard v-if="promptAgent" :agent="promptAgent" class="mt-5" @draft-state="promptState = $event" />
     <ClientDirtySaveBar
@@ -40,7 +40,7 @@
       @discard="requestLoad"
     />
     <ConfirmDialog v-bind="confirmDialog" />
-    <slot name="dialogs"></slot>
+    <slot name="dialogs" />
   </div>
 </template>
 

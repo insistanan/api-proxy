@@ -39,8 +39,7 @@
       </div>
       <pre
         class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-card border border-border bg-card p-4 font-mono text-xs leading-6"
-        >{{ challenge.prompt }}</pre
-      >
+        >{{ challenge.prompt }}</pre>
     </section>
 
     <section class="rounded-card border border-border" aria-label="评分结果">
@@ -136,8 +135,7 @@
             </summary>
             <pre
               class="max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-border/70 bg-muted/20 p-3.5 font-mono text-xs leading-6"
-              >{{ attempt.text }}</pre
-            >
+              >{{ attempt.text }}</pre>
           </details>
         </li>
       </ol>

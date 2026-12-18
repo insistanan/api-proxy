@@ -16,8 +16,7 @@
       <UiIcon :icon="row.expanded ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="16" />
     </button>
     <span v-else class="node-toggle"></span>
-    <span class="node-key" :title="row.path">{{ row.key }}</span
-    ><span class="node-colon">:</span>
+    <span class="node-key" :title="row.path">{{ row.key }}</span><span class="node-colon">:</span>
     <span v-if="row.container" class="node-value">{{ row.type === 'array' ? '[…]' : '{…}' }}</span>
     <span v-else class="node-value" :class="`json-${row.type}`" :title="valueText">{{
       valueText.length > 300 ? valueText.slice(0, 300) + '…' : valueText

@@ -1,6 +1,6 @@
 <template>
   <div :role="nav ? 'list' : undefined" class="ui-list space-y-1" @keydown="moveFocus($event, '.ui-list-item')">
-    <slot></slot>
+    <slot />
   </div>
 </template>
 <script setup lang="ts" generic="T">

@@ -57,7 +57,7 @@ export default [
         MouseEvent: 'readonly',
         DragEvent: 'readonly',
         Node: 'readonly',
-        // DOM API（按 lint 实际使用补全，R6 环境声明修正）
+        // DOM API（按 lint 实际使用补全）
         HTMLElement: 'readonly',
         HTMLCanvasElement: 'readonly',
         HTMLFormElement: 'readonly',
@@ -105,7 +105,7 @@ export default [
     }
   },
 
-  // Node 构建脚本（scripts/*.mjs）：Node 环境全局（R6 环境声明修正）
+  // Node 构建脚本（scripts/*.mjs）：Node 环境全局
   {
     files: ['scripts/**/*.mjs'],
     languageOptions: {

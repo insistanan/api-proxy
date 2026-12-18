@@ -1,6 +1,6 @@
 <template>
   <form ref="form" novalidate>
-    <fieldset :disabled="disabled" class="min-w-0 border-0 p-0"><slot></slot></fieldset>
+    <fieldset :disabled="disabled" class="min-w-0 border-0 p-0"><slot /></fieldset>
   </form>
 </template>
 <script setup lang="ts">

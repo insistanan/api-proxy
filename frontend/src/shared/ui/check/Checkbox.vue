@@ -9,8 +9,9 @@
       class="size-4 shrink-0 accent-primary"
       @change="change"
     /><span v-if="label">{{ label }}</span
-    ><slot></slot
-    ><span v-if="message || hint" :id="id" :role="message ? 'alert' : undefined">{{ message || hint }}</span></label
+    ><slot /><span v-if="message || hint" :id="id" :role="message ? 'alert' : undefined">{{
+      message || hint
+    }}</span></label
   >
 </template>
 <script setup lang="ts" generic="T">

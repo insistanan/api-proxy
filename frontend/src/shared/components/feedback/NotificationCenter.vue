@@ -106,8 +106,7 @@
             <span :class="notificationLevel(item) === 'warning' ? 'text-warning' : undefined">{{
               levelLabels[notificationLevel(item)]
             }}</span>
-            <span>{{ item.source }}</span
-            ><time class="ml-auto">{{ formatShortDateTime(item.createdAt) }}</time>
+            <span>{{ item.source }}</span><time class="ml-auto">{{ formatShortDateTime(item.createdAt) }}</time>
           </div>
           <p class="mt-2 line-clamp-3 whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">
             {{ item.message }}

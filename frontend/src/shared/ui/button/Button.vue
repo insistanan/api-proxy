@@ -4,7 +4,8 @@
     v-bind="to ? { to } : href ? { href } : { type: type ?? 'button', disabled: blocked }"
     :class="
       cn(
-        buttonVariants({ size: normalizedSize }),
+        buttonBaseClass,
+        buttonSizeClasses[normalizedSize],
         icon ? 'aspect-square px-0' : '',
         loading && !icon && !prependIcon && 'relative',
         block && 'w-full',
@@ -28,13 +29,12 @@
     <Icon v-else-if="typeof icon === 'string'" :icon="icon" :size="18" />
     <Icon v-else-if="prependIcon" :icon="prependIcon" :size="16" />
     <Icon v-if="loading && !icon && !prependIcon" icon="mdi-loading" class="absolute animate-spin" :size="16" />
-    <slot v-if="!loading || !icon"></slot>
+    <slot v-if="!loading || !icon" />
   </component>
 </template>
 <script setup lang="ts">
 import { computed, inject } from 'vue'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
-import { cva } from 'class-variance-authority'
 import Icon from '@/shared/ui/icon/Icon.vue'
 import { cn } from '@/shared/utils/classes'
 import { colorClass, toneClass } from '@/shared/ui/variants'
@@ -83,19 +83,14 @@ const heightStyle = computed(() => {
 const normalizedSize = computed(() =>
   ['x-small', 'small', 'large'].includes(props.size ?? '') ? (props.size as 'small' | 'large' | 'x-small') : 'default'
 )
-const buttonVariants = cva(
-  'ui-button inline-flex shrink-0 items-center justify-center gap-2 rounded-control border border-transparent font-medium leading-5 transition-[color,background-color,border-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50',
-  {
-    variants: {
-      size: {
-        default: 'min-h-(--control-height) px-4 py-2 text-sm',
-        small: 'min-h-(--control-compact) px-3 py-1.5 text-sm',
-        'x-small': 'min-h-7 px-2 py-1 text-xs',
-        large: 'min-h-12 px-5 py-3 text-base'
-      }
-    }
-  }
-)
+const buttonBaseClass =
+  'ui-button inline-flex shrink-0 items-center justify-center gap-2 rounded-control border border-transparent font-medium leading-5 transition-[color,background-color,border-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50'
+const buttonSizeClasses: Record<'default' | 'small' | 'x-small' | 'large', string> = {
+  default: 'min-h-(--control-height) px-4 py-2 text-sm',
+  small: 'min-h-(--control-compact) px-3 py-1.5 text-sm',
+  'x-small': 'min-h-7 px-2 py-1 text-xs',
+  large: 'min-h-12 px-5 py-3 text-base'
+}
 const appearance = computed(() => {
   if (selected.value) {
     if (props.selectedClass) return props.selectedClass

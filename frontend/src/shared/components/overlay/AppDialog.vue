@@ -15,7 +15,7 @@
           <p v-if="description">{{ description }}</p>
         </div>
         <div class="app-dialog__head-actions">
-          <slot name="header-actions"></slot>
+          <slot name="header-actions" />
           <UiButton
             v-if="!fullscreen"
             icon="mdi-close"
@@ -28,7 +28,7 @@
         </div>
       </header>
       <hr class="border-0 border-t border-border" />
-      <div class="app-dialog__body"><slot></slot></div>
+      <div class="app-dialog__body"><slot /></div>
       <template v-if="$slots.actions || confirm">
         <hr class="border-0 border-t border-border" />
         <footer class="app-dialog__actions">

@@ -45,8 +45,7 @@
           <div class="text-sm text-muted-foreground mb-4">
             当前生效版本：<code>{{ disguiseInfo?.[field.effective] ?? '尚未读取' }}</code>
             <span v-if="field.latest && disguiseInfo?.[field.latest]" class="ml-3">
-              ({{ field.latestLabel }}: <code>{{ disguiseInfo[field.latest] }}</code
-              >)
+              ({{ field.latestLabel }}: <code>{{ disguiseInfo[field.latest] }}</code>)
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-3">

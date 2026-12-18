@@ -5,7 +5,7 @@
     :class="[toneClass(color ?? 'secondary', variant === 'flat'), size === 'x-small' ? 'text-[11px]' : 'text-xs']"
   >
     <Icon v-if="prependIcon" :icon="prependIcon" :size="12" />
-    <slot></slot>
+    <slot />
     <button
       v-if="closable"
       type="button"

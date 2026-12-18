@@ -1,6 +1,6 @@
 <template>
   <div class="json-preview-trigger" :class="{ 'json-preview-trigger--inline': inline }">
-    <slot></slot>
+    <slot />
     <button
       v-if="!disabled"
       type="button"

@@ -251,8 +251,7 @@ const isFastServiceTier = (tier?: string) => {
 
 type CatalogRowAction = 'setDefault' | 'resetBuiltin' | 'delete'
 type CatalogWrite =
-  | { type: 'upsert' | 'setDefault' | 'syncBuiltin' }
-  | { type: 'row'; action: CatalogRowAction; slug: string }
+  { type: 'upsert' | 'setDefault' | 'syncBuiltin' } | { type: 'row'; action: CatalogRowAction; slug: string }
 const activeWrite = ref<CatalogWrite>()
 const writing = computed(() => activeWrite.value !== undefined)
 

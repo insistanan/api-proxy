@@ -1,6 +1,6 @@
 <template>
   <DialogRoot :open="modelValue" :modal="modal" @update:open="updateOpen">
-    <DialogTrigger v-if="$slots.activator" as-child><slot name="activator"></slot></DialogTrigger>
+    <DialogTrigger v-if="$slots.activator" as-child><slot name="activator" /></DialogTrigger>
     <DialogPortal>
       <DialogOverlay v-if="modal" class="fixed inset-0" :class="scrimClass" />
       <DialogContent
@@ -16,7 +16,7 @@
         <DialogTitle v-if="!customTitle" class="sr-only">{{
           overlay ? contentProps?.['aria-label'] || '浮动面板' : title || $attrs['aria-label'] || '对话框'
         }}</DialogTitle>
-        <slot></slot>
+        <slot />
       </DialogContent>
     </DialogPortal>
   </DialogRoot>

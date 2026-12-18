@@ -195,8 +195,10 @@
       >
         <UiSnackbar v-for="toast in toasts" :key="toast.id" v-model="toast.show" :color="toast.type" stacked>
           <div class="flex items-start">
-            <UiIcon class="mr-3 shrink-0">{{ toastIcons[toast.type] }}</UiIcon
-            ><span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ toast.message }}</span>
+            <UiIcon class="mr-3 shrink-0">{{ toastIcons[toast.type] }}</UiIcon><span
+              class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"
+              >{{ toast.message }}</span
+            >
           </div>
         </UiSnackbar>
       </div>

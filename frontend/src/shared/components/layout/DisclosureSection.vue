@@ -23,7 +23,7 @@
     >
       <div class="disclosure-section__clip">
         <div class="disclosure-section__content">
-          <slot v-if="!lazy || expanded"></slot>
+          <slot v-if="!lazy || expanded" />
         </div>
       </div>
     </div>

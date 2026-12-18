@@ -20,10 +20,12 @@
           </span>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2 text-sm">
-              <span class="font-medium">{{ item.label }}</span
-              ><span class="text-xs" :class="statusClass(results[item.kind]?.status)" role="status">{{
-                statusLabel(results[item.kind]?.status)
-              }}</span>
+              <span class="font-medium">{{ item.label }}</span><span
+                class="text-xs"
+                :class="statusClass(results[item.kind]?.status)"
+                role="status"
+                >{{ statusLabel(results[item.kind]?.status) }}</span
+              >
             </div>
             <p class="mt-1 text-xs leading-5 text-muted-foreground">
               {{ results[item.kind]?.detail || item.description }}

@@ -3,7 +3,7 @@
     <div class="agent-config-panel-header">
       <h2 class="agent-config-panel-title min-w-0 break-all">{{ title }}</h2>
       <div class="agent-config-panel-actions">
-        <slot name="actions"></slot>
+        <slot name="actions" />
         <UiButton
           color="error"
           variant="text"
@@ -16,8 +16,8 @@
       </div>
     </div>
     <hr class="border-0 border-t border-border" />
-    <div class="p-4 p-5"><slot></slot></div>
-    <slot name="footer"></slot>
+    <div class="p-4 p-5"><slot /></div>
+    <slot name="footer" />
   </UiCard>
 </template>
 

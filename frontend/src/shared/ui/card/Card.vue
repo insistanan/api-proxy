@@ -10,7 +10,7 @@
         : undefined
     "
   >
-    <slot></slot>
+    <slot />
   </div>
 </template>
 <script setup lang="ts">

@@ -1,7 +1,7 @@
 <template>
   <TooltipProvider :delay-duration="Number(openDelay ?? 300)"
     ><TooltipRoot :disabled="disabled" @update:open="emit('update:open', $event)"
-      ><TooltipTrigger as-child><slot name="activator"></slot></TooltipTrigger
+      ><TooltipTrigger as-child><slot name="activator" /></TooltipTrigger
       ><TooltipPortal
         ><TooltipContent
           :side="side"

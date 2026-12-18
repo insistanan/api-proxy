@@ -66,7 +66,7 @@
       </UiCard>
     </template>
     <div class="min-w-0">
-      <slot v-if="editing"></slot>
+      <slot v-if="editing" />
       <UiCard v-else class="empty-editor" :class="!$slots.empty && 'flex items-center justify-center text-center p-8'">
         <slot name="empty">
           <div>

@@ -5,8 +5,7 @@
       class="clamp-body"
       :class="{ 'font-mono': monospace, wrap, clamped: collapsible && !expanded }"
       :style="bodyStyle"
-      >{{ text }}</pre
-    >
+      >{{ text }}</pre>
     <div v-if="collapsible" class="clamp-footer">
       <span class="clamp-hint">{{ sizeLabel }}</span>
       <UiButton

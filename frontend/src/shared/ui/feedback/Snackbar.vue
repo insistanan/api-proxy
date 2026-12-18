@@ -11,7 +11,7 @@
         ...(stacked ? {} : { top: `calc(var(--app-header-height, 56px) + 12px + ${(position ?? 0) * 60}px)` })
       }"
     >
-      <slot></slot></div
+      <slot /></div
   ></Teleport>
 </template>
 <script setup lang="ts">

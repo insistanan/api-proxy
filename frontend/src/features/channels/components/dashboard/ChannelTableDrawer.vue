@@ -1,6 +1,6 @@
 <template>
   <UiDialog v-model="open" drawer custom-title :title="`${protocolLabel} 模型列表`">
-    <template #activator><slot name="activator"></slot></template>
+    <template #activator><slot name="activator" /></template>
     <UiCard class="flex h-full min-h-0 flex-col overflow-hidden rounded-none dialog-card-shell">
       <header
         class="dialog-card-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 md:pl-6"

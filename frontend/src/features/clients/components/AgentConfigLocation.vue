@@ -6,7 +6,7 @@
     <UiButton v-if="path" variant="text" size="small" :aria-label="`复制${label}路径`" @click="copyPath(path)"
       >复制路径</UiButton
     >
-    <slot></slot>
+    <slot />
   </div>
 </template>
 

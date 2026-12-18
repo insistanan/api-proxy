@@ -60,8 +60,9 @@
     <div v-if="remotePreview" class="file-list">
       <div class="text-xs text-muted-foreground mb-2">将安装的文件</div>
       <div v-for="file in remotePreview.files" :key="file.path" class="flex justify-between text-sm">
-        <code class="min-w-0 break-all">{{ file.path }}</code
-        ><span class="text-muted-foreground">{{ formatBytes(file.size) }}</span>
+        <code class="min-w-0 break-all">{{ file.path }}</code><span class="text-muted-foreground">{{
+          formatBytes(file.size)
+        }}</span>
       </div>
     </div>
   </AppDialog>

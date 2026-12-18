@@ -6,7 +6,7 @@
     @reset="reset"
   >
     <template #search>
-      <slot></slot>
+      <slot />
     </template>
     <template #filters>
       <label class="flex items-center gap-1.5 py-2 text-sm"

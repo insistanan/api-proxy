@@ -1,8 +1,9 @@
 <template>
   <div class="overflow-hidden rounded-control border border-border">
     <div class="flex items-center justify-between gap-3 bg-muted px-3 py-1.5 text-xs text-muted-foreground">
-      <span>{{ language || '原文' }}</span
-      ><UiButton size="x-small" variant="text" @click="copyText(text)">复制整段代码</UiButton>
+      <span>{{ language || '原文' }}</span><UiButton size="x-small" variant="text" @click="copyText(text)"
+        >复制整段代码</UiButton
+      >
     </div>
     <pre
       tabindex="0"

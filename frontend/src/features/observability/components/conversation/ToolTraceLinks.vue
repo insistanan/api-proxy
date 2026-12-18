@@ -5,8 +5,7 @@
     <p v-if="links.limited" class="text-warning">关联记录达到展示上限，当前列表并非完整执行历史。</p>
     <div v-for="group in groups" :key="group.id" class="tool-group">
       <div class="tool-heading">
-        <strong>{{ group.name || '工具名称未记录' }}</strong
-        ><code>{{ group.id }}</code
+        <strong>{{ group.name || '工具名称未记录' }}</strong><code>{{ group.id }}</code
         ><span>{{ group.results.length ? '已观测到结果' : '未观测到结果' }}</span>
       </div>
       <div v-if="group.outputs.length > 1" class="text-xs text-warning">

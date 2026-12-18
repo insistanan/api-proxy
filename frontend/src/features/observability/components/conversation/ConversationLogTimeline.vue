@@ -1,7 +1,7 @@
 <template>
   <div class="conversation-timeline" :style="{ '--timeline-dock-height': `${dockHeight}px` }">
     <div ref="dock" class="timeline-dock" :class="{ 'timeline-dock--sticky': docked }">
-      <slot name="heading"></slot>
+      <slot name="heading" />
       <div class="timeline-actions">
         <UiButton
           v-if="shownCount < requests.length || logs.nextRequestCursor"
@@ -35,7 +35,7 @@
         >
       </div>
     </div>
-    <slot name="overview"></slot>
+    <slot name="overview" />
     <div v-if="!requests.length" class="p-4 text-muted-foreground">
       {{ logs.roundsLoading ? '正在加载调用…' : '此会话没有可用的请求记录。' }}
     </div>

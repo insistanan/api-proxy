@@ -12,7 +12,7 @@
         ><slot name="title">{{ title }}</slot></span
       ><Icon icon="mdi-chevron-down" class="transition-transform group-open:rotate-180" :size="16" />
     </summary>
-    <slot></slot>
+    <slot />
   </details>
 </template>
 <script setup lang="ts">

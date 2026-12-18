@@ -1,7 +1,19 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { resolve } from 'path'
+
+// 管理台为纯前端 SPA，不执行 SSR；阻断 vue3-apexcharts 在 onServerPrefetch 中动态拉入 apexcharts/ssr。
+const stubApexChartsSSR: Plugin = {
+  name: 'stub-apexcharts-ssr',
+  enforce: 'pre',
+  resolveId(source) {
+    return source === 'apexcharts/ssr' ? '\0apexcharts-ssr-stub' : null
+  },
+  load(id) {
+    return id === '\0apexcharts-ssr-stub' ? 'export default {}' : null
+  }
+}
 
 export default defineConfig(({ mode }) => {
   // 加载环境变量
@@ -14,7 +26,7 @@ export default defineConfig(({ mode }) => {
     // 使用绝对路径，适配 Go 嵌入式部署
     base: '/',
 
-    plugins: [vue(), tailwindcss()],
+    plugins: [stubApexChartsSSR, vue(), tailwindcss()],
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src')

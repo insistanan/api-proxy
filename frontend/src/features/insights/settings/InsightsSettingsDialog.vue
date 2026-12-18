@@ -60,7 +60,7 @@
           今日群聊调用 {{ status.today.chatCalls }} 次 · 日记等后台调用 {{ status.today.backgroundCalls }} 次 · 已收录
           {{ status.sessions }} 段会话
         </p>
-        <slot name="jobs"></slot>
+        <slot name="jobs" />
       </section>
       <section class="space-y-3 border-t border-border pt-4">
         <h3 class="font-semibold text-destructive">{{ scope === 'chat' ? '清空群聊数据' : '清空复盘数据' }}</h3>

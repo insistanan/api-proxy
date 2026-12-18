@@ -6,7 +6,7 @@
         <UiIcon size="20" color="primary">mdi-swap-horizontal</UiIcon>
         <div class="text-sm font-medium font-bold">渠道分组</div>
         <UiBadge size="x-small" color="primary" variant="tonal">{{ pools.length }}</UiBadge>
-        <slot name="heading"></slot>
+        <slot name="heading" />
       </div>
       <div class="pool-filter-bar">
         <UiInput
@@ -82,7 +82,7 @@
                 :key="channel.id || channel.index"
                 name="free-summary"
                 :channel="channel"
-              ></slot>
+              />
             </template>
             <template #activity>
               <slot
@@ -90,7 +90,7 @@
                 :key="channel.id || channel.index"
                 name="free-activity"
                 :channel="channel"
-              ></slot>
+              />
             </template>
           </FreeChannelPool>
           <template v-else>
@@ -275,7 +275,7 @@
           <UiIcon size="x-small">mdi-key</UiIcon>{{ channel.apiKeys?.length || 0 }}
         </UiBadge>
         <div class="vision-channel-actions" @click.stop>
-          <slot name="vision-actions" :channel="channel"></slot>
+          <slot name="vision-actions" :channel="channel" />
           <UiButton
             icon
             size="x-small"

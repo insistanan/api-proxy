@@ -1,13 +1,13 @@
 <template>
   <div class="master-detail" :class="{ 'show-detail': active && inspecting }">
     <div ref="list" tabindex="-1" class="master-list min-w-0">
-      <slot name="list" :inspect="inspect"></slot>
+      <slot name="list" :inspect="inspect" />
     </div>
     <div ref="detail" tabindex="-1" class="master-content min-w-0">
       <button type="button" class="master-back mb-3 min-h-10 text-sm text-primary" @click="back">
         返回{{ label }}
       </button>
-      <slot></slot>
+      <slot />
     </div>
   </div>
 </template>

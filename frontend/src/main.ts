@@ -1,16 +1,16 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import router from '@/router'
 import App from '@/App.vue'
 import '@/styles/index.css'
 import { useAuthStore } from '@/shared/stores/auth'
+import { persistPreferencesPlugin } from '@/shared/stores/preferences'
 import { installTheme } from '@/shared/theme'
 
 const app = createApp(App)
 
 const pinia = createPinia()
-pinia.use(piniaPluginPersistedstate)
+pinia.use(persistPreferencesPlugin)
 
 app.use(pinia)
 app.onUnmount(installTheme(pinia))

@@ -1,8 +1,14 @@
 <template>
   <section class="space-y-3 rounded-card border border-border p-4">
     <div class="flex flex-wrap items-center gap-3">
-      <strong class="flex-1">{{ runtime?.connected ? `已连接 · ${runtime.address}` : '连接运行中的 DSH' }}</strong
-      ><UiButton v-if="runtime?.connected" size="small" variant="text" :disabled="busy" @click="emit('disconnect')"
+      <strong class="flex-1">{{
+        runtime?.connected ? `已连接 · ${runtime.address}` : '连接运行中的 DSH'
+      }}</strong><UiButton
+        v-if="runtime?.connected"
+        size="small"
+        variant="text"
+        :disabled="busy"
+        @click="emit('disconnect')"
         >断开连接</UiButton
       >
     </div>

@@ -8,7 +8,7 @@
     class="flex gap-3"
     :class="inline ? 'flex-row flex-wrap' : 'flex-col'"
   >
-    <slot></slot><span v-if="message || hint" :id="id" class="text-xs">{{ message || hint }}</span>
+    <slot /><span v-if="message || hint" :id="id" class="text-xs">{{ message || hint }}</span>
   </div>
 </template>
 <script setup lang="ts" generic="T">

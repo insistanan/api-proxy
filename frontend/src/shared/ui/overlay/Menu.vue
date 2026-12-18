@@ -1,6 +1,6 @@
 <template>
   <DropdownMenuRoot :open="open" @update:open="handleOpenChange"
-    ><DropdownMenuTrigger as-child><slot name="activator"></slot></DropdownMenuTrigger
+    ><DropdownMenuTrigger as-child><slot name="activator" /></DropdownMenuTrigger
     ><DropdownMenuPortal
       ><DropdownMenuContent
         :side-offset="6"
@@ -12,7 +12,7 @@
         :style="
           maxWidth ? { maxWidth: `min(${maxWidth}px, var(--reka-dropdown-menu-content-available-width))` } : undefined
         "
-        ><slot></slot></DropdownMenuContent></DropdownMenuPortal
+        ><slot /></DropdownMenuContent></DropdownMenuPortal
   ></DropdownMenuRoot>
 </template>
 <script setup lang="ts">

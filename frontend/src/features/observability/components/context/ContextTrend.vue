@@ -9,7 +9,7 @@
         <UiBadge v-if="peakPoint" size="small" variant="tonal" color="secondary"
           >峰值 {{ estimatedLabel(peakPoint.peak?.estimatedTokens || 0) }}</UiBadge
         >
-        <slot name="heading-actions"></slot>
+        <slot name="heading-actions" />
       </div>
     </div>
     <UiAlert v-if="error" type="error"
