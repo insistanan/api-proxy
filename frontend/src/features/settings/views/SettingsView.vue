@@ -15,7 +15,11 @@
       配置文件未能重新加载，网关仍使用上一次有效配置：{{ configReloadError }}
     </UiAlert>
 
-    <div class="settings-layout" :inert="saving || reloadRequired" :aria-busy="saving || undefined">
+    <div
+      class="settings-layout"
+      :inert="saving || configTransferEditor.importing.value || reloadRequired"
+      :aria-busy="saving || configTransferEditor.importing.value || undefined"
+    >
       <nav class="settings-nav" aria-label="设置分类">
         <label class="settings-mobile-nav">
           <span class="sr-only">设置分类</span>
@@ -50,32 +54,7 @@
           <h2 id="appearance-title" class="mb-5 text-lg font-semibold">外观</h2>
           <ThemePanel />
         </section>
-        <section v-else-if="activeSection === 'export'" aria-labelledby="export-title">
-          <h2 id="export-title" class="mb-5 text-lg font-semibold">导出配置</h2>
-          <UiAlert type="warning" class="mb-4"
-            >文件包含渠道密钥和服务地址。请保存在受信任的位置，不要公开分享。</UiAlert
-          >
-          <p>
-            下载网关当前生效的
-            config.json，包含所有协议的渠道、分组，以及网络、请求与日志、内容安全、客户端伪装、通用提示词和 Skills
-            目录设置。页面上未保存的修改不会导出。
-          </p>
-          <p class="mt-2 text-sm text-muted-foreground">
-            导出时会移除已退役的意图匹配、语义检测、旧压缩配置和临时调度状态。此文件不包含外观偏好、模型建议、MCP /
-            Skills 内容、客户端配置、启动环境变量或数据库；完整迁移需另行备份。
-          </p>
-          <p class="mt-2 text-sm text-muted-foreground">
-            将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。
-          </p>
-          <UiAlert v-if="exportNotice" :type="exportNotice.type" class="mt-5">
-            {{ exportNotice.message }}
-          </UiAlert>
-          <div class="settings-actions">
-            <UiButton color="primary" prepend-icon="mdi-download" :loading="exporting" @click="downloadConfig"
-              >下载 config.json</UiButton
-            >
-          </div>
-        </section>
+        <ConfigTransferSection v-else-if="activeSection === 'export'" :editor="configTransferEditor" />
         <template v-else>
           <UiAlert v-if="loadError && !reloadRequired" type="error" class="mb-5">
             {{ loadError }}
@@ -216,10 +195,12 @@ import ExtensionsSettingsSection from '@/features/settings/components/Extensions
 import { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 import ContentSafetySettingsSection from '@/features/settings/components/ContentSafetySettingsSection.vue'
 import { useContentSafetySettings } from '@/features/settings/composables/useContentSafetySettings'
+import ConfigTransferSection from '@/features/settings/components/ConfigTransferSection.vue'
+import { useConfigTransfer } from '@/features/settings/composables/useConfigTransfer'
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
+import type { AppSettings, ConfigImportResult } from '@/types'
 import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
-import { downloadBlob } from '@/shared/utils/download'
 
 const formRef = ref()
 const settingsSections: Array<{ key: SettingsSection; label: string; icon: string }> = [
@@ -235,7 +216,7 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'model-suggestions', label: '模型建议', icon: 'mdi-format-list-bulleted' },
   { key: 'schedules', label: '定时任务', icon: 'mdi-calendar-clock' },
   { key: 'extensions', label: 'Skills', icon: 'mdi-puzzle-outline' },
-  { key: 'export', label: '导出配置', icon: 'mdi-download' }
+  { key: 'export', label: '导入导出配置', icon: 'mdi-swap-vertical' }
 ]
 const route = useRoute()
 const router = useRouter()
@@ -264,10 +245,18 @@ const gatewayEditor = useGatewaySettings(saving, reloadRequired)
 const globalAIEditor = useGlobalAISettings(saving, reloadRequired)
 const searchEditor = useSearchSettings(saving, reloadRequired)
 // 官方 Skill 统一在「官方 Skill 设置」下管理，新增技能只改 officialSkills 注册表。
-const officialEditors = officialSkills.map(skill => ({
-  ...skill,
-  editor: useOfficialSettings(skill.id, saving, reloadRequired)
-}))
+// 多个官方 Skill 共用 ~/.api-proxy/official/connection.json，保存其一时同步另一项的修订号与共享连接状态。
+const officialEditors: Array<(typeof officialSkills)[number] & { editor: ReturnType<typeof useOfficialSettings> }> = []
+for (const skill of officialSkills) {
+  officialEditors.push({
+    ...skill,
+    editor: useOfficialSettings(skill.id, saving, reloadRequired, saved => {
+      for (const other of officialEditors) {
+        if (other.id !== skill.id) other.editor.syncSharedConnection(saved)
+      }
+    })
+  })
+}
 const disguiseEditor = useDisguiseSettings(saving, reloadRequired, activeSection)
 const promptsEditor = usePromptSettings(saving, reloadRequired)
 const modelSuggestionsEditor = useModelSuggestions(saving)
@@ -291,23 +280,6 @@ const proxyUrl = ref('')
 const savedProxyUrl = ref('')
 const savedProxyEnabled = ref(false)
 const notice = ref<Notice>(null)
-const exporting = ref(false)
-const exportNotice = ref<Notice>(null)
-
-async function downloadConfig() {
-  if (exporting.value) return
-  exporting.value = true
-  exportNotice.value = null
-  try {
-    const blob = await settingsApi.exportConfig()
-    downloadBlob('config.json', blob)
-    exportNotice.value = { type: 'success', message: '已发起浏览器下载。' }
-  } catch {
-    exportNotice.value = { type: 'error', message: '配置下载失败，请检查服务连接与浏览器下载权限后重试。' }
-  } finally {
-    exporting.value = false
-  }
-}
 const normalizedProxyUrl = computed(() => {
   const trimmed = proxyUrl.value.trim()
   if (proxyEnabled.value) return trimmed
@@ -346,6 +318,8 @@ watch(
   { flush: 'sync' }
 )
 
+const configTransferEditor = useConfigTransfer(saving, reloadRequired, dirtyNames, askConfirm, applyImported)
+
 function requestReload() {
   if (!dirtyNames.value.length) return loadSettings()
   askConfirm({
@@ -364,39 +338,73 @@ function applyNetwork(url: string, enabled: boolean) {
   proxyEnabled.value = enabled
 }
 
+async function applyAppSettings(settings: AppSettings) {
+  configReloadError.value = settings.configReload?.error ?? ''
+  if (!settings.gateway) throw new Error('服务端未返回请求与日志设置，请确认后端版本')
+  gatewayEditor.applySaved(settings.gateway)
+  applyNetwork(settings.network?.upstreamProxyUrl?.trim() || '', settings.network?.upstreamProxyEnabled ?? false)
+  globalAIEditor.applySaved(settings.ai)
+  contentSafetyEditor.applySaved(settings.contentSafety, settings.contentSafetyRevision)
+  if (!settings.disguise) throw new Error('服务端未返回伪装设置，请确认后端版本')
+  disguiseEditor.applySaved(settings.disguise)
+  await disguiseEditor.loadDisguiseStatus()
+  promptsEditor.applySaved(settings.prompts?.entries ?? [], settings.prompts?.activeVersion ?? '')
+  extensionsEditor.applySaved(settings.extensions?.skillsDir ?? '')
+  notice.value = null
+  contentSafetyEditor.notice.value = null
+}
+
+async function reloadIndependentEditors(scope?: SettingsSection) {
+  const reloadAll = scope === 'export' || !scope
+  if (reloadAll || scope === 'search') {
+    await searchEditor.load()
+    if (!searchEditor.draft.value) throw new Error('联网搜索设置重新读取失败，请重新加载。')
+  }
+  if (reloadAll || scope === 'official-skills') {
+    for (const { editor, title } of officialEditors) {
+      await editor.load()
+      if (!editor.draft.value) throw new Error(`${title}设置重新读取失败，请重新加载。`)
+    }
+  }
+  if (reloadAll || scope === 'schedules') {
+    await scheduleEditor.load()
+    if (scheduleEditor.error.value) throw new Error(scheduleEditor.error.value)
+  }
+}
+
+async function applyImported(result: ConfigImportResult): Promise<{ refreshed: boolean }> {
+  // 保持 reloadRequired 为 true 直到全部独立分区重读完成，确保未保存草稿被导入的新配置覆盖。
+  reloadRequired.value = true
+  reloadSection.value = 'export'
+  loadError.value = ''
+  try {
+    const settings: AppSettings = result.settings
+      ? {
+          ...result.settings,
+          configReload: result.configReload,
+          contentSafetyRevision: result.contentSafetyRevision
+        }
+      : await settingsApi.getSettings()
+    await applyAppSettings(settings)
+    await reloadIndependentEditors('export')
+    reloadRequired.value = false
+    return { refreshed: true }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : '加载设置失败'
+    return { refreshed: false }
+  }
+}
+
 const loadSettings = async () => {
   if (saving.value || loading.value) return
   loading.value = true
   loadError.value = ''
   try {
     const settings = await settingsApi.getSettings()
-    configReloadError.value = settings.configReload?.error ?? ''
-    if (!settings.gateway) throw new Error('服务端未返回请求与日志设置，请确认后端版本')
-    gatewayEditor.applySaved(settings.gateway)
-    applyNetwork(settings.network?.upstreamProxyUrl?.trim() || '', settings.network?.upstreamProxyEnabled ?? false)
-    globalAIEditor.applySaved(settings.ai)
-    contentSafetyEditor.applySaved(settings.contentSafety, settings.contentSafetyRevision)
-    if (!settings.disguise) throw new Error('服务端未返回伪装设置，请确认后端版本')
-    disguiseEditor.applySaved(settings.disguise)
-    await disguiseEditor.loadDisguiseStatus()
-    promptsEditor.applySaved(settings.prompts?.entries ?? [], settings.prompts?.activeVersion ?? '')
-    extensionsEditor.applySaved(settings.extensions?.skillsDir ?? '')
-    if (reloadRequired.value && reloadSection.value === 'search') {
-      await searchEditor.load()
-      if (!searchEditor.draft.value) throw new Error('联网搜索设置重新读取失败，请重新加载。')
+    await applyAppSettings(settings)
+    if (reloadRequired.value) {
+      await reloadIndependentEditors(reloadSection.value)
     }
-    if (reloadRequired.value && reloadSection.value === 'official-skills') {
-      for (const { editor, title } of officialEditors) {
-        await editor.load()
-        if (!editor.draft.value) throw new Error(`${title}设置重新读取失败，请重新加载。`)
-      }
-    }
-    if (reloadRequired.value && reloadSection.value === 'schedules') {
-      await scheduleEditor.load()
-      if (scheduleEditor.error.value) throw new Error(scheduleEditor.error.value)
-    }
-    notice.value = null
-    contentSafetyEditor.notice.value = null
     reloadRequired.value = false
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '加载设置失败'

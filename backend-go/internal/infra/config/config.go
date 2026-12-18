@@ -176,6 +176,9 @@ type Config struct {
 	// Insights 是对话复盘与群聊设置，两个功能开关默认关闭。
 	// omitzero 让零值结构体不落盘，加载时再补默认值；显式写入的 0 仍交给校验器拒绝。
 	Insights InsightsSettings `json:"insights,omitzero"`
+
+	// OfficialSkills 是内置官方技能的业务设置，持久化在 .config/settings/official-skills.json。
+	OfficialSkills OfficialSkillsSettings `json:"officialSkills,omitzero"`
 }
 
 // FailedKey 失败密钥记录
@@ -198,6 +201,7 @@ type ConfigManager struct {
 	config                Config
 	configFile            string
 	watcher               *fsnotify.Watcher
+	watcherMu             sync.Mutex
 	disguiseChanges       chan struct{}
 	failedKeysCache       map[string]*FailedKey
 	keyRecoveryTime       time.Duration
@@ -209,8 +213,9 @@ type ConfigManager struct {
 
 	// persistedDigest 是当前已持久化配置的内容摘要（R3）。
 	// 用于 watcher 去重和保存前版本核对，不保存配置原文。
-	persistedDigest string
-	reloadStatus    ConfigReloadStatus
+	persistedDigest      string
+	splitPersistedDigest map[string]string
+	reloadStatus         ConfigReloadStatus
 
 	// historicalKeyStore 保存换 Key 后仍需聚合统计的旧 Key。
 	// 未注入（指标持久化关闭）时，历史 Key 继续随配置保存。
@@ -252,5 +257,6 @@ func cloneConfig(current Config) Config {
 		*set.pools = slices.Clone(*set.pools)
 	}
 	cloned.Settings = cloneSettingsConfig(current.Settings)
+	cloned.OfficialSkills = cloneOfficialSkillsSettings(current.OfficialSkills)
 	return cloned
 }

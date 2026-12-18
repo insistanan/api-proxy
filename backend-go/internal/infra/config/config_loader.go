@@ -17,12 +17,13 @@ const (
 // NewConfigManager 创建配置管理器
 func NewConfigManager(configFile string) (*ConfigManager, error) {
 	cm := &ConfigManager{
-		configFile:      configFile,
-		failedKeysCache: make(map[string]*FailedKey),
-		keyRecoveryTime: keyRecoveryTime,
-		maxFailureCount: maxFailureCount,
-		stopChan:        make(chan struct{}),
-		disguiseChanges: make(chan struct{}, 1),
+		configFile:           configFile,
+		failedKeysCache:      make(map[string]*FailedKey),
+		keyRecoveryTime:      keyRecoveryTime,
+		maxFailureCount:      maxFailureCount,
+		stopChan:             make(chan struct{}),
+		disguiseChanges:      make(chan struct{}, 1),
+		splitPersistedDigest: make(map[string]string, len(splitFileNames)),
 	}
 
 	// 加载配置
@@ -64,7 +65,11 @@ func (cm *ConfigManager) loadConfig() error {
 	if err != nil {
 		return err
 	}
-	_, err = cm.applyConfigDataLocked(data)
+	splitFiles, splitDigests, err := cm.readSplitFilesFromDisk(false)
+	if err != nil {
+		return err
+	}
+	_, err = cm.applyConfigWithSplitLocked(data, splitFiles, splitDigests)
 	return err
 }
 
@@ -73,11 +78,24 @@ func (cm *ConfigManager) loadConfig() error {
 // published 表示本次是否真的发布了新快照（摘要未变时为 false；直接发布或回写后发布时为 true），
 // 供热重载区分"配置真的变了"与每分钟的无变化重同步。
 func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err error) {
+	splitFiles, splitDigests, err := cm.readSplitFilesFromDisk(false)
+	if err != nil {
+		return false, err
+	}
+	return cm.applyConfigWithSplitLocked(data, splitFiles, splitDigests)
+}
+
+func (cm *ConfigManager) applyConfigWithSplitLocked(
+	data []byte,
+	splitFiles map[string][]byte,
+	splitDigests map[string]string,
+) (published bool, err error) {
+	cm.ensureSplitDigestsMapLocked()
 	digest := configDigest(data)
-	if digest == cm.persistedDigest {
+	if digest == cm.persistedDigest && splitDigestsMatch(cm.splitPersistedDigest, splitDigests) {
 		return false, nil
 	}
-	candidate, needSave, err := cm.prepareCandidate(data)
+	candidate, needSaveMain, splitNeedSave, err := cm.prepareCandidateWithSplit(data, splitFiles, true)
 	if err != nil {
 		return false, err
 	}
@@ -98,14 +116,18 @@ func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err
 			return false, mergeErr
 		}
 		stored = &previous
-		needSave = needSave || migrate
+		needSaveMain = needSaveMain || migrate
 	}
-	if needSave || cm.historicalKeysReady && (candidate.HistoricalKeysPending || historicalKeysChanged(cm.config, candidate)) {
-		err := cm.saveConfigRevisionLocked(candidate, digest, stored)
+	needSaveSplit := len(splitNeedSave) > 0
+	if needSaveMain || needSaveSplit || cm.historicalKeysReady && (candidate.HistoricalKeysPending || historicalKeysChanged(cm.config, candidate)) {
+		err := cm.saveConfigRevisionWithOptionsLocked(candidate, digest, splitDigests, stored, false)
 		return err == nil || IsCommittedError(err), err
 	}
 	cm.publishConfigLocked(candidate)
 	cm.persistedDigest = digest
+	for _, name := range splitFileNames {
+		cm.splitPersistedDigest[name] = splitDigests[name]
+	}
 	return true, nil
 }
 
@@ -115,6 +137,7 @@ func (cm *ConfigManager) createDefaultConfig() error {
 		FuzzyModeEnabled:      true,
 		CircuitBreakerEnabled: true,
 		Insights:              DefaultInsightsSettings(),
+		OfficialSkills:        DefaultOfficialSkillsSettings(),
 		Settings: SettingsConfig{
 			Schedules:     DefaultScheduleSettings(),
 			AI:            DefaultGlobalAISettings(),

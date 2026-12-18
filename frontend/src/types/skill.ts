@@ -121,3 +121,24 @@ export interface RemoteSkillPreview {
   files: RemoteSkillFile[]
   containsScripts: boolean
 }
+
+export interface OfficialSkillItem {
+  id: string
+  name: string
+  version: string
+  installed: string
+  revision: string
+  update: boolean
+  conflict: boolean
+  conflictReason?: 'unmanaged' | 'modified' | ''
+  projectPath?: string
+  existingTargets?: string[]
+  requirements: string
+}
+
+export interface OfficialSkillInstallPayload {
+  id: string
+  revision: string
+  targets: string[]
+  overwrite: boolean
+}

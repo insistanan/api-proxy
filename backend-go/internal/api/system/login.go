@@ -11,7 +11,8 @@ import (
 )
 
 // RegisterLoginRoutes 只公开初始化状态与一次性迁移；管理数据仍由管理鉴权保护。
-func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig) {
+// onSetupSuccess 可选回调在密钥初始化提交成功后触发（如同步本机官方技能连接文件）。
+func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig, onSetupSuccess ...func()) {
 	r.GET("/api/auth/status", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		current := env.Current()
@@ -30,6 +31,11 @@ func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig) {
 		}
 		err := env.SetupLoginKey(input.AccessKey, input.LoginKey)
 		if err == nil {
+			for _, fn := range onSetupSuccess {
+				if fn != nil {
+					fn()
+				}
+			}
 			c.JSON(http.StatusOK, gin.H{"configured": true})
 			return
 		}

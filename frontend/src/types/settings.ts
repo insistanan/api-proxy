@@ -23,6 +23,13 @@ export interface AppSettings {
   extensions?: ExtensionsSettings
 }
 
+export interface ConfigImportResult {
+  importedFiles: string[]
+  settings?: AppSettings
+  configReload?: { revision: string; lastAttempt: string; lastSuccess: string; error?: string }
+  contentSafetyRevision?: string
+}
+
 export type SettingsPatchPayload = Partial<AppSettings> & {
   expectedContentSafetyRevision?: string
 }

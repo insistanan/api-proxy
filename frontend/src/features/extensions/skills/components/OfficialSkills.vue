@@ -2,8 +2,9 @@
   <UiButton variant="tonal" size="small" prepend-icon="mdi-puzzle-outline" :disabled="disabled" @click="show"
     >官方技能</UiButton
   >
+  <ConfirmDialog v-bind="confirmDialog" />
   <AppDialog v-model="open" title="官方技能" size="md" :busy="busy">
-    <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
+    <UiAlert v-if="error" type="error" class="mb-3">{{ error }}</UiAlert>
     <UiSelect
       v-model="targets"
       :disabled="busy"
@@ -16,23 +17,42 @@
     <section
       v-for="item in items"
       :key="item.id"
-      class="flex flex-wrap items-center justify-between gap-3 border-t border-border py-4"
+      class="flex flex-wrap items-start justify-between gap-3 border-t border-border py-4"
     >
-      <div>
+      <div class="min-w-0 flex-1 space-y-1">
         <h3 class="font-semibold">{{ item.name }} · {{ item.version }}</h3>
         <p class="text-sm text-muted-foreground">{{ item.requirements }}</p>
-        <p v-if="item.conflict" class="text-sm">本地同名或已修改，请先处理冲突</p>
-        <p v-else-if="item.installed" class="text-sm">已安装 {{ item.installed }}</p>
+        <p v-if="item.conflict" class="text-sm text-warning">
+          {{ conflictSummary(item) }}
+        </p>
+        <p v-else-if="item.installed" class="text-sm text-muted-foreground">
+          已安装 {{ item.installed }}
+          <span v-if="item.update" class="ml-1 font-medium text-primary">· 可升级到 {{ item.version }}</span>
+          <span v-else class="ml-1">· 已是最新</span>
+        </p>
+        <div v-if="item.projectPath" class="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <code class="max-w-full truncate rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{{
+            item.projectPath
+          }}</code>
+          <UiButton
+            size="x-small"
+            variant="text"
+            prepend-icon="mdi-content-copy"
+            :disabled="busy"
+            @click="copyPath(item.projectPath)"
+            >复制路径</UiButton
+          >
+        </div>
       </div>
-      <div class="flex gap-2">
+      <div class="flex shrink-0 flex-wrap items-center gap-2">
         <UiButton size="small" variant="text" :disabled="busy" @click="showSettings(item.id)">打开设置</UiButton>
         <UiButton
-          v-if="!item.conflict && (!item.installed || item.update)"
           size="small"
-          color="primary"
+          :color="actionColor(item)"
+          :variant="actionVariant(item)"
           :disabled="busy"
-          @click="install(item)"
-          >{{ item.update ? '更新' : '安装' }}</UiButton
+          @click="handleAction(item)"
+          >{{ actionLabel(item) }}</UiButton
         >
       </div>
     </section>
@@ -41,8 +61,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiRequest, apiJSON, apiErrorText } from '@/shared/services/http'
+import { skillsApi } from '@/api/skills'
+import type { OfficialSkillItem } from '@/types'
+import { apiErrorText } from '@/shared/services/http'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
+import { useClipboard } from '@/shared/composables/useClipboard'
+import { useToast } from '@/shared/composables/useToast'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
@@ -50,24 +76,57 @@ import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPa
 
 defineProps<{ disabled: boolean }>()
 const emit = defineEmits<{ installed: [] }>()
-type Item = {
-  id: string
-  name: string
-  version: string
-  installed: string
-  revision: string
-  update: boolean
-  conflict: boolean
-  requirements: string
-}
+
 const { catalog, rememberList } = useSkillsPage()
 const { extraInstallLocations } = catalog
 const router = useRouter()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
+const { copyText } = useClipboard()
+const { showToast } = useToast()
+
 const targets = ref<string[]>([])
 const open = ref(false)
 const busy = ref(false)
-const items = ref<Item[]>([])
+const items = ref<OfficialSkillItem[]>([])
 const error = ref('')
+
+function conflictSummary(item: OfficialSkillItem): string {
+  if (item.conflictReason === 'modified') {
+    return `已安装 ${item.installed || '旧版'}，但本地文件有改动，覆盖会丢失你的自定义修改`
+  }
+  return '本地已存在同名目录（非官方托管或缺少版本记录），覆盖会替换现有内容'
+}
+
+function selectedExistingTargets(item: OfficialSkillItem): string[] {
+  const existing = new Set(item.existingTargets ?? [])
+  return targets.value.filter(target => existing.has(target))
+}
+
+function actionLabel(item: OfficialSkillItem): string {
+  if (item.conflict) return '覆盖安装'
+  if (!item.installed) return '安装'
+  if (item.update) return '升级'
+  return '重新覆盖'
+}
+
+function actionColor(item: OfficialSkillItem): string {
+  return item.conflict ? 'warning' : 'primary'
+}
+
+function actionVariant(item: OfficialSkillItem): 'flat' | 'tonal' | 'outlined' {
+  if (!item.conflict && item.installed && !item.update) return 'outlined'
+  return 'flat'
+}
+
+function needsOverwriteConfirm(item: OfficialSkillItem): boolean {
+  return item.conflict || (Boolean(item.installed) && !item.update) || selectedExistingTargets(item).length > 0
+}
+
+async function copyPath(path?: string) {
+  if (!path) return
+  await copyText(path, '已复制技能目录路径')
+}
+
 async function showSettings(id: string) {
   try {
     rememberList()
@@ -82,26 +141,62 @@ async function showSettings(id: string) {
   }
 }
 
+async function loadItems() {
+  items.value = await skillsApi.getOfficialSkills()
+}
+
 async function show() {
   open.value = true
+  if (busy.value) return
   error.value = ''
   busy.value = true
   try {
-    items.value = await apiRequest<Item[]>('/skills/official')
+    await loadItems()
   } catch (cause) {
     error.value = apiErrorText(cause)
   } finally {
     busy.value = false
   }
 }
-async function install({ id, revision }: Item) {
+
+function handleAction(item: OfficialSkillItem) {
+  if (busy.value) return
+  if (!needsOverwriteConfirm(item)) {
+    void install(item, false)
+    return
+  }
+  const affectedTargets = [...new Set([...(item.existingTargets ?? []), ...targets.value])]
+  const lines = [`即将用官方「${item.name} ${item.version}」覆盖本地同名目录，现有自定义改动会被直接替换且不会保留。`]
+  if (item.projectPath) {
+    lines.push(`项目目录：${item.projectPath}`)
+  }
+  if (affectedTargets.length > 0) {
+    lines.push(`同步涉及的客户端：${affectedTargets.join('、')}`)
+  }
+  lines.push('如需保留现有内容，请先复制路径备份后再继续。')
+  askConfirm({
+    title: `覆盖安装「${item.name}」？`,
+    message: lines.join('\n'),
+    confirmText: '确认覆盖',
+    confirmColor: 'warning',
+    action: () => install(item, true)
+  })
+}
+
+async function install(item: OfficialSkillItem, overwrite: boolean) {
   if (busy.value) return
   busy.value = true
+  error.value = ''
   try {
-    await apiJSON('/skills/official/install', 'POST', { id, revision, targets: targets.value })
-    items.value = []
+    await skillsApi.installOfficialSkill({
+      id: item.id,
+      revision: item.revision,
+      targets: targets.value,
+      overwrite
+    })
+    showToast(`「${item.name} ${item.version}」已${overwrite ? '覆盖安装' : item.update ? '升级' : '安装'}`, 'success')
     emit('installed')
-    await show()
+    await loadItems()
   } catch (cause) {
     error.value = apiErrorText(cause)
   } finally {

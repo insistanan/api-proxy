@@ -3,11 +3,14 @@ package clients
 import (
 	"context"
 	"errors"
+
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/piagent"
+	"insistanan/api-proxy/internal/infra/config"
 )
 
 func respondClientOperationError(c *gin.Context, err error) {
@@ -16,6 +19,10 @@ func respondClientOperationError(c *gin.Context, err error) {
 	var inputError *clients.ClientInputError
 	if errors.As(err, &fileError) || filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
 		respondClientFileError(c, err)
+		return
+	}
+	if config.IsCommittedError(err) || errors.Is(err, config.ErrConfigConflict) || config.IsConfigError(err) {
+		common.WriteSaveError(c, "保存设置失败", err)
 		return
 	}
 	if errors.As(err, &inputError) {

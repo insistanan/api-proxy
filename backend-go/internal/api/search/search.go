@@ -19,7 +19,13 @@ func Capabilities(s config.SearchSettings) gin.H {
 		if !c.Enabled {
 			continue
 		}
-		channels = append(channels, gin.H{"id": c.ID, "name": c.Name, "provider": c.Provider, "priority": c.Priority, "tags": c.Tags, "instructions": c.Instructions, "capabilities": c.Capabilities, "maxResults": search.MaxResults(c.Provider, s.MaxResults), "filters": search.Filters(c.Provider, c.Template)})
+		channels = append(channels, gin.H{
+			"id": c.ID, "name": c.Name, "provider": c.Provider, "priority": c.Priority,
+			"tags": c.Tags, "instructions": c.Instructions, "capabilities": c.Capabilities,
+			"maxResults":  search.MaxResults(c.Provider, s.MaxResults),
+			"filters":     search.Filters(c.Provider, c.Template),
+			"readFilters": search.ReadFilters(c.Provider, c.Template),
+		})
 	}
 	return gin.H{"revision": s.Revision(), "generatedAt": time.Now().UTC().Format(time.RFC3339), "defaultSearchId": s.DefaultSearchID, "defaultReadId": s.DefaultReadID, "maxResults": s.MaxResults, "maxChars": s.MaxChars, "channels": channels}
 }
@@ -71,8 +77,8 @@ func decode(c *gin.Context, op string) (search.Query, error) {
 	if err != nil {
 		return q, err
 	}
-	hasSearch := q.Query != "" || q.Limit != 0 || q.Language != "" || len(q.Domains) != 0 || q.From != "" || q.To != "" || q.Original != ""
-	hasRead := q.URL != "" || q.MaxChars != 0 || q.Format != ""
+	hasSearch := q.Query != "" || q.Limit != 0 || q.Language != "" || len(q.Domains) != 0 || len(q.ExcludeDomains) != 0 || q.From != "" || q.To != "" || q.Depth != "" || q.Topic != "" || q.TimeRange != "" || q.Original != ""
+	hasRead := q.URL != "" || q.MaxChars != 0 || q.Format != "" || q.ReadDepth != ""
 	if q.Operation == "capabilities" {
 		if op != "search" || hasRead || hasSearch || q.ChannelID != "" {
 			return q, fmt.Errorf("能力查询不能携带其他参数")

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -115,6 +116,16 @@ func normalizeAgentList(agents []string) []string {
 	return slices.Compact(result)
 }
 
+func isIgnoredRuntimeDir(name string) bool {
+	return name == "__pycache__"
+}
+
+func isIgnoredRuntimeFile(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".pyc") || strings.HasSuffix(lower, ".pyo") ||
+		lower == ".ds_store" || lower == "thumbs.db" || lower == "desktop.ini"
+}
+
 func collectSkillFileHashes(root string, skipBackups bool) (map[string][32]byte, error) {
 	hashes := make(map[string][32]byte)
 	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
@@ -122,9 +133,17 @@ func collectSkillFileHashes(root string, skipBackups bool) (map[string][32]byte,
 			return walkErr
 		}
 		if entry.IsDir() {
-			if skipBackups && current != root && (entry.Name() == backupsDirName || backupDirPattern.MatchString(entry.Name())) {
-				return fs.SkipDir
+			if current != root {
+				if isIgnoredRuntimeDir(entry.Name()) {
+					return fs.SkipDir
+				}
+				if skipBackups && (entry.Name() == backupsDirName || backupDirPattern.MatchString(entry.Name())) {
+					return fs.SkipDir
+				}
 			}
+			return nil
+		}
+		if isIgnoredRuntimeFile(entry.Name()) {
 			return nil
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {

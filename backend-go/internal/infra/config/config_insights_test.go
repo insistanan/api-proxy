@@ -51,11 +51,17 @@ func TestInsightsSettings_SaveAndRejectWithoutChangingSnapshot(t *testing.T) {
 	settings.FallbackProtocol = "responses"
 	require.Equal(t, settings, cm.GetInsightsSettings())
 	require.Equal(t, beforeChannels, cm.GetConfig().Upstream)
-	disk, err := os.ReadFile(cm.configFile)
+	disk, err := os.ReadFile(cm.splitFilePath(splitFileInsights))
 	require.NoError(t, err)
-	var saved Config
+	var saved InsightsSettings
 	require.NoError(t, json.Unmarshal(disk, &saved))
-	require.Equal(t, settings, saved.Insights)
+	require.Equal(t, settings, saved)
+	// 主 config.json 不应冗余写入已拆分的 insights 字段。
+	mainDisk, err := os.ReadFile(cm.configFile)
+	require.NoError(t, err)
+	var mainDoc map[string]any
+	require.NoError(t, json.Unmarshal(mainDisk, &mainDoc))
+	require.NotContains(t, mainDoc, "insights")
 	require.NoError(t, cm.loadConfig())
 	require.Equal(t, settings, cm.GetInsightsSettings())
 
@@ -76,14 +82,14 @@ func TestInsightsSettings_SaveAndRejectWithoutChangingSnapshot(t *testing.T) {
 func TestInsightsSettings_SaveFailurePreservesDiskAndSnapshot(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
 	before := cm.GetInsightsSettings()
-	disk, err := os.ReadFile(cm.configFile)
+	disk, err := os.ReadFile(cm.splitFilePath(splitFileInsights))
 	require.NoError(t, err)
 	blockTransactionBackup(t, cm)
 	changed := before
 	changed.GroupChat.Enabled = true
 	require.Error(t, cm.UpdateInsightsSettings(changed))
 	require.Equal(t, before, cm.GetInsightsSettings())
-	after, err := os.ReadFile(cm.configFile)
+	after, err := os.ReadFile(cm.splitFilePath(splitFileInsights))
 	require.NoError(t, err)
 	require.Equal(t, disk, after)
 }

@@ -7,9 +7,10 @@ import (
 )
 
 type OfficialInstall struct {
-	ID       string   `json:"id"`
-	Revision string   `json:"revision"`
-	Targets  []string `json:"targets"`
+	ID        string   `json:"id"`
+	Revision  string   `json:"revision"`
+	Targets   []string `json:"targets"`
+	Overwrite bool     `json:"overwrite,omitempty"`
 }
 
 func (s *SkillsAPI) OfficialList() (any, error) {
@@ -44,7 +45,7 @@ func (s *SkillsAPI) InstallOfficial(req OfficialInstall) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			err = skills.InstallOfficial(opts, targets, p.ID, p.Version, req.Revision, files)
+			err = skills.InstallOfficial(opts, targets, p.ID, p.Version, req.Revision, files, req.Overwrite)
 			return p, err
 		}
 		return nil, errors.New("未知官方技能")

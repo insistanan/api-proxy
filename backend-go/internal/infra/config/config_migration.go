@@ -158,46 +158,64 @@ func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 // 校验（R3：读者只能拿到完整旧快照或完整新快照，不存在边改边检查）。
 // 返回 (候选配置, 是否需要回写, 错误)。错误时候选不发布。
 func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
+	candidate, needMain, _, err := cm.prepareCandidateCore(data, nil, false, true)
+	return candidate, needMain, err
+}
+
+func (cm *ConfigManager) prepareCandidateWithSplit(
+	mainData []byte,
+	splitFiles map[string][]byte,
+	allowRelativeSkillsDir bool,
+) (Config, bool, map[string]bool, error) {
+	return cm.prepareCandidateCore(mainData, splitFiles, true, allowRelativeSkillsDir)
+}
+
+func (cm *ConfigManager) prepareCandidateCore(
+	data []byte,
+	splitFiles map[string][]byte,
+	hasSplit bool,
+	allowRelativeSkillsDir bool,
+) (Config, bool, map[string]bool, error) {
 	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
-		return Config{}, false, proxyConfigErrorf("配置根节点必须是 JSON 对象")
+		return Config{}, false, nil, proxyConfigErrorf("配置根节点必须是 JSON 对象")
 	}
 	var candidate Config
 	var version struct {
 		SchemaVersion int `json:"schemaVersion"`
 	}
 	if err := json.Unmarshal(data, &version); err != nil {
-		return Config{}, false, fmt.Errorf("读取配置版本失败: %w", err)
+		return Config{}, false, nil, fmt.Errorf("读取配置版本失败: %w", err)
 	}
 	if version.SchemaVersion == 0 {
 		var err error
 		data, err = migrateLegacyModelMappings(data)
 		if err != nil {
-			return Config{}, false, fmt.Errorf("迁移旧模型映射失败: %w", err)
+			return Config{}, false, nil, fmt.Errorf("迁移旧模型映射失败: %w", err)
 		}
 	}
 	// 早期带版本的配置会省略空范围。显式写入的空字符串仍保留为关闭时的草稿。
 	candidate.Settings.ContentSafety.SensitiveInfo.IPMaskScope = SensitiveInfoIPMaskScopePublic
 	retiredSettings, err := decodeStoredConfig(data, &candidate)
 	if err != nil {
-		return Config{}, false, fmt.Errorf("配置 JSON 解析失败: %w", err)
+		return Config{}, false, nil, fmt.Errorf("配置 JSON 解析失败: %w", err)
 	}
 	if candidate.SchemaVersion < 0 || candidate.SchemaVersion > currentConfigSchema {
-		return Config{}, false, proxyConfigErrorf("不支持的配置 schemaVersion: %d", candidate.SchemaVersion)
+		return Config{}, false, nil, proxyConfigErrorf("不支持的配置 schemaVersion: %d", candidate.SchemaVersion)
 	}
 	if err := validateProtocolFlags(&candidate); err != nil {
-		return Config{}, false, err
+		return Config{}, false, nil, err
 	}
 	if err := materializeFreeChannels(&candidate); err != nil {
-		return Config{}, false, err
+		return Config{}, false, nil, err
 	}
 
 	needSaveDefaults, err := applyConfigDefaultsTo(&candidate, data)
 	if err != nil {
-		return Config{}, false, err
+		return Config{}, false, nil, err
 	}
 	needManagedMigration, err := migrateManagedSettings(&candidate, data)
 	if err != nil {
-		return Config{}, false, fmt.Errorf("迁移全局设置失败: %w", err)
+		return Config{}, false, nil, fmt.Errorf("迁移全局设置失败: %w", err)
 	}
 	needMigration := candidate.SchemaVersion == 0
 	if needMigration {
@@ -212,32 +230,46 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 		needNormalization = true
 	}
 	// 旧相对路径只在读取边界转换一次，保存与运行时统一使用规范值。
-	if path := candidate.Settings.Extensions.SkillsDir; path != "" && !filepath.IsAbs(path) {
-		resolved, err := ResolveSkillsDir(path)
-		if err != nil {
-			return Config{}, false, err
+	if _, hasSplitExt := splitFiles[splitFileExtensions]; !hasSplit || !hasSplitExt {
+		if path := candidate.Settings.Extensions.SkillsDir; path != "" && !filepath.IsAbs(path) {
+			if !allowRelativeSkillsDir {
+				return Config{}, false, nil, proxyConfigErrorf("extensions.skillsDir 必须是当前系统的绝对路径或留空")
+			}
+			resolved, err := ResolveSkillsDir(path)
+			if err != nil {
+				return Config{}, false, nil, err
+			}
+			candidate.Settings.Extensions.SkillsDir = resolved
+			needNormalization = true
 		}
-		candidate.Settings.Extensions.SkillsDir = resolved
-		needNormalization = true
+	}
+	var legacyMainPresent bool
+	var splitNeedSave map[string]bool
+	if hasSplit {
+		legacyMainPresent, splitNeedSave, err = applySplitFilesToCandidate(&candidate, splitFiles, data, allowRelativeSkillsDir)
+		if err != nil {
+			return Config{}, false, nil, err
+		}
 	}
 	candidate.SchemaVersion = currentConfigSchema
 	beforeValidation, err := json.Marshal(candidate)
 	if err != nil {
-		return Config{}, false, fmt.Errorf("编码规范化前配置失败: %w", err)
+		return Config{}, false, nil, fmt.Errorf("编码规范化前配置失败: %w", err)
 	}
 	if err := validateConfig(&candidate); err != nil {
-		return Config{}, false, err
+		return Config{}, false, nil, err
 	}
 	afterValidation, err := json.Marshal(candidate)
 	if err != nil {
-		return Config{}, false, fmt.Errorf("编码规范化后配置失败: %w", err)
+		return Config{}, false, nil, fmt.Errorf("编码规范化后配置失败: %w", err)
 	}
 	needNormalization = needNormalization || !bytes.Equal(beforeValidation, afterValidation)
 
 	// 自检：没有配置 key 的渠道自动暂停
 	needKeyCheck := validateChannelKeysIn(&candidate)
 
-	return candidate, retiredSettings || needSaveDefaults || needManagedMigration || needMigration || needNormalization || needKeyCheck, nil
+	needSaveMain := retiredSettings || needSaveDefaults || needManagedMigration || needMigration || needNormalization || needKeyCheck || legacyMainPresent
+	return candidate, needSaveMain, splitNeedSave, nil
 }
 
 // applyConfigDefaultsTo 应用配置默认值到候选（在候选上进行，不触碰当前快照）。
@@ -259,6 +291,7 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		FuzzyModeEnabled      json.RawMessage              `json:"fuzzyModeEnabled"`
 		CircuitBreakerEnabled json.RawMessage              `json:"circuitBreakerEnabled"`
 		Insights              json.RawMessage              `json:"insights"`
+		OfficialSkills        json.RawMessage              `json:"officialSkills"`
 		Upstream              []map[string]json.RawMessage `json:"upstream"`
 		ResponsesUpstream     []map[string]json.RawMessage `json:"responsesUpstream"`
 		GeminiUpstream        []map[string]json.RawMessage `json:"geminiUpstream"`
@@ -287,11 +320,24 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		candidate.CircuitBreakerEnabled = true
 		needSave = true
 	}
-	insightsChanged, err := applyInsightsDefaults(&candidate.Insights, fields.Insights)
-	if err != nil {
-		return false, err
+	if len(fields.Insights) > 0 {
+		insightsChanged, err := applyInsightsDefaults(&candidate.Insights, fields.Insights)
+		if err != nil {
+			return false, err
+		}
+		needSave = needSave || insightsChanged
+	} else {
+		candidate.Insights = DefaultInsightsSettings()
 	}
-	needSave = needSave || insightsChanged
+	if len(fields.OfficialSkills) > 0 {
+		officialChanged, err := applyOfficialSkillsDefaults(&candidate.OfficialSkills, fields.OfficialSkills)
+		if err != nil {
+			return false, err
+		}
+		needSave = needSave || officialChanged
+	} else {
+		candidate.OfficialSkills = DefaultOfficialSkillsSettings()
+	}
 	schedulesChanged, err := applyScheduleDefaults(candidate, fields.Settings.Schedules)
 	if err != nil {
 		return false, err

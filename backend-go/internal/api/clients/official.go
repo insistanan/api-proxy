@@ -3,13 +3,17 @@ package clients
 import (
 	"errors"
 	"fmt"
+	"log"
+	"net/http"
+	"path/filepath"
+
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/clients"
 	official "insistanan/api-proxy/internal/clients/officialskills"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/management/modelcatalog"
-	"log"
-	"path/filepath"
 )
 
 func localDefaults(env *config.EnvConfig, cfg *config.ConfigManager) (official.Local, error) {
@@ -34,19 +38,32 @@ func localDefaults(env *config.EnvConfig, cfg *config.ConfigManager) (official.L
 func RefreshOfficial(env *config.EnvConfig, cfg *config.ConfigManager) {
 	if local, err := localDefaults(env, cfg); err != nil {
 		log.Printf("[官方技能-连接] 读取本机设置失败: %v", err)
-	} else {
-		for _, p := range official.Catalog {
-			if err := official.Refresh(p.ID, local); err != nil {
-				log.Printf("[官方技能-连接] %s 更新失败，请在设置中重新保存: %v", p.ID, err)
-			}
-		}
+	} else if err := official.EnsureLocalConnection(local, cfg); err != nil {
+		log.Printf("[官方技能-连接] 同步连接文件失败，请在设置中重新保存: %v", err)
 	}
+}
+
+// RegisterOfficialProxyConfig 注册代理鉴权下的官方技能业务配置只读接口（/v1/official-skills/:id/config）。
+// 仅返回业务参数，不包含连接密钥或宿主机路径。
+func RegisterOfficialProxyConfig(r gin.IRoutes, env *config.EnvConfig, cfg *config.ConfigManager) {
+	r.GET("/v1/official-skills/:id/config", middleware.ProxyAuthMiddleware(env), func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		settings := cfg.GetOfficialSkillsSettings()
+		switch c.Param("id") {
+		case "generate-image":
+			c.JSON(http.StatusOK, settings.GenerateImage)
+		case "web-research":
+			c.JSON(http.StatusOK, settings.WebResearch)
+		default:
+			c.JSON(http.StatusNotFound, gin.H{"error": "未知官方技能"})
+		}
+	})
 }
 
 func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *config.EnvConfig, cfg *config.ConfigManager) {
 	g := api.Group("/skills", func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	g.POST("/official/:id/check", officialEditOperation(env, cfg, func(c *gin.Context, id string, local official.Local, input official.Edit) (any, error) {
-		p, _, err := official.Resolve(id, local, input)
+		p, _, err := official.Resolve(id, local, cfg.GetOfficialSkillsSettings(), input)
 		if err != nil {
 			return nil, err
 		}
@@ -68,27 +85,18 @@ func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *con
 		if err != nil {
 			return nil, err
 		}
-		return official.View(c.Param("id"), local)
+		return official.View(c.Param("id"), local, cfg.GetOfficialSkillsSettings())
 	}))
 	g.PUT("/official/:id/settings", officialEditOperation(env, cfg, func(_ *gin.Context, id string, local official.Local, input official.Edit) (any, error) {
-		if err := official.Save(id, local, input); err != nil {
-			return nil, err
-		}
-		return official.View(id, local)
+		return official.Save(id, local, cfg, input)
 	}))
 	g.POST("/official/install", requestOperation("请选择技能和客户端", func(req clients.OfficialInstall) (any, error) {
 		local, err := localDefaults(env, cfg)
 		if err != nil {
 			return nil, err
 		}
-		view, err := official.View(req.ID, local)
-		if err != nil {
+		if err := official.EnsureLocalConnection(local, cfg); err != nil {
 			return nil, err
-		}
-		if view.Local {
-			if err := official.Save(req.ID, local, view); err != nil {
-				return nil, err
-			}
 		}
 		return service.InstallOfficial(req)
 	}))

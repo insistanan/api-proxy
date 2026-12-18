@@ -8,16 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
 const maxBackups = 10
 
-// ExportConfig 生成可替换配置文件的快照，不触发落盘、归一化或历史 Key 同步。
-// 放行条目由 SQLite 独立存储时，不随导出文件泄露。
-func (cm *ConfigManager) ExportConfig() ([]byte, error) {
+// prepareExportSnapshot 生成用于导出的干净配置副本（不含运行期提升、退役字段及 SQLite 放行条目）。
+func (cm *ConfigManager) prepareExportSnapshot() Config {
 	snapshot := cm.GetConfig()
 	snapshot.AllowlistCommitID = ""
 	snapshot.CurrentUpstream, snapshot.CurrentResponsesUpstream = 0, 0
@@ -33,7 +31,13 @@ func (cm *ConfigManager) ExportConfig() ([]byte, error) {
 			(*set.upstreams)[index].retiredOptions = ""
 		}
 	}
-	return json.MarshalIndent(snapshot, "", "  ")
+	return snapshot
+}
+
+// ExportConfig 生成可替换配置文件的统一 JSON 快照，不触发落盘、归一化或历史 Key 同步。
+// 放行条目由 SQLite 独立存储时，不随导出文件泄露。
+func (cm *ConfigManager) ExportConfig() ([]byte, error) {
+	return json.MarshalIndent(cm.prepareExportSnapshot(), "", "  ")
 }
 
 // mutateConfig 在候选快照上应用更改；提交后的收尾仍在写锁内执行。
@@ -64,6 +68,86 @@ func (cm *ConfigManager) saveConfigLocked(config Config) error {
 
 // 加载时传入合并前的数据库快照，强制回写待迁移文件。日常编辑以已发布配置为基线。
 func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest string, stored *AllowlistEntrySnapshot) error {
+	return cm.saveConfigRevisionWithOptionsLocked(config, expectedDigest, cm.splitPersistedDigest, stored, false)
+}
+
+type preparedSave struct {
+	candidate           Config
+	stripHistoricalKeys bool
+	stripAllowlist      bool
+	allowlistChanged    bool
+	previousAllowlist   AllowlistEntrySnapshot
+}
+
+type configWriteItem struct {
+	splitName string // 空串表示主 config.json
+	path      string
+	prefix    string
+	data      []byte
+	digest    string
+}
+
+func (cm *ConfigManager) saveConfigRevisionWithOptionsLocked(
+	config Config,
+	expectedDigest string,
+	expectedSplitDigests map[string]string,
+	stored *AllowlistEntrySnapshot,
+	forceWriteAll bool,
+) error {
+	cm.ensureSplitDigestsMapLocked()
+	prepared, err := cm.prepareSaveCandidateLocked(config, stored)
+	if err != nil {
+		return err
+	}
+	if err := cm.checkAllRevisionsLocked(expectedDigest, expectedSplitDigests); err != nil {
+		return err
+	}
+	if err := cm.resolveAllowlistLocked(); err != nil {
+		return err
+	}
+
+	// 仅修改放行条目时，SQLite 事务就是提交点。迁移或导入必须回写磁盘，即使条目没有变化。
+	allow := prepared.candidate.Settings.ContentSafety.Allowlist
+	if prepared.allowlistChanged && stored == nil && !prepared.candidate.HistoricalKeysPending && !forceWriteAll {
+		onlyEntries, err := onlyAllowlistChanged(cm.config, prepared.candidate)
+		if err != nil {
+			return err
+		}
+		if onlyEntries {
+			if err := cm.replaceAllowlistLocked(allow); err != nil {
+				return err
+			}
+			cm.publishConfigLocked(prepared.candidate)
+			return nil
+		}
+	}
+	if prepared.allowlistChanged {
+		prepared.candidate.AllowlistCommitID = rand.Text()
+	}
+
+	items, err := cm.planConfigWritesLocked(prepared, expectedDigest, expectedSplitDigests, stored != nil, forceWriteAll)
+	if err != nil {
+		return err
+	}
+	if err := cm.backupPlannedWrites(items); err != nil {
+		return err
+	}
+	if prepared.allowlistChanged {
+		next := AllowlistEntrySnapshot{Entries: allow.Entries, Patterns: allow.Patterns}
+		if err := cm.allowlistStore.PrepareAllowlist(prepared.candidate.AllowlistCommitID, prepared.previousAllowlist, next); err != nil {
+			return fmt.Errorf("准备 SQLite 放行列表失败: %w", err)
+		}
+		cm.allowlistRecoveryPending = true
+	}
+
+	// 写入前再次核对外部编辑，避免 SQLite / 备份期间被外部改写。
+	if err := cm.checkAllRevisionsLocked(expectedDigest, expectedSplitDigests); err != nil {
+		return cm.rollbackAllowlistOnFailureLocked(err)
+	}
+	return cm.commitPlannedWritesLocked(items, prepared, expectedDigest, expectedSplitDigests)
+}
+
+func (cm *ConfigManager) prepareSaveCandidateLocked(config Config, stored *AllowlistEntrySnapshot) (preparedSave, error) {
 	// SaveConfig 也可能传入当前快照；所有归一化仅作用于独立候选。
 	config = cloneConfig(config)
 	if config.SchemaVersion == 0 {
@@ -74,25 +158,26 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 		if config.Insights == (InsightsSettings{}) {
 			config.Insights = DefaultInsightsSettings()
 		}
+		if isZeroOfficialSkillsSettings(config.OfficialSkills) {
+			config.OfficialSkills = DefaultOfficialSkillsSettings()
+		}
 		for _, set := range config.channelSets() {
 			ensureUpstreamIDs(*set.upstreams)
 		}
 		config.SchemaVersion = currentConfigSchema
 	}
 	if err := materializeFreeChannels(&config); err != nil {
-		return err
+		return preparedSave{}, err
 	}
 	// 保存前把旧版布尔开关迁移为按协议的单一身份配置，保证落盘内容与运行时一致。
 	normalizeClientDisguiseIn(&config)
 	if err := validateConfig(&config); err != nil {
-		return err
+		return preparedSave{}, err
 	}
-	// 清理已废弃字段，确保不会被序列化到 JSON
 	config.CurrentUpstream = 0
 	config.CurrentResponsesUpstream = 0
 
 	// 历史 Key 先随配置提交完整待同步快照，再更新指标库。
-	// 前次同步失败时，候选仍包含完整历史 Key，可与本次修改一起恢复。
 	stripHistoricalKeys := cm.historicalKeysReady && cm.historicalKeyStore != nil
 	if stripHistoricalKeys && (config.HistoricalKeysPending || historicalKeysChanged(cm.config, config)) {
 		config.HistoricalKeysPending = true
@@ -105,7 +190,6 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 	}
 	allow := &config.Settings.ContentSafety.Allowlist
 	if stripAllowlist {
-		// 启用中的规则已通过整表校验。关闭时按存储顺序去空、去重，保留待修正的规则内容。
 		if !config.Settings.ContentSafety.Enabled || !allow.Enabled {
 			allow.Entries = mergeAllowlistUnique(nil, allow.Entries)
 			allow.Patterns = mergeAllowlistUnique(nil, allow.Patterns)
@@ -113,75 +197,214 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 			allow.Entries = []string{}
 		}
 	}
-	allowlistChanged := stripAllowlist && !previous.matches(*allow)
-	if err := cm.checkDiskRevisionLocked(expectedDigest); err != nil {
-		return err
-	}
-	if err := cm.resolveAllowlistLocked(); err != nil {
-		return err
-	}
-	// 仅修改放行条目时，SQLite 事务就是提交点。迁移必须回写磁盘，即使条目没有变化。
-	if allowlistChanged && stored == nil && !config.HistoricalKeysPending {
-		onlyEntries, err := onlyAllowlistChanged(cm.config, config)
-		if err != nil {
-			return err
-		}
-		if onlyEntries {
-			if err := cm.replaceAllowlistLocked(*allow); err != nil {
-				return err
-			}
-			cm.publishConfigLocked(config)
-			return nil
-		}
-	}
-	if allowlistChanged {
-		config.AllowlistCommitID = rand.Text()
-	}
-	persisted := cloneConfig(config)
+	return preparedSave{
+		candidate:           config,
+		stripHistoricalKeys: stripHistoricalKeys,
+		stripAllowlist:      stripAllowlist,
+		allowlistChanged:    stripAllowlist && !previous.matches(*allow),
+		previousAllowlist:   previous,
+	}, nil
+}
+
+func (cm *ConfigManager) planConfigWritesLocked(
+	prepared preparedSave,
+	expectedDigest string,
+	expectedSplitDigests map[string]string,
+	hasStoredAllowlist bool,
+	forceWriteAll bool,
+) ([]configWriteItem, error) {
+	persisted := cloneConfig(prepared.candidate)
 	clearRuntimePromotions(&persisted)
-	if stripHistoricalKeys && !config.HistoricalKeysPending {
+	if prepared.stripHistoricalKeys && !prepared.candidate.HistoricalKeysPending {
 		clearHistoricalKeys(&persisted)
 	}
-	if stripAllowlist {
+	if prepared.stripAllowlist {
 		clearAllowlistEntriesForDisk(&persisted)
 	}
 
-	data, err := json.MarshalIndent(persisted, "", "  ")
+	coreData, err := marshalCoreConfig(persisted)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := cm.backupConfig(); err != nil {
-		return fmt.Errorf("备份当前配置失败: %w", err)
+	splitData, err := marshalAllSplitFiles(persisted)
+	if err != nil {
+		return nil, err
 	}
-	if allowlistChanged {
-		next := AllowlistEntrySnapshot{Entries: allow.Entries, Patterns: allow.Patterns}
-		if err := cm.allowlistStore.PrepareAllowlist(config.AllowlistCommitID, previous, next); err != nil {
-			return fmt.Errorf("准备 SQLite 放行列表失败: %w", err)
+	coreDigest := configDigest(coreData)
+
+	dirtySplits := make([]configWriteItem, 0, len(splitFileNames))
+	missingSplits := false
+	for _, name := range splitFileNames {
+		data := splitData[name]
+		digest := configDigest(data)
+		expDigest := expectedSplitDigests[name]
+		if expDigest == "" {
+			missingSplits = true
 		}
-		cm.allowlistRecoveryPending = true
-	}
-	// 混合写入以配置文件替换为提交点。SQLite 写入期间也可能发生外部编辑。
-	err = cm.checkDiskRevisionLocked(expectedDigest)
-	if err == nil {
-		err = atomicfile.Write(cm.configFile, data, atomicfile.Options{TempPrefix: ".config-", Mode: 0o600})
-	}
-	if err != nil && !atomicfile.IsCommitted(err) {
-		if rollbackErr := cm.resolveAllowlistLocked(); rollbackErr != nil {
-			return errors.Join(err, fmt.Errorf("回滚 SQLite 放行列表失败: %w", rollbackErr))
+		if forceWriteAll || expDigest == "" || digest != expDigest {
+			dirtySplits = append(dirtySplits, configWriteItem{
+				splitName: name,
+				path:      cm.splitFilePath(name),
+				prefix:    "." + strings.TrimSuffix(name, ".json") + "-",
+				data:      data,
+				digest:    digest,
+			})
 		}
-		return err
 	}
-	cm.publishConfigLocked(config)
-	cm.persistedDigest = configDigest(data)
+
+	mainDirty := forceWriteAll || expectedDigest == "" || coreDigest != expectedDigest ||
+		prepared.allowlistChanged || prepared.candidate.HistoricalKeysPending || hasStoredAllowlist
+	if !mainDirty && len(dirtySplits) == 0 {
+		mainDirty = true
+	}
+
+	mainItem := configWriteItem{
+		path:   cm.configFile,
+		prefix: ".config-",
+		data:   coreData,
+		digest: coreDigest,
+	}
+	items := make([]configWriteItem, 0, len(dirtySplits)+1)
+	// 旧单文件迁移到拆分目录时（补齐缺失的 settings/*.json 且无放行混合事务），
+	// 先落盘拆分文件再改写主 config.json，避免中途中断丢失尚未拆出的域配置。
+	if !prepared.allowlistChanged && mainDirty && missingSplits && len(dirtySplits) > 0 && expectedDigest != "" && !forceWriteAll {
+		items = append(items, dirtySplits...)
+		items = append(items, mainItem)
+		return items, nil
+	}
+	if mainDirty {
+		items = append(items, mainItem)
+	}
+	items = append(items, dirtySplits...)
+	return items, nil
+}
+
+func (cm *ConfigManager) backupPlannedWrites(items []configWriteItem) error {
+	needSettingsDir := false
+	for _, item := range items {
+		if item.splitName == "" {
+			if err := cm.backupConfig(); err != nil {
+				return fmt.Errorf("备份当前配置失败: %w", err)
+			}
+			continue
+		}
+		needSettingsDir = true
+		if err := cm.backupSplitFile(item.splitName); err != nil {
+			return fmt.Errorf("备份当前配置失败: %w", err)
+		}
+	}
+	if needSettingsDir {
+		if err := os.MkdirAll(cm.settingsDir(), 0o755); err != nil {
+			return fmt.Errorf("创建拆分配置目录失败: %w", err)
+		}
+	}
+	return nil
+}
+
+func (cm *ConfigManager) commitPlannedWritesLocked(
+	items []configWriteItem,
+	prepared preparedSave,
+	expectedDigest string,
+	expectedSplitDigests map[string]string,
+) error {
+	planned := make(map[string]bool, len(items))
+	for _, item := range items {
+		planned[item.splitName] = true
+	}
+	written := make(map[string]bool, len(items))
+	committed := false
+	wroteSplit := false
+	var commitErr error
+
+	for _, item := range items {
+		wErr := atomicfile.Write(item.path, item.data, atomicfile.Options{
+			TempPrefix: item.prefix,
+			Mode:       0o600,
+		})
+		if wErr != nil && !atomicfile.IsCommitted(wErr) {
+			if !committed {
+				return cm.rollbackAllowlistOnFailureLocked(wErr)
+			}
+			commitErr = errors.Join(commitErr, &atomicfile.CommittedError{Phase: "split_settings", Err: wErr})
+			break
+		}
+		committed = true
+		written[item.splitName] = true
+		if item.splitName == "" {
+			cm.persistedDigest = item.digest
+		} else {
+			cm.splitPersistedDigest[item.splitName] = item.digest
+			wroteSplit = true
+		}
+		if wErr != nil {
+			commitErr = errors.Join(commitErr, wErr)
+		}
+	}
+
+	// 对未在本次重写但已通过磁盘版本校验的文件，同步其基线摘要，避免启动/重载回写后丢失未改域的摘要。
+	if !planned[""] && expectedDigest != "" {
+		cm.persistedDigest = expectedDigest
+	}
+	for _, name := range splitFileNames {
+		if !planned[name] && expectedSplitDigests[name] != "" {
+			cm.splitPersistedDigest[name] = expectedSplitDigests[name]
+		}
+	}
+
+	// 只发布实际已提交的域，确保内存快照与磁盘文件及持久化摘要保持一致。
+	cm.publishConfigLocked(buildCommittedSnapshot(cm.config, prepared.candidate, items, written))
+	if wroteSplit {
+		cm.ensureSettingsDirWatched()
+	}
 	if resolveErr := cm.resolveAllowlistLocked(); resolveErr != nil {
-		return errors.Join(err, &atomicfile.CommittedError{Phase: "allowlist", Err: resolveErr})
+		return errors.Join(commitErr, &atomicfile.CommittedError{Phase: "allowlist", Err: resolveErr})
 	}
-	if stripHistoricalKeys && config.HistoricalKeysPending {
+	if prepared.stripHistoricalKeys && prepared.candidate.HistoricalKeysPending && written[""] {
 		if syncErr := cm.finishHistoricalKeysLocked(); syncErr != nil {
-			return errors.Join(err, &atomicfile.CommittedError{Phase: "historical_keys", Err: syncErr})
+			return errors.Join(commitErr, &atomicfile.CommittedError{Phase: "historical_keys", Err: syncErr})
 		}
 	}
-	return err
+	return commitErr
+}
+
+func buildCommittedSnapshot(prev, candidate Config, items []configWriteItem, written map[string]bool) Config {
+	mainPlanned := false
+	for _, item := range items {
+		if item.splitName == "" {
+			mainPlanned = true
+			break
+		}
+	}
+	if mainPlanned && !written[""] {
+		published := cloneConfig(prev)
+		for _, item := range items {
+			if item.splitName != "" && written[item.splitName] {
+				copySplitField(&published, candidate, item.splitName)
+			}
+		}
+		return published
+	}
+	published := cloneConfig(candidate)
+	for _, item := range items {
+		if item.splitName != "" && !written[item.splitName] {
+			copySplitField(&published, prev, item.splitName)
+		}
+	}
+	return published
+}
+
+func (cm *ConfigManager) checkAllRevisionsLocked(expectedDigest string, expectedSplitDigests map[string]string) error {
+	if err := cm.checkDiskRevisionLocked(expectedDigest); err != nil {
+		return err
+	}
+	return cm.checkSplitRevisionsLocked(expectedSplitDigests, splitFileNames)
+}
+
+func (cm *ConfigManager) rollbackAllowlistOnFailureLocked(cause error) error {
+	if rollbackErr := cm.resolveAllowlistLocked(); rollbackErr != nil {
+		return errors.Join(cause, fmt.Errorf("回滚 SQLite 放行列表失败: %w", rollbackErr))
+	}
+	return cause
 }
 
 // 外部编辑不受进程锁约束，发现磁盘已变化时拒绝用旧快照覆盖。
@@ -213,60 +436,22 @@ func (cm *ConfigManager) SaveConfig() error {
 // backupConfig 备份配置。失败显式返回（提交前失败语义），
 // 不再静默吞掉——备份失败时中止本次写入。
 func (cm *ConfigManager) backupConfig() error {
-	if _, err := os.Stat(cm.configFile); os.IsNotExist(err) {
+	data, err := os.ReadFile(cm.configFile)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-
-	backupDir := filepath.Join(filepath.Dir(cm.configFile), "backups")
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
-		return fmt.Errorf("创建备份目录失败: %w", err)
-	}
-
-	// 读取当前配置
-	data, err := os.ReadFile(cm.configFile)
 	if err != nil {
 		return fmt.Errorf("读取配置文件失败: %w", err)
 	}
-
 	data, _, err = stripBackupAllowlist(data, "settings", "contentSafety", "allowlist")
 	if err != nil {
 		return fmt.Errorf("剥离备份中的放行条目失败: %w", err)
 	}
-
-	// 创建备份文件
-	timestamp := time.Now().Format("2006-01-02T15-04-05.000000000")
-	backup, err := os.CreateTemp(backupDir, "config-"+timestamp+"-*.json")
-	if err != nil {
-		return fmt.Errorf("创建配置备份失败: %w", err)
-	}
-	_, writeErr := backup.Write(data)
-	if err := errors.Join(writeErr, backup.Close()); err != nil {
-		return fmt.Errorf("写入备份文件失败: %w", err)
-	}
-
-	// 清理旧备份
-	return cm.cleanupOldBackups(backupDir)
+	backupDir := filepath.Join(filepath.Dir(cm.configFile), "backups")
+	return writeBackupFile(backupDir, "config-", data)
 }
 
-// cleanupOldBackups 清理旧备份
+// cleanupOldBackups 清理主配置旧备份。
 func (cm *ConfigManager) cleanupOldBackups(backupDir string) error {
-	entries, err := os.ReadDir(backupDir)
-	if err != nil {
-		return fmt.Errorf("读取配置备份目录失败: %w", err)
-	}
-
-	backups := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasPrefix(entry.Name(), "config-") && strings.HasSuffix(entry.Name(), ".json") {
-			backups = append(backups, entry.Name())
-		}
-	}
-
-	// 删除最旧的备份
-	for _, name := range backups[:max(0, len(backups)-maxBackups)] {
-		if err := os.Remove(filepath.Join(backupDir, name)); err != nil {
-			return fmt.Errorf("清理旧配置备份失败: %w", err)
-		}
-	}
-	return nil
+	return cleanupOldBackupsWithPrefix(backupDir, "config-")
 }

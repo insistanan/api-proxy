@@ -1,8 +1,12 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/chat"
+	apiclients "insistanan/api-proxy/internal/api/clients"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/api/decisions"
 	"insistanan/api-proxy/internal/api/embeddings"
@@ -15,12 +19,12 @@ import (
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/proxycore"
-	"strings"
 )
 
 // setupProxyEndpoints 注册各协议代理端点。
 func (a *app) setupProxyEndpoints(r *gin.Engine) {
 	modelapi.RegisterRoutes(r, a.envCfg, a.cfgManager)
+	apiclients.RegisterOfficialProxyConfig(r, a.envCfg, a.cfgManager)
 	r.POST("/v1/messages/count_tokens", messages.CountTokensHandler(a.envCfg, a.cfgManager, a.channelScheduler))
 	a.registerProxyHandlers(r.Group(""))
 

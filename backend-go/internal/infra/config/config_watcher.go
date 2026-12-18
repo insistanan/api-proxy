@@ -2,13 +2,14 @@ package config
 
 import (
 	"fmt"
-	"github.com/fsnotify/fsnotify"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 // reloadDebounce 合并外部保存产生的多个文件事件；有上限，不会无限推迟。
@@ -25,7 +26,7 @@ func (cm *ConfigManager) GetReloadStatus() ConfigReloadStatus {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
 	status := cm.reloadStatus
-	status.Revision = cm.persistedDigest
+	status.Revision = combinedConfigDigest(cm.persistedDigest, cm.splitPersistedDigest)
 	return status
 }
 
@@ -53,11 +54,16 @@ func (cm *ConfigManager) reloadFromDisk() (reloadErr error) {
 	if err != nil {
 		return err
 	}
-	published, err := cm.applyConfigDataLocked(data)
+	splitFiles, splitDigests, err := cm.readSplitFilesFromDisk(true)
+	if err != nil {
+		log.Printf("[Config-Watcher] 警告: %v", err)
+		return err
+	}
+	published, err := cm.applyConfigWithSplitLocked(data, splitFiles, splitDigests)
 	if err != nil {
 		return err
 	}
-	// 每分钟 resync 会重复读到同一份配置；摘要未变时 applyConfigDataLocked
+	// 每分钟 resync 会重复读到同一份配置；摘要未变时 applyConfigWithSplitLocked
 	// 不会发布新快照，此时不能再报"配置已重载"，否则日志被空重载淹没。
 	if published {
 		log.Printf("[Config-Watcher] 配置已重载")
@@ -74,7 +80,32 @@ func (cm *ConfigManager) watcherTargetPath() string {
 	return filepath.Clean(abs)
 }
 
-// isRelevantWatcherEvent 判断事件是否指向目标配置文件：
+func (cm *ConfigManager) watcherSettingsDirPath() string {
+	return filepath.Join(filepath.Dir(cm.watcherTargetPath()), settingsSubdirName)
+}
+
+func sameWatcherPath(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
+// ensureSettingsDirWatched 若 .config/settings 目录存在且 watcher 运行中，确保其加入监听。
+func (cm *ConfigManager) ensureSettingsDirWatched() {
+	cm.watcherMu.Lock()
+	defer cm.watcherMu.Unlock()
+	if cm.watcher == nil {
+		return
+	}
+	dir := cm.watcherSettingsDirPath()
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	if err := cm.watcher.Add(dir); err != nil {
+		log.Printf("[Config-Watcher] 警告: 监听拆分配置目录失败: %v", err)
+	}
+}
+
+// isRelevantWatcherEvent 判断事件是否指向主配置文件、拆分配置目录或拆分配置文件：
 // 按规范化后的路径比较（Windows 大小写不敏感），忽略临时文件与备份。
 // 原子替换会以 Create + Rename 组合出现，外部编辑器以 Write/Create 出现，
 // 短暂删除以 Remove 出现（后续文件恢复时 Create 再触发）。
@@ -84,14 +115,23 @@ func (cm *ConfigManager) isRelevantWatcherEvent(eventPath string) bool {
 		abs = eventPath
 	}
 	abs = filepath.Clean(abs)
-	target := cm.watcherTargetPath()
-	if abs == target || runtime.GOOS == "windows" && strings.EqualFold(abs, target) {
+	if sameWatcherPath(abs, cm.watcherTargetPath()) {
 		return true
+	}
+	settingsDir := cm.watcherSettingsDirPath()
+	if sameWatcherPath(abs, settingsDir) {
+		cm.ensureSettingsDirWatched()
+		return true
+	}
+	for _, name := range splitFileNames {
+		if sameWatcherPath(abs, filepath.Join(settingsDir, name)) {
+			return true
+		}
 	}
 	return false
 }
 
-// startWatcher 监听配置所在目录（而非目标文件本身——原子替换会改变文件
+// startWatcher 监听配置所在目录及 settings 子目录（而非目标文件本身——原子替换会改变文件
 // 对象，监听文件的句柄会失效），按目标路径过滤事件，合并短时间事件后重载。
 func (cm *ConfigManager) startWatcher() error {
 	watcher, err := fsnotify.NewWatcher()
@@ -99,13 +139,18 @@ func (cm *ConfigManager) startWatcher() error {
 		return err
 	}
 
+	cm.watcherMu.Lock()
 	cm.watcher = watcher
+	cm.watcherMu.Unlock()
 
 	if err := watcher.Add(filepath.Dir(cm.watcherTargetPath())); err != nil {
+		cm.watcherMu.Lock()
 		_ = watcher.Close()
 		cm.watcher = nil
+		cm.watcherMu.Unlock()
 		return err
 	}
+	cm.ensureSettingsDirWatched()
 
 	cm.workers.Add(1)
 	go cm.watchLoop()
@@ -186,9 +231,12 @@ func (cm *ConfigManager) Close() error {
 		}
 
 		// 关闭文件监听器
+		cm.watcherMu.Lock()
 		if cm.watcher != nil {
 			cm.closeErr = cm.watcher.Close()
+			cm.watcher = nil
 		}
+		cm.watcherMu.Unlock()
 		cm.workers.Wait()
 	})
 	return cm.closeErr

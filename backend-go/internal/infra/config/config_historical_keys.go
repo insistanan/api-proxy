@@ -3,7 +3,6 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -182,7 +181,7 @@ func (cm *ConfigManager) finishHistoricalKeysLocked() error {
 	if cm.allowlistReady && cm.allowlistStore != nil {
 		clearAllowlistEntriesForDisk(&persisted)
 	}
-	data, err := json.MarshalIndent(persisted, "", "  ")
+	data, err := marshalCoreConfig(persisted)
 	if err != nil {
 		return err
 	}

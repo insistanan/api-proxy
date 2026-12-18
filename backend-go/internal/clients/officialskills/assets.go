@@ -14,8 +14,8 @@ type Package struct {
 }
 
 var Catalog = []Package{
-	{"generate-image", "图片生成", "1.0.1", "Node.js 18+，视觉分析另需 Python 与图像依赖"},
-	{"web-research", "联网研究", "1.0.2", "Node.js 18+"},
+	{"generate-image", "图片生成", "1.1.0", "Node.js 18+，视觉分析另需 Python 与图像依赖"},
+	{"web-research", "联网研究", "1.1.0", "Node.js 18+"},
 }
 
 //go:embed skills/generate-image/SKILL.md skills/generate-image/references/*.md skills/generate-image/config.example.json

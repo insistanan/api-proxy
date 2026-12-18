@@ -65,10 +65,14 @@ func ParseSearchTemplate(raw, op string) (SearchOperation, error) {
 	if r.Format != "" && r.Format != "text" && r.Format != "markdown" {
 		return e, fmt.Errorf("正文格式须为 text 或 markdown")
 	}
-	vars := map[string]any{"query": "", "limit": 1, "language": "", "from": "", "to": "", "domains": "example.org"}
+	vars := map[string]any{
+		"query": "", "limit": 1, "language": "", "from": "", "to": "",
+		"domains": "example.org", "excludeDomains": "example.org",
+		"depth": "", "topic": "", "timeRange": "",
+	}
 	required := "{{query}}"
 	if op == "read" {
-		vars = map[string]any{"url": "", "maxChars": 1, "format": ""}
+		vars = map[string]any{"url": "", "maxChars": 1, "format": "", "readDepth": ""}
 		required = "{{url}}"
 	}
 	if !e.Uses(required) {

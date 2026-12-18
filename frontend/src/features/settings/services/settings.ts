@@ -7,6 +7,7 @@ import type {
   ClientDisguiseIdentity,
   ClientDisguiseProtocol,
   ClientDisguiseStatus,
+  ConfigImportResult,
   ModelSuggestion,
   AIChannelOption,
   ScheduleConfig,
@@ -35,13 +36,24 @@ export const settingsApi = {
     apiReadResponse(
       '/settings/export',
       response => {
-        if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
-          throw new Error('服务器未返回配置文件')
+        const type = response.headers.get('Content-Type')?.split(';')[0]
+        if (type !== 'application/zip' && type !== 'application/json') {
+          throw new Error('服务器未返回配置归档')
         }
         return response.blob()
       },
       { cache: 'no-store', signal: AbortSignal.timeout(30_000) }
     ),
+
+  importConfig: (file: File): Promise<ConfigImportResult> => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiRequest<ConfigImportResult>('/settings/import', {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(60_000)
+    })
+  },
 
   // 获取网关设置
   getSettings: apiEndpoint<AppSettings>('/settings'),

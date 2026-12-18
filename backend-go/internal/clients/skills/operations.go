@@ -84,11 +84,16 @@ func installLocations(opts LocationOptions, selected []Location, name, source st
 	return locations, nil
 }
 
-type installOptions struct{ restoreRevision, officialVersion string }
+type installOptions struct {
+	restoreRevision string
+	officialVersion string
+	forceOverwrite  bool
+}
 
 // prepareManagedInstall 暂存并提交一次托管安装。
 // expected 为空表示显式安装/导入/复制：完整替换已存在的目录（即使尚未托管或被本地修改）；
-// expected 非空表示更新：保留既有保护，要求目标与托管基线一致。
+// expected 非空表示更新：保留既有保护，要求目标与托管基线一致；
+// opt.forceOverwrite 为 true 表示用户已明确确认覆盖，允许在官方技能存在冲突时覆盖。
 func prepareManagedInstall(opts LocationOptions, locations []Location, name, source string, files map[string][]byte, modes map[string]fs.FileMode, remote *RemoteSource, expected string, options ...installOptions) error {
 	var opt installOptions
 	if len(options) > 0 {
@@ -106,7 +111,7 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 		return err
 	}
 	mode := prepareInstall
-	if expected != "" || opt.officialVersion != "" {
+	if !opt.forceOverwrite && (expected != "" || opt.officialVersion != "") {
 		mode = prepareSync
 	}
 	staged, err := stageInstallTargets(locations, name, source, files, modes)

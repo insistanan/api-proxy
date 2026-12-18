@@ -6,13 +6,16 @@ import * as https from "node:https";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
-const CONFIG_PATH = join(homedir(), ".api-proxy", "official", "generate-image.json");
+const OFFICIAL_DIR = join(homedir(), ".api-proxy", "official");
+const CONNECTION_PATH = join(OFFICIAL_DIR, "connection.json");
+const LEGACY_CONFIG_PATH = join(OFFICIAL_DIR, "generate-image.json");
 const TIMEOUT_MS = 10 * 60 * 1000;
+const CONFIG_TIMEOUT_MS = 10 * 1000;
 const MAX_DOWNLOAD_REDIRECTS = 5;
 
 const HELP = `Usage: node generate.mjs --prompt <text> --project <directory> [options]
   --image <path>             参考图，可重复；--mask <path> 须配参考图，GIF 不支持
-  --model <name>             覆盖连接设置中的模型
+  --model <name>             覆盖默认模型
   --size <WxH|auto>          指定尺寸；或使用 --tier 1K|2K|4K 与 --ratio <ratio>
   --ratio <ratio>            1:1、3:2、2:3、16:9、9:16、4:3、3:4、21:9
   --quality <value>          auto、low、medium、high；未配置时默认 auto
@@ -25,7 +28,8 @@ const HELP = `Usage: node generate.mjs --prompt <text> --project <directory> [op
   --input-fidelity <value>  改图使用 high 或 low
   --download-proxy <url>     覆盖下载代理；空字符串直连，HTTP(S) 代理需 Node.js 24.5+
   --name <text>              文件词干；默认从提示词提取
-配置：~/.api-proxy/official/generate-image.json；命令参数覆盖配置。
+连接配置：~/.api-proxy/official/connection.json（兼容旧版 generate-image.json）；
+业务默认参数实时拉取自网关 /v1/official-skills/generate-image/config；命令参数优先覆盖。
 未配置尺寸时默认 1K 1:1；显式 GIF 且未指定尺寸时为 512x512。
 输出 JSON：ok、images、warnings；失败保留已保存图片，已生成结果不应自动重试。
 `;
@@ -58,20 +62,60 @@ function parseArgs(argv) {
   return out;
 }
 
-async function loadConfig() {
-  let parsed;
+async function readJsonOptional(filePath) {
   try {
-    parsed = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
+    return { found: true, data: JSON.parse(await readFile(filePath, "utf8")) };
   } catch (error) {
-    fail(`读取 ${CONFIG_PATH} 失败: ${error.message}`);
+    if (error && error.code === "ENOENT") return { found: false, data: null };
+    fail(`读取 ${filePath} 失败: ${error.message}`);
   }
-  const url = String(parsed.url ?? "").trim().replace(/\/+$/, "");
-  const key = String(parsed.key ?? "").trim();
-  const model = String(parsed.model ?? "").trim();
-  if (!url) fail("图片生成设置缺少 url");
-  if (!key) fail("图片生成设置缺少 key");
+}
 
-  return { ...parsed, url, key, model, downloadProxy: parsed.download_proxy };
+async function fetchGatewayConfig(url, key, allowLegacyFallback) {
+  let response;
+  try {
+    response = await fetch(`${url}/v1/official-skills/generate-image/config`, {
+      method: "GET",
+      redirect: "error",
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(CONFIG_TIMEOUT_MS),
+    });
+  } catch (error) {
+    fail(`拉取图片生成配置失败: ${errorDetails(error)}`);
+  }
+  if (response.status === 404 && allowLegacyFallback) return null;
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {}
+  if (!response.ok) {
+    const detail = data?.error?.message ?? data?.error ?? data?.message ?? `HTTP ${response.status}`;
+    fail(`拉取图片生成配置失败（HTTP ${response.status}）: ${detail}`);
+  }
+  if (!data || typeof data !== "object") {
+    fail("网关返回的图片生成配置格式无效");
+  }
+  return data;
+}
+
+async function loadConfig() {
+  const connRes = await readJsonOptional(CONNECTION_PATH);
+  const legacyRes = connRes.found ? { found: false, data: null } : await readJsonOptional(LEGACY_CONFIG_PATH);
+  if (!connRes.found && !legacyRes.found) {
+    fail(`未找到官方技能连接文件，请先在 API Proxy 设置页保存官方技能配置（${CONNECTION_PATH}）`);
+  }
+  const local = connRes.found ? connRes.data : legacyRes.data;
+  const url = String(local?.url ?? "").trim().replace(/\/+$/, "").replace(/\/v1$/, "");
+  const key = String(local?.key ?? "").trim();
+  if (!url) fail("官方技能连接配置缺少 url");
+  if (!key) fail("官方技能连接配置缺少 key");
+
+  const remote = await fetchGatewayConfig(url, key, !connRes.found);
+  const merged = { ...(local || {}), ...(remote || {}) };
+  const model = String(merged.model ?? "").trim();
+  const downloadProxy = local?.download_proxy;
+
+  return { ...merged, url, key, model, downloadProxy };
 }
 
 function resolveDownloadProxy(raw) {

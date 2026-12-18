@@ -9,7 +9,39 @@ import type { AvailableSource, LocalConnection, OfficialId, OfficialSettings } f
 import { settingsSaver } from '@/features/settings/composables/reportSettingsSaveError'
 import type { SettingsNotice } from '@/features/settings/composables/types'
 
-export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
+function validateOfficialDraft(id: OfficialId, data: OfficialSettings) {
+  if (id !== 'generate-image') return
+  if (!data.model.trim()) throw new Error('请选择或填写默认图片模型')
+  if (data.size && !/^(auto|[124]K|[1-9]\d*[xX×][1-9]\d*)$/i.test(data.size)) {
+    throw new Error('请输入有效尺寸，例如 1024x1024')
+  }
+  if (data.format === 'svg' && data.count !== 1) throw new Error('SVG 仅支持单张输出')
+}
+
+function mergeSharedConnection(target: OfficialSettings, source: OfficialSettings, dirty: boolean): boolean {
+  if (!dirty) {
+    target.revision = source.revision
+    target.local = source.local
+    target.url = source.url
+    target.hasKey = source.hasKey
+    target.key = ''
+    return true
+  }
+  // 草稿未改共享连接且与对方已保存连接一致时推进 revision，避免误报冲突；
+  // 若连接地址/模式不一致或草稿输入了新密钥，保留旧 revision 由服务端拦截覆盖。
+  if (target.local === source.local && target.url === source.url && target.key === '') {
+    target.revision = source.revision
+    target.hasKey = source.hasKey
+  }
+  return false
+}
+
+export function useOfficialSettings(
+  id: OfficialId,
+  saving: Ref<boolean>,
+  reloadRequired: Ref<boolean>,
+  onSaved?: (saved: OfficialSettings) => void
+) {
   const draft = ref<OfficialSettings>()
   const local = ref<LocalConnection>()
   const notice = ref<SettingsNotice>(null)
@@ -118,17 +150,19 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
   )(
     async () => {
       const data = draft.value!
-      if (id === 'generate-image') {
-        if (!data.model.trim()) throw new Error('请选择或填写默认图片模型')
-        if (data.size && !/^(auto|[124]K|[1-9]\d*[xX×][1-9]\d*)$/i.test(data.size))
-          throw new Error('请输入有效尺寸，例如 1024x1024')
-        if (data.format === 'svg' && data.count !== 1) throw new Error('SVG 仅支持单张输出')
-      }
-      apply(await api.save(id, data))
+      validateOfficialDraft(id, data)
+      const saved = await api.save(id, data)
+      apply(saved)
+      onSaved?.(saved)
       notice.value = { type: 'success', message: '技能设置已保存' }
     },
     () => loading.value || checking.value || !dirty.value
   )
+
+  function syncSharedConnection(source: OfficialSettings) {
+    if (!draft.value) return
+    if (mergeSharedConnection(draft.value, source, dirty.value)) markSaved()
+  }
 
   return {
     id,
@@ -145,6 +179,7 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
     load,
     save,
     changeConnection,
-    check
+    check,
+    syncSharedConnection
   }
 }

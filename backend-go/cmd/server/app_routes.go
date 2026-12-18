@@ -2,7 +2,9 @@ package main
 
 import (
 	"github.com/gin-gonic/gin"
+
 	apiproxy "insistanan/api-proxy"
+	apiclients "insistanan/api-proxy/internal/api/clients"
 	"insistanan/api-proxy/internal/api/system"
 	"insistanan/api-proxy/internal/infra/middleware"
 )
@@ -29,7 +31,9 @@ func (a *app) setupHTTP() *gin.Engine {
 	// 健康检查端点（固定路径 /health，与 Dockerfile HEALTHCHECK 保持一致）
 	r.GET("/health", system.HealthCheck(a.envCfg, a.cfgManager))
 
-	system.RegisterLoginRoutes(r, a.envCfg)
+	system.RegisterLoginRoutes(r, a.envCfg, func() {
+		apiclients.RefreshOfficial(a.envCfg, a.cfgManager)
+	})
 
 	// 管理端点显式绑定管理鉴权，不依赖 WebAuthMiddleware 的路径判断。
 	adminGroup := r.Group("/admin", middleware.AdminAuthMiddleware(a.envCfg))

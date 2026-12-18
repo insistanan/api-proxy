@@ -4,6 +4,7 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,17 +21,105 @@ import (
 )
 
 // ExportConfig 仅通过管理鉴权入口提供完整配置，含还原所需的渠道凭据。
+// 默认导出 ZIP 归档（含 config.json 与 settings/*.json）；传 format=json 时返回单文件 JSON 快照。
 func ExportConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		data, err := cfgManager.ExportConfig()
+		if strings.EqualFold(strings.TrimSpace(c.Query("format")), "json") {
+			data, err := cfgManager.ExportConfig()
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("导出配置失败: %v", err)})
+				return
+			}
+			c.Header("Content-Disposition", `attachment; filename="config.json"`)
+			c.Data(http.StatusOK, "application/json; charset=utf-8", data)
+			return
+		}
+		data, err := cfgManager.ExportConfigZip()
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("导出配置失败: %v", err)})
 			return
 		}
-		c.Header("Content-Disposition", `attachment; filename="config.json"`)
-		c.Data(http.StatusOK, "application/json; charset=utf-8", data)
+		c.Header("Content-Disposition", `attachment; filename="api-proxy-config.zip"`)
+		c.Data(http.StatusOK, "application/zip", data)
 	}
+}
+
+// ImportConfig 在线校验并替换运行中的配置，支持 .zip 归档与旧版单文件 config.json，无需重启。
+func ImportConfig(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI, wakeSchedules func()) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		raw, err := readConfigImportPayload(c)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		var result config.ConfigImportResult
+		err = adminshared.WithSkillsLock(skillsAPI, func() error {
+			var importErr error
+			result, importErr = cfgManager.ImportConfigArchive(raw)
+			return importErr
+		})
+		if err != nil && !config.IsCommittedError(err) {
+			common.WriteSaveError(c, "导入配置失败", err)
+			return
+		}
+		if wakeSchedules != nil {
+			wakeSchedules()
+		}
+		if err != nil {
+			common.WriteSaveError(c, "导入配置失败", err)
+			return
+		}
+		effective := cfgManager.GetSettings()
+		revision, revErr := config.ContentSafetyFingerprint(effective.ContentSafety)
+		if revErr != nil {
+			common.WriteSaveError(c, "获取生效设置失败", &atomicfile.CommittedError{Phase: "content_safety_revision", Err: revErr})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"importedFiles":         result.ImportedFiles,
+			"settings":              effective,
+			"configReload":          cfgManager.GetReloadStatus(),
+			"contentSafetyRevision": revision,
+		})
+	}
+}
+
+func readConfigImportPayload(c *gin.Context) ([]byte, error) {
+	maxBytes := int64(config.MaxConfigImportBytes)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes+1<<20)
+	if strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "multipart/form-data") {
+		header, err := c.FormFile("file")
+		if err != nil {
+			return nil, fmt.Errorf("请选择要导入的配置压缩包或 JSON 文件")
+		}
+		if header.Size > maxBytes {
+			return nil, fmt.Errorf("上传的配置文件超过 %d MiB 上限", config.MaxConfigImportBytes>>20)
+		}
+		f, err := header.Open()
+		if err != nil {
+			return nil, fmt.Errorf("读取上传文件失败: %w", err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		closeErr := f.Close()
+		if err := errors.Join(readErr, closeErr); err != nil {
+			return nil, fmt.Errorf("读取上传文件失败: %w", err)
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, fmt.Errorf("上传的配置文件超过 %d MiB 上限", config.MaxConfigImportBytes>>20)
+		}
+		return data, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("读取配置内容失败: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("上传的配置文件超过 %d MiB 上限", config.MaxConfigImportBytes>>20)
+	}
+	return data, nil
 }
 
 // GetSettings 获取可由管理界面维护的全局设置。

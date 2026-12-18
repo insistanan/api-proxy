@@ -20,7 +20,7 @@ node "<SKILL_DIR>/scripts/generate.mjs" --prompt "猫咪挥手两次后回到起
 
 ## 配置与下载排障
 
-- 脚本读取 `~/.api-proxy/official/generate-image.json`：`url`、`key`、`model` 提供连接，`download_proxy` 提供下载出口，`size`、`quality`、`format`、`count` 提供可覆盖的默认参数；不读环境变量。`key` 填网关的 `PROXY_ACCESS_KEY`。配置缺失时优先在网关设置 → 图片生成中保存连接。异机可按 `config.example.json` 补齐（示例模型需换成网关/上游支持的模型）。
+- 脚本优先读取 `~/.api-proxy/official/connection.json`（兼容旧版 `generate-image.json`）获取网关 `url`、`key` 与宿主机 `download_proxy`，并从网关 `GET /v1/official-skills/generate-image/config` 拉取默认业务参数（`model`、`size`、`quality`、`format`、`count`）；不读环境变量。`key` 填网关的 `PROXY_ACCESS_KEY`。配置缺失时优先在网关设置 → 官方技能中保存连接。异机可按 `config.example.json` 补齐连接文件。
 - 严禁改写用户 图片生成设置，也不要在回复中暴露密钥、含认证信息的代理地址或临时签名 URL。
 - `download_proxy` 仅用于下载 `data[].url`，不影响网关连接；HTTP(S) 代理需 Node.js ≥24.5.0，代理失败不切换直连。
 - 脚本优先解码 `b64_json`，否则原样请求 `url`（保留 R2/S3 的 `X-Amz-*` 查询参数，不向存储发网关密钥，最多 5 次重定向，网关与下载各限 10 分钟）。

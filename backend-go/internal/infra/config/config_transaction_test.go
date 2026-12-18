@@ -77,12 +77,19 @@ func TestExportConfigRoundTripPreservesSavedSettings(t *testing.T) {
 	channel = source["upstream"].([]any)[0].(map[string]any)
 	require.Contains(t, channel, "compaction")
 	delete(channel, "compaction")
-	want, err := json.Marshal(source)
-	require.NoError(t, err)
+	// 主文件只含核心配置，完整 JSON 导出另含已拆分域配置。
+	require.NotContains(t, source, "insights")
+	require.NotContains(t, source, "officialSkills")
+	require.NotContains(t, source["settings"].(map[string]any), "prompts")
+	require.NotContains(t, source["settings"].(map[string]any), "extensions")
 
 	exported, err := cm.ExportConfig()
 	require.NoError(t, err)
-	require.JSONEq(t, string(want), string(exported))
+	var exportedMap map[string]any
+	require.NoError(t, json.Unmarshal(exported, &exportedMap))
+	require.NotContains(t, exportedMap["upstream"].([]any)[0].(map[string]any), "compaction")
+	require.Contains(t, exportedMap, "insights")
+	require.Contains(t, exportedMap, "officialSkills")
 	after, err := os.ReadFile(cm.configFile)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -387,7 +394,7 @@ func TestChannelTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 				cm := newTransactionTestManager(t, kind)
 				if op.prepare != nil {
 					op.prepare(cm, kind)
-					data, err := json.MarshalIndent(cm.config, "", "  ")
+					data, err := marshalCoreConfig(cm.config)
 					require.NoError(t, err)
 					require.NoError(t, os.WriteFile(cm.configFile, data, 0o600))
 					cm.persistedDigest = configDigest(data)
