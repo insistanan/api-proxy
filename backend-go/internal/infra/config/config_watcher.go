@@ -153,16 +153,15 @@ func (cm *ConfigManager) startWatcher() error {
 	cm.ensureSettingsDirWatched()
 
 	cm.workers.Add(1)
-	go cm.watchLoop()
+	go cm.watchLoop(watcher.Events, watcher.Errors)
 	return nil
 }
 
 // watchLoop 是 watcher 事件主循环：事件合并（防抖）后重载目标文件。
-func (cm *ConfigManager) watchLoop() {
+func (cm *ConfigManager) watchLoop(events <-chan fsnotify.Event, watcherErrors <-chan error) {
 	defer cm.workers.Done()
 	var debounce *time.Timer
 	var debounceC <-chan time.Time
-	events, watcherErrors := cm.watcher.Events, cm.watcher.Errors
 	resync := time.NewTicker(time.Minute)
 	defer resync.Stop()
 	reload := func() {
