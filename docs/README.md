@@ -14,7 +14,7 @@
 | 配置部署、整机备份迁移、升级回退或排查日志预算 | [运维说明](指南/运维说明.md) |
 | 查询协议兼容边界、渠道池、故障转移、历史图压缩、模型指纹与免费池 | [渠道与协议](功能/渠道与协议.md) |
 | 管理对话固定路由、日志五大视图、上游响应模型比对或离线 CLI 查日志 | [会话与观测](功能/会话与观测.md) |
-| 配置六类本机客户端、阅读本机会话、管理 MCP、插件、Skills 与官方技能 | [客户端与拓展](功能/客户端与拓展.md) |
+| 配置六类本机客户端、阅读本机会话、管理 MCP、插件、Skills 与内置技能 | [客户端与拓展](功能/客户端与拓展.md) |
 | 了解内容安全边界、可逆脱敏、放行规则与危险命令审核 | [内容安全](功能/内容安全.md) |
 | 接入联网搜索与网页正文读取 | [联网搜索](功能/联网搜索.md) |
 | 使用对话复盘、用户画像、模型家族人设与「主人不在家」群聊 | [复盘与群聊](功能/复盘与群聊.md) |
@@ -34,7 +34,7 @@ docs/
 ├── 功能/
 │   ├── 渠道与协议.md          # 渠道池与促销、协议兼容、故障转移、历史图压缩、模型指纹与免费池
 │   ├── 会话与观测.md          # 网关对话与固定路由、日志五大视图、上游响应模型与 CLI 查日志
-│   ├── 客户端与拓展.md        # 六类客户端接入、本机会话、MCP、原生插件、Skills 与官方技能
+│   ├── 客户端与拓展.md        # 六类客户端接入、本机会话、MCP、原生插件、Skills 与内置技能
 │   ├── 内容安全.md            # 防护边界、可逆脱敏、放行列表与危险命令审核
 │   ├── 联网搜索.md            # 搜索与读取渠道、能力查询、调用示例与排障
 │   ├── 复盘与群聊.md          # 对话复盘、用户画像、「主人不在家」群聊、路由避让与清理边界
@@ -51,6 +51,6 @@ docs/
 - **入口文档**：[README.md](../README.md) · [README-en.md](../README-en.md) · [CHANGELOG.md](../CHANGELOG.md)
 - **协作指令**：[AGENTS.md](../AGENTS.md) · [backend-go/AGENTS.md](../backend-go/AGENTS.md) · [frontend/AGENTS.md](../frontend/AGENTS.md)（同级 `CLAUDE.md` 均仅保留 `@AGENTS.md` 引用）
 - **随包分发文件**（随代码构建与维护，非手写说明）：
-  - 内置官方技能：`backend-go/internal/clients/officialskills/skills/`
+  - 内置技能：`backend-go/internal/clients/officialskills/skills/`
   - 会话分析提示词：`backend-go/internal/insights/prompts/`
   - 敏感凭据规则来源：`backend-go/internal/safety/sensitive/rules/SOURCES.md`

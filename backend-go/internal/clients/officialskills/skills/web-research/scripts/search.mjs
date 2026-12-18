@@ -127,7 +127,7 @@ async function loadConfig() {
   const connRes = await readJsonOptional(connectionFile)
   const legacyRes = connRes.found ? { found: false, data: null } : await readJsonOptional(legacyConfigFile)
   if (!connRes.found && !legacyRes.found) {
-    throw new Error(`未找到官方技能连接文件，请先在 API Proxy 设置页保存官方技能配置（${connectionFile}）`)
+    throw new Error(`未找到内置技能连接文件，请先在 API Proxy 设置页保存内置 Skill 设置（${connectionFile}）`)
   }
   const local = connRes.found ? connRes.data : legacyRes.data
   const url = String(local?.url ?? '').trim().replace(/\/+$/, '').replace(/\/v1$/, '')

@@ -6,8 +6,8 @@
     >
     <p>
       导出网关当前生效的配置压缩包（<code>api-proxy-config.zip</code>），包含 <code>config.json</code> 与
-      <code>settings/</code> 下的拆分配置（通用提示词、Skills
-      目录、对话复盘与官方技能设置）。页面上未保存的修改不会导出。
+      <code>settings/</code> 下的拆分配置（通用提示词、Skills 目录、对话复盘与内置 Skill
+      设置）。页面上未保存的修改不会导出。
     </p>
     <p class="mt-2 text-sm text-muted-foreground">
       导入支持本工具导出的 <code>.zip</code> 压缩包及旧版单文件

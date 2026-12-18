@@ -16,7 +16,7 @@ import (
 
 const DefaultImageModel = config.DefaultOfficialImageModel
 
-// Profile 表示管理台读写某个官方技能设置时的完整视图（连接 + 宿主机路径/代理 + 业务参数）。
+// Profile 表示管理台读写某个内置技能设置时的完整视图（连接 + 宿主机路径/代理 + 业务参数）。
 // 其中连接与宿主机本地项落盘到 ~/.api-proxy/official/connection.json，
 // 业务参数统一落盘到网关 .config/settings/official-skills.json。
 type Profile struct {
@@ -77,7 +77,7 @@ func connectionPath() (string, error) {
 
 func legacyProfilePath(id string) (string, error) {
 	if !isValidSkillID(id) {
-		return "", errors.New("未知官方技能")
+		return "", errors.New("未知内置技能")
 	}
 	dir, err := officialDir()
 	if err != nil {
@@ -161,7 +161,7 @@ func mergeLegacyConnection(base ConnectionFile, preferredID string, legacy map[s
 
 func readConnection(id string, local Local) (ConnectionFile, []byte, map[string]Profile, error) {
 	if !isValidSkillID(id) {
-		return ConnectionFile{}, nil, nil, errors.New("未知官方技能")
+		return ConnectionFile{}, nil, nil, errors.New("未知内置技能")
 	}
 	connFilePath, err := connectionPath()
 	if err != nil {
@@ -274,7 +274,7 @@ func Resolve(id string, local Local, business config.OfficialSkillsSettings, inp
 		return Profile{}, nil, errors.New("请配置代理访问密钥")
 	}
 
-	// 保留另一项官方技能的宿主机与业务字段，避免保存其一时清空另一项。
+	// 保留另一项内置技能的宿主机与业务字段，避免保存其一时清空另一项。
 	switch id {
 	case "generate-image":
 		p.SaveDir = prev.SaveDir
@@ -323,7 +323,7 @@ func normalizeSaveDir(raw string, isLocal bool, defaultDir string) (string, erro
 	return cleaned, nil
 }
 
-// Save 保存官方技能配置：
+// Save 保存内置技能配置：
 // 先校验并写入带乐观锁的 ~/.api-proxy/official/connection.json，再写入网关 .config/settings/official-skills.json。
 // 连接文件未提交前失败保持两端不变；连接文件已提交而网关配置失败时返回 *filetxn.CommitError 告知已部分提交。
 func Save(id string, local Local, cfgManager *config.ConfigManager, input Edit) (Edit, error) {

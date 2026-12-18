@@ -102,13 +102,13 @@ async function loadConfig() {
   const connRes = await readJsonOptional(CONNECTION_PATH);
   const legacyRes = connRes.found ? { found: false, data: null } : await readJsonOptional(LEGACY_CONFIG_PATH);
   if (!connRes.found && !legacyRes.found) {
-    fail(`未找到官方技能连接文件，请先在 API Proxy 设置页保存官方技能配置（${CONNECTION_PATH}）`);
+    fail(`未找到内置技能连接文件，请先在 API Proxy 设置页保存内置 Skill 设置（${CONNECTION_PATH}）`);
   }
   const local = connRes.found ? connRes.data : legacyRes.data;
   const url = String(local?.url ?? "").trim().replace(/\/+$/, "").replace(/\/v1$/, "");
   const key = String(local?.key ?? "").trim();
-  if (!url) fail("官方技能连接配置缺少 url");
-  if (!key) fail("官方技能连接配置缺少 key");
+  if (!url) fail("内置技能连接配置缺少 url");
+  if (!key) fail("内置技能连接配置缺少 key");
 
   const remote = await fetchGatewayConfig(url, key, !connRes.found);
   const merged = { ...(local || {}), ...(remote || {}) };

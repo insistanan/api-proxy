@@ -52,7 +52,7 @@ func TestSplitSettings_LegacySingleFileMigrationAndSplitReload(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cm.Close()) })
 
-	// 内存快照保留所有旧配置，且官方技能补齐默认值。
+	// 内存快照保留所有旧配置，且内置技能补齐默认值。
 	require.Equal(t, "v1", cm.GetSettings().Prompts.ActiveVersion)
 	require.Equal(t, customSkillsDir, cm.GetSettings().Extensions.SkillsDir)
 	require.Equal(t, "claude-test", cm.GetInsightsSettings().Review.Model)
@@ -72,7 +72,7 @@ func TestSplitSettings_LegacySingleFileMigrationAndSplitReload(t *testing.T) {
 	require.NotContains(t, mainDoc["settings"].(map[string]any), "prompts")
 	require.NotContains(t, mainDoc["settings"].(map[string]any), "extensions")
 
-	// 仅修改官方技能设置时，只更新 official-skills.json，不改动 config.json 字节。
+	// 仅修改内置技能设置时，只更新 official-skills.json，不改动 config.json 字节。
 	official := cm.GetOfficialSkillsSettings()
 	official.GenerateImage.Model = "gpt-image-1"
 	official.WebResearch.Mode = "deep"

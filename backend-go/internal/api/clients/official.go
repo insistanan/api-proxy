@@ -37,13 +37,13 @@ func localDefaults(env *config.EnvConfig, cfg *config.ConfigManager) (official.L
 
 func RefreshOfficial(env *config.EnvConfig, cfg *config.ConfigManager) {
 	if local, err := localDefaults(env, cfg); err != nil {
-		log.Printf("[官方技能-连接] 读取本机设置失败: %v", err)
+		log.Printf("[内置技能-连接] 读取本机设置失败: %v", err)
 	} else if err := official.EnsureLocalConnection(local, cfg); err != nil {
-		log.Printf("[官方技能-连接] 同步连接文件失败，请在设置中重新保存: %v", err)
+		log.Printf("[内置技能-连接] 同步连接文件失败，请在设置中重新保存: %v", err)
 	}
 }
 
-// RegisterOfficialProxyConfig 注册代理鉴权下的官方技能业务配置只读接口（/v1/official-skills/:id/config）。
+// RegisterOfficialProxyConfig 注册代理鉴权下的内置技能业务配置只读接口（/v1/official-skills/:id/config）。
 // 仅返回业务参数，不包含连接密钥或宿主机路径。
 func RegisterOfficialProxyConfig(r gin.IRoutes, env *config.EnvConfig, cfg *config.ConfigManager) {
 	r.GET("/v1/official-skills/:id/config", middleware.ProxyAuthMiddleware(env), func(c *gin.Context) {
@@ -55,7 +55,7 @@ func RegisterOfficialProxyConfig(r gin.IRoutes, env *config.EnvConfig, cfg *conf
 		case "web-research":
 			c.JSON(http.StatusOK, settings.WebResearch)
 		default:
-			c.JSON(http.StatusNotFound, gin.H{"error": "未知官方技能"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "未知内置技能"})
 		}
 	})
 }

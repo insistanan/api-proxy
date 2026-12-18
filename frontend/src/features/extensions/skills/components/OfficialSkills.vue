@@ -1,9 +1,9 @@
 <template>
   <UiButton variant="tonal" size="small" prepend-icon="mdi-puzzle-outline" :disabled="disabled" @click="show"
-    >官方技能</UiButton
+    >内置 Skill</UiButton
   >
   <ConfirmDialog v-bind="confirmDialog" />
-  <AppDialog v-model="open" title="官方技能" size="md" :busy="busy">
+  <AppDialog v-model="open" title="内置 Skill" size="md" :busy="busy">
     <UiAlert v-if="error" type="error" class="mb-3">{{ error }}</UiAlert>
     <UiSelect
       v-model="targets"
@@ -94,7 +94,7 @@ function conflictSummary(item: OfficialSkillItem): string {
   if (item.conflictReason === 'modified') {
     return `已安装 ${item.installed || '旧版'}，但本地文件有改动，覆盖会丢失你的自定义修改`
   }
-  return '本地已存在同名目录（非官方托管或缺少版本记录），覆盖会替换现有内容'
+  return '本地已存在同名目录（非内置托管或缺少版本记录），覆盖会替换现有内容'
 }
 
 function selectedExistingTargets(item: OfficialSkillItem): string[] {
@@ -166,7 +166,7 @@ function handleAction(item: OfficialSkillItem) {
     return
   }
   const affectedTargets = [...new Set([...(item.existingTargets ?? []), ...targets.value])]
-  const lines = [`即将用官方「${item.name} ${item.version}」覆盖本地同名目录，现有自定义改动会被直接替换且不会保留。`]
+  const lines = [`即将用内置「${item.name} ${item.version}」覆盖本地同名目录，现有自定义改动会被直接替换且不会保留。`]
   if (item.projectPath) {
     lines.push(`项目目录：${item.projectPath}`)
   }

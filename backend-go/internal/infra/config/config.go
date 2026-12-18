@@ -177,7 +177,7 @@ type Config struct {
 	// omitzero 让零值结构体不落盘，加载时再补默认值；显式写入的 0 仍交给校验器拒绝。
 	Insights InsightsSettings `json:"insights,omitzero"`
 
-	// OfficialSkills 是内置官方技能的业务设置，持久化在 .config/settings/official-skills.json。
+	// OfficialSkills 是内置技能的业务设置，持久化在 .config/settings/official-skills.json。
 	OfficialSkills OfficialSkillsSettings `json:"officialSkills,omitzero"`
 }
 

@@ -48,6 +48,6 @@ func (s *SkillsAPI) InstallOfficial(req OfficialInstall) (any, error) {
 			err = skills.InstallOfficial(opts, targets, p.ID, p.Version, req.Revision, files, req.Overwrite)
 			return p, err
 		}
-		return nil, errors.New("未知官方技能")
+		return nil, errors.New("未知内置技能")
 	})
 }

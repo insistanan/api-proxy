@@ -209,7 +209,7 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'gateway', label: '请求与日志', icon: 'mdi-text' },
   { key: 'ai', label: '全局 AI', icon: 'mdi-robot-outline' },
   { key: 'search', label: '联网搜索', icon: 'mdi-magnify' },
-  { key: 'official-skills', label: '官方 Skill 设置', icon: 'mdi-robot-happy-outline' },
+  { key: 'official-skills', label: '内置 Skill 设置', icon: 'mdi-robot-happy-outline' },
   { key: 'content-safety', label: '内容安全', icon: 'mdi-shield-alert' },
   { key: 'disguise', label: '客户端伪装', icon: 'mdi-incognito' },
   { key: 'prompts', label: '通用提示词', icon: 'mdi-text' },
@@ -244,8 +244,8 @@ const loadError = ref('')
 const gatewayEditor = useGatewaySettings(saving, reloadRequired)
 const globalAIEditor = useGlobalAISettings(saving, reloadRequired)
 const searchEditor = useSearchSettings(saving, reloadRequired)
-// 官方 Skill 统一在「官方 Skill 设置」下管理，新增技能只改 officialSkills 注册表。
-// 多个官方 Skill 共用 ~/.api-proxy/official/connection.json，保存其一时同步另一项的修订号与共享连接状态。
+// 内置 Skill 统一在「内置 Skill 设置」下管理，新增技能只改 officialSkills 注册表。
+// 多个内置 Skill 共用 ~/.api-proxy/official/connection.json，保存其一时同步另一项的修订号与共享连接状态。
 const officialEditors: Array<(typeof officialSkills)[number] & { editor: ReturnType<typeof useOfficialSettings> }> = []
 for (const skill of officialSkills) {
   officialEditors.push({

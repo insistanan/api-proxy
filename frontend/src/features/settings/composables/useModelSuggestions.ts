@@ -68,7 +68,7 @@ export function useModelSuggestions(saving: Ref<boolean>) {
     notice.value = null
     try {
       applySaved(await settingsApi.saveModelSuggestions(entries.value))
-      notice.value = { type: 'success', message: '模型建议已保存，重新打开渠道编辑页或官方 Skill 设置时生效。' }
+      notice.value = { type: 'success', message: '模型建议已保存，重新打开渠道编辑页或内置 Skill 设置时生效。' }
     } catch (error) {
       notice.value = { type: 'error', message: apiErrorText(error) }
     } finally {

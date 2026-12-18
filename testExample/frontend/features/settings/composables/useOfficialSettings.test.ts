@@ -7,7 +7,7 @@ import type { OfficialSettings } from '@/types/officialSettings'
 
 const defaults = { url: 'http://localhost:3000', hasKey: true, models: [], defaultImageModel: 'gpt-image-2' }
 
-describe('官方技能连接', () => {
+describe('内置技能连接', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })

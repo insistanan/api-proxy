@@ -13,14 +13,14 @@ const DefaultOfficialImageModel = "gpt-image-2"
 
 var officialImageSizePattern = regexp.MustCompile(`^(?i)(auto|[124]K|[1-9]\d*[xX×][1-9]\d*)$`)
 
-// OfficialSkillsSettings 保存所有内置官方技能的业务设置（持久化在 .config/settings/official-skills.json）。
+// OfficialSkillsSettings 保存所有内置技能的业务设置（持久化在 .config/settings/official-skills.json）。
 // 网关地址、代理访问密钥及宿主机本地路径/代理留在 ~/.api-proxy/official/connection.json。
 type OfficialSkillsSettings struct {
 	GenerateImage GenerateImageSkillSettings `json:"generateImage"`
 	WebResearch   WebResearchSkillSettings   `json:"webResearch"`
 }
 
-// GenerateImageSkillSettings 保存图片生成官方技能的默认生成参数。
+// GenerateImageSkillSettings 保存图片生成内置技能的默认生成参数。
 type GenerateImageSkillSettings struct {
 	Model   string `json:"model"`
 	Size    string `json:"size"`
@@ -29,7 +29,7 @@ type GenerateImageSkillSettings struct {
 	Count   int    `json:"count"`
 }
 
-// WebResearchSkillSettings 保存联网研究官方技能的默认模式、渠道与预算。
+// WebResearchSkillSettings 保存联网研究内置技能的默认模式、渠道与预算。
 type WebResearchSkillSettings struct {
 	Mode        string   `json:"mode"`
 	Language    string   `json:"language"`
@@ -64,7 +64,7 @@ func DefaultWebResearchSkillSettings() WebResearchSkillSettings {
 	}
 }
 
-// DefaultOfficialSkillsSettings 返回内置官方技能的默认业务配置。
+// DefaultOfficialSkillsSettings 返回内置技能的默认业务配置。
 func DefaultOfficialSkillsSettings() OfficialSkillsSettings {
 	return OfficialSkillsSettings{
 		GenerateImage: DefaultGenerateImageSkillSettings(),
@@ -98,7 +98,7 @@ func NormalizeWebResearchSkillSettings(settings WebResearchSkillSettings) WebRes
 	return settings
 }
 
-// NormalizeOfficialSkillsSettings 统一规范化官方技能业务设置。
+// NormalizeOfficialSkillsSettings 统一规范化内置技能业务设置。
 func NormalizeOfficialSkillsSettings(settings OfficialSkillsSettings) OfficialSkillsSettings {
 	settings.GenerateImage = NormalizeGenerateImageSkillSettings(settings.GenerateImage)
 	settings.WebResearch = NormalizeWebResearchSkillSettings(settings.WebResearch)
@@ -112,7 +112,7 @@ func (settings *OfficialSkillsSettings) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if fields == nil {
-		return fmt.Errorf("官方技能设置必须是 JSON 对象")
+		return fmt.Errorf("内置技能设置必须是 JSON 对象")
 	}
 	for _, name := range []string{"generateImage", "webResearch"} {
 		if raw, exists := fields[name]; exists && isNullJSON(raw) {
@@ -123,7 +123,7 @@ func (settings *OfficialSkillsSettings) UnmarshalJSON(data []byte) error {
 	return decodeStrictConfigJSON(data, (*plain)(settings))
 }
 
-// ValidateGenerateImageSkillSettings 校验图片生成官方技能的业务参数。
+// ValidateGenerateImageSkillSettings 校验图片生成内置技能的业务参数。
 func ValidateGenerateImageSkillSettings(settings GenerateImageSkillSettings) error {
 	if strings.TrimSpace(settings.Model) == "" {
 		return fmt.Errorf("请选择或填写默认图片模型")
@@ -153,7 +153,7 @@ func ValidateGenerateImageSkillSettings(settings GenerateImageSkillSettings) err
 	return nil
 }
 
-// ValidateWebResearchSkillSettings 校验联网研究官方技能的模式、渠道和预算。
+// ValidateWebResearchSkillSettings 校验联网研究内置技能的模式、渠道和预算。
 func ValidateWebResearchSkillSettings(settings WebResearchSkillSettings) error {
 	if !slices.Contains([]string{"quick", "standard", "deep", "explore"}, settings.Mode) {
 		return fmt.Errorf("不支持的研究模式: %q", settings.Mode)
@@ -172,7 +172,7 @@ func ValidateWebResearchSkillSettings(settings WebResearchSkillSettings) error {
 	return nil
 }
 
-// ValidateOfficialSkillsSettings 校验全部内置官方技能的业务配置。
+// ValidateOfficialSkillsSettings 校验全部内置技能的业务配置。
 func ValidateOfficialSkillsSettings(settings OfficialSkillsSettings) error {
 	if err := ValidateGenerateImageSkillSettings(settings.GenerateImage); err != nil {
 		return fmt.Errorf("图片生成设置无效: %w", err)
@@ -189,7 +189,7 @@ func applyOfficialSkillsDefaults(settings *OfficialSkillsSettings, raw json.RawM
 	next := DefaultOfficialSkillsSettings()
 	if len(raw) != 0 {
 		if err := json.Unmarshal(raw, &next); err != nil {
-			return false, fmt.Errorf("解析官方技能配置失败: %w", err)
+			return false, fmt.Errorf("解析内置技能配置失败: %w", err)
 		}
 	}
 	*settings = NormalizeOfficialSkillsSettings(next)
@@ -233,17 +233,17 @@ func cloneOfficialSkillsSettings(settings OfficialSkillsSettings) OfficialSkills
 	return settings
 }
 
-// GetOfficialSkillsSettings 返回官方技能业务设置的深拷贝快照。
+// GetOfficialSkillsSettings 返回内置技能业务设置的深拷贝快照。
 func (cm *ConfigManager) GetOfficialSkillsSettings() OfficialSkillsSettings {
 	snapshot := cm.readSnapshot()
 	return cloneOfficialSkillsSettings(snapshot.config.OfficialSkills)
 }
 
-// UpdateOfficialSkillsSettings 原子替换全部官方技能业务设置。
+// UpdateOfficialSkillsSettings 原子替换全部内置技能业务设置。
 func (cm *ConfigManager) UpdateOfficialSkillsSettings(settings OfficialSkillsSettings) error {
 	settings = NormalizeOfficialSkillsSettings(settings)
 	if err := ValidateOfficialSkillsSettings(settings); err != nil {
-		return proxyConfigErrorf("官方技能配置无效: %v", err)
+		return proxyConfigErrorf("内置技能配置无效: %v", err)
 	}
 	return cm.mutateConfig(func(candidate *Config) error {
 		candidate.OfficialSkills = cloneOfficialSkillsSettings(settings)
