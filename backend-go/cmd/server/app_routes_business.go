@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/gin-gonic/gin"
+	adminagentflow "insistanan/api-proxy/internal/api/admin/agentflow"
 	adminforest "insistanan/api-proxy/internal/api/admin/forest"
 	admininsights "insistanan/api-proxy/internal/api/admin/insights"
 	adminmemo "insistanan/api-proxy/internal/api/admin/memo"
@@ -16,7 +17,7 @@ func (a *app) setupClientAPI(apiGroup *gin.RouterGroup) {
 	apiclients.RegisterPiAgentRoutes(apiGroup, a.piAgentAPI)
 	skillGroup := apiGroup.Group("", a.library.AfterWrite("Skills"))
 	apiclients.RegisterSkillsRoutes(skillGroup, a.skillsAPI)
-	apiclients.RegisterOfficial(skillGroup, a.skillsAPI, a.envCfg, a.cfgManager)
+	apiclients.RegisterBuiltin(skillGroup, a.skillsAPI, a.envCfg, a.cfgManager)
 	apiclients.RegisterTransfer(skillGroup, a.skillsAPI, a.mcpService)
 
 	apiclients.RegisterLocalHistory(apiGroup, a.localHistory)
@@ -46,5 +47,6 @@ func (a *app) setupExperienceAPI(apiGroup *gin.RouterGroup) {
 
 func (a *app) setupLibraryAPI(apiGroup *gin.RouterGroup) {
 	adminprompts.Register(apiGroup.Group("", a.library.AfterWrite("提示词")), a.promptLibrary)
+	adminagentflow.RegisterAdmin(apiGroup, a.agentFlowStore, a.listInstalledAgents)
 	adminmemo.Register(apiGroup.Group("", a.library.AfterWrite("备忘录")), a.memoStore)
 }

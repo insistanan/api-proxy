@@ -14,6 +14,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/insights"
+	"insistanan/api-proxy/internal/management/agentflow"
 	"insistanan/api-proxy/internal/management/forest"
 	"insistanan/api-proxy/internal/management/localembed"
 	"insistanan/api-proxy/internal/management/memo"
@@ -53,6 +54,7 @@ type app struct {
 	fingerprintJobs       *modelfingerprint.Jobs
 	fingerprintSchedule   *fingerprintScheduleWorker
 	promptLibrary         *promptlibrary.Store
+	agentFlowStore        *agentflow.Store
 	memoStore             *memo.Store
 	insightsStore         *insights.Store
 	insightsExtractor     *insights.Extractor
@@ -111,6 +113,8 @@ func newApp() (_ *app, err error) {
 	_ = a.initTimed("模型建议", func() error { a.initModelSuggestions(); return nil })
 	//nolint:errcheck // 同上
 	_ = a.initTimed("提示词库", func() error { a.initPromptLibrary(".config/prompt-library.db"); return nil })
+	//nolint:errcheck // 智能体编排初始化失败仅禁用该页面。
+	_ = a.initTimed("智能体编排", func() error { a.initAgentFlow(".config/agent-flow.db"); return nil })
 	//nolint:errcheck // 备忘录初始化失败仅禁用管理功能。
 	_ = a.initTimed("备忘录", func() error { a.initMemo(); return nil })
 	if err := a.initTimed("洞察存储", func() error {
@@ -153,6 +157,9 @@ func newApp() (_ *app, err error) {
 	}
 	if err := a.initTimed("会话分析", func() error { return a.initInsightsService(gateCaller) }); err != nil {
 		return nil, err
+	}
+	if a.agentFlowStore != nil {
+		a.registerWorker("智能体调度", a.agentFlowStore.StartScheduler(a.resolveAgentDriver))
 	}
 	a.engine = a.setupHTTP()
 	a.insightsService.Start()

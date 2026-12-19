@@ -86,7 +86,7 @@ func installLocations(opts LocationOptions, selected []Location, name, source st
 
 type installOptions struct {
 	restoreRevision string
-	officialVersion string
+	builtinVersion  string
 	forceOverwrite  bool
 }
 
@@ -111,7 +111,7 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 		return err
 	}
 	mode := prepareInstall
-	if !opt.forceOverwrite && (expected != "" || opt.officialVersion != "") {
+	if !opt.forceOverwrite && (expected != "" || opt.builtinVersion != "") {
 		mode = prepareSync
 	}
 	staged, err := stageInstallTargets(locations, name, source, files, modes)
@@ -127,7 +127,7 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 	}()
 	for _, item := range staged {
 		location := item.location
-		if len(options) != 0 && opt.officialVersion == "" && opt.restoreRevision != item.before {
+		if len(options) != 0 && opt.builtinVersion == "" && opt.restoreRevision != item.before {
 			return fmt.Errorf("%w: 项目 Skill %s 在预览后已改变", filetxn.ErrConflict, name)
 		}
 		if location.Key == "project" && mode == prepareSync && expected != item.before {
@@ -152,8 +152,8 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 			return fmt.Errorf("%w: Skill 暂存期间目标发生变化", filetxn.ErrConflict)
 		}
 		if location.Key == "project" {
-			if opt.officialVersion != "" {
-				entry.OfficialVersion = opt.officialVersion
+			if opt.builtinVersion != "" {
+				entry.BuiltinVersion = opt.builtinVersion
 			}
 			if remote != nil {
 				installed := *remote

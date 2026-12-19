@@ -89,6 +89,7 @@ To use your own provider, try setting up the example alias `demo-chat`.
 | Configure routing | [Channels and protocols](docs/功能/渠道与协议.md) covers mappings, promotions, inference modes, image handling, and free model ordering. For rate limits, see [concurrency, cooldowns, and failover](docs/功能/渠道与协议.md#并发控制与故障转移). |
 | Trace requests | [Pin the source channel for a conversation](docs/功能/会话与观测.md#网关对话与固定路由), inspect upstream attempts, export traces, or [query logs offline](docs/功能/会话与观测.md#命令行查询工具api-proxy-logs). |
 | Protect sensitive data | [Content safety](docs/功能/内容安全.md) is off by default. Check coverage, reversible redaction, allowlists, and command review before enabling it. In redaction mode, the gateway records detections of new credentials in response tool arguments and delivers those values unchanged. |
+| Orchestrate local agents | Connect workspaces, agents, and tasks on the [orchestration canvas](docs/功能/智能体编排.md) or attach an existing session. Managed execution currently requires OpenCode 2.x under the same OS account on the gateway host, the built-in Skill enabled for either the shared Agents directory or OpenCode, and Python 3.10+. When attaching a native session, you can specify follow-up models and tasks. PNG/JPEG images from the current input are stored locally for previews. Task cards show handoffs and deliveries based on actual dependencies. Tasks can modify local files and incur model charges. Automatic continuation is off by default and never switches models. |
 | Manage clients and personal material | [Clients and extensions](docs/功能/客户端与拓展.md) covers six clients, MCP servers, plugins, and Skills. Use the console to [search local material](docs/指南/管理台使用.md#智能搜索与索引), organize prompts and memos, or track usage in the [journal and forest](docs/功能/用量手账与森林.md). |
 | Review conversations | [Automatic reviews and group chat](docs/功能/复盘与群聊.md) are off by default. Enabling either feature or starting a manual review can send stored conversations to providers and incur charges. Group chat can generate work diaries even with scheduled messages off. |
 | Back up or migrate | [Configuration exports](docs/指南/运维说明.md#配置导出与恢复) default to a ZIP containing `config.json` and `settings/*.json`. Import it without restarting. Configuration and MCP exports may contain credentials. For migration or rollback, [back up the full installation](docs/指南/运维说明.md#完整迁移), including databases, paired keys, and external attachments. |
@@ -123,7 +124,8 @@ For external requests to `/v1/` and `/v1beta/`, send `PROXY_ACCESS_KEY` in a sup
 | `POST /v1/search`, `/v1/search/read` | [Web search and page extraction](docs/功能/联网搜索.md). Capability discovery only reads local settings. |
 | `GET /v1/models`, `/v1/models/*model` | Model catalog and details with entry-protocol filtering |
 | `GET /v1beta/models`, `/v1beta/models/*model` | Gemini model catalog and details |
-| `GET /v1/official-skills/:id/config` | [Runtime settings for built-in skills](docs/功能/客户端与拓展.md#私有连接配置与跨机部署) |
+| `GET /v1/builtin-skills/:id/config` | [Image generation and web research settings](docs/功能/客户端与拓展.md#私有连接配置与跨机部署). `GET /v1/official-skills/:id/config` remains available. |
+| `POST /v1/agent-flows/runs`, `POST /v1/agent-flows/runs/:id/events`, `GET /v1/agent-flows/runs/:id` | [Legacy Skill reports and lookup](docs/功能/智能体编排.md#接入与数据边界). Cannot start or access managed runs. |
 | `/api/*`, `/admin/*` | Admin endpoints. Pass `PROXY_LOGIN_KEY` via `x-api-key` except during initialization. |
 | `GET /health` | Public health check |
 

@@ -19,5 +19,5 @@
 ## 随包分发的文件
 
 - 管理台构建产物由 [webassets.go](webassets.go) 以 `//go:embed all:frontend/dist` 嵌入，不入仓且不手改。首次克隆或 `make clean` 后执行 `go test` / `go build` 前，先在仓库根目录运行 `make embed-frontend`（或在 `frontend/` 运行 `npm run build`）生成该目录。
-- 内置技能改 [skills 源目录](internal/clients/officialskills/skills)，不改客户端安装副本。新增文件核对 [assets.go](internal/clients/officialskills/assets.go) 的 `go:embed` 匹配范围和 `Catalog` 中的技能独立版本。
+- 内置技能改 [skills 源目录](internal/clients/builtinskills/skills)，不改客户端安装副本。新增文件核对 [assets.go](internal/clients/builtinskills/assets.go) 的 `go:embed` 匹配范围和 `Catalog` 中的技能独立版本。
 - [复盘提示词](internal/insights/prompts/review.md)由 [prompts.go](internal/insights/prompts.go) 嵌入。只评价 `userText` 中的用户表达，助手输出、工具结果和环境信息只作上下文。

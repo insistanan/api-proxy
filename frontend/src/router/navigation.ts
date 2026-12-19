@@ -61,6 +61,7 @@ export const navigationGroups: NavigationGroup[] = [
       { label: 'MCP', to: '/mcp', description: '管理工具服务器，并按客户端启用与分发。' },
       { label: '插件', to: '/plugins', description: '查看已安装插件、浏览推荐及管理市场源。' },
       { label: '提示词', to: '/prompts', description: '保存、整理、分享和导入常用提示词。' },
+      { label: '智能体编排', to: '/agent-flow', description: '编排工作区、智能体与任务画布，实时查看并发运行进展。' },
       { label: '备忘录', to: '/memo', description: '记录文本和附件，按状态整理待办事项。' },
       { label: '主人不在家', to: '/groupchat', description: '查看模型群聊，管理成员与发言设置。' }
     ]

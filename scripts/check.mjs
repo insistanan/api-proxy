@@ -136,7 +136,7 @@ const directoryRegistry = {
     'api clients dialogue infra insights management orchestration protocol proxycore safety storage',
   'backend-go/internal/api':
     'admin channels chat clients common decisions embeddings gemini images messages modelapi responses search streams system',
-  'backend-go/internal/clients': 'agentpaths extensions filetxn history mcpsync officialskills piagent plugins skills'
+  'backend-go/internal/clients': 'agentpaths builtinskills extensions filetxn history mcpsync piagent plugins skills'
 }
 
 // 已物理删除的 internal 顶层模块。文档再出现这些名字会误导人和 AI。

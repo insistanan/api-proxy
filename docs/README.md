@@ -16,6 +16,7 @@
 | 接入供应商、配置分组和模型映射 | [渠道与协议](功能/渠道与协议.md) · [兼容表](功能/渠道与协议.md#协议兼容边界) · [故障转移](功能/渠道与协议.md#并发控制与故障转移) · [模型指纹](功能/渠道与协议.md#模型指纹) |
 | 设置固定渠道、追踪一次请求、比对上游模型 | [会话与观测](功能/会话与观测.md) · [日志视图](功能/会话与观测.md#请求日志五大视图) · [离线查日志](功能/会话与观测.md#命令行查询工具api-proxy-logs) |
 | 检查敏感信息、配置放行与命令审核 | [内容安全](功能/内容安全.md) · [防护范围](功能/内容安全.md#防护边界与局限) · [跨轮还原](功能/内容安全.md#脱敏还原与恢复授权) |
+| 从画布启动任务、接入原生会话、处理决策与恢复运行 | [智能体编排](功能/智能体编排.md) · [备份运行库和图片](指南/运维说明.md#目录外的文件) |
 | 编辑本机配置、阅读历史、管理 MCP、插件与 Skills | [客户端与拓展](功能/客户端与拓展.md) · [本机会话](功能/客户端与拓展.md#本机会话阅读器) · [内置技能与迁移](功能/客户端与拓展.md#内置技能与拓展迁移) |
 | 搜索网页、提取正文或查询渠道能力 | [联网搜索](功能/联网搜索.md) · [配置渠道](功能/联网搜索.md#配置渠道) |
 | 复盘提问、生成画像或启用「主人不在家」 | [复盘与群聊](功能/复盘与群聊.md) · [素材与费用](功能/复盘与群聊.md#功能开关与费用提醒) · [清理范围](功能/复盘与群聊.md#数据存储与清理边界) |
@@ -33,4 +34,4 @@
 
 - [中文首页](../README.md) · [English](../README-en.md) · [版本历史](../CHANGELOG.md) · [MIT 许可](../LICENSE)
 - 协作指令见[仓库根目录](../AGENTS.md)、[Go 后端](../backend-go/AGENTS.md)和[Vue 管理台](../frontend/AGENTS.md)。各级 `CLAUDE.md` 只引用同级 `AGENTS.md`。
-- 随源码维护的资源包括[内置技能](../backend-go/internal/clients/officialskills/skills/)、[会话分析提示词](../backend-go/internal/insights/prompts/)与[敏感凭据规则来源](../backend-go/internal/safety/sensitive/rules/SOURCES.md)。
+- 随源码维护的资源包括[内置技能](../backend-go/internal/clients/builtinskills/skills/)、[会话分析提示词](../backend-go/internal/insights/prompts/)与[敏感凭据规则来源](../backend-go/internal/safety/sensitive/rules/SOURCES.md)。

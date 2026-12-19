@@ -32,7 +32,7 @@ func (a *app) setupHTTP() *gin.Engine {
 	r.GET("/health", system.HealthCheck(a.envCfg, a.cfgManager))
 
 	system.RegisterLoginRoutes(r, a.envCfg, func() {
-		apiclients.RefreshOfficial(a.envCfg, a.cfgManager)
+		apiclients.RefreshBuiltin(a.envCfg, a.cfgManager)
 	})
 
 	// 管理端点显式绑定管理鉴权，不依赖 WebAuthMiddleware 的路径判断。

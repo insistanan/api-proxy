@@ -1,8 +1,8 @@
 // 技能管理 API：复用统一 HTTP 基础层，保留端点与返回契约。
 import { apiRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import type {
-  OfficialSkillInstallPayload,
-  OfficialSkillItem,
+  BuiltinSkillInstallPayload,
+  BuiltinSkillItem,
   RemoteSkillPreview,
   SkillBackup,
   SkillLanguage,
@@ -140,7 +140,7 @@ export const skillsApi = {
     }
   >('/skills/backup', 'POST'),
 
-  getOfficialSkills: apiEndpoint<OfficialSkillItem[]>('/skills/official'),
+  getBuiltinSkills: apiEndpoint<BuiltinSkillItem[]>('/skills/builtin'),
 
-  installOfficialSkill: apiJSONEndpoint<OfficialSkillInstallPayload, unknown>('/skills/official/install', 'POST')
+  installBuiltinSkill: apiJSONEndpoint<BuiltinSkillInstallPayload, unknown>('/skills/builtin/install', 'POST')
 }

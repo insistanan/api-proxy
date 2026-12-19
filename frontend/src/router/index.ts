@@ -24,6 +24,7 @@ const routes = [
   page('mcp', () => import('@/features/extensions/mcp/views/McpView.vue')),
   page('plugins', () => import('@/features/extensions/plugins/views/PluginsView.vue')),
   page('prompts', () => import('@/features/extensions/prompts/views/PromptsView.vue')),
+  page('agent-flow', () => import('@/features/agentflow/views/AgentFlowView.vue')),
   page('memo', () => import('@/features/memo/views/MemoView.vue')),
   page('opencode', () => import('@/features/clients/views/OpenCodeView.vue')),
   page('claude-code', () => import('@/features/clients/views/ClaudeCodeView.vue')),
@@ -43,7 +44,7 @@ const router = createRouter({
     if (to !== router.currentRoute.value) return false
     cancelPendingScrollRestore()
     if (savedPosition) return savedPosition
-    if (to.path === '/settings' && to.query.section === 'official-skills' && to.hash) return false
+    if (to.path === '/settings' && to.query.section === 'builtin-skills' && to.hash) return false
     const key = scrollKeyForRoute(to)
     if (!from.matched.length || key !== scrollKeyForRoute(from)) scheduleScrollRestore(key)
     return false

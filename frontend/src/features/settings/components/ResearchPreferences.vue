@@ -56,9 +56,9 @@ import { computed } from 'vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
-import type { AvailableSource, OfficialSettings } from '@/types/officialSettings'
+import type { AvailableSource, BuiltinSkillSettings } from '@/types/builtinSkillSettings'
 import type { SearchOperation } from '@/types/search'
-const draft = defineModel<OfficialSettings>({ required: true })
+const draft = defineModel<BuiltinSkillSettings>({ required: true })
 const props = defineProps<{ sources?: AvailableSource[]; defaultSaveDir?: string }>()
 const modes = [
   { title: '快速查询', value: 'quick' },

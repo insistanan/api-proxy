@@ -8,6 +8,7 @@ import (
 	"insistanan/api-proxy/internal/clients/history"
 	"insistanan/api-proxy/internal/clients/plugins"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/management/agentflow"
 	"insistanan/api-proxy/internal/management/forest"
 	"insistanan/api-proxy/internal/management/memo"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
@@ -64,6 +65,63 @@ func (a *app) initPromptLibrary(path string) {
 	a.registerCleanup("提示词库", store.Close)
 }
 
+func (a *app) initAgentFlow(path string) {
+	store, err := agentflow.OpenLocal(context.Background(), path)
+	if err != nil {
+		log.Printf("[AgentFlow-Open] 智能体编排不可用: %v", err)
+		return
+	}
+	a.agentFlowStore = store
+	a.registerCleanup("智能体编排", store.Close)
+}
+
+func (a *app) resolveAgentDriver(ctx context.Context, client string) (agentflow.AgentDriver, error) {
+	if err := agentflow.CheckSkillDriver(client); err != nil {
+		return nil, err
+	}
+	scripts, err := a.skillsAPI.AgentSkillScripts(client)
+	if err != nil {
+		return nil, err
+	}
+	return agentflow.NewSkillDriver(ctx, client, scripts)
+}
+
+func (a *app) listInstalledAgents(ctx context.Context, force bool) []agentflow.InstalledAgent {
+	raw := clients.ListInstalledAgentCatalog(ctx, a.piAgentAPI, force)
+	result := make([]agentflow.InstalledAgent, 0, len(raw))
+	for _, item := range raw {
+		models := make([]agentflow.AgentModelOption, 0, len(item.Models))
+		for _, m := range item.Models {
+			models = append(models, agentflow.AgentModelOption{
+				ID:             m.ID,
+				Name:           m.Name,
+				ThinkingLevels: m.ThinkingLevels,
+			})
+		}
+		var skillError string
+		if item.Installed {
+			if _, err := a.resolveAgentDriver(ctx, item.ID); err != nil {
+				skillError = err.Error()
+			}
+		}
+		result = append(result, agentflow.InstalledAgent{
+			Managed:              item.Installed && skillError == "",
+			SkillError:           skillError,
+			ID:                   item.ID,
+			DisplayName:          item.DisplayName,
+			Installed:            item.Installed,
+			Version:              item.Version,
+			VersionError:         item.VersionError,
+			ConfigError:          item.ConfigError,
+			DefaultModel:         item.DefaultModel,
+			DefaultThinkingLevel: item.DefaultThinkingLevel,
+			ThinkingLevels:       item.ThinkingLevels,
+			Models:               models,
+		})
+	}
+	return result
+}
+
 func (a *app) initMemo() {
 	root, err := config.WorkspaceRoot()
 	if err != nil {
@@ -94,7 +152,7 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 		return config.ResolveSkillsDir(a.cfgManager.GetSettings().Extensions.SkillsDir)
 	}
 	a.skillsAPI = clients.NewSkillsAPI(skillsDirFn)
-	apiclients.RefreshOfficial(a.envCfg, a.cfgManager)
+	apiclients.RefreshBuiltin(a.envCfg, a.cfgManager)
 	a.registerWorker("技能翻译任务", a.skillsAPI.CloseSkillTranslations)
 	a.skillTranslator = newSkillTranslator(gateCaller)
 

@@ -119,9 +119,9 @@
 
           <GlobalAISettingsSection v-else-if="activeSection === 'ai'" :editor="globalAIEditor" :saving="saving" />
           <SearchSettingsSection v-else-if="activeSection === 'search'" :editor="searchEditor" :saving="saving" />
-          <OfficialSkillsSection
-            v-else-if="activeSection === 'official-skills'"
-            :skills="officialEditors"
+          <BuiltinSkillsSection
+            v-else-if="activeSection === 'builtin-skills'"
+            :skills="builtinSkillEditors"
             :saving="saving"
           />
 
@@ -180,9 +180,9 @@ import GlobalAISettingsSection from '@/features/settings/components/GlobalAISett
 import { useGlobalAISettings } from '@/features/settings/composables/useGlobalAISettings'
 import { useSearchSettings } from '@/features/settings/composables/useSearchSettings'
 import SearchSettingsSection from '@/features/settings/components/SearchSettingsSection.vue'
-import OfficialSkillsSection from '@/features/settings/components/OfficialSkillsSection.vue'
-import { useOfficialSettings } from '@/features/settings/composables/useOfficialSettings'
-import { officialSkills } from '@/features/settings/officialSkills'
+import BuiltinSkillsSection from '@/features/settings/components/BuiltinSkillsSection.vue'
+import { useBuiltinSkillSettings } from '@/features/settings/composables/useBuiltinSkillSettings'
+import { builtinSkills } from '@/features/settings/builtinSkills'
 import DisguiseSettingsSection from '@/features/settings/components/DisguiseSettingsSection.vue'
 import { useDisguiseSettings } from '@/features/settings/composables/useDisguiseSettings'
 import PromptSettingsSection from '@/features/settings/components/PromptSettingsSection.vue'
@@ -209,7 +209,7 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'gateway', label: '请求与日志', icon: 'mdi-text' },
   { key: 'ai', label: '全局 AI', icon: 'mdi-robot-outline' },
   { key: 'search', label: '联网搜索', icon: 'mdi-magnify' },
-  { key: 'official-skills', label: '内置 Skill 设置', icon: 'mdi-robot-happy-outline' },
+  { key: 'builtin-skills', label: '内置 Skill 设置', icon: 'mdi-robot-happy-outline' },
   { key: 'content-safety', label: '内容安全', icon: 'mdi-shield-alert' },
   { key: 'disguise', label: '客户端伪装', icon: 'mdi-incognito' },
   { key: 'prompts', label: '通用提示词', icon: 'mdi-text' },
@@ -244,14 +244,16 @@ const loadError = ref('')
 const gatewayEditor = useGatewaySettings(saving, reloadRequired)
 const globalAIEditor = useGlobalAISettings(saving, reloadRequired)
 const searchEditor = useSearchSettings(saving, reloadRequired)
-// 内置 Skill 统一在「内置 Skill 设置」下管理，新增技能只改 officialSkills 注册表。
+// 内置 Skill 统一在「内置 Skill 设置」下管理，新增技能只改 builtinSkills 注册表。
 // 多个内置 Skill 共用 ~/.api-proxy/official/connection.json，保存其一时同步另一项的修订号与共享连接状态。
-const officialEditors: Array<(typeof officialSkills)[number] & { editor: ReturnType<typeof useOfficialSettings> }> = []
-for (const skill of officialSkills) {
-  officialEditors.push({
+const builtinSkillEditors: Array<
+  (typeof builtinSkills)[number] & { editor: ReturnType<typeof useBuiltinSkillSettings> }
+> = []
+for (const skill of builtinSkills) {
+  builtinSkillEditors.push({
     ...skill,
-    editor: useOfficialSettings(skill.id, saving, reloadRequired, saved => {
-      for (const other of officialEditors) {
+    editor: useBuiltinSkillSettings(skill.id, saving, reloadRequired, saved => {
+      for (const other of builtinSkillEditors) {
         if (other.id !== skill.id) other.editor.syncSharedConnection(saved)
       }
     })
@@ -269,7 +271,7 @@ watch(
   section => {
     if (section === 'model-suggestions') void modelSuggestionsEditor.load()
     if (section === 'search') void searchEditor.load()
-    if (section === 'official-skills') for (const { editor } of officialEditors) void editor.load()
+    if (section === 'builtin-skills') for (const { editor } of builtinSkillEditors) void editor.load()
     if (section === 'schedules') void scheduleEditor.load()
   },
   { immediate: true }
@@ -299,7 +301,7 @@ const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   prompts: promptsEditor.promptsDirty.value,
   'model-suggestions': modelSuggestionsEditor.dirty.value,
   search: searchEditor.dirty.value,
-  'official-skills': officialEditors.some(({ editor }) => editor.dirty.value),
+  'builtin-skills': builtinSkillEditors.some(({ editor }) => editor.dirty.value),
   schedules: scheduleEditor.dirty.value,
   extensions: extensionsEditor.extensionsDirty.value,
   ai: globalAIEditor.dirty.value
@@ -360,8 +362,8 @@ async function reloadIndependentEditors(scope?: SettingsSection) {
     await searchEditor.load()
     if (!searchEditor.draft.value) throw new Error('联网搜索设置重新读取失败，请重新加载。')
   }
-  if (reloadAll || scope === 'official-skills') {
-    for (const { editor, title } of officialEditors) {
+  if (reloadAll || scope === 'builtin-skills') {
+    for (const { editor, title } of builtinSkillEditors) {
       await editor.load()
       if (!editor.draft.value) throw new Error(`${title}设置重新读取失败，请重新加载。`)
     }

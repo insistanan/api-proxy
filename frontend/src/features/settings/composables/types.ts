@@ -5,7 +5,7 @@ export type SettingsSection =
   | 'gateway'
   | 'ai'
   | 'search'
-  | 'official-skills'
+  | 'builtin-skills'
   | 'content-safety'
   | 'disguise'
   | 'prompts'

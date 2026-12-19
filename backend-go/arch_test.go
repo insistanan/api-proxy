@@ -108,6 +108,8 @@ func peripheralGroup(pkg string) string {
 		return "memo"
 	case pkg == "management/aisearch" || strings.HasPrefix(pkg, "management/aisearch/"):
 		return "aisearch"
+	case pkg == "management/agentflow" || strings.HasPrefix(pkg, "management/agentflow/"):
+		return "agentflow"
 	default:
 		return ""
 	}

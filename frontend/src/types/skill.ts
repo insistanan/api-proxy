@@ -122,7 +122,7 @@ export interface RemoteSkillPreview {
   containsScripts: boolean
 }
 
-export interface OfficialSkillItem {
+export interface BuiltinSkillItem {
   id: string
   name: string
   version: string
@@ -136,7 +136,7 @@ export interface OfficialSkillItem {
   requirements: string
 }
 
-export interface OfficialSkillInstallPayload {
+export interface BuiltinSkillInstallPayload {
   id: string
   revision: string
   targets: string[]

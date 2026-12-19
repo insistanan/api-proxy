@@ -1,11 +1,6 @@
 <template>
   <div class="min-w-0 space-y-4">
-    <UiTabs v-model="tab" class="w-fit" aria-label="提示词">
-      <UiButton role="tab" value="library" variant="text" prepend-icon="mdi-text">提示词库</UiButton>
-      <UiButton role="tab" value="chains" variant="text" prepend-icon="mdi-source-branch">提示词链</UiButton>
-    </UiTabs>
-    <PromptChains v-if="chainsOpened" v-show="tab === 'chains'" :active="tab === 'chains'" />
-    <section v-show="tab === 'library'" class="space-y-4" aria-label="常用提示词库">
+    <section class="space-y-4" aria-label="常用提示词库">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-lg font-semibold">
@@ -178,11 +173,9 @@
   </div>
 </template>
 <script setup lang="ts">
-import { useRoute, useRouter } from 'vue-router'
 import { useSearchReturn } from '@/shared/composables/useSearchReturn'
-import { computed, nextTick, defineAsyncComponent, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import ResourceToolbar from '@/shared/components/layout/ResourceToolbar.vue'
-import UiTabs from '@/shared/ui/navigation/Tabs.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
@@ -204,20 +197,6 @@ import PromptBatchTagsDialog from '@/features/extensions/prompts/components/Prom
 import type { PromptSnippet, SharedPrompt } from '@/types/prompt-library'
 import AISearchPanel from '@/shared/components/ai/AISearchPanel.vue'
 import { aiApi } from '@/api/ai'
-
-const PromptChains = defineAsyncComponent(() => import('@/features/extensions/prompts/components/PromptChains.vue'))
-const route = useRoute(),
-  router = useRouter()
-const tab = computed<string>({
-  get: () => (route.query.tab === 'chains' ? 'chains' : 'library'),
-  set: (value: string) => {
-    void router.replace({ query: { ...route.query, tab: value === 'chains' ? value : undefined } })
-  }
-})
-const chainsOpened = ref(tab.value === 'chains')
-watch(tab, value => {
-  if (value === 'chains') chainsOpened.value = true
-})
 
 const {
   store,

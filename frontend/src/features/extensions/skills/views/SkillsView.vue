@@ -2,7 +2,7 @@
   <div class="skills-page">
     <div :class="!embedded && 'skills-header-sticky'">
       <PageHeader :compact="embedded" title="Skills" description="发现、安装并管理各客户端使用的技能。">
-        <OfficialSkills :disabled="batchRunning || translationInProgress" @installed="refresh" />
+        <BuiltinSkills :disabled="batchRunning || translationInProgress" @installed="refresh" />
         <UiButton
           variant="tonal"
           size="small"
@@ -134,7 +134,7 @@
 
 <script setup lang="ts">
 import { ExtensionTransfer } from '@/features/extensions'
-import OfficialSkills from '@/features/extensions/skills/components/OfficialSkills.vue'
+import BuiltinSkills from '@/features/extensions/skills/components/BuiltinSkills.vue'
 import { computed, ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
