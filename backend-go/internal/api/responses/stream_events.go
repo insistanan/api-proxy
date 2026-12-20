@@ -26,8 +26,10 @@ func responsesDataLines(event string) iter.Seq2[int, string] {
 	}
 }
 
-// hasResponsesContent 判断 SSE 事件是否包含实际 output。兼容只在
-// response.completed 中返回完整 output、没有逐段 delta 的上游。
+// hasResponsesContent 判断 SSE 事件是否包含实质 output。
+// 空壳 item（如尚未写入正文的 message/reasoning）与纯空白文本（含上游保活占位）
+// 不提前退出缓冲，确保上游在产出实质内容前失败时仍可无感换渠重试；
+// 真正内容或带 output 的终止事件到达后，已暂存事件会按原顺序完整写出。
 func hasResponsesContent(event string) bool {
 	for _, jsonStr := range responsesDataLines(event) {
 		if !gjson.Valid(jsonStr) {
@@ -45,24 +47,115 @@ func hasResponsesContent(event string) bool {
 		}
 		switch eventType {
 		case "response.image_generation_call.partial_image",
-			"response.output_text.delta",
-			"response.function_call_arguments.delta",
-			"response.custom_tool_call_input.delta",
-			"response.reasoning_summary_text.delta",
-			"response.output_json.delta",
-			"response.content_part.delta",
 			"response.audio.delta",
-			"response.audio_transcript.delta",
-			"response.output_item.added",
-			"response.output_text.done",
-			"response.reasoning_summary_text.done",
-			"response.function_call_arguments.done",
-			"response.custom_tool_call_input.done",
-			"response.output_item.done":
+			"response.audio_transcript.delta":
 			return true
+		case "response.output_text.delta",
+			"response.refusal.delta",
+			"response.reasoning_summary_text.delta",
+			"response.output_json.delta":
+			if strings.TrimSpace(root.Get("delta").Str) != "" {
+				return true
+			}
+		case "response.output_text.done",
+			"response.reasoning_summary_text.done":
+			if strings.TrimSpace(root.Get("text").Str) != "" {
+				return true
+			}
+		case "response.refusal.done":
+			if strings.TrimSpace(root.Get("refusal").Str) != "" || strings.TrimSpace(root.Get("text").Str) != "" {
+				return true
+			}
+		case "response.content_part.delta":
+			delta := root.Get("delta")
+			if delta.Type == gjson.String && strings.TrimSpace(delta.Str) != "" {
+				return true
+			}
+			if delta.IsObject() && responsesContentPartHasContent(delta) {
+				return true
+			}
+		case "response.function_call_arguments.delta":
+			if root.Get("delta").Str != "" {
+				return true
+			}
+		case "response.function_call_arguments.done":
+			if root.Get("arguments").Str != "" {
+				return true
+			}
+		case "response.custom_tool_call_input.delta":
+			if root.Get("delta").Str != "" {
+				return true
+			}
+		case "response.custom_tool_call_input.done":
+			if root.Get("input").Str != "" {
+				return true
+			}
+		case "response.output_item.added",
+			"response.output_item.done":
+			if responsesOutputItemHasContent(root.Get("item")) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func responsesOutputItemHasContent(item gjson.Result) bool {
+	if !item.IsObject() {
+		return false
+	}
+	switch itemType := item.Get("type").Str; itemType {
+	case "message":
+		content := item.Get("content")
+		if content.Type == gjson.String {
+			return strings.TrimSpace(content.Str) != ""
+		}
+		return responsesContentPartsHaveContent(content)
+	case "reasoning":
+		return item.Get("encrypted_content").Str != "" ||
+			responsesContentPartsHaveContent(item.Get("summary")) ||
+			responsesContentPartsHaveContent(item.Get("content"))
+	case "function_call":
+		return strings.TrimSpace(item.Get("name").Str) != "" || item.Get("arguments").Str != ""
+	case "custom_tool_call":
+		return strings.TrimSpace(item.Get("name").Str) != "" || item.Get("input").Str != ""
+	default:
+		return itemType != ""
+	}
+}
+
+func responsesContentPartsHaveContent(parts gjson.Result) bool {
+	if !parts.IsArray() {
+		return false
+	}
+	found := false
+	parts.ForEach(func(_, part gjson.Result) bool {
+		if responsesContentPartHasContent(part) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func responsesContentPartHasContent(part gjson.Result) bool {
+	if part.Type == gjson.String {
+		return strings.TrimSpace(part.Str) != ""
+	}
+	if !part.IsObject() {
+		return false
+	}
+	switch partType := part.Get("type").Str; partType {
+	case "output_text", "input_text", "text", "summary_text", "reasoning_text":
+		return strings.TrimSpace(part.Get("text").Str) != ""
+	case "refusal":
+		return strings.TrimSpace(part.Get("refusal").Str) != "" || strings.TrimSpace(part.Get("text").Str) != ""
+	case "":
+		return strings.TrimSpace(part.Get("text").Str) != "" || strings.TrimSpace(part.Get("refusal").Str) != ""
+	default:
+		return true
+	}
 }
 
 type responsesStreamEventInfo struct {

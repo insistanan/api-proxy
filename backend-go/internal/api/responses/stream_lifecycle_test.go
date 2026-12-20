@@ -449,6 +449,88 @@ func TestHandleSuccess_ReadFailureUsesDecodeEnvelope(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `"error":"Failed to decode upstream response"`)
 }
 
+func TestResponsesStream_PlaceholderOnlyFailureKeepsResponseUnwritten(t *testing.T) {
+	placeholder := strings.Join([]string{
+		`event: response.created`,
+		`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_0","status":"in_progress","output":[]}}`,
+		``,
+		`event: response.output_item.added`,
+		`data: {"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"msg_placeholder","type":"message","role":"assistant","status":"in_progress","content":[]}}`,
+		``,
+		`event: response.output_text.delta`,
+		`data: {"type":"response.output_text.delta","sequence_number":2,"output_index":0,"content_index":0,"item_id":"msg_placeholder","delta":" "}`,
+		``,
+		`event: response.output_text.done`,
+		`data: {"type":"response.output_text.done","sequence_number":3,"output_index":0,"content_index":0,"item_id":"msg_placeholder","text":" "}`,
+		``,
+		`event: response.output_item.done`,
+		`data: {"type":"response.output_item.done","sequence_number":4,"output_index":0,"item":{"id":"msg_placeholder","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":" "}]}}`,
+		``,
+	}, "\n") + "\n"
+
+	t.Run("占位后失败不写出下游以便换渠重试", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		sse := placeholder + "event: response.failed\ndata: {\"type\":\"response.failed\",\"sequence_number\":0,\"response\":{\"id\":\"resp_err\",\"status\":\"failed\",\"output\":[],\"error\":{\"code\":\"upstream_error\",\"message\":\"Upstream request failed\"}}}\n\n"
+		_, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, io.NopCloser(strings.NewReader(sse)))
+		require.ErrorContains(t, err, "upstream stream failed")
+		require.False(t, c.Writer.Written(), "仅收到空壳与空白占位时不应提前提交响应")
+		require.Empty(t, recorder.Body.String())
+	})
+
+	t.Run("占位后到达真实内容原样按序写出", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		sse := placeholder +
+			"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":5,\"output_index\":1,\"item\":{\"id\":\"msg_real\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\",\"content\":[]}}\n\n" +
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":6,\"output_index\":1,\"content_index\":0,\"item_id\":\"msg_real\",\"delta\":\"hello\"}\n\n" +
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":7,\"response\":{\"id\":\"resp_0\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n\n"
+		usage, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, io.NopCloser(strings.NewReader(sse)))
+		require.NoError(t, err)
+		require.Equal(t, 5, usage.OutputTokens)
+		body := recorder.Body.String()
+		require.Contains(t, body, `"id":"msg_placeholder"`)
+		require.Contains(t, body, `"delta":"hello"`)
+		require.Less(t, strings.Index(body, `"id":"msg_placeholder"`), strings.Index(body, `"delta":"hello"`))
+	})
+
+	t.Run("仅输出空白但正常完成时仍交付结果", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		sse := placeholder +
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":5,\"response\":{\"id\":\"resp_0\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\" \"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n"
+		usage, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, io.NopCloser(strings.NewReader(sse)))
+		require.NoError(t, err)
+		require.Equal(t, 1, usage.OutputTokens)
+		require.Contains(t, recorder.Body.String(), `"type":"response.completed"`)
+	})
+}
+
+func TestHasResponsesContent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event string
+		want  bool
+	}{
+		{"空壳message不退出缓冲", `data: {"type":"response.output_item.added","item":{"type":"message","content":[]}}` + "\n\n", false},
+		{"纯空白message不退出缓冲", `data: {"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"  \n"}]}}` + "\n\n", false},
+		{"纯空白delta不退出缓冲", `data: {"type":"response.output_text.delta","delta":" "}` + "\n\n", false},
+		{"纯空白text_done不退出缓冲", `data: {"type":"response.output_text.done","text":"\t"}` + "\n\n", false},
+		{"空壳reasoning不退出缓冲", `data: {"type":"response.output_item.added","item":{"type":"reasoning","summary":[],"content":[]}}` + "\n\n", false},
+		{"带密文reasoning立即退出缓冲", `data: {"type":"response.output_item.added","item":{"type":"reasoning","summary":[],"content":[],"encrypted_content":"gAAAA"}}` + "\n\n", true},
+		{"非空白delta立即退出缓冲", `data: {"type":"response.output_text.delta","delta":" 你好"}` + "\n\n", true},
+		{"带名称function_call立即退出缓冲", `data: {"type":"response.output_item.added","item":{"type":"function_call","name":"exec","arguments":""}}` + "\n\n", true},
+		{"托管工具item立即退出缓冲", `data: {"type":"response.output_item.added","item":{"type":"web_search_call","status":"in_progress"}}` + "\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, hasResponsesContent(tc.event))
+		})
+	}
+}
+
 type failingBody struct{ err error }
 
 func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
