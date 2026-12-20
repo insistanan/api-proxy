@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -13,8 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"insistanan/api-proxy/internal/api/common"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/middleware"
 	domain "insistanan/api-proxy/internal/management/agentflow"
 )
 
@@ -34,7 +33,7 @@ func RegisterAdmin(group *gin.RouterGroup, store *domain.Store, catalog AgentCat
 	routes := group.Group("/agent-flows", common.NoStore, ensureAvailable(store))
 	routes.GET("/agents", func(c *gin.Context) {
 		if catalog == nil {
-			c.JSON(http.StatusOK, []domain.InstalledAgent{})
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "智能体目录不可用"})
 			return
 		}
 		force := c.Query("force") == "1" || c.Query("force") == "true"
@@ -64,7 +63,7 @@ func RegisterAdmin(group *gin.RouterGroup, store *domain.Store, catalog AgentCat
 		}
 		return store.Launch(ctx, input, catalog(ctx, true))
 	}, respondError))
-	routes.POST("/runs/:id/control", common.JSONBody(http.StatusOK, bindJSON("控制参数无效"), func(c *gin.Context, input domain.Control) (domain.Run, error) {
+	routes.POST("/runs/:id/control", common.JSONBody(http.StatusOK, bindJSON("控制参数无效"), func(c *gin.Context, input domain.Control) (domain.ControlReceipt, error) {
 		return store.Control(c.Request.Context(), c.Param("id"), input)
 	}, respondError))
 	registerImages(routes, store)
@@ -92,28 +91,6 @@ func RegisterAdmin(group *gin.RouterGroup, store *domain.Store, catalog AgentCat
 	})
 }
 
-// RegisterProxy 注册供内置 Skill 与受控客户端调用的上报接口（走代理鉴权 PROXY_ACCESS_KEY）。
-func RegisterProxy(r gin.IRoutes, env *config.EnvConfig, store *domain.Store) {
-	guard := []gin.HandlerFunc{middleware.ProxyAuthMiddleware(env), common.NoStore, ensureAvailable(store)}
-	r.POST("/v1/agent-flows/runs", append(guard, common.JSONBody(http.StatusCreated, bindJSON("运行请求格式无效"), func(c *gin.Context, input domain.CreateRunInput) (domain.RunDetail, error) {
-		return store.CreateRun(c.Request.Context(), input)
-	}, respondError))...)
-	r.POST("/v1/agent-flows/runs/:id/events", append(guard, common.JSONBody(http.StatusCreated, bindJSON("事件格式无效"), func(c *gin.Context, input domain.AppendEventInput) (gin.H, error) {
-		run, event, err := store.AppendEvent(c.Request.Context(), c.Param("id"), input)
-		if err != nil {
-			return nil, err
-		}
-		return gin.H{"run": run, "event": event}, nil
-	}, respondError))...)
-	r.GET("/v1/agent-flows/runs/:id", append(guard, func(c *gin.Context) {
-		detail, err := store.GetRun(c.Request.Context(), c.Param("id"))
-		if err == nil && detail.Run.Execution != nil {
-			err = domain.ErrNotFound
-		}
-		common.WriteJSON(c, http.StatusOK, detail, err, respondError)
-	})...)
-}
-
 func ensureAvailable(store *domain.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if store == nil {
@@ -126,7 +103,17 @@ func ensureAvailable(store *domain.Store) gin.HandlerFunc {
 
 func bindJSON(invalid string) func(*gin.Context, any) bool {
 	return func(c *gin.Context, target any) bool {
-		return common.BindJSON(c, target, invalid)
+		switch target.(type) {
+		case *domain.LaunchInput, *domain.Control:
+			raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, domain.MaxBundleBytes))
+			if err != nil || domain.DecodeRequest(raw, target) != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": invalid})
+				return false
+			}
+			return true
+		default:
+			return common.BindJSON(c, target, invalid)
+		}
 	}
 }
 
@@ -182,12 +169,7 @@ func streamRun(store *domain.Store) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		runCopy := detail.Run
-		if err := writeSSEJSON(c.Writer, flusher, domain.StreamMessage{
-			Kind:   "snapshot",
-			Run:    &runCopy,
-			Events: detail.Events,
-		}); err != nil {
+		if err := writeSSEJSON(c.Writer, flusher, gin.H{"kind": "snapshot", "run": detail.Run, "events": detail.Events}); err != nil {
 			return
 		}
 		pumpSSE(c, flusher, ch)
@@ -208,7 +190,7 @@ func prepareSSE(c *gin.Context) (http.Flusher, bool) {
 	return flusher, true
 }
 
-func pumpSSE(c *gin.Context, flusher http.Flusher, ch <-chan domain.StreamMessage) {
+func pumpSSE[T domain.CatalogMessage | domain.RunMessage](c *gin.Context, flusher http.Flusher, ch <-chan T) {
 	ticker := time.NewTicker(sseHeartbeatInterval)
 	defer ticker.Stop()
 

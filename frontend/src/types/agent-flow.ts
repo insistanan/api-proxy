@@ -16,12 +16,18 @@ export type AgentRunStatus =
   | 'retrying'
   | 'blocked'
 
+export type AgentAction = 'pause' | 'stop' | 'resume' | 'check'
+export type AgentRunSource = 'skill' | 'web'
+
 export interface AgentStep {
   nodeId: string
+  session: string
   turn?: string
+  messageId?: string
   needs?: string[]
   takeover?: string
   requestedModel?: string
+  requestedLevel?: string
   input?: string
   client: string
   agent: string
@@ -39,15 +45,88 @@ export interface AgentStep {
   retryAt?: number
   sent: boolean
   intent?: 'pause' | 'stop'
+  phase?: 'reserved' | 'preparing' | 'sending' | 'queued' | 'delivered' | 'ended' | 'unsent' | 'unknown'
+  actions: AgentAction[]
+  modelCheck?: boolean
+  requiresConfig?: boolean
+  inFlight?: boolean
+  decisionId?: string
+  controlRevision: number
+}
+
+export interface AgentExecutionTask {
+  id: string
+  session: string
+  input: string
+  model?: string
+  thinkingLevel?: string
+  needs?: string[]
+  paths?: string[]
+  images?: string[]
+  retryLimit?: number
+  retrySeconds?: number
+}
+
+interface SessionSpec {
+  id: string
+  kind: 'current' | 'new'
+  agent?: string
+  client: string
+  workspace: string
+  model: string
+  thinkingLevel: string
+}
+
+export interface AgentSession extends Pick<SessionSpec, 'id' | 'kind' | 'client' | 'workspace'> {
+  scope: string
+  nativeId?: string
+  model?: string
+  thinkingLevel?: string
+  observedModel?: string
+  observedThinkingLevel?: string
+  messageId?: string
+  endIdle?: string
+  turn?: string
+  takeover?: string
+}
+
+export interface AgentExecutionPlan {
+  version: number
+  title: string
+  origin?: string
+  sessions: SessionSpec[]
+  tasks: AgentExecutionTask[]
+}
+
+export interface AgentExecution {
+  plan: AgentExecutionPlan
+  confirmedDigest: string
+  sessions: AgentSession[]
+  steps: AgentStep[]
+  control?: 'pause' | 'stop' | 'hold' | ''
+  controlRevision: number
+  actions: AgentAction[]
 }
 
 export interface AgentControl {
-  action: 'pause' | 'stop' | 'resume' | 'check'
+  commandId: string
+  controlRevision: number
+  action: AgentAction
   nodeId?: string
+  taskRevision?: number
+  turn?: string
+  decisionId?: string
   model?: string
+  thinkingLevel?: string
   input?: string
 }
-export type AgentRunSource = 'skill' | 'web'
+
+export interface AgentControlReceipt {
+  commandId: string
+  runId: string
+  acceptedAt: number
+}
+
 export type AgentEventType =
   'session_ready' | 'delta_text' | 'tool_call' | 'decision_needed' | 'completed' | 'failed' | 'cancelled'
 
@@ -144,12 +223,21 @@ export interface AgentRunEvent {
   createdAt: number
 }
 
-export interface AgentRun {
+export interface AgentRunSummary {
   id: string
-  flowId?: string
   title: string
   source: AgentRunSource
   status: AgentRunStatus
+  revision: number
+  updatedAt: number
+  taskCount: number
+  doneCount: number
+}
+
+export interface AgentRun extends Omit<AgentRunSummary, 'taskCount' | 'doneCount'> {
+  taskCount?: number
+  doneCount?: number
+  flowId?: string
   client: string
   model?: string
   thinkingLevel: string
@@ -157,11 +245,10 @@ export interface AgentRun {
   prompt?: string
   sessionId?: string
   summary?: string
-  graph: AgentFlowInput
-  execution?: { steps: AgentStep[]; control?: 'pause' | 'stop' | 'hold' }
+  graph?: AgentFlowInput
+  execution?: AgentExecution
   eventCount: number
   createdAt: number
-  updatedAt: number
   completedAt?: number
 }
 
@@ -170,13 +257,30 @@ export interface AgentRunDetail {
   events: AgentRunEvent[]
 }
 
+export interface AgentRunDelta extends Pick<
+  AgentExecution,
+  'steps' | 'sessions' | 'control' | 'controlRevision' | 'actions'
+> {
+  kind: 'delta'
+  runId: string
+  baseRevision: number
+  revision: number
+  status: AgentRunStatus
+  updatedAt: number
+  completedAt?: number
+  sessionId?: string
+  model?: string
+  thinkingLevel: string
+  summary?: string
+  doneCount: number
+  eventCount: number
+  events: AgentRunEvent[]
+}
+
 export type AgentCatalogStreamMessage =
-  | { kind: 'catalog_snapshot'; runs: AgentRun[] }
-  | { kind: 'run_upsert'; run: AgentRun }
+  | { kind: 'catalog_snapshot'; runs: AgentRunSummary[] }
+  | { kind: 'run_upsert'; run: AgentRunSummary }
   | { kind: 'run_deleted'; runId: string }
 
 export type AgentRunStreamMessage =
-  | { kind: 'run_deleted'; runId: string }
-  | { kind: 'snapshot'; run: AgentRun; events?: AgentRunEvent[] }
-  | { kind: 'state'; run: AgentRun }
-  | { kind: 'event'; run: AgentRun; event: AgentRunEvent }
+  { kind: 'run_deleted'; runId: string } | ({ kind: 'snapshot' } & AgentRunDetail) | AgentRunDelta

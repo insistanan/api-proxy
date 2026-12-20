@@ -21,6 +21,9 @@ describe('任务卡附件', () => {
   it('默认展示图片和缺失提示，可预览，卸载时释放图片', async () => {
     const step: AgentStep = {
       nodeId: 'task',
+      session: 'origin',
+      actions: ['pause', 'stop'],
+      controlRevision: 1,
       agent: 'agent',
       client: 'example',
       workspace: '/workspace',
@@ -33,7 +36,8 @@ describe('任务卡附件', () => {
     }
     const [group] = executionGroups(
       [step],
-      [{ id: 'task', kind: 'task', content: '核对图片', images: ['shot.png'], x: 0, y: 0 }]
+      [],
+      [{ id: 'task', session: 'origin', input: '核对图片', images: ['shot.png'] }]
     )
     const fetch = vi.spyOn(agentFlowApi, 'image').mockResolvedValue(new Blob(['mock image']))
     const revoke = vi.fn()

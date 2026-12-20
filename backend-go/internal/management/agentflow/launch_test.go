@@ -2,141 +2,167 @@ package agentflow
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
+	"context"
+	"crypto/rand"
+	"errors"
 	"image"
 	"image/png"
-	"os"
-	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
-	"time"
 )
 
-func TestJoin_ImportsOnlyVerifiedImagesOnFirstTask(t *testing.T) {
-	for _, relay := range []bool{false, true} {
-		t.Run(fmt.Sprintf("relay=%t", relay), func(t *testing.T) {
+func TestLaunch_RejectsUnavailableAgentAndCycles(t *testing.T) {
+	for name, change := range map[string]func(*flowFixture){
+		"不可调度": func(f *flowFixture) { f.agents[0].Managed = false },
+		"能力缺失": func(f *flowFixture) { f.agents[0].Models[0].ThinkingLevels = nil },
+		"循环依赖": func(f *flowFixture) {
+			f.input.Graph.Edges = append(f.input.Graph.Edges, FlowEdge{Source: "task-1", Target: "agent-1", Kind: EdgeKindFlow})
+		},
+		"超出次数": func(f *flowFixture) { f.input.Graph.Nodes[2].RetryLimit, f.input.Graph.Nodes[2].RetrySeconds = 6, 10 },
+		"间隔太短": func(f *flowFixture) { f.input.Graph.Nodes[2].RetryLimit, f.input.Graph.Nodes[2].RetrySeconds = 1, 9 },
+		"间隔太长": func(f *flowFixture) { f.input.Graph.Nodes[2].RetryLimit, f.input.Graph.Nodes[2].RetrySeconds = 1, 3601 },
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newFlowFixture(t)
-			ctx := t.Context()
-			const key = "skill-images"
-			var picture bytes.Buffer
-			if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
-				t.Fatal(err)
+			change(f)
+			if _, err := f.Launch(t.Context(), f.input, f.agents); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("无效画布未拒绝：%v", err)
 			}
-			digest := fmt.Sprintf("%x", sha256.Sum256(picture.Bytes()))
-			wrong := strings.Repeat("a", 64)
-			for _, hash := range []string{digest, wrong} {
-				path := filepath.Join(filepath.Dir(f.assets), ".join-"+key+"-"+hash)
-				if err := os.WriteFile(path, picture.Bytes(), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			input := map[string]any{
-				"client": f.driver.ID(), "script": "test-script", "title": "核对图片", "workspace": t.TempDir(),
-				"sessionId": "session-a", "messageId": "native-input", "previousIdle": "", "model": "example/original",
-				"imageHashes": []string{digest, wrong, strings.Repeat("b", 64)}, "missingImages": 1,
-				"prompt": "@agent-orchestration 核对 [Image 1]",
-			}
-			if relay {
-				input["prompt"] = "@agent-orchestration 核对 [Image 1]，完成后让 example/review 汇总"
-				input["followups"] = []nativeFollowup{{"example/review", "汇总"}}
-			}
-			payload, err := json.Marshal(input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.db.ExecContext(ctx, `INSERT INTO flow_joins(id,payload,expires) VALUES (?,?,?)`,
-				key, string(payload), time.Now().Add(time.Minute).UnixMilli()); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.join(ctx, joinRequest{key, string(payload)}); err != nil {
-				t.Fatal(err)
-			}
-			first := f.expectCall(t, "observe")
-			if len(first.Images) != 0 || first.Prompt != "" {
-				t.Fatal("原生接入不应重新发送输入或图片")
-			}
-			detail, err := f.GetRun(ctx, key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			graph := detail.Run.Graph
-			images := graph.node("task-1").Images
-			if len(images) != 1 || images[0] != digest+".png" || detail.Run.Execution.Steps[0].MissingImages != 3 {
-				t.Fatalf("图片引用或未保存计数错误：%v，%+v", images, detail.Run.Execution.Steps[0])
-			}
-			if data, err := f.Image(images[0]); err != nil || !bytes.Equal(data, picture.Bytes()) {
-				t.Fatalf("无法预览首步图片：%v", err)
-			}
-			if relay {
-				f.notify(t, first.ID, "succeeded", EventCompleted, "图片已核对")
-				f.advanceRun(t, detail.Run, "", "")
-				next := f.expectCall(t, "resume")
-				if len(graph.node("task-2").Images) != 0 || len(next.Images) != 0 || !strings.Contains(next.Prompt, "图片已核对") {
-					t.Fatal("接力应该只传递交付内容，不重新附带首步图片")
-				}
+			if runs, err := f.ListRuns(t.Context(), 10); err != nil || len(runs) != 0 {
+				t.Fatalf("启动失败后留下运行：%v，%v", runs, err)
 			}
 		})
 	}
 }
 
-func TestJoin_OnlyObservesExistingNativeTurn(t *testing.T) {
+func TestConnect_AtomicReceiptAndDeletedRequest(t *testing.T) {
 	f := newFlowFixture(t)
 	ctx := t.Context()
-	const runID = "skill-native"
-	join := func(id, script string) {
-		t.Helper()
-		payload, err := json.Marshal(map[string]string{
-			"client": f.driver.ID(), "script": script, "title": "原生任务", "prompt": "原生输入",
-			"workspace": t.TempDir(), "model": "provider/original", "thinkingLevel": "default",
-			"sessionId": "native-session", "messageId": "native-input", "previousIdle": "previous-end",
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.db.ExecContext(ctx, `INSERT INTO flow_joins(id,payload,expires) VALUES (?,?,?)`,
-			id, string(payload), time.Now().Add(time.Minute).UnixMilli()); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.tick(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	join("skill-wrong-copy", "other-script")
-	f.expectCall(t, "")
-	join(runID, "test-script")
-	observe := f.expectCall(t, "observe")
-	detail, err := f.GetRun(ctx, runID)
+	source := f.native(t, nil)
+	req := connectRequest{ID: rand.Text(), Title: "分析"}
+	catalog, unsubscribe := f.SubscribeCatalog()
+	defer unsubscribe()
+	first, err := f.connect(ctx, source, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	step := detail.Run.Execution.step("task-1")
-	if step == nil || step.Turn != observe.ID || step.SessionID != "native-session" || step.MessageID != "native-input" ||
-		!step.Sent || step.Model != "provider/original" || step.ThinkingLevel != "default" || observe.InspectOnly || observe.Prompt != "" {
-		t.Fatalf("未按原生输入接入：%+v，%+v", step, observe)
+	if again, err := f.connect(ctx, source, req); err != nil || again != first || len(catalog) != 1 {
+		t.Fatalf("重复登记未复用回执：%+v，%v", again, err)
 	}
-	var previous string
-	var delivered bool
-	if err := f.db.QueryRowContext(ctx, `SELECT previous_idle,delivery_confirmed FROM flow_turn_boundaries WHERE turn_id=?`,
-		step.Turn).Scan(&previous, &delivered); err != nil || previous != "previous-end" || !delivered {
-		t.Fatalf("未保存接入边界：%q, %v, %v", previous, delivered, err)
+	changed := req
+	changed.Title = "另一标题"
+	if _, err := f.connect(ctx, source, changed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("同一编号覆盖了其他内容：%v", err)
 	}
-	join("skill-duplicate", "test-script")
-	f.expectCall(t, "")
-	if _, err := f.db.ExecContext(ctx, `UPDATE flow_turns SET phase='succeeded',dirty=1 WHERE id=?`, step.Turn); err != nil {
+	changed = req
+	changed.ID = rand.Text()
+	if _, err := f.connect(ctx, source, changed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("同一原生输入被重复接入：%v", err)
+	}
+	run := f.advance(t, first.RunID)
+	run = f.report(t, run, "task-1", FeedbackFinish, "已交付")
+	run = f.end(t, run, "task-1", OutcomeSucceeded)
+	if err := f.DeleteRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	join("skill-replayed", "test-script")
-	f.expectCall(t, "")
-	runs, err := f.ListRuns(ctx, 10)
-	if err != nil || len(runs) != 1 || runs[0].ID != runID {
-		t.Fatalf("错误副本或重复接入创建了多余运行：%+v, %v", runs, err)
+	for _, replay := range []connectRequest{req, changed} {
+		if _, err := f.connect(ctx, source, replay); !errors.Is(err, ErrConflict) {
+			t.Fatalf("已删除运行被重新登记：%v", err)
+		}
 	}
-	for id, want := range map[string]string{"skill-wrong-copy": "未启用", "skill-duplicate": "已有受管轮次", "skill-replayed": "已有受管轮次"} {
-		var reason string
-		if err := f.db.QueryRowContext(ctx, "SELECT error FROM flow_joins WHERE id=?", id).Scan(&reason); err != nil || !strings.Contains(reason, want) {
-			t.Fatalf("接入未返回明确失败原因：%s, %s, %v", id, reason, err)
+	f.counts(t, 0, 0, 0)
+}
+
+func TestConnect_OccupancyUsesClientAndInstance(t *testing.T) {
+	f := newFlowFixture(t)
+	ctx := t.Context()
+	source := f.native(t, nil)
+	connect := func() error {
+		_, err := f.connect(ctx, source, connectRequest{ID: rand.Text(), Title: "占用"})
+		return err
+	}
+	if err := connect(); err != nil {
+		t.Fatal(err)
+	}
+	source.MessageID = "msg_new"
+	if err := connect(); !errors.Is(err, errOccupied) {
+		t.Fatalf("同一实例同一原生会话被并发占用：%v", err)
+	}
+	f.resolve = func(_ context.Context, client string) (AgentDriver, error) {
+		return &recordingDriver{client: client, scope: source.Scope}, nil
+	}
+	source.Client = "other-client"
+	if err := connect(); err != nil {
+		t.Fatal(err)
+	}
+	source.Client, source.Scope = f.driver.ID(), "other-instance"
+	if err := connect(); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := f.ListRuns(ctx, 10); err != nil || len(runs) != 3 {
+		t.Fatalf("占用冲突时未回滚整笔登记：%v，%v", runs, err)
+	}
+}
+
+func testImage(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestConnect_PreviewsOnlyOnOriginalInput(t *testing.T) {
+	f := newFlowFixture(t)
+	p := relayPlan()
+	source := f.native(t, p)
+	pic := testImage(t)
+	source.Images, source.MissingImages = [][]byte{pic, pic, []byte("not an image")}, 1
+	r, err := f.connect(t.Context(), source, connectRequest{ID: rand.Text(), Title: "图片", Plan: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := f.advance(t, r.RunID)
+	ids := run.Execution.Plan.Tasks[0].Images
+	if len(ids) != 1 || r.MissingImages != 2 || run.Execution.Steps[0].MissingImages != 2 {
+		t.Fatalf("图片去重或缺失数不符：%v，%+v", ids, r)
+	}
+	if data, err := f.Image(ids[0]); err != nil || !bytes.Equal(data, pic) {
+		t.Fatalf("无法预览原图：%v", err)
+	}
+	f.counts(t, 0, 0, 0)
+	run = f.report(t, run, "design", FeedbackFinish, "首项完成")
+	f.end(t, run, "design", OutcomeSucceeded)
+	f.counts(t, 1, 1, 0)
+	if len(f.driver.sends[0].Images) != 0 {
+		t.Fatal("下游不应附带原生首轮图片")
+	}
+}
+
+func TestPlan_EquivalentSessionQueuesAndDependencies(t *testing.T) {
+	f := newFlowFixture(t)
+	p := relayPlan()
+	native, err := compileNativePlan(f.native(t, p), "接力", "turn", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &f.input.Graph
+	g.Nodes, g.Edges = g.Nodes[:1], nil
+	for _, task := range p.Tasks {
+		f.addTask(task.ID, task.Session, task.Needs...)
+		n := &g.Nodes[len(g.Nodes)-1]
+		n.Content, n.Model, n.ThinkingLevel = task.Input, task.Model, task.ThinkingLevel
+	}
+	canvas := f.launch(t).Execution
+	if len(canvas.Sessions) != len(native.Sessions) || len(canvas.Steps) != len(native.Steps) {
+		t.Fatalf("两入口计划规模不同：%+v", canvas)
+	}
+	for i, step := range canvas.Steps {
+		want := native.Steps[i]
+		if step.NodeID != want.NodeID || step.Workspace != want.Workspace || step.Model != want.Model || step.ThinkingLevel != want.ThinkingLevel ||
+			!slices.Equal(step.Needs, want.Needs) || !slices.Equal(canvas.session(step.SessionKey).queue, native.session(want.SessionKey).queue) {
+			t.Fatalf("第 %d 项会话、依赖或模型策略不一致：%+v，%+v", i, step, want)
 		}
 	}
 }

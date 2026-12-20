@@ -7,11 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
-	"time"
-
-	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // LaunchInput 使用本次启动的独立画布快照，不要求覆盖模板。
@@ -23,11 +21,8 @@ type LaunchInput struct {
 
 // Launch 在执行第一个外部操作前提交整张画布、绑定和运行标识。
 func (s *Store) Launch(ctx context.Context, input LaunchInput, agents []InstalledAgent) (RunDetail, error) {
-	if !nodeIDPattern.MatchString(input.ID) || len(input.ID) < 16 || s.resolve == nil {
+	if !nodeIDPattern.MatchString(input.ID) || len(input.ID) < 16 {
 		return RunDetail{}, fmt.Errorf("%w: 无效的启动请求", ErrInvalid)
-	}
-	if err := s.scheduler.available(); err != nil {
-		return RunDetail{}, err
 	}
 	id := "web-" + input.ID
 	input.FlowID = strings.TrimSpace(input.FlowID)
@@ -37,8 +32,11 @@ func (s *Store) Launch(ctx context.Context, input LaunchInput, agents []Installe
 	if previous, err := s.matchLaunch(ctx, id, input); !errors.Is(err, ErrNotFound) {
 		return previous, err
 	}
-	plan, err := compilePlan(input.Graph, agents)
+	plan, err := compileCanvasPlan(input.Graph, agents)
 	if err != nil {
+		return RunDetail{}, err
+	}
+	if err := s.admit(ctx, plan); err != nil {
 		return RunDetail{}, err
 	}
 	if err := s.checkImages(input.Graph); err != nil {
@@ -48,12 +46,11 @@ func (s *Store) Launch(ctx context.Context, input LaunchInput, agents []Installe
 	detail, err := s.createRun(ctx, CreateRunInput{
 		FlowID: input.FlowID, Title: input.Graph.Name, Source: RunSourceWeb, Graph: &input.Graph,
 		Client: first.Client, Workspace: first.Workspace, Model: first.Model, ThinkingLevel: first.ThinkingLevel,
-	}, id, &plan)
+	}, id, plan, nil)
 	if errors.Is(err, ErrConflict) {
-		// 两个相同请求可能同时错过首次查询，唯一键只允许其中一个提交。
 		previous, matchErr := s.matchLaunch(ctx, id, input)
 		if errors.Is(matchErr, ErrNotFound) {
-			return RunDetail{}, fmt.Errorf("%w: 此次运行记录已删除，不能重发原启动请求", ErrConflict)
+			return RunDetail{}, fmt.Errorf("%w: 此次运行已删除或当前无法启动，请核对记录", ErrConflict)
 		}
 		return previous, matchErr
 	}
@@ -73,141 +70,222 @@ func (s *Store) matchLaunch(ctx context.Context, id string, input LaunchInput) (
 	if err != nil {
 		return RunDetail{}, err
 	}
-	if detail.Run.Source != RunSourceWeb || detail.Run.Execution == nil || detail.Run.FlowID != input.FlowID || string(got) != string(want) {
+	if detail.Run.Source != RunSourceWeb || detail.Run.Execution == nil || detail.Run.FlowID != input.FlowID || !slices.Equal(got, want) {
 		return RunDetail{}, fmt.Errorf("%w: 此请求编号已用于其他画布", ErrConflict)
 	}
 	return detail, nil
 }
 
-func insertPlan(ctx context.Context, tx *sql.Tx, run Run) error {
+func (s *Store) admit(ctx context.Context, plan *Execution) error {
+	if err := s.scheduler.available(); err != nil {
+		return err
+	}
+	if s.gate == nil {
+		return fmt.Errorf("%w: 无法核对编排技能", ErrInvalid)
+	}
+	scopes := make(map[string]string)
+	for _, session := range plan.Sessions {
+		if scopes[session.Client] == "" {
+			driver, err := s.driver(ctx, session.Client, "")
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalid, err)
+			}
+			if err := s.gate(ctx, session.Client); err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalid, err)
+			}
+			scopes[session.Client] = driver.Scope()
+		}
+		session.Scope = scopes[session.Client]
+	}
+	return nil
+}
+
+// nativeInput 只能由本机原生读取方产生，不能从 Skill 的 JSON 解码。
+type nativeInput = LocalSource
+
+type connectRequest struct {
+	ID    string          `json:"id"`
+	Title string          `json:"title"`
+	Plan  *nativeProposal `json:"plan,omitempty"`
+}
+
+type connectReceipt struct {
+	RunID         string `json:"runId"`
+	Turn          string `json:"turn"`
+	MissingImages int    `json:"missingImages"`
+}
+
+type registration struct {
+	identity, digest, previousIdle string
+}
+
+const managedMessagePrefix = "msg_apxf_"
+
+// connect 只接收已核验的活动输入。网关消息即使记录缺失也不能重新解释为主动接入。
+func (s *Store) connect(ctx context.Context, source nativeInput, req connectRequest) (connectReceipt, error) {
+	if !nodeIDPattern.MatchString(req.ID) || len(req.ID) < 16 || source.Scope == "" || source.MissingImages < 0 ||
+		!validIdentity(source.SessionID) || !validIdentity(source.MessageID) {
+		return connectReceipt{}, fmt.Errorf("%w: 缺少有效的请求、会话或消息标识", ErrInvalid)
+	}
+	managed := strings.HasPrefix(source.MessageID, managedMessagePrefix)
+	if managed && req.Plan != nil {
+		return connectReceipt{}, fmt.Errorf("%w: 受管轮次不能追加计划", ErrInvalid)
+	}
+	reg, err := registrationFor(source, req)
+	if err != nil {
+		return connectReceipt{}, err
+	}
+	if prior, err := s.registration(ctx, req.ID, reg); !errors.Is(err, ErrNotFound) {
+		return prior, err
+	}
+	var receipt connectReceipt
+	if managed {
+		receipt, err = s.reconnect(ctx, source, req.ID, reg)
+	} else {
+		receipt, err = s.registerOrigin(ctx, source, req, reg)
+	}
+	if errors.Is(err, ErrConflict) {
+		if prior, readErr := s.registration(ctx, req.ID, reg); !errors.Is(readErr, ErrNotFound) {
+			return prior, readErr
+		}
+	}
+	return receipt, err
+}
+
+func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req connectRequest, reg registration) (connectReceipt, error) {
+	id, turnID := "skill-"+req.ID, rand.Text()
+	plan, err := compileNativePlan(source, req.Title, turnID, req.Plan)
+	if err != nil {
+		return connectReceipt{}, err
+	}
+	if err := s.admit(ctx, plan); err != nil {
+		return connectReceipt{}, err
+	}
+	if plan.session(plan.Plan.Origin).Scope != source.Scope {
+		return connectReceipt{}, fmt.Errorf("%w: 来源客户端实例已变化", ErrConflict)
+	}
+	images, missing := s.nativePreviews(source.Images)
+	plan.Steps[0].MissingImages = missing + source.MissingImages
+	plan.Plan.Tasks[0].Images = images
+	plan.ConfirmedDigest, err = digestOf(plan.Plan)
+	if err != nil {
+		return connectReceipt{}, err
+	}
+	_, err = s.createRun(ctx, CreateRunInput{Title: req.Title, Source: RunSourceSkill, Client: source.Client,
+		Workspace: filepath.Clean(source.Workspace), SessionID: source.SessionID, Model: source.Model, ThinkingLevel: source.ThinkingLevel,
+		Prompt: source.Prompt}, id, plan, &reg)
+	if err != nil {
+		return connectReceipt{}, err
+	}
+	return connectReceipt{id, turnID, plan.Steps[0].MissingImages}, nil
+}
+
+func (s *Store) registration(ctx context.Context, id string, reg registration) (connectReceipt, error) {
+	var prior connectReceipt
+	var digest, identity, requestID string
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT r.run_id,r.turn_id,r.missing_images,r.digest,r.identity,r.request_id,t.id IS NOT NULL
+		FROM flow_registrations r LEFT JOIN flow_turns t ON t.id=r.turn_id AND t.run_id=r.run_id
+		WHERE r.request_id=? OR r.identity=? ORDER BY r.request_id=? DESC LIMIT 1`, id, reg.identity, id).
+		Scan(&prior.RunID, &prior.Turn, &prior.MissingImages, &digest, &identity, &requestID, &exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return connectReceipt{}, ErrNotFound
+	}
+	if err != nil {
+		return connectReceipt{}, err
+	}
+	if !exists || reg.digest != digest || reg.identity != identity || requestID != id {
+		return connectReceipt{}, fmt.Errorf("%w: 请求编号或原生输入已登记，请核对原登记回执", ErrConflict)
+	}
+	return prior, nil
+}
+
+func (s *Store) reconnect(ctx context.Context, source nativeInput, requestID string, reg registration) (connectReceipt, error) {
+	var receipt connectReceipt
+	err := s.db.QueryRowContext(ctx, `SELECT run_id,id FROM flow_turns WHERE client=? AND scope=? AND native_session=? AND message_id=?`,
+		source.Client, source.Scope, source.SessionID, source.MessageID).Scan(&receipt.RunID, &receipt.Turn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return connectReceipt{}, ErrNotFound
+	}
+	if err != nil {
+		return connectReceipt{}, err
+	}
+	_, err = s.mutateRun(ctx, receipt.RunID, func(ctx context.Context, tx *sql.Tx, u *update) (bool, error) {
+		turn, err := loadTurnTx(ctx, tx, receipt.Turn)
+		if err != nil {
+			return false, err
+		}
+		step, err := u.target(turn)
+		if err != nil {
+			return false, ErrConflict
+		}
+		boundary, err := loadBoundaryTx(ctx, tx, turn.ID)
+		if err != nil {
+			return false, err
+		}
+		if turn.Ended || !slices.Contains([]string{TurnSending, TurnQueued, TurnDelivered, TurnUnknown}, turn.Phase) ||
+			boundary.PreviousIdle != source.PreviousIdle || turn.Model != source.Model || turn.ThinkingLevel != source.ThinkingLevel ||
+			!SameWorkspace(step.Workspace, source.Workspace) || turn.Input != source.Prompt {
+			return false, ErrConflict
+		}
+		if err := insertRegistration(ctx, tx, requestID, reg, receipt); err != nil {
+			return false, err
+		}
+		if turn.Delivered {
+			return false, nil
+		}
+		turn.Phase, turn.Delivered, turn.ObserveAt, turn.Reason = TurnDelivered, true, 0, ""
+		return true, u.record(ctx, tx, turn)
+	})
+	if err != nil {
+		return connectReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func insertRegistration(ctx context.Context, tx *sql.Tx, requestID string, reg registration, receipt connectReceipt) error {
+	res, err := tx.ExecContext(ctx, `INSERT INTO flow_registrations(request_id,run_id,identity,digest,turn_id,missing_images)
+		VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`, requestID, receipt.RunID, reg.identity, reg.digest, receipt.Turn, receipt.MissingImages)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+func insertPlan(ctx context.Context, tx *sql.Tx, run Run, reg *registration) error {
 	raw, err := json.Marshal(run.Execution)
 	if err != nil {
 		return err
 	}
-	var wake int64
-	if run.Source == RunSourceWeb {
-		wake = run.CreatedAt
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO flow_jobs(run_id,state,wake_at) VALUES (?,?,?)", run.ID, string(raw), wake); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_jobs(run_id,state,wake_at,revision,task_count,done_count)
+		VALUES (?,?,?,?,?,0)`, run.ID, string(raw), run.CreatedAt, run.Revision, len(run.Execution.Steps)); err != nil {
 		return err
 	}
-	if run.Source != RunSourceSkill {
+	if reg == nil {
 		return nil
 	}
 	step := run.Execution.Steps[0]
-	var previousIdle string
-	err = tx.QueryRowContext(ctx, `DELETE FROM flow_joins WHERE id=? AND expires>? AND error=''
-		RETURNING json_extract(payload,'$.previousIdle')`, run.ID, time.Now().UnixMilli()).Scan(&previousIdle)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrConflict
-	}
-	if err != nil {
+	session := run.Execution.session(step.SessionKey)
+	var archived bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_archived_inputs
+		WHERE client=? AND session_id=? AND message_id=?)`, step.Client, session.NativeID, step.MessageID).Scan(&archived); err != nil {
 		return err
 	}
-	// 同一输入即使已结束，也不能被延迟到达的接入请求重新登记。
-	result, err := tx.ExecContext(ctx, `INSERT INTO flow_turns(id,run_id,node_id,session_id,message_id,phase)
-		SELECT ?,?,?,?,?,'running' WHERE NOT EXISTS (SELECT 1 FROM flow_turns WHERE session_id=? AND message_id=?)
-		ON CONFLICT(session_id) WHERE session_id<>'' AND phase IN ('reserved','starting','sending','running','unknown') DO NOTHING`,
-		step.Turn, run.ID, step.NodeID, run.SessionID, step.MessageID, run.SessionID, step.MessageID)
-	if err != nil {
+	if archived {
+		return fmt.Errorf("%w: 此原生输入已归档，请从新消息接入", ErrConflict)
+	}
+	receipt := connectReceipt{run.ID, step.Turn, step.MissingImages}
+	if err := insertRegistration(ctx, tx, strings.TrimPrefix(run.ID, "skill-"), *reg, receipt); err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
-		return errors.New("当前会话已有受管轮次，请先核对运行状态")
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO flow_turn_boundaries(turn_id,previous_idle,delivery_confirmed) VALUES (?,?,1)`, step.Turn, previousIdle)
-	return err
-}
-
-type joinRequest struct {
-	ID      string
-	Payload string
-}
-
-// 接入请求只能登记本地已有的对话，不能请求网关从代理接口启动本机命令。
-func (s *Store) acceptJoins(ctx context.Context) error {
-	// 已过期的请求不能再接入。保留一段时间供发起脚本取得明确结果。
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM flow_joins WHERE expires<?`, time.Now().Add(-time.Hour).UnixMilli()); err != nil {
-		return err
-	}
-	joins, err := sqlitedb.QueryValues(ctx, s.db, func(row sqlitedb.Scanner) (joinRequest, error) {
-		var r joinRequest
-		err := row.Scan(&r.ID, &r.Payload)
-		return r, err
-	}, "SELECT id,payload FROM flow_joins WHERE error='' AND expires>? LIMIT 16", time.Now().UnixMilli())
-	if err != nil {
-		return err
-	}
-	for _, join := range joins {
-		if err := s.join(ctx, join); err != nil {
-			if _, writeErr := s.db.ExecContext(ctx, "UPDATE flow_joins SET error=? WHERE id=?", err.Error(), join.ID); writeErr != nil {
-				return errors.Join(err, writeErr)
-			}
-		}
-	}
-	return nil
-}
-
-func (s *Store) join(ctx context.Context, join joinRequest) error {
-	var input struct {
-		CreateRunInput
-		MessageID     string           `json:"messageId"`
-		Script        string           `json:"script"`
-		Followups     []nativeFollowup `json:"followups"`
-		ImageHashes   []string         `json:"imageHashes"`
-		MissingImages int              `json:"missingImages"`
-	}
-	if err := json.Unmarshal([]byte(join.Payload), &input); err != nil {
-		return err
-	}
-	driver, err := s.resolve(ctx, input.Client)
-	if err != nil {
-		return err
-	}
-	input.SessionID, input.MessageID = strings.TrimSpace(input.SessionID), strings.TrimSpace(input.MessageID)
-	input.Workspace, input.Model = strings.TrimSpace(input.Workspace), strings.TrimSpace(input.Model)
-	if !nodeIDPattern.MatchString(join.ID) || input.SessionID == "" || input.MessageID == "" || input.Model == "" {
-		return fmt.Errorf("%w: 缺少有效的会话、消息或模型信息", ErrInvalid)
-	}
-	if !driver.Accepts(input.Script) {
-		return fmt.Errorf("%w: 未启用当前加载的编排 Skill 副本，请检查同名副本并重新加载", ErrInvalid)
-	}
-	input.Source, input.Graph, input.FlowID = RunSourceSkill, nil, ""
-	step := Step{NodeID: "task-1", Agent: "agent-1", Client: input.Client, Workspace: input.Workspace,
-		Model: input.Model, ThinkingLevel: input.ThinkingLevel, SessionID: input.SessionID, MessageID: input.MessageID,
-		Turn: rand.Text(), Status: "running", Sent: true, Takeover: takeoverCommand(input.Client, input.SessionID)}
-	plan, err := nativePlan(&input.CreateRunInput, step, input.Followups)
-	if err != nil {
-		return err
-	}
-	if len(input.ImageHashes) > 8 || input.MissingImages < 0 {
-		return fmt.Errorf("%w: 原生图片数量无效", ErrInvalid)
-	}
-	first := &plan.Steps[0]
-	index := slices.IndexFunc(input.Graph.Nodes, func(n FlowNode) bool { return n.ID == first.NodeID })
-	if index < 0 {
-		return fmt.Errorf("%w: 接入画布缺少首个任务", ErrInvalid)
-	}
-	node := &input.Graph.Nodes[index]
-	first.MissingImages = input.MissingImages
-	for _, digest := range input.ImageHashes {
-		if !imageHash.MatchString(digest) {
-			return fmt.Errorf("%w: 原生图片摘要无效", ErrInvalid)
-		}
-		id, err := s.importJoinImage(join.ID, digest)
-		if err != nil {
-			// 输入已在原生会话执行，单张预览失败只影响附件，保留缺失数量供监控与 Skill 提示。
-			first.MissingImages++
-			continue
-		}
-		node.Images = append(node.Images, id)
-	}
-	detail, err := s.createRun(ctx, input.CreateRunInput, join.ID, plan)
-	if err != nil {
-		return err
-	}
-	s.dispatch(operation{action: "observe", client: step.Client, request: TurnRequest{ID: step.Turn, Revision: detail.Run.UpdatedAt}})
-	return nil
+	return insertTurnTx(ctx, tx, &turnRecord{
+		ID: step.Turn, RunID: run.ID, NodeID: step.NodeID, SessionKey: session.ID, Client: step.Client, Scope: session.Scope,
+		NativeSession: session.NativeID, MessageID: step.MessageID, Phase: TurnDelivered, Delivered: true,
+		InputKind: "origin", Input: run.Prompt, Model: step.Model, ThinkingLevel: step.ThinkingLevel, CreatedAt: run.CreatedAt, UpdatedAt: run.CreatedAt,
+	}, reg.previousIdle)
 }

@@ -159,7 +159,7 @@ func awaitShutdown(result <-chan error, budget time.Duration) error {
 }
 
 func runApplication(ctx context.Context) (err error) {
-	application, err := newApp()
+	application, err := newApp(ctx)
 	if err != nil {
 		return err
 	}

@@ -1,9 +1,15 @@
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { agentFlowApi } from '@/api/agent-flow'
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
-import { toCanvasEdge, toCanvasNode } from '@/features/agentflow/utils/graph'
-import type { AgentCatalogStreamMessage, AgentRunStreamMessage, AgentRun, AgentRunEvent } from '@/types/agent-flow'
+import { applyDelta, runSummary, validateSnapshot } from '@/features/agentflow/utils/runStream'
+import type {
+  AgentCatalogStreamMessage,
+  AgentRunStreamMessage,
+  AgentRun,
+  AgentRunDetail,
+  AgentRunSummary
+} from '@/types/agent-flow'
 
 function subscribe<T>(
   receive: (msg: T) => void,
@@ -13,19 +19,22 @@ function subscribe<T>(
   onFinish?: () => void,
   onMissing?: () => void
 ) {
-  const controller = new AbortController()
+  let current: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let delay = 1500
   error.value = ''
   async function connect() {
+    const controller = new AbortController()
+    current = controller
     let retry = true
     try {
       await open(msg => {
         if (controller.signal.aborted) return
+        receive(msg)
+        if (controller.signal.aborted) return
         delay = 1500
         streaming.value = true
         error.value = ''
-        receive(msg)
       }, controller.signal)
       if (!controller.signal.aborted) error.value = '实时连接中断，正在重新同步…'
     } catch (cause) {
@@ -39,6 +48,7 @@ function subscribe<T>(
       error.value = apiErrorText(cause)
     } finally {
       if (!controller.signal.aborted) {
+        controller.abort()
         streaming.value = false
         onFinish?.()
         if (retry) {
@@ -50,35 +60,61 @@ function subscribe<T>(
   }
   void connect()
   return () => {
-    controller.abort()
+    current?.abort()
     clearTimeout(timer)
     streaming.value = false
   }
 }
 
+function mergeCatalog(
+  current: AgentRunSummary[],
+  items: AgentRunSummary[],
+  selectedId: string,
+  deleted: Set<string>,
+  snapshot: boolean
+) {
+  const old = new Map(current.map(item => [item.id, item]))
+  const selected = old.get(selectedId)
+  const next = snapshot ? new Map<string, AgentRunSummary>() : old
+  if (selected) next.set(selected.id, selected)
+  for (const item of items) {
+    if (deleted.has(item.id)) continue
+    const known = old.get(item.id)
+    next.set(item.id, known && known.revision > item.revision ? known : item)
+  }
+  const sorted = [...next.values()].sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : 1))
+  const recent = sorted.slice(0, 100)
+  const pinned = next.get(selectedId)
+  if (pinned && !recent.includes(pinned)) recent.push(pinned)
+  return recent
+}
+
 export function useAgentRuns() {
   const auth = useAuthStore()
-  const runs = ref<AgentRun[]>([])
+  const runs = shallowRef<AgentRunSummary[]>([])
   const selectedRunId = ref('')
-  const events = ref<AgentRunEvent[]>([])
+  const detail = shallowRef<AgentRunDetail>()
+  const activeRun = computed(() => detail.value?.run ?? null)
+  const events = computed(() => detail.value?.events ?? [])
   const loadingRuns = ref(false)
   const runsError = ref('')
   const streamError = ref('')
   const catalogStreaming = ref(false)
   const runStreaming = ref(false)
-  const activeRun = computed(() => runs.value.find(item => item.id === selectedRunId.value) ?? null)
-  const activeCanvasNodes = computed(() => activeRun.value?.graph.nodes.map(toCanvasNode) ?? [])
-  const activeCanvasEdges = computed(() => activeRun.value?.graph.edges.map(toCanvasEdge) ?? [])
   const deleted = new Set<string>()
   let stopCatalog: (() => void) | undefined
   let stopRun: (() => void) | undefined
+  let selection: AbortController | undefined
+
+  function updateCatalog(items: AgentRunSummary[], snapshot = false) {
+    const recent = mergeCatalog(runs.value, items, selectedRunId.value, deleted, snapshot)
+    runs.value = recent
+    if (!selectedRunId.value) selectedRunId.value = recent[0]?.id ?? ''
+  }
 
   function upsert(run: AgentRun) {
     if (deleted.has(run.id)) return false
-    const current = runs.value.find(item => item.id === run.id)
-    if (current && current.updatedAt >= run.updatedAt) return true
-    runs.value = [run, ...runs.value.filter(item => item.id !== run.id)].sort((a, b) => b.updatedAt - a.updatedAt)
-    if (!selectedRunId.value) selectedRunId.value = run.id
+    updateCatalog([runSummary(run)])
     return true
   }
 
@@ -94,21 +130,10 @@ export function useAgentRuns() {
     stopCatalog = subscribe<AgentCatalogStreamMessage>(
       msg => {
         loadingRuns.value = false
-        if (msg.kind === 'catalog_snapshot') {
-          const selected = activeRun.value
-          // 目录只包含最近 100 条，也可能早于刚收到的详情或启动响应。删除以通知或详情 404 为准。
-          const current = new Map(runs.value.map(run => [run.id, run]))
-          runs.value = msg.runs
-            .filter(item => !deleted.has(item.id))
-            .map(item => {
-              const known = current.get(item.id)
-              return known && known.updatedAt > item.updatedAt ? known : item
-            })
-            .sort((a, b) => b.updatedAt - a.updatedAt)
-          if (selected && !activeRun.value) upsert(selected)
-          if (!activeRun.value) selectedRunId.value = runs.value[0]?.id ?? ''
-        } else if (msg.kind === 'run_upsert') upsert(msg.run)
-        else forget(msg.runId)
+        if (msg.kind === 'catalog_snapshot') updateCatalog(msg.runs, true)
+        else if (msg.kind === 'run_upsert') updateCatalog([msg.run])
+        else if (msg.kind === 'run_deleted') forget(msg.runId)
+        else throw new Error('运行目录消息无法识别，请核对网关版本。')
       },
       agentFlowApi.streamCatalog,
       catalogStreaming,
@@ -119,20 +144,31 @@ export function useAgentRuns() {
     )
   }
 
+  function acceptSnapshot(id: string, value: AgentRunDetail) {
+    if (selectedRunId.value !== id || deleted.has(id)) return
+    validateSnapshot(id, value)
+    if (detail.value && detail.value.run.revision > value.run.revision) return
+    detail.value = { run: value.run, events: value.events }
+    upsert(value.run)
+  }
+
   function startRunStream(id: string) {
     stopRun?.()
-    events.value = []
+    selection?.abort()
+    detail.value = undefined
     streamError.value = ''
     if (!id) return
+    selection = new AbortController()
     stopRun = subscribe<AgentRunStreamMessage>(
       msg => {
         if (selectedRunId.value !== id) return
-        if (msg.kind === 'run_deleted') return forget(msg.runId)
-        upsert(msg.run)
-        if (msg.kind === 'snapshot') events.value = msg.events ?? []
-        if (msg.kind === 'event' && !events.value.some(item => item.id === msg.event.id)) {
-          events.value = [...events.value, msg.event].sort((a, b) => a.id - b.id)
-        }
+        if (msg.kind === 'snapshot') return acceptSnapshot(id, msg)
+        if (msg.runId !== id) throw new Error('运行编号不符，正在重新同步…')
+        if (msg.kind === 'run_deleted') return forget(id)
+        const next = applyDelta(detail.value, msg)
+        if (next === detail.value) return
+        detail.value = next
+        upsert(next.run)
       },
       (receive, signal) => agentFlowApi.streamRun(id, receive, signal),
       runStreaming,
@@ -140,6 +176,19 @@ export function useAgentRuns() {
       undefined,
       () => forget(id)
     )
+  }
+
+  async function reloadRun(id: string) {
+    const signal = selection?.signal
+    if (!signal || id !== selectedRunId.value) throw new Error('所选运行已变化')
+    try {
+      const snapshot = await agentFlowApi.getRun(id, signal)
+      signal.throwIfAborted()
+      acceptSnapshot(id, snapshot)
+    } catch (cause) {
+      if (!signal.aborted && cause instanceof ApiError && cause.status === 404) forget(id)
+      throw cause
+    }
   }
 
   async function removeRun(runId: string) {
@@ -152,10 +201,11 @@ export function useAgentRuns() {
 
   watch(selectedRunId, startRunStream, { flush: 'sync' })
   watch(
-    () => auth.generation,
+    [() => auth.generation, () => auth.isAuthenticated],
     () => {
       stopCatalog?.()
       stopRun?.()
+      selection?.abort()
       deleted.clear()
       loadingRuns.value = false
       runs.value = []
@@ -171,14 +221,13 @@ export function useAgentRuns() {
   onScopeDispose(() => {
     stopCatalog?.()
     stopRun?.()
+    selection?.abort()
   })
 
   return {
     runs,
     selectedRunId,
     activeRun,
-    activeCanvasNodes,
-    activeCanvasEdges,
     events,
     loadingRuns,
     runsError,
@@ -186,6 +235,7 @@ export function useAgentRuns() {
     catalogStreaming,
     runStreaming,
     startCatalogStream,
+    reloadRun,
     removeRun,
     upsert
   }

@@ -1,130 +1,84 @@
 package agentflow
 
-import (
-	"sync"
-)
+import "sync"
 
 const subscriberBuffer = 64
 
+// 目录订阅不接受详情消息；空键只在目录通道使用。
 type broker struct {
-	mu          sync.Mutex
-	closed      bool
-	runSubs     map[string]map[chan StreamMessage]struct{}
-	catalogSubs map[chan StreamMessage]struct{}
+	catalog subscriptions[CatalogMessage]
+	runs    subscriptions[RunMessage]
 }
 
-func newBroker() *broker {
-	return &broker{
-		runSubs:     make(map[string]map[chan StreamMessage]struct{}),
-		catalogSubs: make(map[chan StreamMessage]struct{}),
-	}
+func newBroker() *broker { return &broker{} }
+
+func (b *broker) close() {
+	b.catalog.close()
+	b.runs.close()
 }
 
-func (b *broker) subscribeRun(runID string) (<-chan StreamMessage, func()) {
-	ch := make(chan StreamMessage, subscriberBuffer)
-	b.mu.Lock()
-	if b.closed {
+type subscriptions[T any] struct {
+	mu     sync.Mutex
+	closed bool
+	groups map[string]map[chan T]struct{}
+}
+
+func (s *subscriptions[T]) subscribe(key string) (<-chan T, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := make(chan T, subscriberBuffer)
+	if s.closed {
 		close(ch)
-		b.mu.Unlock()
 		return ch, func() {}
 	}
-	subs := b.runSubs[runID]
-	if subs == nil {
-		subs = make(map[chan StreamMessage]struct{})
-		b.runSubs[runID] = subs
+	if s.groups == nil {
+		s.groups = make(map[string]map[chan T]struct{})
 	}
-	subs[ch] = struct{}{}
-	b.mu.Unlock()
-
-	var once sync.Once
-	unsubscribe := func() {
-		once.Do(func() {
-			b.mu.Lock()
-			if subs := b.runSubs[runID]; subs != nil {
-				if _, exists := subs[ch]; exists {
-					delete(subs, ch)
-					close(ch)
-				}
-				if len(subs) == 0 {
-					delete(b.runSubs, runID)
-				}
-			}
-			b.mu.Unlock()
-		})
+	if s.groups[key] == nil {
+		s.groups[key] = make(map[chan T]struct{})
 	}
-	return ch, unsubscribe
-}
-
-func (b *broker) subscribeCatalog() (<-chan StreamMessage, func()) {
-	ch := make(chan StreamMessage, subscriberBuffer)
-	b.mu.Lock()
-	if b.closed {
-		close(ch)
-		b.mu.Unlock()
-		return ch, func() {}
-	}
-	b.catalogSubs[ch] = struct{}{}
-	b.mu.Unlock()
-
-	var once sync.Once
-	unsubscribe := func() {
-		once.Do(func() {
-			b.mu.Lock()
-			if _, exists := b.catalogSubs[ch]; exists {
-				delete(b.catalogSubs, ch)
+	s.groups[key][ch] = struct{}{}
+	return ch, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if group := s.groups[key]; group != nil {
+			if _, ok := group[ch]; ok {
+				delete(group, ch)
 				close(ch)
 			}
-			b.mu.Unlock()
-		})
+			if len(group) == 0 {
+				delete(s.groups, key)
+			}
+		}
 	}
-	return ch, unsubscribe
-}
-
-func (b *broker) publishRun(runID string, msg StreamMessage) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return
-	}
-	publish(b.runSubs[runID], msg)
-}
-
-func (b *broker) publishCatalog(msg StreamMessage) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return
-	}
-	publish(b.catalogSubs, msg)
 }
 
 // 慢订阅者重新连接后读取事务快照，不能静默丢弃最后一次状态变更。
-func publish(subs map[chan StreamMessage]struct{}, msg StreamMessage) {
-	for ch := range subs {
+func (s *subscriptions[T]) publish(key string, msg T) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	group := s.groups[key]
+	for ch := range group {
 		select {
 		case ch <- msg:
 		default:
-			delete(subs, ch)
+			delete(group, ch)
 			close(ch)
 		}
+	}
+	if len(group) == 0 {
+		delete(s.groups, key)
 	}
 }
 
-func (b *broker) close() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return
-	}
-	b.closed = true
-	for runID, subs := range b.runSubs {
-		for ch := range subs {
+func (s *subscriptions[T]) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for _, group := range s.groups {
+		for ch := range group {
 			close(ch)
 		}
-		delete(b.runSubs, runID)
 	}
-	for ch := range b.catalogSubs {
-		close(ch)
-		delete(b.catalogSubs, ch)
-	}
+	s.groups = nil
 }

@@ -112,8 +112,11 @@
                 </UiBadge>
               </div>
               <div class="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                <span class="font-mono">{{ item.client }}</span>
-                <span v-if="item.model" class="truncate font-mono">{{ item.model }}</span>
+                <span>{{ item.source === 'skill' ? '原生会话' : '画布启动' }}</span>
+                <span v-if="item.taskCount" class="tabular-nums"
+                  >{{ item.doneCount }} / {{ item.taskCount }} 已完成</span
+                >
+                <span v-else>只读归档</span>
                 <span>{{ formatShortDateTime(item.updatedAt) }}</span>
               </div>
             </button>
@@ -148,7 +151,7 @@
               </p>
             </div>
             <UiButton
-              v-if="!activeRun.execution || activeRun.completedAt"
+              v-if="activeRun.execution && activeRun.completedAt"
               size="small"
               variant="text"
               color="error"
@@ -165,18 +168,25 @@
             :run="activeRun"
             :plan="activeRun.execution"
             :live="runStreaming && activeTab === 'monitor'"
-            @update="upsert"
-          />
-          <AgentFlowCanvas
-            v-else
-            :key="`legacy-${activeRun.id}`"
-            :flow-id="`monitor-${activeRun.id}`"
-            :nodes="activeCanvasNodes"
-            :edges="activeCanvasEdges"
             :agents="agents"
-            :run-status="activeRun.status"
-            readonly
+            :reload="reloadRun"
           />
+          <section
+            v-else
+            :key="`archive-${activeRun.id}`"
+            class="space-y-3 rounded-card border border-border bg-(--surface) p-4 text-sm wrap-anywhere"
+          >
+            <h4 class="font-semibold">只读归档</h4>
+            <p v-if="activeRun.prompt" class="whitespace-pre-wrap">{{ activeRun.prompt }}</p>
+            <template v-for="node in activeRun.graph?.nodes" :key="node.id">
+              <details v-if="node.kind === 'task'" class="space-y-2">
+                <summary class="cursor-pointer">{{ node.title || node.id }}</summary>
+                <p class="whitespace-pre-wrap">{{ node.content }}</p>
+                <p v-for="(path, index) in node.paths" :key="index" class="font-mono text-xs">{{ path }}</p>
+                <TaskImages v-if="node.images?.length" :model-value="node.images" readonly gallery />
+              </details>
+            </template>
+          </section>
 
           <details
             v-if="activeRun.summary"
@@ -191,6 +201,9 @@
             <p class="mt-2 whitespace-pre-wrap text-sm leading-6 wrap-anywhere">{{ activeRun.summary }}</p>
           </details>
         </template>
+        <p v-else-if="selectedRunId" role="status" class="p-4 text-sm text-muted-foreground">
+          {{ streamError ? '暂时无法读取运行详情' : '正在读取运行详情…' }}
+        </p>
         <EmptyState
           v-else
           variant="panel"
@@ -200,7 +213,7 @@
         />
       </div>
 
-      <RunEventTimeline :events="events" :streaming="runStreaming" :nodes="activeRun?.graph.nodes" />
+      <RunEventTimeline :events="events" :streaming="runStreaming" :nodes="activeRun?.graph?.nodes" />
     </section>
 
     <section v-show="activeTab === 'designer'" class="space-y-3">
@@ -350,6 +363,7 @@ import FlowTransfer from '@/features/agentflow/components/FlowTransfer.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import type { AgentRun } from '@/types/agent-flow'
 import RunEventTimeline from '@/features/agentflow/components/RunEventTimeline.vue'
+import TaskImages from '@/features/agentflow/components/TaskImages.vue'
 import { useAgentRuns } from '@/features/agentflow/composables/useAgentRuns'
 import { useAgentFlowEditor } from '@/features/agentflow/composables/useAgentFlowEditor'
 import { agentAvailability, runStatusMeta } from '@/features/agentflow/utils/graph'
@@ -363,8 +377,7 @@ const {
   runs,
   selectedRunId,
   activeRun,
-  activeCanvasNodes,
-  activeCanvasEdges,
+  reloadRun,
   events,
   loadingRuns,
   runsError,

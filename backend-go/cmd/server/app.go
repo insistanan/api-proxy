@@ -33,6 +33,7 @@ import (
 	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"insistanan/api-proxy/internal/storage/usageledger"
+	"log"
 	"sync"
 )
 
@@ -55,6 +56,7 @@ type app struct {
 	fingerprintSchedule   *fingerprintScheduleWorker
 	promptLibrary         *promptlibrary.Store
 	agentFlowStore        *agentflow.Store
+	agentDrivers          map[string]func(context.Context) (agentflow.AgentDriver, error)
 	memoStore             *memo.Store
 	insightsStore         *insights.Store
 	insightsExtractor     *insights.Extractor
@@ -92,7 +94,7 @@ type app struct {
 // newApp 构造并装配全部组件：基础设施 → 存储 → 调度器 → 路由。
 // 只做装配，不启动监听；进程退出统一走 shutdown。
 // 初始化中途失败也遵循生产者先于存储退出的依赖顺序。
-func newApp() (_ *app, err error) {
+func newApp(ctx context.Context) (_ *app, err error) {
 	a := &app{}
 	a.registerCleanup("上游 HTTP 连接池", func() error {
 		httpclient.GetManager().CloseIdleConnections()
@@ -114,7 +116,7 @@ func newApp() (_ *app, err error) {
 	//nolint:errcheck // 同上
 	_ = a.initTimed("提示词库", func() error { a.initPromptLibrary(".config/prompt-library.db"); return nil })
 	//nolint:errcheck // 智能体编排初始化失败仅禁用该页面。
-	_ = a.initTimed("智能体编排", func() error { a.initAgentFlow(".config/agent-flow.db"); return nil })
+	_ = a.initTimed("智能体编排", func() error { a.initAgentFlow(); return nil })
 	//nolint:errcheck // 备忘录初始化失败仅禁用管理功能。
 	_ = a.initTimed("备忘录", func() error { a.initMemo(); return nil })
 	if err := a.initTimed("洞察存储", func() error {
@@ -159,7 +161,11 @@ func newApp() (_ *app, err error) {
 		return nil, err
 	}
 	if a.agentFlowStore != nil {
-		a.registerWorker("智能体调度", a.agentFlowStore.StartScheduler(a.resolveAgentDriver))
+		if err := a.startAgentFlow(ctx); err != nil {
+			log.Printf("[AgentFlow] 无法独占本机编排通道，已禁用智能体编排，%v", err)
+			a.agentFlowStore = nil
+			a.agentDrivers = nil
+		}
 	}
 	a.engine = a.setupHTTP()
 	a.insightsService.Start()

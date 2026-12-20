@@ -5,7 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	adminagentflow "insistanan/api-proxy/internal/api/admin/agentflow"
 	"insistanan/api-proxy/internal/api/chat"
 	apiclients "insistanan/api-proxy/internal/api/clients"
 	"insistanan/api-proxy/internal/api/common"
@@ -26,7 +25,6 @@ import (
 func (a *app) setupProxyEndpoints(r *gin.Engine) {
 	modelapi.RegisterRoutes(r, a.envCfg, a.cfgManager)
 	apiclients.RegisterBuiltinProxyConfig(r, a.envCfg, a.cfgManager)
-	adminagentflow.RegisterProxy(r, a.envCfg, a.agentFlowStore)
 	r.POST("/v1/messages/count_tokens", messages.CountTokensHandler(a.envCfg, a.cfgManager, a.channelScheduler))
 	a.registerProxyHandlers(r.Group(""))
 

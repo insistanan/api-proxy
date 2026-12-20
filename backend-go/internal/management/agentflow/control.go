@@ -3,28 +3,80 @@ package agentflow
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
-// Control 按运行修订控制整张画布或一个任务。
 type Control struct {
-	Revision int64  `json:"revision"`
-	NodeID   string `json:"nodeId"`
-	Action   string `json:"action"`
-	Input    string `json:"input"`
-	Model    string `json:"model"`
+	CommandID       string `json:"commandId"`
+	ControlRevision int64  `json:"controlRevision"`
+	TaskRevision    int64  `json:"taskRevision,omitempty"`
+	Turn            string `json:"turn,omitempty"`
+	DecisionID      string `json:"decisionId,omitempty"`
+	NodeID          string `json:"nodeId,omitempty"`
+	Action          string `json:"action"`
+	Input           string `json:"input,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
 }
 
-func (s *Store) Control(ctx context.Context, id string, cmd Control) (Run, error) {
+// ControlReceipt 只确认命令已受理，不代表原生中断已完成。重复提交返回同一笔回执。
+type ControlReceipt struct {
+	CommandID string `json:"commandId"`
+	RunID     string `json:"runId"`
+	Accepted  int64  `json:"acceptedAt"`
+}
+
+func (s *Store) Control(ctx context.Context, id string, cmd Control) (ControlReceipt, error) {
 	if err := s.scheduler.available(); err != nil {
-		return Run{}, err
+		return ControlReceipt{}, err
 	}
-	cmd.Input, cmd.Model = strings.TrimSpace(cmd.Input), strings.TrimSpace(cmd.Model)
-	if len(cmd.Input) > MaxContentBytes || len(cmd.Model) > 512 || ((cmd.Input != "" || cmd.Model != "") && (cmd.NodeID == "" || cmd.Action != "resume")) {
-		return Run{}, fmt.Errorf("%w: 补充指令或指定模型仅适用于继续单个任务", ErrInvalid)
+	if !nodeIDPattern.MatchString(cmd.CommandID) || len(cmd.CommandID) < 16 || cmd.ControlRevision < 1 {
+		return ControlReceipt{}, fmt.Errorf("%w: 缺少有效的控制命令编号或修订", ErrInvalid)
 	}
-	return s.advance(ctx, id, &cmd)
+	if cmd.Input != "" && validateTaskInput(cmd.Input) != nil || cmd.Model != "" && validateModelID(cmd.Model) != nil ||
+		cmd.ThinkingLevel != "" && validateThinkingSpec(cmd.ThinkingLevel) != nil {
+		return ControlReceipt{}, fmt.Errorf("%w: 请核对任务指令、模型标识和思考等级", ErrInvalid)
+	}
+	if cmd.Action != "resume" || cmd.NodeID == "" {
+		if cmd.Input != "" || cmd.Model != "" || cmd.ThinkingLevel != "" || cmd.DecisionID != "" {
+			return ControlReceipt{}, fmt.Errorf("%w: 补充指令和模型配置仅适用于继续单个任务", ErrInvalid)
+		}
+	}
+	digest, err := digestOf(cmd)
+	if err != nil {
+		return ControlReceipt{}, err
+	}
+	receipt := ControlReceipt{CommandID: cmd.CommandID, RunID: id}
+	_, err = s.mutateRun(ctx, id, func(ctx context.Context, tx *sql.Tx, u *update) (bool, error) {
+		var old string
+		err := tx.QueryRowContext(ctx, `SELECT digest,accepted_at FROM flow_commands WHERE run_id=? AND command_id=?`, id, cmd.CommandID).
+			Scan(&old, &receipt.Accepted)
+		if err == nil {
+			if old != digest {
+				return false, fmt.Errorf("%w: 控制命令编号已用于其他操作", ErrConflict)
+			}
+			return false, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if u.CompletedAt != 0 || u.Execution.ControlRevision != cmd.ControlRevision {
+			return false, ErrConflict
+		}
+		if err := u.control(ctx, tx, cmd); err != nil {
+			return false, err
+		}
+		receipt.Accepted = u.now
+		_, err = tx.ExecContext(ctx, `INSERT INTO flow_commands(run_id,command_id,digest,accepted_at) VALUES (?,?,?,?)`, id, cmd.CommandID, digest, u.now)
+		return cmd.Action != "check", err
+	})
+	if err != nil {
+		return ControlReceipt{}, err
+	}
+	return receipt, nil
 }
 
 func pendingControl(intent string) string {
@@ -34,146 +86,180 @@ func pendingControl(intent string) string {
 	return "pausing"
 }
 
+func (e *Execution) actions(step *Step) []string {
+	out := []string{}
+	if step == nil {
+		if e.Control == "stop" {
+			return out
+		}
+		out = append(out, "stop")
+		if e.Control == "" || e.Control == "hold" {
+			out = append(out, "pause")
+		}
+		if e.Control != "" && !slices.ContainsFunc(e.Steps, func(s Step) bool {
+			return s.Status == "unknown" || s.Status == "pausing" || s.Status == "stopping"
+		}) {
+			out = append(out, "resume")
+		}
+		return out
+	}
+	if taskTerminal(step.Status) {
+		return out
+	}
+	if step.InFlight && step.SessionID != "" && (step.Phase == TurnQueued || step.Phase == TurnDelivered || step.Phase == TurnUnknown || step.ModelCheck) {
+		out = append(out, "check")
+	}
+	retryControl := step.InFlight && (step.Status == "unknown" || step.IntentRevision == 0) && !step.ModelCheck
+	if step.Intent != "stop" || retryControl {
+		out = append(out, "stop")
+	}
+	if e.Control != "stop" && step.Intent != "stop" && (step.Intent == "pause" && retryControl ||
+		(e.Control == "" && step.Intent == "" && (step.InFlight || step.Status == "pending" || step.Status == "retrying"))) {
+		out = append(out, "pause")
+	}
+	if e.Control == "" && !step.InFlight && !step.ModelCheck {
+		switch step.Status {
+		case "paused", "interrupted", RunStatusWaitingDecision, "retrying":
+			out = append(out, "resume")
+		}
+	}
+	return out
+}
+
+// 普通进展、说明文字与观察时间不参与控制资格，其他分支的进展不会使当前回答过期。
+type controlKey struct {
+	turn, status, intent, phase, decision             string
+	model, level, requested, requestedLevel           string
+	inFlight, groupPaused, modelCheck, requiresConfig bool
+	intentRevision                                    int64
+}
+
+func (s *Step) controlKey() controlKey {
+	return controlKey{s.Turn, s.Status, s.Intent, s.Phase, s.DecisionID, s.Model, s.ThinkingLevel, s.RequestedModel,
+		s.RequestedLevel, s.InFlight, s.GroupPaused, s.ModelCheck, s.RequiresConfig, s.IntentRevision}
+}
+
+func (e *Execution) refreshControls(before []controlKey, previous string, completed bool) {
+	if e.ControlRevision == 0 || e.Control != previous || completed {
+		e.ControlRevision++
+	}
+	e.Actions = []string{}
+	if !completed {
+		e.Actions = e.actions(nil)
+	}
+	for i := range e.Steps {
+		step := &e.Steps[i]
+		if before == nil || step.controlKey() != before[i] {
+			step.ControlRevision++
+		}
+		step.Actions = e.actions(step)
+		if completed {
+			step.Actions = []string{}
+		}
+	}
+}
+
 func (u *update) control(ctx context.Context, tx *sql.Tx, cmd Control) error {
-	plan := u.Execution
-	whole := cmd.NodeID == ""
-	previousControl := plan.Control
-	if !whole && plan.step(cmd.NodeID) == nil {
-		return ErrNotFound
-	}
-	if plan.Control == "stop" && cmd.Action != "check" && cmd.Action != "stop" {
-		return ErrConflict
-	}
-	switch cmd.Action {
-	case "pause", "stop":
-		if whole {
-			plan.Control = cmd.Action
+	e := u.Execution
+	if cmd.NodeID != "" {
+		step := e.step(cmd.NodeID)
+		if step == nil {
+			return ErrNotFound
 		}
-	case "resume":
-		if whole {
-			if previousControl == "" {
-				return ErrConflict
-			}
-			for _, step := range plan.Steps {
-				if step.Status == "unknown" || step.Status == "pausing" || step.Status == "stopping" {
-					return fmt.Errorf("%w: 请先确认所有在途控制的结果", ErrInvalid)
-				}
-			}
-			plan.Control = ""
-			if previousControl == "hold" {
-				// 重启后的确认只恢复调度，不代替用户继续已暂停或中断的单个任务。
-				return nil
-			}
-		} else if plan.Control != "" {
-			return fmt.Errorf("%w: 请先恢复整个编排", ErrInvalid)
-		}
-	case "check":
-		if whole {
-			return ErrInvalid
-		}
-	default:
-		return ErrInvalid
-	}
-	for i := range plan.Steps {
-		step := &plan.Steps[i]
-		if !whole && cmd.NodeID != step.NodeID {
-			continue
-		}
-		if step.Status == RunStatusCompleted || step.Status == RunStatusCancelled || step.Status == RunStatusFailed || step.Status == "blocked" {
-			if whole {
-				continue
-			}
+		if cmd.TaskRevision != step.ControlRevision || cmd.Turn != step.Turn || !slices.Contains(e.actions(step), cmd.Action) {
 			return ErrConflict
 		}
 		switch cmd.Action {
-		case "pause", "stop":
-			if (step.Intent == "stop" && cmd.Action == "pause") || (step.Intent == cmd.Action && (step.Status != "unknown" || whole && cmd.Action == "pause")) {
-				continue
+		case "check":
+			t, err := loadTurnTx(ctx, tx, step.Turn)
+			if err != nil {
+				return err
 			}
-			if whole && cmd.Action == "pause" {
-				if step.Status == "interrupted" || step.Status == RunStatusWaitingDecision {
-					continue
-				}
-				step.GroupPaused = true
+			if _, err := u.target(t); err != nil {
+				return err
 			}
-			step.Intent, step.RetryAt = cmd.Action, 0
-			switch step.Status {
-			case "running", "dispatching", "stopping", "pausing", "unknown":
-				if err := u.interrupt(ctx, tx, step); err != nil {
-					return err
-				}
-			default:
-				step.Status = "paused"
-				if cmd.Action == "stop" {
-					step.Status, step.Decision, step.Input, step.RequestedModel = RunStatusCancelled, nil, "", ""
-				}
-			}
+			return u.requestObservation(ctx, tx, t, step, true)
 		case "resume":
-			if whole && !step.GroupPaused {
-				continue
-			}
-			step.GroupPaused = false
-			if step.Status != "paused" && step.Status != "interrupted" && step.Status != "waiting_decision" && step.Status != "retrying" {
-				if whole {
-					continue
-				}
+			if cmd.DecisionID != step.DecisionID {
 				return ErrConflict
 			}
-			if step.Decision != nil && cmd.Input == "" {
-				if whole {
-					step.Intent, step.Status = "", "waiting_decision"
-					continue
-				}
+			if step.Decision != nil && strings.TrimSpace(cmd.Input) == "" {
 				return fmt.Errorf("%w: 请先回答待决策问题", ErrInvalid)
 			}
-			if cmd.Input != "" && !step.Sent {
+			if step.RequiresConfig && (cmd.Model == "" || cmd.ThinkingLevel == "") {
+				return fmt.Errorf("%w: 请明确选择本次派发的模型和思考等级", ErrInvalid)
+			}
+			if !step.Sent && cmd.Input != "" {
 				return fmt.Errorf("%w: 任务尚未下发，不能发送补充指令", ErrInvalid)
 			}
-			// 问题和回答保留到下一轮确认投递，未投递时仍须用户确认回答。
-			step.Status, step.Intent, step.RetryAt = "pending", "", 0
-			if !whole {
-				// 整体暂停再继续不改写尚在等待依赖的单任务指令。
-				step.RequestedModel, step.Input = cmd.Model, cmd.Input
-			}
-		case "check":
-			if step.Status != "unknown" && step.Status != "stopping" && step.Status != "pausing" && step.Status != "running" && step.Status != "dispatching" {
-				return ErrConflict
-			}
-			// 只有监督确实中断且没有控制意图时才重新挂起等待。重启对账中的准备锁仍只核对一次。
-			var reattach bool
-			if step.Status == "unknown" {
-				if err := tx.QueryRowContext(ctx, `SELECT phase='unknown' AND intent='' FROM flow_turns WHERE id=?`, step.Turn).Scan(&reattach); err != nil {
-					return err
+			step.RequestedModel, step.RequestedLevel, step.Input = cmd.Model, cmd.ThinkingLevel, cmd.Input
+			step.Status, step.Intent, step.GroupPaused, step.RetryAt = "pending", "", false, 0
+			return nil
+		default:
+			return u.freeze(ctx, tx, step, cmd.Action)
+		}
+	}
+	if cmd.TaskRevision != 0 || cmd.Turn != "" || !slices.Contains(e.actions(nil), cmd.Action) {
+		return ErrConflict
+	}
+	if cmd.Action == "resume" {
+		previous := e.Control
+		e.Control = ""
+		for i := range e.Steps {
+			step := &e.Steps[i]
+			if previous == "pause" && step.GroupPaused && step.Status == "paused" && !step.InFlight {
+				step.Intent, step.GroupPaused, step.Status = "", false, "pending"
+				switch {
+				case step.Decision != nil:
+					step.Status = RunStatusWaitingDecision
+				case step.RequiresConfig || step.Input != "":
+					step.Status = "interrupted"
 				}
 			}
-			u.operations = append(u.operations, operation{"observe", step.Client, TurnRequest{ID: step.Turn, Previous: step.MessageID, InspectOnly: !reattach}})
+		}
+		return nil
+	}
+	e.Control = cmd.Action
+	for i := range e.Steps {
+		step := &e.Steps[i]
+		if taskTerminal(step.Status) || step.Intent == "stop" || step.Intent == cmd.Action {
+			continue
+		}
+		if cmd.Action == "pause" {
+			if step.Status == "paused" || step.Status == "interrupted" || (step.Decision != nil && !step.InFlight) || step.ModelCheck {
+				continue
+			}
+			step.GroupPaused = true
+		}
+		if err := u.freeze(ctx, tx, step, cmd.Action); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (u *update) interrupt(ctx context.Context, tx *sql.Tx, step *Step) error {
-	// 未领取的轮次可以直接撤回。starting 可能正在切换模型，须等派发者交还会话再允许续接。
-	var phase string
-	err := tx.QueryRowContext(ctx, `UPDATE flow_turns SET intent=?,
-		dirty=CASE WHEN phase='reserved' THEN 1 ELSE dirty END,
-		phase=CASE WHEN phase='reserved' THEN 'unsent' ELSE phase END
-		WHERE id=? RETURNING phase`, step.Intent, step.Turn).Scan(&phase)
+func (u *update) freeze(ctx context.Context, tx *sql.Tx, step *Step, action string) error {
+	step.Intent, step.RetryAt, step.IntentRevision = action, 0, u.now
+	if !step.InFlight {
+		step.Status = "paused"
+		if action == "stop" {
+			step.Status, step.Decision, step.DecisionID, step.Input = RunStatusCancelled, nil, "", ""
+			step.GroupPaused = false
+		}
+		return nil
+	}
+	t, err := loadTurnTx(ctx, tx, step.Turn)
 	if err != nil {
 		return err
 	}
-	wasPausing := step.Status == "pausing"
-	step.Status = pendingControl(step.Intent)
-	if (phase == "running" || phase == "unknown") && !wasPausing {
-		// 新的中断尝试取代旧监督者的控制权；已确认的原生终态仍可由任何观察者登记。
-		if _, err := tx.ExecContext(ctx, `INSERT INTO flow_control_attempts(turn_id,revision) VALUES (?,?)
-			ON CONFLICT(turn_id) DO UPDATE SET revision=excluded.revision`, step.Turn, u.now); err != nil {
-			return err
-		}
-		u.operations = append(u.operations, operation{"interrupt", step.Client, TurnRequest{ID: step.Turn, Previous: step.MessageID}})
+	if t.Ended {
+		return ErrConflict
 	}
-	// sending 在收到入队确认时由监督脚本再次读取控制意图，避免取消发生在入队之前。
-	return nil
+	t.Intent = action
+	if t.Phase == TurnReserved {
+		t.Phase, t.Reason, t.ObserveAt = TurnUnsent, "控制请求在派发前到达，输入未发送", 0
+	}
+	return u.record(ctx, tx, t)
 }
 
 func (u *update) aggregate() {
@@ -204,7 +290,7 @@ func (u *update) aggregate() {
 		u.Status = "stopping"
 	case counts["pausing"] > 0:
 		u.Status = "pausing"
-	case u.Execution.Control == "hold" && counts["running"]+counts["dispatching"] > 0:
+	case u.Execution.Control == "hold" && counts[RunStatusRunning]+counts["dispatching"] > 0:
 		u.Status = RunStatusRunning
 	case u.Execution.Control != "":
 		u.Status = "paused"
@@ -212,7 +298,7 @@ func (u *update) aggregate() {
 		u.Status = RunStatusWaitingDecision
 	case counts["interrupted"] > 0:
 		u.Status = "interrupted"
-	case counts["running"]+counts["dispatching"] > 0:
+	case counts[RunStatusRunning]+counts["dispatching"] > 0:
 		u.Status = RunStatusRunning
 	case counts["retrying"] > 0:
 		u.Status = "retrying"

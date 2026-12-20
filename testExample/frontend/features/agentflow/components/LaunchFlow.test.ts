@@ -23,12 +23,36 @@ function result(id: string, graph: AgentFlowInput): AgentRunDetail {
       thinkingLevel: 'high',
       createdAt: 1,
       updatedAt: 1,
+      revision: 1,
+      taskCount: 1,
       eventCount: 0,
       graph,
       execution: {
+        controlRevision: 1,
+        actions: ['pause', 'stop'],
+        confirmedDigest: 'mock-digest',
+        plan: {
+          title: graph.name,
+          version: 1,
+          sessions: [
+            {
+              id: 's1',
+              kind: 'new',
+              client: 'example',
+              workspace: '/project',
+              model: 'example/chat',
+              thinkingLevel: 'high'
+            }
+          ],
+          tasks: [{ id: 'task', session: 's1', input: graph.nodes[1].content!, images: graph.nodes[1].images }]
+        },
+        sessions: [{ id: 's1', kind: 'new', client: 'example', workspace: '/project', scope: 'test' }],
         steps: [
           {
             nodeId: 'task',
+            session: 's1',
+            actions: ['pause', 'stop'],
+            controlRevision: 1,
             agent: 'agent',
             client: 'example',
             model: 'example/chat',

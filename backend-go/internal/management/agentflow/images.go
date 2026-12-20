@@ -17,7 +17,6 @@ import (
 const MaxImageBytes = 10 << 20
 
 var imageID = regexp.MustCompile(`^[a-f0-9]{64}\.(png|jpeg)$`)
-var imageHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func inspectImage(data []byte) (string, error) {
 	if len(data) > MaxImageBytes {
@@ -30,29 +29,28 @@ func inspectImage(data []byte) (string, error) {
 	return fmt.Sprintf("%x.%s", sha256.Sum256(data), format), nil
 }
 
-// 接入文件只按请求编号和摘要定位，不能由脚本传入任意本机路径。
-func (s *Store) importJoinImage(key, digest string) (string, error) {
-	root := filepath.Dir(s.assets)
-	name := ".join-" + key + "-" + digest
-	stat, err := os.Lstat(filepath.Join(root, name))
-	if err != nil {
-		return "", err
+// 原生首轮已执行。单张预览无法保存时只计入缺图，不触发重发。
+func (s *Store) nativePreviews(data [][]byte) ([]string, int) {
+	missing := max(0, len(data)-8)
+	var ids []string
+	seen := make(map[string]bool)
+	for _, raw := range data[:min(8, len(data))] {
+		id, err := inspectImage(raw)
+		if err != nil {
+			missing++
+			continue
+		}
+		if seen[id] {
+			continue
+		}
+		if _, err := s.PutImage(raw); err != nil {
+			missing++
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
 	}
-	if !stat.Mode().IsRegular() || stat.Size() > MaxImageBytes {
-		return "", ErrInvalid
-	}
-	file, err := os.OpenInRoot(root, name)
-	if err != nil {
-		return "", err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, MaxImageBytes+1))
-	if err := errors.Join(readErr, file.Close()); err != nil {
-		return "", err
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
-		return "", fmt.Errorf("%w: 接入图片内容已变化", ErrInvalid)
-	}
-	return s.PutImage(data)
+	return ids, missing
 }
 
 // PutImage 按内容寻址，历史运行只引用不可变附件，不覆盖用户的原始文件。
@@ -64,7 +62,6 @@ func (s *Store) PutImage(data []byte) (string, error) {
 	if err := os.MkdirAll(s.assets, 0700); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(s.assets, id)
 	file, err := os.CreateTemp(s.assets, ".upload-")
 	if err != nil {
 		return "", err
@@ -72,10 +69,23 @@ func (s *Store) PutImage(data []byte) (string, error) {
 	_, writeErr := file.Write(data)
 	err = errors.Join(writeErr, file.Close())
 	if err == nil {
-		err = os.Rename(file.Name(), dest)
+		// 只发布完整文件，不替换其他画布或运行已引用的原图。登记回滚也只清理临时名。
+		dest := filepath.Join(s.assets, id)
+		err = os.Link(file.Name(), dest)
+		if errors.Is(err, os.ErrExist) {
+			info, statErr := os.Lstat(dest)
+			switch {
+			case statErr != nil:
+				err = statErr
+			case !info.Mode().IsRegular():
+				err = fmt.Errorf("%w: 图片存储路径异常", ErrInvalid)
+			default:
+				_, err = s.Image(id)
+			}
+		}
 	}
-	if err != nil {
-		return "", errors.Join(err, os.Remove(file.Name()))
+	if err := errors.Join(err, os.Remove(file.Name())); err != nil {
+		return "", err
 	}
 	return id, nil
 }

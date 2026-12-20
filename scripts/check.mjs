@@ -131,7 +131,7 @@ runValidated('工作区 LF 校验', 'git', ['ls-files', '--eol', '-z'], '.', out
 // 登记范围与架构分层分开。前者限制新目录，后者检查包之间的导入。
 const directoryRegistry = {
   '.': '.githooks .github backend-go docs forest-assets frontend scripts testExample',
-  'backend-go/cmd': 'server stream_verify',
+  'backend-go/cmd': 'agentflow_archive server stream_verify',
   'backend-go/internal':
     'api clients dialogue infra insights management orchestration protocol proxycore safety storage',
   'backend-go/internal/api':

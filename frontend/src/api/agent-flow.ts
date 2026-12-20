@@ -3,11 +3,12 @@ import { readSSEStream } from '@/shared/utils/sse'
 import type {
   AgentCatalogStreamMessage,
   AgentControl,
+  AgentControlReceipt,
   AgentFlow,
   AgentFlowInput,
-  AgentRun,
   AgentRunDetail,
   AgentRunStreamMessage,
+  AgentRunSummary,
   InstalledAgent
 } from '@/types/agent-flow'
 
@@ -32,11 +33,8 @@ export const agentFlowApi = {
   launch: (id: string, flowId: string, graph: AgentFlowInput) =>
     apiJSON<AgentRunDetail>(`${BASE}/runs`, 'POST', { id, flowId, graph }),
 
-  control: (run: AgentRun, cmd: AgentControl) =>
-    apiJSON<AgentRun>(`${BASE}/runs/${encodeURIComponent(run.id)}/control`, 'POST', {
-      ...cmd,
-      revision: run.updatedAt
-    }),
+  control: (runId: string, cmd: AgentControl, signal?: AbortSignal) =>
+    apiJSON<AgentControlReceipt>(`${BASE}/runs/${encodeURIComponent(runId)}/control`, 'POST', cmd, { signal }),
 
   uploadImage: (file: File, signal: AbortSignal) =>
     apiRequest<{ id: string }>(`${BASE}/images`, {
@@ -60,7 +58,7 @@ export const agentFlowApi = {
     }),
 
   listRuns: (limit = 100, signal?: AbortSignal) =>
-    apiRequest<AgentRun[]>(`${BASE}/runs?limit=${encodeURIComponent(limit)}`, { signal }),
+    apiRequest<AgentRunSummary[]>(`${BASE}/runs?limit=${encodeURIComponent(limit)}`, { signal }),
 
   getRun: (runId: string, signal?: AbortSignal) =>
     apiRequest<AgentRunDetail>(`${BASE}/runs/${encodeURIComponent(runId)}`, { signal }),

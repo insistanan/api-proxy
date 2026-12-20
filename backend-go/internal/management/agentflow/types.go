@@ -19,8 +19,6 @@ const (
 	MaxFlowEdges = 1000
 	// MaxContentBytes 单个任务节点提示词最大字节数。
 	MaxContentBytes = 64 * 1024
-	// MaxEventTextBytes 单条事件文本最大字节数。
-	MaxEventTextBytes = 64 * 1024
 )
 
 // 节点实体类型：三类独立卡片逐个连线组成「结合」。
@@ -51,22 +49,18 @@ const (
 	RunSourceWeb   = "web"
 )
 
-// 统一驱动接口输出的 6 类标准事件类型（failed 与 cancelled 共享终态错误语义）。
+// 受管轮次的标准事件。
 const (
 	EventSessionReady   = "session_ready"
 	EventDeltaText      = "delta_text"
-	EventToolCall       = "tool_call"
 	EventDecisionNeeded = "decision_needed"
 	EventCompleted      = "completed"
 	EventFailed         = "failed"
 	EventCancelled      = "cancelled"
 )
 
-// 文本增量通道：正文或思考过程。
-const (
-	ChannelText     = "text"
-	ChannelThinking = "thinking"
-)
+// ChannelText 标记关键进展。
+const ChannelText = "text"
 
 var (
 	// ErrInvalid 表示输入参数不合法。
@@ -80,31 +74,166 @@ var (
 var nodeIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 // AgentDriver 定义网关编排内核面向各底层客户端的统一驱动接口。
-// 操作仅启动监督脚本，最终结果由持久化轮次交付。Observe 不得重新发送输入。
+// 驱动只负责创建会话、发送输入、观察目标轮次和请求中断，返回原生身份与事实，
+// 不直接写入业务数据库。技能准入由装配层单独注入，查询与中断不依赖技能副本。
 type AgentDriver interface {
 	ID() string
-	Accepts(script string) bool
-	Start(context.Context, TurnRequest) error
-	Resume(context.Context, TurnRequest) error
-	Cancel(context.Context, TurnRequest) error
-	Observe(context.Context, TurnRequest) error
+	// Scope 返回稳定的原生实例范围，用于跨运行会话占用键；不能使用会变化的进程号。
+	Scope() string
+	Create(context.Context, CreateSessionRequest) (SessionIdentity, error)
+	Send(context.Context, SendRequest) (SendReceipt, error)
+	Observe(context.Context, ObserveRequest) (ObserveResult, error)
+	Interrupt(context.Context, InterruptRequest) (InterruptResult, error)
 }
 
-// TurnRequest 只传递已持久化的执行身份；对话和参数不出现在命令行。
-type TurnRequest struct {
-	ID                  string   `json:"id"`
+// SkillGate 只检查当前客户端是否具备可派的已启用编排 Skill，不参与原生观察或中断。
+type SkillGate func(context.Context, string) error
+
+// DriverErrorKind 区分明确的入队前拒绝、已执行失败和结果未知。
+type DriverErrorKind string
+
+const (
+	DriverRejected DriverErrorKind = "rejected"
+	DriverFailed   DriverErrorKind = "failed"
+	DriverUnknown  DriverErrorKind = "unknown"
+)
+
+// DriverError 由驱动返回，明确原生操作处于哪个阶段及结果是否可信。
+type DriverError struct {
+	Kind   DriverErrorKind
+	Stage  string
+	Reason string
+}
+
+func (e *DriverError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Reason != "" {
+		return e.Reason
+	}
+	return "原生客户端操作失败"
+}
+
+func driverErrorKind(err error) DriverErrorKind {
+	var driverErr *DriverError
+	if errors.As(err, &driverErr) && driverErr.Kind != "" {
+		return driverErr.Kind
+	}
+	return DriverUnknown
+}
+
+// CreateSessionRequest 是创建新原生会话所需的最小参数。
+type CreateSessionRequest struct {
+	TurnID        string `json:"turnId"`
+	RunID         string `json:"runId"`
+	Title         string `json:"title"`
+	Client        string `json:"client"`
+	Workspace     string `json:"workspace"`
+	Model         string `json:"model"`
+	ThinkingLevel string `json:"thinkingLevel"`
+}
+
+// SessionIdentity 是原生客户端确认创建后的会话身份与实际初始配置。
+type SessionIdentity struct {
+	SessionID     string `json:"sessionId"`
+	Model         string `json:"model,omitempty"`
+	ThinkingLevel string `json:"thinkingLevel,omitempty"`
+}
+
+// SendRequest 携带一次发送的持久化身份、目标模型与本次任务输入。
+type SendRequest struct {
+	TurnID              string   `json:"turnId"`
+	RunID               string   `json:"runId"`
 	Title               string   `json:"title"`
+	Client              string   `json:"client"`
 	Workspace           string   `json:"workspace"`
-	SessionID           string   `json:"session"`
-	Previous            string   `json:"previous"` // 最近已投递的输入，用于续接或核对撤回边界；当前轮次的目标消息从运行库读取。
+	SessionID           string   `json:"sessionId"`
+	MessageID           string   `json:"messageId"`
+	PreviousMessageID   string   `json:"previousMessageId,omitempty"`
+	PreviousIdle        string   `json:"previousIdle,omitempty"`
 	Model               string   `json:"model"`
-	Thinking            string   `json:"thinking"`
+	ThinkingLevel       string   `json:"thinkingLevel"`
 	Prompt              string   `json:"prompt"`
-	Images              []string `json:"images"`
+	Images              []string `json:"images,omitempty"`
 	AllowModelChange    bool     `json:"allowModelChange"`
 	AllowThinkingChange bool     `json:"allowThinkingChange"`
-	InspectOnly         bool     `json:"inspectOnly"`
-	Revision            int64    `json:"revision"`
+}
+
+// SendReceipt 是原生发送接口的入队回执；它不等于已投递证据。
+type SendReceipt struct {
+	MessageID string `json:"messageId"`
+	Queued    bool   `json:"queued"`
+}
+
+// 原生观察状态。
+const (
+	ObserveConfig     = "config"
+	ObserveQueued     = "queued"
+	ObserveRunning    = "running"
+	ObservePending    = "pending"
+	ObserveEnded      = "ended"
+	ObserveNotFound   = "not_found"
+	ObserveSuperseded = "superseded"
+	ObserveUnknown    = "unknown"
+)
+
+// 原生结束结果。
+const (
+	OutcomeSucceeded   = "succeeded"
+	OutcomeFailed      = "failed"
+	OutcomeInterrupted = "interrupted"
+	OutcomeSuperseded  = "superseded"
+)
+
+// ObserveRequest 指定只读核对的目标轮次与已知边界。
+type ObserveRequest struct {
+	TurnID       string `json:"turnId"`
+	RunID        string `json:"runId"`
+	Client       string `json:"client"`
+	Workspace    string `json:"workspace"`
+	SessionID    string `json:"sessionId"`
+	MessageID    string `json:"messageId"`
+	PreviousIdle string `json:"previousIdle,omitempty"`
+	Delivered    bool   `json:"delivered,omitempty"`
+	InspectOnly  bool   `json:"inspectOnly,omitempty"`
+	ConfigOnly   bool   `json:"configOnly,omitempty"`
+}
+
+// ObserveResult 是一次只读核对观察到的原生事实。
+type ObserveResult struct {
+	State         string `json:"state"`
+	Delivered     bool   `json:"delivered,omitempty"`
+	EndOutcome    string `json:"endOutcome,omitempty"`
+	EndIdle       string `json:"endIdle,omitempty"`
+	Model         string `json:"model,omitempty"`
+	ThinkingLevel string `json:"thinkingLevel,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+// InterruptRequest 指定要撤回或中断的目标轮次和控制修订。
+type InterruptRequest struct {
+	TurnID       string `json:"turnId"`
+	RunID        string `json:"runId"`
+	Client       string `json:"client"`
+	Workspace    string `json:"workspace"`
+	SessionID    string `json:"sessionId"`
+	MessageID    string `json:"messageId"`
+	PreviousIdle string `json:"previousIdle,omitempty"`
+	Action       string `json:"action"`
+	Revision     int64  `json:"revision"`
+}
+
+// 中断回执状态。中断请求已受理仍需以观察到的原生结束标记为准。
+const (
+	InterruptRecalled     = "recalled"
+	InterruptInterrupted  = "interrupted"
+	InterruptAlreadyEnded = "already_ended"
+)
+
+// InterruptResult 是驱动处理中断请求后的原生回执。
+type InterruptResult struct {
+	Status string `json:"status"`
 }
 
 // AgentModelOption 表示客户端配置中可选的一个模型条目。
@@ -225,8 +354,11 @@ type Run struct {
 	Prompt        string     `json:"prompt,omitempty"`
 	SessionID     string     `json:"sessionId,omitempty"`
 	Summary       string     `json:"summary,omitempty"`
-	Graph         FlowInput  `json:"graph"`
+	Graph         *FlowInput `json:"graph,omitempty"`
 	Execution     *Execution `json:"execution,omitempty"`
+	Revision      int64      `json:"revision"`
+	TaskCount     int        `json:"taskCount,omitempty"`
+	DoneCount     int        `json:"doneCount,omitempty"`
 	EventCount    int        `json:"eventCount"`
 	CreatedAt     int64      `json:"createdAt"`
 	UpdatedAt     int64      `json:"updatedAt"`
@@ -239,7 +371,7 @@ type RunDetail struct {
 	Events []RunEvent `json:"events"`
 }
 
-// CreateRunInput 是 Skill 或外部入口创建单智能体运行时的请求体。
+// CreateRunInput 描述画布启动或原生接入时的运行快照。
 type CreateRunInput struct {
 	FlowID        string     `json:"flowId,omitempty"`
 	Title         string     `json:"title"`
@@ -264,15 +396,6 @@ type AppendEventInput struct {
 	SessionID  string           `json:"sessionId,omitempty"`
 	Decision   *DecisionPayload `json:"decision,omitempty"`
 	Usage      *UsageInfo       `json:"usage,omitempty"`
-}
-
-// StreamMessage 是通过 SSE 推送给管理台的统一封装。
-type StreamMessage struct {
-	Kind   string     `json:"kind"`
-	Run    *Run       `json:"run,omitempty"`
-	Event  *RunEvent  `json:"event,omitempty"`
-	Events []RunEvent `json:"events,omitempty"`
-	RunID  string     `json:"runId,omitempty"`
 }
 
 func (input *FlowInput) validate() error {
@@ -368,71 +491,4 @@ func validateNode(n *FlowNode, index int) error {
 		n.ThinkingLevel = DefaultThinkingLevel
 	}
 	return nil
-}
-
-func validateEventType(kind string) bool {
-	switch kind {
-	case EventSessionReady,
-		EventDeltaText,
-		EventToolCall,
-		EventDecisionNeeded,
-		EventCompleted,
-		EventFailed,
-		EventCancelled:
-		return true
-	default:
-		return false
-	}
-}
-
-func buildSingleAgentGraph(title, client, model, thinking, workspace, prompt string) FlowInput {
-	wsLabel := strings.TrimSpace(workspace)
-	if wsLabel == "" {
-		wsLabel = "当前工作区"
-	}
-	taskTitle := strings.TrimSpace(title)
-	if taskTitle == "" {
-		taskTitle = "单智能体对话任务"
-	}
-	return FlowInput{
-		Name: taskTitle,
-		Nodes: []FlowNode{
-			{
-				ID:            "workspace-1",
-				Kind:          NodeKindWorkspace,
-				X:             40,
-				Y:             120,
-				Width:         260,
-				Height:        136,
-				Title:         "工作区",
-				WorkspacePath: wsLabel,
-			},
-			{
-				ID:            "agent-1",
-				Kind:          NodeKindAgent,
-				X:             360,
-				Y:             104,
-				Width:         280,
-				Height:        184,
-				Title:         "智能体",
-				AgentID:       strings.TrimSpace(client),
-				Model:         strings.TrimSpace(model),
-				ThinkingLevel: thinking,
-			},
-			{
-				ID:      "task-1",
-				Kind:    NodeKindTask,
-				X:       700,
-				Y:       96,
-				Width:   320,
-				Height:  200,
-				Title:   taskTitle,
-				Content: prompt,
-			},
-		},
-		Edges: []FlowEdge{
-			{ID: "workspace-1:agent-1", Source: "workspace-1", Target: "agent-1", Kind: EdgeKindBind},
-			{ID: "agent-1:task-1", Source: "agent-1", Target: "task-1", Kind: EdgeKindBind},
-		},
-	}
 }

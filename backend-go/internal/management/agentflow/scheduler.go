@@ -15,24 +15,30 @@ import (
 )
 
 type operation struct {
-	action  string
-	client  string
-	request TurnRequest
+	action, runID, turnID string
+	observe               *ObserveRequest
+	interrupt             *InterruptRequest
+	lease                 int64
 }
 
 type update struct {
 	Run
+	store      *Store
 	events     []RunEvent
 	operations []operation
 	now        int64
+	inspect    bool
 }
 
 type scheduler struct {
 	ctx     context.Context
 	ready   atomic.Bool
+	wake    chan struct{}
 	mu      sync.Mutex
 	workers sync.WaitGroup
 }
+
+var errStaleTurn = errors.New("轮次状态已变化")
 
 func (q *scheduler) available() error {
 	if q == nil || !q.ready.Load() || q.ctx.Err() != nil {
@@ -41,24 +47,32 @@ func (q *scheduler) available() error {
 	return nil
 }
 
-// StartScheduler 统一唤醒到期任务和发生变更的轮次，不逐个轮询客户端。
-func (s *Store) StartScheduler(resolve DriverResolver) func() error {
-	s.resolve = resolve
-	ctx, stop := context.WithCancel(context.Background())
-	q := &scheduler{ctx: ctx}
-	s.scheduler = q
+// 内存通知可以合并；到期任务与未处理的首次唤醒均已落库。
+func (q *scheduler) notify() {
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+// StartScheduler 在收到停机信号时立即停止准入和派发，不等 HTTP 长连接排空。
+func (s *Store) StartScheduler(parent context.Context, resolve DriverResolver, gate SkillGate) func() error {
+	ctx, stop := context.WithCancel(parent)
+	q := &scheduler{ctx: ctx, wake: make(chan struct{}, 1)}
+	s.resolve, s.gate, s.scheduler = resolve, gate, q
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(2 * time.Second)
+		ticker := time.NewTicker(observePollInterval)
 		defer ticker.Stop()
 		for {
-			if err := s.tick(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			if err := s.tick(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("[AgentFlow-Scheduler] 调度失败: %v", err)
 			}
 			select {
 			case <-ctx.Done():
 				return
+			case <-q.wake:
 			case <-ticker.C:
 			}
 		}
@@ -73,8 +87,10 @@ func (s *Store) StartScheduler(resolve DriverResolver) func() error {
 	}
 }
 
-// 负值只表示旧运行尚未对账。对账与清除此标记在同一事务，失败只重试该运行。
 const recoveryWake = -1
+
+// ErrRecovering 表示网关尚未完成原生轮次对账，离线反馈必须保留到下一次消费。
+var ErrRecovering = fmt.Errorf("%w: 正在核对原生会话，请稍后再操作", ErrConflict)
 
 func (s *Store) tick(ctx context.Context) error {
 	if !s.scheduler.ready.Load() {
@@ -84,12 +100,13 @@ func (s *Store) tick(ctx context.Context) error {
 		}
 		s.scheduler.ready.Store(true)
 	}
+	now := time.Now().UnixMilli()
 	ids, err := sqlitedb.QueryValues(ctx, s.db, func(row sqlitedb.Scanner) (string, error) {
 		var id string
 		err := row.Scan(&id)
 		return id, err
-	}, `SELECT run_id FROM flow_jobs WHERE wake_at>0 AND wake_at<=? OR wake_at=?
-		UNION SELECT run_id FROM flow_turns WHERE dirty=1`, time.Now().UnixMilli(), recoveryWake)
+	}, `SELECT run_id FROM flow_jobs WHERE (wake_at>0 AND wake_at<=?) OR wake_at=?
+		UNION SELECT run_id FROM flow_turns WHERE observe_at>0 AND observe_at<=?`, now, recoveryWake, now)
 	if err != nil {
 		return err
 	}
@@ -97,79 +114,102 @@ func (s *Store) tick(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, err := s.advance(ctx, id, nil); err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrConflict) {
+		if _, err := s.mutateRun(ctx, id, nil); err != nil && !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
 			log.Printf("[AgentFlow-Advance] 推进运行失败: %v", err)
 		}
 	}
-	return s.acceptJoins(ctx)
+	return nil
+}
+
+func loadRunTx(ctx context.Context, tx *sql.Tx, id string) (Run, error) {
+	return scanRun(tx.QueryRowContext(ctx, `SELECT id,flow_id,title,source,status,client,model,thinking_level,
+		workspace,prompt,session_id,summary,graph,event_count,created_at,updated_at,completed_at,
+		coalesce(j.revision,1),coalesce(j.task_count,0),coalesce(j.done_count,0)
+		FROM agent_flow_runs r LEFT JOIN flow_jobs j ON j.run_id=r.id WHERE r.id=?`, id))
 }
 
 func loadExecution(ctx context.Context, tx *sql.Tx, id string) (*Execution, error) {
-	var state string
+	var state []byte
 	if err := tx.QueryRowContext(ctx, "SELECT state FROM flow_jobs WHERE run_id=?", id).Scan(&state); err != nil {
 		return nil, err
 	}
 	var execution Execution
-	if err := json.Unmarshal([]byte(state), &execution); err != nil {
+	if err := json.Unmarshal(state, &execution); err != nil {
+		return nil, err
+	}
+	if err := execution.index(); err != nil {
 		return nil, err
 	}
 	return &execution, nil
 }
 
-func (s *Store) advance(ctx context.Context, id string, command *Control) (Run, error) {
+type mutation func(context.Context, *sql.Tx, *update) (bool, error)
+
+// 同一笔提交只发布一条详情增量。观察续约、重复命令不改变视图修订。
+func (s *Store) mutateRun(ctx context.Context, id string, change mutation) (Run, error) {
 	var u update
+	var baseline viewBaseline
+	var publish bool
 	err := sqlitedb.WithWriteTx(ctx, s.db, "AgentFlow", func(tx *sql.Tx) error {
-		// 先取得写事务，再读状态，防止控制、Skill 交付与调度并发派发同一任务。
-		var previousWake int64
-		if err := tx.QueryRowContext(ctx, "UPDATE flow_jobs SET wake_at=wake_at WHERE run_id=? RETURNING wake_at", id).Scan(&previousWake); err != nil {
+		var wake int64
+		if err := tx.QueryRowContext(ctx, "UPDATE flow_jobs SET wake_at=wake_at WHERE run_id=? RETURNING wake_at", id).Scan(&wake); err != nil {
 			return err
 		}
-		recovering := previousWake == recoveryWake
-		if recovering && command != nil {
-			return fmt.Errorf("%w: 正在核对原生会话，请稍后再操作", ErrConflict)
+		if wake == recoveryWake && change != nil {
+			return ErrRecovering
 		}
-		run, err := scanRun(tx.QueryRowContext(ctx, `SELECT id,flow_id,title,source,status,client,model,thinking_level,
-			workspace,prompt,session_id,summary,graph,event_count,created_at,updated_at,completed_at FROM agent_flow_runs WHERE id=?`, id))
+		run, err := loadRunTx(ctx, tx, id)
 		if err != nil {
 			return err
-		}
-		if run.CompletedAt != 0 {
-			return ErrConflict
 		}
 		run.Execution, err = loadExecution(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		u.Run, u.now = run, max(time.Now().UnixMilli(), run.UpdatedAt+1)
-		if recovering && u.Execution.Control == "" {
-			u.Execution.Control = "hold"
-			for i := range u.Execution.Steps {
-				step := &u.Execution.Steps[i]
-				if step.Status == "retrying" {
-					step.Status, step.RetryAt = "interrupted", 0
-				}
-			}
-		}
-		if command != nil && command.Revision != run.UpdatedAt {
-			return ErrConflict
-		}
-		if command != nil && command.Action == "check" {
-			// 核对不消费待处理的信号，也不提前触发到期重试或下游派发。
-			u.now = run.UpdatedAt
-			return u.control(ctx, tx, *command)
-		}
-		if err := u.sync(ctx, tx, recovering); err != nil {
-			return err
-		}
-		if command != nil {
-			if err := u.control(ctx, tx, *command); err != nil {
+		u = update{Run: run, store: s, now: max(time.Now().UnixMilli(), run.UpdatedAt+1)}
+		previous := run.Execution.Control
+		baseline = captureView(run.Execution)
+		if change != nil {
+			changed, err := change(ctx, tx, &u)
+			if err != nil || !changed {
 				return err
 			}
+			if run.CompletedAt != 0 {
+				return ErrConflict
+			}
+			publish = true
+		} else if run.CompletedAt != 0 {
+			return nil
 		}
-		wake, err := u.schedule(ctx, tx, s.assets)
-		if err != nil {
+		if wake == recoveryWake {
+			if err := u.recover(ctx, tx); err != nil {
+				return err
+			}
+			publish = true
+		}
+		if u.inspect {
+			wake = u.now
+		} else {
+			next, changed, err := u.schedule(ctx, tx)
+			if err != nil {
+				return err
+			}
+			wake, publish = next, publish || changed
+		}
+		if !publish {
+			_, err := tx.ExecContext(ctx, "UPDATE flow_jobs SET wake_at=? WHERE run_id=?", wake, id)
 			return err
 		}
+		u.aggregate()
+		before := make([]controlKey, len(baseline.steps))
+		u.DoneCount = 0
+		for i := range baseline.steps {
+			before[i] = baseline.steps[i].controlKey()
+			if u.Execution.Steps[i].Status == RunStatusCompleted {
+				u.DoneCount++
+			}
+		}
+		u.Execution.refreshControls(before, previous, u.CompletedAt != 0)
 		return u.save(ctx, tx, wake)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -178,30 +218,49 @@ func (s *Store) advance(ctx context.Context, id string, command *Control) (Run, 
 	if err != nil {
 		return Run{}, err
 	}
+	if publish {
+		s.broker.upsert(u.Run)
+		s.broker.runs.publish(id, u.delta(baseline))
+		if u.inspect && u.CompletedAt == 0 {
+			s.scheduler.notify()
+		}
+	}
 	for _, op := range u.operations {
-		op.request.Revision = u.now
 		s.dispatch(op)
-	}
-	if command != nil && command.Action == "check" {
-		return u.Run, nil
-	}
-	s.broker.publishCatalog(StreamMessage{Kind: "run_upsert", Run: &u.Run})
-	if len(u.events) == 0 {
-		s.broker.publishRun(id, StreamMessage{Kind: "state", Run: &u.Run})
-	}
-	for i := range u.events {
-		s.broker.publishRun(id, StreamMessage{Kind: "event", Run: &u.Run, Event: &u.events[i]})
 	}
 	return u.Run, nil
 }
 
+type turnChange func(*update, *turnRecord, *Step) (bool, error)
+
+func (s *Store) mutateTurn(ctx context.Context, runID, turnID string, change turnChange) (Run, error) {
+	return s.mutateRun(ctx, runID, func(ctx context.Context, tx *sql.Tx, u *update) (bool, error) {
+		t, err := loadTurnTx(ctx, tx, turnID)
+		if err != nil {
+			return false, err
+		}
+		step, err := u.target(t)
+		if err != nil {
+			return false, err
+		}
+		changed, err := change(u, t, step)
+		if err != nil || !changed {
+			return false, err
+		}
+		return true, u.record(ctx, tx, t)
+	})
+}
+
 func (u *update) save(ctx context.Context, tx *sql.Tx, wake int64) error {
-	u.aggregate()
+	if u.CompletedAt != 0 {
+		wake = 0
+	}
 	state, err := json.Marshal(u.Execution)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE flow_jobs SET state=?,wake_at=? WHERE run_id=?", string(state), wake, u.ID); err != nil {
+	if err := tx.QueryRowContext(ctx, `UPDATE flow_jobs SET state=?,wake_at=?,revision=revision+1,done_count=?
+		WHERE run_id=? RETURNING revision`, string(state), wake, u.DoneCount, u.ID).Scan(&u.Revision); err != nil {
 		return err
 	}
 	u.UpdatedAt = u.now
@@ -221,36 +280,19 @@ func (s *Store) dispatch(op operation) {
 	q.workers.Add(1)
 	go func() {
 		defer q.workers.Done()
-		ctx := q.ctx
-		d, err := s.resolve(ctx, op.client)
-		if err == nil {
-			switch op.action {
-			case "start":
-				err = d.Start(ctx, op.request)
-			case "resume":
-				err = d.Resume(ctx, op.request)
-			case "observe":
-				err = d.Observe(ctx, op.request)
-			case "interrupt":
-				err = d.Cancel(ctx, op.request)
-			default:
-				err = fmt.Errorf("未知调度操作: %s", op.action)
-			}
+		var err error
+		switch op.action {
+		case "prepare":
+			err = s.prepareTurn(q.ctx, op)
+		case "observe":
+			err = s.observeTurn(q.ctx, op)
+		case "interrupt":
+			err = s.interruptTurn(q.ctx, op)
+		default:
+			err = fmt.Errorf("未知调度操作: %s", op.action)
 		}
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		log.Printf("[AgentFlow-Driver] 执行操作失败: %v", err)
-		// 核对准备阶段失败时只更新原因；无法启动观察者不代表原派发者已交还会话。
-		isDispatch := op.action == "start" || op.action == "resume"
-		_, writeErr := s.db.ExecContext(ctx, `UPDATE flow_turns SET phase=CASE
-			WHEN phase='starting' AND NOT ? THEN phase WHEN phase IN ('reserved','starting') THEN 'unsent' ELSE 'unknown' END,
-			reason=?, dirty=1 WHERE id=? AND (phase IN ('running','unknown') OR (phase='sending' AND NOT ?) OR
-			(phase IN ('reserved','starting') AND ?) OR (phase='starting' AND intent<>'' AND ?)) AND NOT EXISTS
-			(SELECT 1 FROM flow_control_attempts WHERE turn_id=flow_turns.id AND revision>?)`,
-			isDispatch, err.Error(), op.request.ID, op.request.InspectOnly, isDispatch, op.action == "observe", op.request.Revision)
-		if writeErr != nil {
-			log.Printf("[AgentFlow-Driver] 保存操作失败状态失败: %v", writeErr)
+		if err != nil && q.ctx.Err() == nil && !errors.Is(err, errStaleTurn) && !errors.Is(err, ErrNotFound) {
+			log.Printf("[AgentFlow-Driver] %s 操作未结算: %v", op.action, err)
 		}
 	}()
 }

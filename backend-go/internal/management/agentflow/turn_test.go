@@ -1,180 +1,175 @@
 package agentflow
 
 import (
+	"crypto/rand"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 )
 
 func TestResume_UnsentModelChangeKeepsDecisionAndLastDeliveredModel(t *testing.T) {
 	f := newFlowFixture(t)
-	run := f.advanceRun(t, f.launch(t), "", "")
-	first := f.expectCall(t, "start")
-	f.notify(t, first.ID, "succeeded", EventDecisionNeeded, `{"question":"选择哪个方案？"}`)
-	run = f.advanceRun(t, run, "", "")
-	if run.Status != RunStatusWaitingDecision {
-		t.Fatal("没有进入等待决策")
+	run := f.start(t)
+	first := f.driver.sends[0]
+	run = f.report(t, run, "task-1", FeedbackDecision, "选择哪个方案？")
+	run = f.end(t, run, "task-1", OutcomeSucceeded)
+	cmd := command(run, "resume", "task-1")
+	cmd.Input, cmd.Model = "方案一", "provider/manual"
+	f.driver.onSend = func(SendRequest) (SendReceipt, error) {
+		return SendReceipt{}, &DriverError{Kind: DriverRejected, Reason: "已切模但未入队"}
 	}
-	cmd := Control{Revision: run.UpdatedAt, Action: "resume", NodeID: "task-1", Model: "provider/manual", Input: "用方案 A"}
-	run, err := f.Control(t.Context(), run.ID, cmd)
-	if err != nil {
-		t.Fatal(err)
+	run = f.submit(t, run, cmd)
+	f.counts(t, 1, 2, 0)
+	step := run.Execution.Steps[0]
+	if !step.ModelCheck || !step.InFlight || step.Sent == false || step.Model != first.Model || step.RequestedModel != "" || step.MessageID != first.MessageID ||
+		step.DecisionID != cmd.DecisionID || step.Input != cmd.Input || !f.driver.sends[1].AllowModelChange {
+		t.Fatalf("尚未投递的换模覆盖了已确认记录或回答：%+v", step)
 	}
-	attempt := f.expectCall(t, "resume")
-	step := run.Execution.step(cmd.NodeID)
-	if step.Model != first.Model || step.RequestedModel != cmd.Model || attempt.Model != cmd.Model || !attempt.AllowModelChange || attempt.Prompt != cmd.Input {
-		t.Fatalf("待投递的换模请求不正确：%+v, %+v", step, attempt)
+	run = f.observe(t, run, "task-1", ObserveResult{State: ObserveConfig, Model: cmd.Model, ThinkingLevel: first.ThinkingLevel})
+	if !run.Execution.Steps[0].RequiresConfig || run.Execution.Steps[0].ModelCheck {
+		t.Fatal("配置漂移时应要求明确目标")
 	}
-	f.notify(t, attempt.ID, "unsent", "", "")
-	run = f.advanceRun(t, run, "", "")
-	step = run.Execution.step(cmd.NodeID)
-	if step.RequestedModel != "" || step.Model != first.Model || step.MessageID != "message-"+first.ID || step.Input != cmd.Input || step.Decision == nil {
-		t.Fatalf("未投递却覆盖了原轮次或丢失了回答：%+v", step)
-	}
-	cmd.Revision, cmd.Model, cmd.Input = run.UpdatedAt, "", ""
+	cmd = command(run, "resume", "task-1")
+	cmd.Input = "方案二"
 	if _, err := f.Control(t.Context(), run.ID, cmd); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("没有回答也能继续：%v", err)
+		t.Fatalf("自动沿用了未获授权的原生变更：%v", err)
 	}
-	cmd.Input = "改用方案 B"
-	run, err = f.Control(t.Context(), run.ID, cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	confirmed := f.expectCall(t, "resume")
-	if confirmed.AllowModelChange || confirmed.Model != first.Model || confirmed.Previous != "message-"+first.ID || confirmed.Prompt != cmd.Input {
-		t.Fatalf("换模授权被继承：%+v", confirmed)
-	}
-	f.notify(t, confirmed.ID, "running", "", "")
-	run = f.advanceRun(t, run, "", "")
-	if got := run.Execution.step(cmd.NodeID); got.Decision != nil || got.Input != "" {
-		t.Fatalf("确认投递后仍在等待旧回答：%+v", got)
+	cmd.Model, cmd.ThinkingLevel = first.Model, first.ThinkingLevel
+	f.driver.onSend = nil
+	run = f.submit(t, run, cmd)
+	f.counts(t, 1, 3, 0)
+	answer := f.driver.sends[2]
+	if answer.Prompt != cmd.Input || answer.PreviousMessageID != first.MessageID || !answer.AllowModelChange || answer.Model != first.Model ||
+		run.Execution.Steps[0].Decision != nil || run.Execution.Steps[0].DecisionID != "" || run.Execution.Steps[0].Input != "" {
+		t.Fatalf("回答未正确投递或消费：%+v", answer)
 	}
 }
 
-func TestResume_ManualModelRemainsSelectedForRetryAndHandoff(t *testing.T) {
-	f := newFlowFixture(t)
-	g := &f.input.Graph
-	g.Nodes[1].Model = "provider/initial"
-	g.Nodes[2].RetryLimit, g.Nodes[2].RetrySeconds = 1, 10
-	g.Nodes = append(g.Nodes, FlowNode{ID: "next", Kind: NodeKindTask, Content: "第二步"})
-	g.Edges = append(g.Edges, FlowEdge{Source: "agent-1", Target: "next", Kind: EdgeKindBind})
-	run := f.advanceRun(t, f.launch(t), "", "")
-	first := f.expectCall(t, "start")
-	f.notify(t, first.ID, "interrupted", "", "")
-	run = f.advanceRun(t, run, "", "")
-	cmd := Control{Revision: run.UpdatedAt, Action: "resume", NodeID: "task-1", Model: "provider/manual"}
-	run, err := f.Control(t.Context(), run.ID, cmd)
-	if err != nil {
+func (f *flowFixture) due(t *testing.T, run Run) {
+	t.Helper()
+	if _, err := f.db.ExecContext(t.Context(), `UPDATE flow_jobs SET wake_at=1,state=json_set(state,'$.steps[0].retryAt',1) WHERE run_id=?`, run.ID); err != nil {
 		t.Fatal(err)
-	}
-	manual := f.expectCall(t, "resume")
-	if first.Model != "provider/initial" || !manual.AllowModelChange || manual.Model != cmd.Model {
-		t.Fatalf("未采用用户指定模型：%+v", manual)
-	}
-	f.notify(t, manual.ID, "failed", "", "")
-	run = f.advanceRun(t, run, "", "")
-	if _, err := f.db.ExecContext(t.Context(), `UPDATE flow_jobs SET state=json_set(state,'$.steps[0].retryAt',1) WHERE run_id=?`, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	run = f.advanceRun(t, run, "", "")
-	retry := f.expectCall(t, "resume")
-	f.notify(t, retry.ID, "succeeded", EventCompleted, "已处理")
-	f.advanceRun(t, run, "", "")
-	next := f.expectCall(t, "resume")
-	for _, got := range []TurnRequest{retry, next} {
-		if got.Model != cmd.Model || got.AllowModelChange || got.SessionID != manual.SessionID {
-			t.Fatalf("自动继续或接力切回了初始模型：%+v", got)
-		}
-	}
-	f.expectCall(t, "")
-}
-
-func TestSchedule_NativeInterruptionAfterDeliveryBlocksHandoff(t *testing.T) {
-	for _, phase := range []string{"interrupted", "superseded", "failed"} {
-		t.Run(phase, func(t *testing.T) {
-			f := newFlowFixture(t)
-			graph := &f.input.Graph
-			graph.Nodes = append(graph.Nodes, FlowNode{ID: "task-2", Kind: NodeKindTask, Content: "复核", Model: "example/review"})
-			graph.Edges = append(graph.Edges, FlowEdge{Source: "agent-1", Target: "task-2", Kind: EdgeKindBind},
-				FlowEdge{Source: "task-1", Target: "task-2", Kind: EdgeKindFlow})
-			run := f.advanceRun(t, f.launch(t), "", "")
-			first := f.expectCall(t, "start")
-			f.notify(t, first.ID, phase, EventCompleted, "待确认的交付")
-			run = f.advanceRun(t, run, "", "")
-			if step := run.Execution.step("task-1"); step.Status != "interrupted" || step.Delivery != "待确认的交付" {
-				t.Fatalf("原生异常结束后未保留交付供核对：%+v", step)
-			}
-			f.expectCall(t, "")
-		})
 	}
 }
 
 func TestRetry_RequiresConfirmedEndAndNeverChangesModel(t *testing.T) {
-	for _, tc := range []struct{ phase, status string }{
-		{"unknown", "unknown"}, {"interrupted", "interrupted"}, {"superseded", "interrupted"},
-		{"unsent", "interrupted"}, {"succeeded", "retrying"}, {"failed", "retrying"},
-	} {
-		t.Run(tc.phase, func(t *testing.T) {
+	for _, outcome := range []string{OutcomeSucceeded, OutcomeFailed, OutcomeInterrupted, OutcomeSuperseded} {
+		t.Run(outcome, func(t *testing.T) {
 			f := newFlowFixture(t)
 			f.input.Graph.Nodes[2].RetryLimit, f.input.Graph.Nodes[2].RetrySeconds = 1, 10
-			run := f.advanceRun(t, f.launch(t), "", "")
-			first := f.expectCall(t, "start")
-			f.notify(t, first.ID, tc.phase, "", "")
-			run = f.advanceRun(t, run, "", "")
-			step := run.Execution.step("task-1")
-			if step.Status != tc.status {
-				t.Fatalf("得到 %s，希望 %s", step.Status, tc.status)
-			}
-			f.expectCall(t, "")
-			if tc.status != "retrying" {
-				if step.RetryAt != 0 {
-					t.Fatal("未核实或人工中断的轮次不应预约自动继续")
+			run := f.start(t)
+			run = f.end(t, run, "task-1", OutcomeInterrupted)
+			cmd := command(run, "resume", "task-1")
+			cmd.Model, cmd.ThinkingLevel = "provider/manual", "medium"
+			run = f.submit(t, run, cmd)
+			run = f.end(t, run, "task-1", outcome)
+			step := run.Execution.Steps[0]
+			if outcome == OutcomeInterrupted || outcome == OutcomeSuperseded {
+				if step.Status != "interrupted" || step.RetryAt != 0 {
+					t.Fatalf("人工干预后仍预约自动继续：%+v", step)
 				}
 				return
 			}
-			if step.RetryAt != run.UpdatedAt+10000 {
-				t.Fatal("自动继续间隔不符")
+			if step.Status != "retrying" || step.RetryAt != run.UpdatedAt+10000 {
+				t.Fatalf("自动继续期限不符：%+v", step)
 			}
-			if _, err := f.db.ExecContext(t.Context(), `UPDATE flow_jobs SET state=json_set(state,'$.steps[0].retryAt',1) WHERE run_id=?`, run.ID); err != nil {
-				t.Fatal(err)
+			f.due(t, run)
+			run = f.advance(t, run.ID)
+			f.counts(t, 1, 3, 0)
+			manual, retry := f.driver.sends[1], f.driver.sends[2]
+			if retry.SessionID != manual.SessionID || retry.PreviousMessageID != manual.MessageID || retry.Model != cmd.Model || retry.ThinkingLevel != cmd.ThinkingLevel ||
+				retry.Prompt != "继续" || retry.AllowModelChange || retry.AllowThinkingChange {
+				t.Fatalf("自动继续错误地切换模型、档位或会话：%+v", retry)
 			}
-			run = f.advanceRun(t, run, "", "")
-			retry := f.expectCall(t, "resume")
-			if retry.AllowModelChange || retry.AllowThinkingChange || retry.Model != first.Model || retry.Thinking != first.Thinking || retry.SessionID != "session-a" || retry.Prompt != "继续" {
-				t.Fatalf("自动继续改变了模型、会话或输入：%+v", retry)
-			}
-			f.notify(t, retry.ID, "failed", "", "")
-			run = f.advanceRun(t, run, "", "")
-			if run.Status != "interrupted" || run.Execution.step("task-1").Retries != 1 {
+			run = f.end(t, run, "task-1", OutcomeFailed)
+			if run.Status != "interrupted" || run.Execution.Steps[0].Retries != 1 {
 				t.Fatal("没有遵守自动继续上限")
 			}
-			f.expectCall(t, "")
 		})
 	}
 }
 
-func TestStop_BlocksDependentsNotIndependentWork(t *testing.T) {
+func TestRetry_ManualAndDueWakeReserveOnce(t *testing.T) {
 	f := newFlowFixture(t)
-	g := &f.input.Graph
-	for _, id := range []string{"dependent", "independent"} {
-		g.Nodes = append(g.Nodes, FlowNode{ID: id, Kind: NodeKindTask, Content: id})
-		g.Edges = append(g.Edges, FlowEdge{Source: "agent-1", Target: id, Kind: EdgeKindBind})
+	f.input.Graph.Nodes[2].RetryLimit, f.input.Graph.Nodes[2].RetrySeconds = 5, 3600
+	run := f.end(t, f.start(t), "task-1", OutcomeSucceeded)
+	cmd := command(run, "resume", "task-1")
+	f.due(t, run)
+	var wg sync.WaitGroup
+	var manual, automatic error
+	wg.Go(func() { _, manual = f.Control(t.Context(), run.ID, cmd) })
+	wg.Go(func() { _, automatic = f.mutateRun(t.Context(), run.ID, nil) })
+	wg.Wait()
+	if automatic != nil || (manual != nil && !errors.Is(manual, ErrConflict)) {
+		t.Fatalf("并发继续异常：%v，%v", manual, automatic)
 	}
-	g.Edges = append(g.Edges, FlowEdge{Source: "task-1", Target: "dependent", Kind: EdgeKindFlow})
-	run := f.advanceRun(t, f.launch(t), "", "")
-	first := f.expectCall(t, "start")
-	f.expectCall(t, "")
-	f.notify(t, first.ID, "sending", "", "")
-	run = f.advanceRun(t, run, "stop", "task-1")
-	if run.Status != "stopping" {
-		t.Fatal("没有等待投递结果")
+	f.counts(t, 1, 2, 0)
+	if f.driver.sends[1].Prompt != "继续" || f.driver.sends[1].TurnID == cmd.Turn {
+		t.Fatal("没有只预留一个新的继续轮次")
 	}
-	f.expectCall(t, "")
-	f.notify(t, first.ID, "interrupted", "", "")
-	run = f.advanceRun(t, run, "", "")
-	if run.Execution.step("dependent").Status != "blocked" || run.Execution.step("task-1").Status != RunStatusCancelled {
-		t.Fatalf("停止未阻断下游：%+v", run.Execution)
+}
+
+func TestFeedback_ConflictsAndTerminalReplay(t *testing.T) {
+	f := newFlowFixture(t)
+	run := f.start(t)
+	source, event := feedbackFor(run, "task-1", FeedbackFinish, "已完成")
+	wrong := source
+	wrong.MessageID = "other"
+	if _, err := f.feedback(t.Context(), wrong, event); !errors.Is(err, ErrConflict) {
+		t.Fatalf("跨消息反馈未拒绝：%v", err)
 	}
-	if got := f.expectCall(t, "resume"); got.ID != run.Execution.step("independent").Turn || got.SessionID != "session-a" {
-		t.Fatal("同一工作区的独立步骤不应被阻断")
+	if _, err := f.feedback(t.Context(), source, event); err != nil {
+		t.Fatal(err)
+	}
+	conflict := event
+	conflict.EventID, conflict.Kind = rand.Text(), FeedbackFail
+	if _, err := f.feedback(t.Context(), source, conflict); !errors.Is(err, ErrConflict) {
+		t.Fatalf("同轮接受了两次终结反馈：%v", err)
+	}
+	run = f.end(t, run, "task-1", OutcomeSucceeded)
+	if again, err := f.feedback(t.Context(), source, event); err != nil || again.EventCount != run.EventCount || again.UpdatedAt != run.UpdatedAt {
+		t.Fatalf("已结束运行未幂等返回：%v", err)
+	}
+	event.Text = "改写结果"
+	if _, err := f.feedback(t.Context(), source, event); !errors.Is(err, ErrConflict) {
+		t.Fatalf("同一事件编号被复用：%v", err)
+	}
+}
+
+func TestSchedule_NoReleaseOnAbnormalEndOrMissingBoundary(t *testing.T) {
+	for _, outcome := range []string{OutcomeFailed, OutcomeInterrupted, OutcomeSuperseded} {
+		t.Run(outcome, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.addTask("next", "agent-2", "task-1")
+			run := f.report(t, f.start(t), "task-1", FeedbackFinish, "保留交付")
+			run = f.observe(t, run, "task-1", ObserveResult{State: ObserveEnded, EndOutcome: OutcomeSucceeded})
+			if run.Status != "unknown" || !run.Execution.Steps[0].InFlight {
+				t.Fatal("没有结束边界就放行了下游")
+			}
+			run = f.end(t, run, "task-1", outcome)
+			if step := run.Execution.Steps[0]; step.Status != "interrupted" || step.Delivery != "保留交付" {
+				t.Fatalf("异常结束后未保留交付：%+v", step)
+			}
+			f.counts(t, 1, 1, 0)
+		})
+	}
+}
+
+func TestSchedule_BusinessFailureWaitsForEndAndOnlyBlocksDependents(t *testing.T) {
+	f := newFlowFixture(t)
+	f.addTask("dependent", "agent-1", "task-1")
+	f.addTask("independent", "agent-1")
+	f.input.Graph.Nodes[2].RetryLimit, f.input.Graph.Nodes[2].RetrySeconds = 2, 10
+	run := f.report(t, f.start(t), "task-1", FeedbackFail, "业务失败")
+	if !run.Execution.Steps[0].InFlight || run.CompletedAt != 0 {
+		t.Fatal("业务失败提前释放了原生会话")
+	}
+	f.counts(t, 1, 1, 0)
+	run = f.end(t, run, "task-1", OutcomeFailed)
+	f.counts(t, 1, 2, 0)
+	if run.Execution.Steps[0].Status != RunStatusFailed || run.Execution.step("dependent").Status != "blocked" ||
+		run.Execution.step("independent").Turn != f.driver.sends[1].TurnID || strings.Contains(f.driver.sends[1].Prompt, "业务失败") {
+		t.Fatalf("独立任务被阻断或接收了非依赖交付：%+v", run.Execution)
 	}
 }

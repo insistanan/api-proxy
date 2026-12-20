@@ -65,8 +65,8 @@ func (a *app) initPromptLibrary(path string) {
 	a.registerCleanup("提示词库", store.Close)
 }
 
-func (a *app) initAgentFlow(path string) {
-	store, err := agentflow.OpenLocal(context.Background(), path)
+func (a *app) initAgentFlow() {
+	store, err := agentflow.OpenLocal(context.Background())
 	if err != nil {
 		log.Printf("[AgentFlow-Open] 智能体编排不可用: %v", err)
 		return
@@ -76,14 +76,29 @@ func (a *app) initAgentFlow(path string) {
 }
 
 func (a *app) resolveAgentDriver(ctx context.Context, client string) (agentflow.AgentDriver, error) {
-	if err := agentflow.CheckSkillDriver(client); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	scripts, err := a.skillsAPI.AgentSkillScripts(client)
+	resolve := a.agentDrivers[client]
+	if resolve == nil {
+		return nil, fmt.Errorf("%s 暂无可用的受管执行驱动", client)
+	}
+	driver, err := resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return agentflow.NewSkillDriver(ctx, client, scripts)
+	if driver == nil || driver.ID() != client || driver.Scope() == "" {
+		return nil, fmt.Errorf("%s 无法确认受管执行实例", client)
+	}
+	return driver, nil
+}
+
+func (a *app) checkAgentSkill(ctx context.Context, client string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := a.skillsAPI.AgentSkillScripts(client)
+	return err
 }
 
 func (a *app) listInstalledAgents(ctx context.Context, force bool) []agentflow.InstalledAgent {
@@ -101,6 +116,8 @@ func (a *app) listInstalledAgents(ctx context.Context, force bool) []agentflow.I
 		var skillError string
 		if item.Installed {
 			if _, err := a.resolveAgentDriver(ctx, item.ID); err != nil {
+				skillError = err.Error()
+			} else if err := a.checkAgentSkill(ctx, item.ID); err != nil {
 				skillError = err.Error()
 			}
 		}

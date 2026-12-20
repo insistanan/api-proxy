@@ -16,14 +16,14 @@ type Package struct {
 var Catalog = []Package{
 	{"generate-image", "图片生成", "1.1.0", "Node.js 18+，视觉分析另需 Python 与图像依赖"},
 	{"web-research", "联网研究", "1.1.0", "Node.js 18+"},
-	{"agent-orchestration", "智能体编排", "2.2.0", "OpenCode 2.x、Python 3.10+（含 sqlite3），与网关使用同一系统用户"},
+	{"agent-orchestration", "智能体编排", "4.0.0", "OpenCode 2.x、Python 3.10+，与支持本机编排通信的网关使用同一系统用户"},
 }
 
 //go:embed skills/generate-image/SKILL.md skills/generate-image/references/*.md skills/generate-image/config.example.json
 //go:embed skills/generate-image/scripts/*.mjs skills/generate-image/scripts/*.py
 //go:embed skills/generate-image/subskills/*/SKILL.md skills/generate-image/subskills/*/references/*.md skills/generate-image/subskills/*/scripts/*.py
 //go:embed skills/web-research/SKILL.md skills/web-research/references/*.md skills/web-research/scripts/*.mjs
-//go:embed skills/agent-orchestration/SKILL.md skills/agent-orchestration/scripts/*.mjs skills/agent-orchestration/scripts/*.py
+//go:embed skills/agent-orchestration/SKILL.md skills/agent-orchestration/scripts/flow.py
 var assets embed.FS
 
 func (p Package) Files() (map[string][]byte, error) {

@@ -20,17 +20,18 @@ type Store struct {
 	db        *sql.DB
 	broker    *broker
 	resolve   DriverResolver
+	gate      SkillGate
 	scheduler *scheduler
 	assets    string
 }
 
 // Open 打开或初始化智能体编排 SQLite 数据库。
 func Open(ctx context.Context, path string) (*Store, error) {
+	if err := preflightFile(ctx, path); err != nil {
+		return nil, fmt.Errorf("智能体编排运行库预检失败，%w", err)
+	}
 	return sqlitedb.OpenInitialized(path, func(db *sql.DB) (*Store, error) {
 		if err := initialize(ctx, db); err != nil {
-			return nil, err
-		}
-		if err := initializeRuntime(ctx, db); err != nil {
 			return nil, err
 		}
 		return &Store{db: db, broker: newBroker(), assets: filepath.Join(filepath.Dir(path), "attachments")}, nil
@@ -82,7 +83,10 @@ func initialize(ctx context.Context, db *sql.DB) error {
 			);
 			CREATE INDEX agent_flow_events_run ON agent_flow_events(run_id, id);
 		`)
-		return err
+		if err != nil {
+			return err
+		}
+		return createRuntime(ctx, tx)
 	})
 }
 
@@ -93,13 +97,13 @@ func (s *Store) Close() error {
 }
 
 // SubscribeRun 订阅单个运行实例的实时事件流。
-func (s *Store) SubscribeRun(runID string) (<-chan StreamMessage, func()) {
-	return s.broker.subscribeRun(runID)
+func (s *Store) SubscribeRun(runID string) (<-chan RunMessage, func()) {
+	return s.broker.runs.subscribe(runID)
 }
 
 // SubscribeCatalog 订阅运行列表的新增、更新与删除通知。
-func (s *Store) SubscribeCatalog() (<-chan StreamMessage, func()) {
-	return s.broker.subscribeCatalog()
+func (s *Store) SubscribeCatalog() (<-chan CatalogMessage, func()) {
+	return s.broker.catalog.subscribe("")
 }
 
 // ListFlows 按更新时间倒序返回全部编排定义。
@@ -190,33 +194,15 @@ func (s *Store) DeleteFlow(ctx context.Context, id string, revision int64) error
 	})
 }
 
-// CreateRun 创建一个新的运行实例；若提供了原生 SessionID 则自动写入首条 session_ready 事件。
-func (s *Store) CreateRun(ctx context.Context, input CreateRunInput) (RunDetail, error) {
-	if input.Source != "" && input.Source != RunSourceSkill {
-		return RunDetail{}, fmt.Errorf("%w: 此入口仅支持 Skill 上报", ErrInvalid)
-	}
-	// 只有旧版上报允许省略客户端。此入口没有执行计划，也不能调用本机驱动。
-	if strings.TrimSpace(input.Client) == "" {
-		input.Client = "opencode"
-	}
-	return s.createRun(ctx, input, rand.Text(), nil)
-}
-
-func (s *Store) createRun(ctx context.Context, input CreateRunInput, id string, plan *Execution) (RunDetail, error) {
+func (s *Store) createRun(ctx context.Context, input CreateRunInput, id string, plan *Execution, reg *registration) (RunDetail, error) {
 	title := strings.TrimSpace(input.Title)
-	if title == "" {
-		title = "未命名编排任务"
-	}
-	if utf8.RuneCountInString(title) > 200 || strings.ContainsAny(title, "\r\n\x00") {
+	if title == "" || utf8.RuneCountInString(title) > 200 || strings.ContainsAny(title, "\r\n\x00") {
 		return RunDetail{}, fmt.Errorf("%w: 任务标题须为 1–200 个字符且不能包含换行或空字符", ErrInvalid)
 	}
 	if len(input.Prompt) > MaxContentBytes || strings.ContainsRune(input.Prompt, 0) {
 		return RunDetail{}, fmt.Errorf("%w: 任务内容不能超过 64 KiB 或包含空字符", ErrInvalid)
 	}
 	source := strings.TrimSpace(input.Source)
-	if source == "" {
-		source = RunSourceSkill
-	}
 	if source != RunSourceSkill && source != RunSourceWeb {
 		return RunDetail{}, fmt.Errorf("%w: 运行来源无效", ErrInvalid)
 	}
@@ -225,9 +211,6 @@ func (s *Store) createRun(ctx context.Context, input CreateRunInput, id string, 
 		return RunDetail{}, fmt.Errorf("%w: 缺少智能体客户端标识", ErrInvalid)
 	}
 	thinking := strings.TrimSpace(input.ThinkingLevel)
-	if thinking == "" && (plan == nil || source != RunSourceSkill) {
-		thinking = DefaultThinkingLevel
-	}
 	workspace := strings.TrimSpace(input.Workspace)
 	if strings.ContainsAny(workspace, "\r\n\x00") {
 		return RunDetail{}, fmt.Errorf("%w: 工作区路径无效", ErrInvalid)
@@ -237,16 +220,10 @@ func (s *Store) createRun(ctx context.Context, input CreateRunInput, id string, 
 		return RunDetail{}, fmt.Errorf("%w: 会话标识无效", ErrInvalid)
 	}
 
-	var graph FlowInput
-	if input.Graph != nil {
-		graph = *input.Graph
-		if err := graph.validate(); err != nil {
-			return RunDetail{}, err
-		}
-	} else {
-		graph = buildSingleAgentGraph(title, client, input.Model, thinking, workspace, input.Prompt)
+	if plan == nil || len(plan.Steps) == 0 || (source == RunSourceWeb) != (input.Graph != nil) || (source == RunSourceSkill) != (reg != nil) {
+		return RunDetail{}, fmt.Errorf("%w: 运行来源与计划不符", ErrInvalid)
 	}
-	rawGraph, err := json.Marshal(graph)
+	rawGraph, err := json.Marshal(input.Graph)
 	if err != nil {
 		return RunDetail{}, fmt.Errorf("编码运行画布失败: %w", err)
 	}
@@ -266,20 +243,28 @@ func (s *Store) createRun(ctx context.Context, input CreateRunInput, id string, 
 			Workspace:     workspace,
 			Prompt:        input.Prompt,
 			SessionID:     sessionID,
-			Graph:         graph,
+			Graph:         input.Graph,
+			Revision:      1,
+			TaskCount:     len(plan.Steps),
 			CreatedAt:     now,
 			UpdatedAt:     now,
+		}
+		if err := s.scheduler.available(); err != nil {
+			return RunDetail{}, err
+		}
+		if sessionID != "" {
+			run.EventCount = 1
 		}
 		result, err := tx.ExecContext(ctx, `
 			INSERT INTO agent_flow_runs (
 				id, flow_id, title, source, status, client, model, thinking_level,
 				workspace, prompt, session_id, summary, graph, event_count,
 				created_at, updated_at, completed_at
-			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, 0
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0
 			WHERE NOT EXISTS (SELECT 1 FROM flow_deleted_requests WHERE kind='run' AND id=?)
 			ON CONFLICT(id) DO NOTHING`,
 			run.ID, run.FlowID, run.Title, run.Source, run.Status, run.Client, run.Model, run.ThinkingLevel,
-			run.Workspace, run.Prompt, run.SessionID, string(rawGraph), run.CreatedAt, run.UpdatedAt, run.ID)
+			run.Workspace, run.Prompt, run.SessionID, string(rawGraph), run.EventCount, now, now, run.ID)
 		if err != nil {
 			return RunDetail{}, err
 		}
@@ -289,25 +274,19 @@ func (s *Store) createRun(ctx context.Context, input CreateRunInput, id string, 
 			return RunDetail{}, ErrConflict
 		}
 
-		if plan != nil {
-			if err := insertPlan(ctx, tx, run); err != nil {
-				return RunDetail{}, err
-			}
+		plan.refreshControls(nil, "", false)
+		if err := insertPlan(ctx, tx, run, reg); err != nil {
+			return RunDetail{}, err
 		}
-		events := make([]RunEvent, 0, 1)
+		events := make([]RunEvent, 0, run.EventCount)
 		if sessionID != "" {
 			ev, err := insertEventTx(ctx, tx, run.ID, AppendEventInput{
-				NodeID:    "task-1",
+				NodeID:    plan.Steps[0].NodeID,
 				Type:      EventSessionReady,
 				SessionID: sessionID,
 				Text:      fmt.Sprintf("已接入 %s 原生会话", client),
 			}, now)
 			if err != nil {
-				return RunDetail{}, err
-			}
-			run.EventCount = 1
-			if _, err := tx.ExecContext(ctx,
-				"UPDATE agent_flow_runs SET event_count = 1 WHERE id = ?", run.ID); err != nil {
 				return RunDetail{}, err
 			}
 			events = append(events, ev)
@@ -317,29 +296,9 @@ func (s *Store) createRun(ctx context.Context, input CreateRunInput, id string, 
 	if err != nil {
 		return RunDetail{}, err
 	}
-
-	runCopy := detail.Run
-	s.broker.publishCatalog(StreamMessage{Kind: "run_upsert", Run: &runCopy})
+	s.broker.upsert(detail.Run)
+	s.scheduler.notify()
 	return detail, nil
-}
-
-// ListRuns 返回最近的并发运行实例列表。
-func (s *Store) ListRuns(ctx context.Context, limit int) ([]Run, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	return sqlitedb.QueryValues(ctx, s.db, func(row sqlitedb.Scanner) (Run, error) {
-		var state sql.NullString
-		run, err := scanRunFields(row, &state)
-		if err == nil && state.Valid {
-			err = json.Unmarshal([]byte(state.String), &run.Execution)
-		}
-		return run, err
-	}, `SELECT id, flow_id, title, source, status, client, model, thinking_level,
-		       workspace, prompt, session_id, summary, graph, event_count,
-		       created_at, updated_at, completed_at, state
-		FROM agent_flow_runs LEFT JOIN flow_jobs ON run_id=id
-		ORDER BY updated_at DESC, id LIMIT ?`, limit)
 }
 
 // GetRun 返回指定运行实例及按序排列的事件列表。
@@ -350,12 +309,7 @@ func (s *Store) GetRun(ctx context.Context, runID string) (RunDetail, error) {
 }
 
 func readDetail(ctx context.Context, tx *sql.Tx, runID string) (RunDetail, error) {
-	row := tx.QueryRowContext(ctx, `
-		SELECT id, flow_id, title, source, status, client, model, thinking_level,
-		       workspace, prompt, session_id, summary, graph, event_count,
-		       created_at, updated_at, completed_at
-		FROM agent_flow_runs WHERE id = ?`, runID)
-	run, err := scanRun(row)
+	run, err := loadRunTx(ctx, tx, runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunDetail{}, ErrNotFound
 	}
@@ -378,84 +332,20 @@ func readDetail(ctx context.Context, tx *sql.Tx, runID string) (RunDetail, error
 	return RunDetail{Run: run, Events: events}, nil
 }
 
-// AppendEvent 追加一条标准事件，在同一事务中推进运行状态并实时广播给订阅方。
-func (s *Store) AppendEvent(ctx context.Context, runID string, input AppendEventInput) (Run, RunEvent, error) {
-	if !validateEventType(input.Type) {
-		return Run{}, RunEvent{}, fmt.Errorf("%w: 不支持的事件类型 %q", ErrInvalid, input.Type)
-	}
-	if len(input.Text) > MaxEventTextBytes || strings.ContainsRune(input.Text, 0) {
-		return Run{}, RunEvent{}, fmt.Errorf("%w: 事件文本不能超过 64 KiB 或包含空字符", ErrInvalid)
-	}
-	if input.Type == EventDeltaText && input.Channel == "" {
-		input.Channel = ChannelText
-	}
-	if input.Type == EventDeltaText && input.Channel != ChannelText && input.Channel != ChannelThinking {
-		return Run{}, RunEvent{}, fmt.Errorf("%w: delta_text 的 channel 仅支持 text 或 thinking", ErrInvalid)
-	}
-	if input.NodeID == "" {
-		input.NodeID = "task-1"
-	}
-
-	type appendResult struct {
-		run   Run
-		event RunEvent
-	}
-	res, err := sqlitedb.TxResult(ctx, s.db, nil, "AgentFlow", func(tx *sql.Tx) (appendResult, error) {
-		row := tx.QueryRowContext(ctx, `
-			SELECT id, flow_id, title, source, status, client, model, thinking_level,
-			       workspace, prompt, session_id, summary, graph, event_count,
-			       created_at, updated_at, completed_at
-			FROM agent_flow_runs WHERE id = ?`, runID)
-		run, err := scanRun(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return appendResult{}, ErrNotFound
-		}
-		if err != nil {
-			return appendResult{}, err
-		}
-
-		var managed bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM flow_jobs WHERE run_id=?)", runID).Scan(&managed); err != nil {
-			return appendResult{}, err
-		}
-		if managed || run.CompletedAt != 0 {
-			return appendResult{}, ErrConflict
-		}
-		now := max(time.Now().UnixMilli(), run.UpdatedAt+1)
-		ev, err := insertEventTx(ctx, tx, runID, input, now)
-		if err != nil {
-			return appendResult{}, err
-		}
-
-		applyEventToRun(&run, ev, now)
-		_, err = tx.ExecContext(ctx, `
-			UPDATE agent_flow_runs
-			SET status = ?, session_id = ?, summary = ?, event_count = ?, updated_at = ?, completed_at = ?
-			WHERE id = ?`,
-			run.Status, run.SessionID, run.Summary, run.EventCount, run.UpdatedAt, run.CompletedAt, run.ID)
-		if err != nil {
-			return appendResult{}, err
-		}
-		return appendResult{run: run, event: ev}, nil
-	})
-	if err != nil {
-		return Run{}, RunEvent{}, err
-	}
-
-	runCopy := res.run
-	eventCopy := res.event
-	s.broker.publishRun(runID, StreamMessage{Kind: "event", Run: &runCopy, Event: &eventCopy})
-	s.broker.publishCatalog(StreamMessage{Kind: "run_upsert", Run: &runCopy})
-	return res.run, res.event, nil
-}
-
 // DeleteRun 删除指定运行实例及其事件历史。
 func (s *Store) DeleteRun(ctx context.Context, runID string) error {
 	err := sqlitedb.WithWriteTx(ctx, s.db, "AgentFlow", func(tx *sql.Tx) error {
-		var active bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_jobs JOIN agent_flow_runs ON run_id=id WHERE id=? AND completed_at=0)`, runID).Scan(&active)
+		var managed, active bool
+		err := tx.QueryRowContext(ctx, `SELECT j.run_id IS NOT NULL,r.completed_at=0 FROM agent_flow_runs r
+			LEFT JOIN flow_jobs j ON j.run_id=r.id WHERE r.id=?`, runID).Scan(&managed, &active)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
+		}
+		if !managed {
+			return fmt.Errorf("%w: 历史归档仅供查看", ErrInvalid)
 		}
 		if active {
 			return fmt.Errorf("%w: 请先停止运行并确认结果，再删除记录", ErrInvalid)
@@ -477,9 +367,8 @@ func (s *Store) DeleteRun(ctx context.Context, runID string) error {
 	if err != nil {
 		return err
 	}
-	deleted := StreamMessage{Kind: "run_deleted", RunID: runID}
-	s.broker.publishCatalog(deleted)
-	s.broker.publishRun(runID, deleted)
+	s.broker.catalog.publish("", CatalogMessage{Kind: "run_deleted", RunID: runID})
+	s.broker.runs.publish(runID, RunMessage{Kind: "run_deleted", RunID: runID})
 	return nil
 }
 
@@ -531,40 +420,6 @@ func insertEventTx(ctx context.Context, tx *sql.Tx, runID string, input AppendEv
 	}, nil
 }
 
-func applyEventToRun(run *Run, ev RunEvent, now int64) {
-	run.EventCount++
-	run.UpdatedAt = now
-	if ev.SessionID != "" {
-		run.SessionID = ev.SessionID
-	}
-	switch ev.Type {
-	case EventSessionReady, EventDeltaText, EventToolCall:
-		if run.Status == RunStatusWaitingDecision {
-			run.Status = RunStatusRunning
-		}
-	case EventDecisionNeeded:
-		run.Status = RunStatusWaitingDecision
-	case EventCompleted:
-		run.Status = RunStatusCompleted
-		run.CompletedAt = now
-		if strings.TrimSpace(ev.Text) != "" {
-			run.Summary = strings.TrimSpace(ev.Text)
-		}
-	case EventFailed:
-		run.Status = RunStatusFailed
-		run.CompletedAt = now
-		if strings.TrimSpace(ev.Text) != "" {
-			run.Summary = strings.TrimSpace(ev.Text)
-		}
-	case EventCancelled:
-		run.Status = RunStatusCancelled
-		run.CompletedAt = now
-		if strings.TrimSpace(ev.Text) != "" {
-			run.Summary = strings.TrimSpace(ev.Text)
-		}
-	}
-}
-
 func scanFlow(row sqlitedb.Scanner) (Flow, error) {
 	var flow Flow
 	var rawGraph []byte
@@ -578,18 +433,12 @@ func scanFlow(row sqlitedb.Scanner) (Flow, error) {
 }
 
 func scanRun(row sqlitedb.Scanner) (Run, error) {
-	return scanRunFields(row)
-}
-
-func scanRunFields(row sqlitedb.Scanner, extra ...any) (Run, error) {
 	var run Run
 	var rawGraph []byte
-	fields := []any{
-		&run.ID, &run.FlowID, &run.Title, &run.Source, &run.Status, &run.Client,
+	err := row.Scan(&run.ID, &run.FlowID, &run.Title, &run.Source, &run.Status, &run.Client,
 		&run.Model, &run.ThinkingLevel, &run.Workspace, &run.Prompt, &run.SessionID,
 		&run.Summary, &rawGraph, &run.EventCount, &run.CreatedAt, &run.UpdatedAt, &run.CompletedAt,
-	}
-	err := row.Scan(append(fields, extra...)...)
+		&run.Revision, &run.TaskCount, &run.DoneCount)
 	if err != nil {
 		return Run{}, err
 	}

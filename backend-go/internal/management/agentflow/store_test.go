@@ -41,10 +41,7 @@ func TestCreateFlowAndLaunch_StableRequestSurvivesDeletion(t *testing.T) {
 	if err := f.DeleteRun(ctx, run.ID); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("未完成的受管任务被删除：%v", err)
 	}
-	if _, _, err := f.AppendEvent(ctx, run.ID, AppendEventInput{Type: EventCompleted, Text: "旧版上报"}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("旧上报入口写入了受管任务：%v", err)
-	}
-	run = f.advanceRun(t, run, "stop", "")
+	run = f.controlRun(t, run, "stop", "")
 	if run.CompletedAt == 0 || run.Status != RunStatusCancelled {
 		t.Fatal("未派发任务应直接取消")
 	}
@@ -54,7 +51,7 @@ func TestCreateFlowAndLaunch_StableRequestSurvivesDeletion(t *testing.T) {
 	if _, err := f.Launch(ctx, f.input, f.agents); !errors.Is(err, ErrConflict) {
 		t.Fatalf("重新派发了已删除的运行：%v", err)
 	}
-	f.expectCall(t, "")
+	f.counts(t, 0, 0, 0)
 }
 
 func TestTemplate_SharingRemovesPathsAndOnlyConfirmedZipWritesImages(t *testing.T) {
@@ -99,7 +96,7 @@ func TestTemplate_SharingRemovesPathsAndOnlyConfirmedZipWritesImages(t *testing.
 	if flows, err := dst.ListFlows(t.Context()); err != nil || len(flows) != 0 {
 		t.Fatalf("导入不应自动保存：%+v, %v", flows, err)
 	}
-	dst.expectCall(t, "")
+	dst.counts(t, 0, 0, 0)
 }
 
 func TestImportTemplate_RejectsMissingAssetsAndInvalidVersions(t *testing.T) {
