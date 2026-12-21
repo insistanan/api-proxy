@@ -51,8 +51,10 @@
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
 
     <AgentConfigLocation v-if="status" label="配置目录" :path="status.configDir">
-      <UiBadge v-if="!status.exists" size="x-small" color="warning" label>目录不存在</UiBadge>
-      <UiBadge v-else-if="!status.writable" size="x-small" color="error" label>不可写</UiBadge>
+      <UiBadge v-if="!status.writable" size="x-small" color="error" label>
+        {{ status.exists ? '不可写' : '无法创建，请检查上级目录权限' }}
+      </UiBadge>
+      <UiBadge v-else-if="!status.exists" size="x-small" color="info" label>首次保存时自动创建</UiBadge>
       <UiBadge v-else size="x-small" color="success" label>可写</UiBadge>
     </AgentConfigLocation>
 
@@ -123,7 +125,7 @@
       @confirm="confirmDeleteProvider"
     />
 
-    <AgentPromptCard agent="pi" class="mt-5" @draft-state="promptState = $event" />
+    <AgentPromptCard agent="pi" class="mt-5" @draft-state="promptState = $event" @saved="markConfigDirCreated" />
     <ClientDirtySaveBar
       :target="saveScope"
       :dirty="!!saveScope"
@@ -186,6 +188,10 @@ const disabled = ref(false)
 const loadError = ref('')
 const notice = ref({ visible: false, type: 'success' as 'success' | 'error' | 'warning', message: '' })
 const status = ref<PiAgentStatus | null>(null)
+
+function markConfigDirCreated() {
+  if (status.value) status.value.exists = true
+}
 
 const thinkingLevelsSettings = [
   { title: '关闭', value: 'off' },
@@ -386,6 +392,7 @@ const saveSelectedProvider = async (): Promise<ClientSaveResult> => {
         ? await clientConfigApi.updatePiAgentProvider(provider.id, request)
         : await clientConfigApi.createPiAgentProvider({ ...request, id: provider.id.trim() })
       providersRevision.value = result.revision
+      markConfigDirCreated()
       notify(`已${provider.persisted ? '更新' : '创建'}供应商 ${provider.id}`)
       written = true
       markWritten(provider)
@@ -473,6 +480,7 @@ const saveModelSettings = async (): Promise<ClientSaveResult> => {
         }
       })
       settingsRevision.value = result.revision
+      markConfigDirCreated()
       confirmModelBaseline()
       notify('默认模型设置已保存')
       return 'saved' as const

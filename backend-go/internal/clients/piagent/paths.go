@@ -66,21 +66,25 @@ func InspectStatus() (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	writable, err := dirWritable(dir)
+	probeDir, err := configProbeDir(dir)
 	if err != nil {
-		return Status{}, err
+		return Status{}, fmt.Errorf("检查 pi-agent 配置目录失败: %w", err)
+	}
+	createErr, cleanupErr := filetxn.ProbeDirWritable(probeDir, ".piagent-write-probe-*")
+	if cleanupErr != nil {
+		return Status{}, fmt.Errorf("清理 pi-agent 写权限探针失败: %w", cleanupErr)
 	}
 	status := Status{
 		ConfigDir: dir,
-		Exists:    dirExists(dir),
-		Writable:  writable,
+		Exists:    probeDir == dir,
+		Writable:  createErr == nil,
 		Files:     make(map[string]FileStatus, len(allFileKinds)),
 	}
 	for _, kind := range allFileKinds {
 		path := filepath.Join(dir, string(kind))
 		fileStatus := FileStatus{
 			Path:     path,
-			Exists:   fileExists(path),
+			Exists:   status.Exists && fileExists(path),
 			Writable: status.Writable,
 		}
 		if fileStatus.Exists {
@@ -95,24 +99,32 @@ func InspectStatus() (Status, error) {
 	return status, nil
 }
 
-func dirExists(dir string) bool {
-	info, err := os.Stat(dir)
-	return err == nil && info.IsDir()
-}
-
-func dirWritable(dir string) (bool, error) {
-	if !dirExists(dir) {
-		// 不为状态探测创建配置目录；实际保存时再创建。
-		return false, nil
+// 首次保存才创建配置目录。仅在路径确实缺失时向上查找，不能跳过失效链接或权限错误。
+func configProbeDir(dir string) (string, error) {
+	for {
+		info, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				return "", err
+			}
+			dir = parent
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(dir)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("%s 不是目录", dir)
+		}
+		return dir, nil
 	}
-	createErr, cleanupErr := filetxn.ProbeDirWritable(dir, ".piagent-write-probe-*")
-	if createErr != nil {
-		return false, nil
-	}
-	if cleanupErr != nil {
-		return false, fmt.Errorf("清理 pi-agent 写权限探针失败: %w", cleanupErr)
-	}
-	return true, nil
 }
 
 func fileExists(path string) bool {

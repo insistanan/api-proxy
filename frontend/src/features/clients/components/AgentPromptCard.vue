@@ -162,7 +162,10 @@ const props = defineProps<{
   /** 智能体标识，须在后端白名单内：claude-code / codex / opencode / pi / dsh */
   agent: AgentPromptAgent
 }>()
-const emit = defineEmits<{ 'draft-state': [state: { dirty: boolean; busy: boolean }] }>()
+const emit = defineEmits<{
+  'draft-state': [state: { dirty: boolean; busy: boolean }]
+  saved: []
+}>()
 
 const loading = ref(false)
 const activeWrite = ref<'edit' | 'version'>()
@@ -282,6 +285,7 @@ async function writePrompt(content: string, revision: string, activity: 'edit' |
   errorState.value = ''
   try {
     await clientConfigApi.saveAgentPrompt(props.agent, content, revision)
+    emit('saved')
     editing.value = false
     await load(true)
   } catch (error) {
