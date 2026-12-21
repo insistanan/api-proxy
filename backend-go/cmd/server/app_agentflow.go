@@ -8,37 +8,72 @@ import (
 	"insistanan/api-proxy/internal/management/agentflow"
 	"insistanan/api-proxy/internal/management/agentflow/localipc"
 	"insistanan/api-proxy/internal/management/agentflow/opencodev2"
+	"insistanan/api-proxy/internal/management/agentflow/pirpc"
 )
 
 func (a *app) startAgentFlow(ctx context.Context) error {
 	var discovery opencodev2.Discovery
 	a.registerCleanup("OpenCode 本机连接", discovery.Close)
-	resolve := func(ctx context.Context) (*opencodev2.Driver, error) {
+	resolveOpenCode := func(ctx context.Context) (*opencodev2.Driver, error) {
 		return discovery.Resolve(ctx, a.openCodeSkillPath, a.agentFlowStore.Image)
 	}
+	piDriver, piInitErr := pirpc.New(a.piSkillDirs, a.agentFlowStore.Image)
+	if piDriver != nil {
+		a.registerCleanup("Pi 受管会话", piDriver.Close)
+	}
+	resolvePi := func(_ context.Context) (*pirpc.Driver, error) {
+		if piDriver == nil {
+			if piInitErr != nil {
+				return nil, piInitErr
+			}
+			return nil, fmt.Errorf("未检测到本机 pi 命令，请先安装 Pi CLI")
+		}
+		return piDriver, nil
+	}
 	a.agentDrivers = map[string]func(context.Context) (agentflow.AgentDriver, error){
-		"opencode": func(ctx context.Context) (agentflow.AgentDriver, error) { return resolve(ctx) },
+		"opencode": func(ctx context.Context) (agentflow.AgentDriver, error) { return resolveOpenCode(ctx) },
+		"pi":       func(ctx context.Context) (agentflow.AgentDriver, error) { return resolvePi(ctx) },
 	}
 	gateway, err := localipc.NewGateway(a.agentFlowStore, func(ctx context.Context, binding localipc.Binding) (agentflow.LocalSource, error) {
 		var empty agentflow.LocalSource
-		if binding.Client != "opencode" {
+		caps := make(map[string]agentflow.InstalledAgent)
+		for _, item := range a.listInstalledAgents(ctx, false) {
+			caps[item.ID] = item
+		}
+		switch binding.Client {
+		case "opencode":
+			driver, err := resolveOpenCode(ctx)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认 OpenCode 本机服务，请核对服务状态", agentflow.ErrInvalid)
+			}
+			input, err := driver.Current(ctx, binding.SessionID, binding.Workspace)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认本轮原生输入，请核对当前会话、工作区和编排技能", agentflow.ErrInvalid)
+			}
+			ocCap := agentflow.InstalledAgent{ID: driver.ID(), Models: input.Models}
+			caps[driver.ID()] = ocCap
+			return agentflow.LocalSource{
+				Client: driver.ID(), Scope: driver.Scope(), Workspace: filepath.Clean(input.Workspace),
+				SessionID: input.SessionID, MessageID: input.MessageID, PreviousIdle: input.PreviousIdle,
+				Model: input.Model, ThinkingLevel: input.ThinkingLevel, Prompt: input.Prompt, SelectedSkill: input.SelectedSkill,
+				Capabilities: ocCap, ClientCapabilities: caps,
+				Images: input.Images, MissingImages: input.MissingImages,
+			}, nil
+		case "pi":
+			driver, err := resolvePi(ctx)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认 Pi 受管会话", agentflow.ErrInvalid)
+			}
+			src, err := driver.Current(ctx, binding.SessionID, binding.Workspace)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认 Pi 受管轮次：%v", agentflow.ErrInvalid, err)
+			}
+			src.Capabilities = caps["pi"]
+			src.ClientCapabilities = caps
+			return src, nil
+		default:
 			return empty, fmt.Errorf("%w: 当前客户端尚未支持原生接入", agentflow.ErrInvalid)
 		}
-		driver, err := resolve(ctx)
-		if err != nil {
-			return empty, fmt.Errorf("%w: 无法确认 OpenCode 本机服务，请核对服务状态", agentflow.ErrInvalid)
-		}
-		input, err := driver.Current(ctx, binding.SessionID, binding.Workspace)
-		if err != nil {
-			return empty, fmt.Errorf("%w: 无法确认本轮原生输入，请核对当前会话、工作区和编排技能", agentflow.ErrInvalid)
-		}
-		return agentflow.LocalSource{
-			Client: driver.ID(), Scope: driver.Scope(), Workspace: filepath.Clean(input.Workspace),
-			SessionID: input.SessionID, MessageID: input.MessageID, PreviousIdle: input.PreviousIdle,
-			Model: input.Model, ThinkingLevel: input.ThinkingLevel, Prompt: input.Prompt, SelectedSkill: input.SelectedSkill,
-			Capabilities: agentflow.InstalledAgent{ID: driver.ID(), Models: input.Models},
-			Images:       input.Images, MissingImages: input.MissingImages,
-		}, nil
 	})
 	if err != nil {
 		return err
@@ -65,4 +100,19 @@ func (a *app) openCodeSkillPath(ctx context.Context) ([]string, error) {
 		paths[i] = filepath.Join(filepath.Dir(filepath.Dir(script)), "SKILL.md")
 	}
 	return paths, nil
+}
+
+func (a *app) piSkillDirs(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	scripts, err := a.skillsAPI.AgentSkillScripts("pi")
+	if err != nil {
+		return nil, err
+	}
+	dirs := make([]string, len(scripts))
+	for i, script := range scripts {
+		dirs[i] = filepath.Dir(filepath.Dir(script))
+	}
+	return dirs, nil
 }

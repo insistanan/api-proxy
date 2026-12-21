@@ -19,6 +19,7 @@ type nativeProposal struct {
 type nativeTask struct {
 	ID            string   `json:"id"`
 	Session       string   `json:"session"`
+	Client        string   `json:"client,omitempty"`
 	Input         string   `json:"input"`
 	Model         string   `json:"model"`
 	ThinkingLevel string   `json:"thinkingLevel"`
@@ -100,13 +101,19 @@ func nativeBody(prompt string, selected bool) (string, error) {
 	return text, nil
 }
 
-// 自由文本只授权登记当前输入。没有可核实的确认通道时，不从中文句式、引用或模型名推导派发权。
+// 允许自然语言由智能体生成结构化计划，也兼容用户直接给出完整 JSON 计划并逐项核对。
 func verifyProposal(source nativeInput, proposal *nativeProposal) error {
 	body, err := nativeBody(source.Prompt, source.SelectedSkill)
 	if err != nil {
 		return err
 	}
-	if proposal == nil && !strings.HasPrefix(body, "{") {
+	if !strings.HasPrefix(body, "{") {
+		if proposal == nil {
+			return nil
+		}
+		if proposal.Version != PlanVersion || len(proposal.Tasks) == 0 {
+			return fmt.Errorf("%w: 计划版本或任务列表无效", ErrInvalid)
+		}
 		return nil
 	}
 	var authorized nativeProposal
@@ -119,7 +126,7 @@ func verifyProposal(source nativeInput, proposal *nativeProposal) error {
 	}
 	for i, task := range proposal.Tasks {
 		want := authorized.Tasks[i]
-		if task.ID != want.ID || task.Session != want.Session || task.Model != want.Model || task.ThinkingLevel != want.ThinkingLevel ||
+		if task.ID != want.ID || task.Session != want.Session || task.Client != want.Client || task.Model != want.Model || task.ThinkingLevel != want.ThinkingLevel ||
 			task.Input != want.Input || !slices.Equal(task.Needs, want.Needs) {
 			return fmt.Errorf("%w: 第 %d 项与本条输入授权的任务不符", ErrInvalid, i+1)
 		}
@@ -166,23 +173,70 @@ func addNativeTasks(plan *Plan, source nativeInput, proposal *nativeProposal) er
 	if len(proposal.Sessions) >= MaxFlowNodes || len(proposal.Tasks) > MaxFlowNodes {
 		return fmt.Errorf("%w: 计划超出会话或任务上限", ErrInvalid)
 	}
+	sessionClients := map[string]string{plan.Origin: source.Client}
+	for _, task := range proposal.Tasks {
+		client := strings.TrimSpace(task.Client)
+		if client == "" {
+			continue
+		}
+		if prev, ok := sessionClients[task.Session]; ok && prev != client {
+			return fmt.Errorf("%w: 同一会话 %s 不能混用不同客户端", ErrInvalid, task.Session)
+		}
+		sessionClients[task.Session] = client
+	}
 	for _, id := range proposal.Sessions {
 		if !nodeIDPattern.MatchString(id) || id == plan.Origin {
 			return fmt.Errorf("%w: 新会话标识无效", ErrInvalid)
 		}
-		plan.Sessions = append(plan.Sessions, SessionSpec{ID: id, Kind: SessionKindNew, Client: source.Client, Workspace: source.Workspace})
+		client := sessionClients[id]
+		if client == "" {
+			client = source.Client
+		}
+		plan.Sessions = append(plan.Sessions, SessionSpec{ID: id, Kind: SessionKindNew, Client: client, Workspace: source.Workspace})
 	}
 	for i, task := range proposal.Tasks {
-		if i == 0 && (task.Session != plan.Origin || len(task.Needs) != 0 || task.Model != source.Model || task.ThinkingLevel != source.ThinkingLevel) {
-			return fmt.Errorf("%w: 首项必须匹配当前会话的原生输入和实际模型配置", ErrInvalid)
+		model := strings.TrimSpace(task.Model)
+		level := strings.TrimSpace(task.ThinkingLevel)
+		client := strings.TrimSpace(task.Client)
+		if client == "" {
+			client = sessionClients[task.Session]
 		}
-		if i > 0 {
-			if err := checkModelCapability(task.Model, task.ThinkingLevel, source.Capabilities); err != nil {
+		if client == "" {
+			client = source.Client
+		}
+		if i == 0 {
+			if model == "" {
+				model = source.Model
+			}
+			if level == "" {
+				level = source.ThinkingLevel
+			}
+			if task.Session != plan.Origin || client != source.Client || len(task.Needs) != 0 || model != source.Model || level != source.ThinkingLevel {
+				return fmt.Errorf("%w: 首项必须匹配当前会话的原生输入和实际模型配置", ErrInvalid)
+			}
+		} else {
+			if task.Session == plan.Origin {
+				if model == "" {
+					model = source.Model
+				}
+				if level == "" {
+					level = source.ThinkingLevel
+				}
+			} else if level == "" {
+				level = "default"
+			}
+			caps := source.Capabilities
+			if capByClient, ok := source.ClientCapabilities[client]; ok {
+				caps = capByClient
+			} else if client != source.Client {
+				return fmt.Errorf("任务 %s：%w: 客户端 %s 不可用或未检测模型", task.ID, ErrInvalid, client)
+			}
+			if err := checkModelCapability(model, level, caps); err != nil {
 				return fmt.Errorf("任务 %s：%w", task.ID, err)
 			}
 		}
 		plan.Tasks = append(plan.Tasks, TaskSpec{ID: task.ID, Session: task.Session, Input: task.Input,
-			Model: task.Model, ThinkingLevel: task.ThinkingLevel, Needs: slices.Clone(task.Needs)})
+			Model: model, ThinkingLevel: level, Needs: slices.Clone(task.Needs)})
 	}
 	return nil
 }

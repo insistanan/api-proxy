@@ -32,22 +32,71 @@ func (f *flowFixture) native(t *testing.T, p *nativeProposal) nativeInput {
 		Prompt: prompt, Model: "provider/first", ThinkingLevel: "high"}
 }
 
-func TestNativePlan_FreeTextOnlyRegistersCurrentInput(t *testing.T) {
+func TestNativePlan_FreeTextSupportsProposalAndRequiresSkillOrPrefix(t *testing.T) {
 	f := newFlowFixture(t)
-	for _, prompt := range []string{"举例：让 provider/second 编译", "不要让 provider/second 编译", "同意", "检查附件里的计划", "先分析，完成后让 provider/second 编译，但不提交"} {
-		source := f.native(t, nil)
-		source.Prompt, source.SelectedSkill = prompt, true
-		if _, err := compileNativePlan(source, "分析", "turn", relayPlan()); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("自由文本被当成派发授权：%q，%v", prompt, err)
-		}
-		e, err := compileNativePlan(source, "分析", "turn", nil)
-		if err != nil || len(e.Steps) != 1 || e.Plan.Tasks[0].Input != prompt || !e.Steps[0].InFlight {
-			t.Fatalf("没有原样登记当前输入：%+v，%v", e, err)
-		}
-		source.SelectedSkill = false
-		if _, err := compileNativePlan(source, "分析", "turn", nil); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("未选择技能仍被接入：%q", prompt)
-		}
+	source := f.native(t, nil)
+	source.Prompt, source.SelectedSkill = "先分析，完成后让 provider/second 实施，再由 provider/check 检查，最后回到本会话验收，不提交", true
+	e, err := compileNativePlan(source, "分析", "turn", relayPlan())
+	if err != nil || len(e.Steps) != 5 || len(e.Sessions) != 3 || !e.Steps[0].InFlight {
+		t.Fatalf("自然语言未能生成完整接力计划：%+v，%v", e, err)
+	}
+	single, err := compileNativePlan(source, "分析", "turn", nil)
+	if err != nil || len(single.Steps) != 1 || single.Plan.Tasks[0].Input != source.Prompt || !single.Steps[0].InFlight {
+		t.Fatalf("没有原样登记当前输入：%+v，%v", single, err)
+	}
+	source.SelectedSkill = false
+	if _, err := compileNativePlan(source, "分析", "turn", nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("未选择技能仍被接入：%q", source.Prompt)
+	}
+	if _, err := compileNativePlan(source, "分析", "turn", relayPlan()); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("未选择技能的自由文本仍生成计划：%q", source.Prompt)
+	}
+}
+
+func TestNativePlan_DefaultsOriginConfigAndNewSessionThinkingLevel(t *testing.T) {
+	f := newFlowFixture(t)
+	source := f.native(t, nil)
+	source.Prompt, source.SelectedSkill = "@agent-orchestration 新开会话分析并回到本会话汇总", true
+	p := &nativeProposal{Version: PlanVersion, Sessions: []string{"review"}, Tasks: []nativeTask{
+		{ID: "scope", Session: "origin", Input: "确定范围"},
+		{ID: "audit", Session: "review", Input: "分析代码", Model: "provider/second", Needs: []string{"scope"}},
+		{ID: "score", Session: "origin", Input: "汇总评分", Needs: []string{"audit"}},
+	}}
+	e, err := compileNativePlan(source, "代码评估", "turn", p)
+	if err != nil {
+		t.Fatalf("省略默认配置时应自动继承：%v", err)
+	}
+	if e.Plan.Tasks[0].Model != source.Model || e.Plan.Tasks[0].ThinkingLevel != source.ThinkingLevel ||
+		e.Plan.Tasks[1].ThinkingLevel != "default" ||
+		e.Plan.Tasks[2].Model != source.Model || e.Plan.Tasks[2].ThinkingLevel != source.ThinkingLevel {
+		t.Fatalf("未按预期继承模型或思考等级：%+v", e.Plan.Tasks)
+	}
+}
+
+func TestNativePlan_CrossClientPiDispatch(t *testing.T) {
+	f := newFlowFixture(t)
+	source := f.native(t, nil)
+	source.Prompt, source.SelectedSkill = "@agent-orchestration 新开一个 pi 对话用 local-m/deepseek 修复并回原会话验收", true
+	source.ClientCapabilities = map[string]InstalledAgent{
+		source.Client: source.Capabilities,
+		"pi": {
+			ID:        "pi",
+			Installed: true,
+			Managed:   true,
+			Models:    []AgentModelOption{{ID: "local-m/deepseek", ThinkingLevels: []string{"high", "default"}}},
+		},
+	}
+	p := &nativeProposal{Version: PlanVersion, Sessions: []string{"pi-fix"}, Tasks: []nativeTask{
+		{ID: "plan", Session: "origin", Input: "明确修复方案"},
+		{ID: "fix", Session: "pi-fix", Client: "pi", Input: "执行修复", Model: "local-m/deepseek", ThinkingLevel: "high", Needs: []string{"plan"}},
+		{ID: "accept", Session: "origin", Input: "验收修改", Needs: []string{"fix"}},
+	}}
+	e, err := compileNativePlan(source, "跨端修复", "turn", p)
+	if err != nil {
+		t.Fatalf("跨客户端派发 Pi 失败：%v", err)
+	}
+	if e.session("pi-fix").Client != "pi" || e.session("origin").Client != source.Client {
+		t.Fatalf("会话客户端分配错误：origin=%s pi-fix=%s", e.session("origin").Client, e.session("pi-fix").Client)
 	}
 }
 

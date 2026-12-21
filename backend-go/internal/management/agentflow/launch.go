@@ -153,6 +153,15 @@ func (s *Store) connect(ctx context.Context, source nativeInput, req connectRequ
 }
 
 func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req connectRequest, reg registration) (connectReceipt, error) {
+	if !source.SelectedSkill {
+		registered, err := s.sessionRegistered(ctx, source.Client, source.Scope, source.SessionID)
+		if err != nil {
+			return connectReceipt{}, err
+		}
+		if registered {
+			source.SelectedSkill = true
+		}
+	}
 	id, turnID := "skill-"+req.ID, rand.Text()
 	plan, err := compileNativePlan(source, req.Title, turnID, req.Plan)
 	if err != nil {
@@ -178,6 +187,13 @@ func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req conn
 		return connectReceipt{}, err
 	}
 	return connectReceipt{id, turnID, plan.Steps[0].MissingImages}, nil
+}
+
+func (s *Store) sessionRegistered(ctx context.Context, client, scope, sessionID string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_turns WHERE client=? AND scope=? AND native_session=?)`,
+		client, scope, sessionID).Scan(&exists)
+	return exists, err
 }
 
 func (s *Store) registration(ctx context.Context, id string, reg registration) (connectReceipt, error) {

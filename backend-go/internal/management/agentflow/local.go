@@ -37,6 +37,7 @@ type LocalSource struct {
 	Model, ThinkingLevel     string
 	SelectedSkill            bool
 	Capabilities             InstalledAgent
+	ClientCapabilities       map[string]InstalledAgent
 	Images                   [][]byte
 	MissingImages            int
 }

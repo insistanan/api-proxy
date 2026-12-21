@@ -29,12 +29,22 @@ func (s *Store) driver(ctx context.Context, client, scope string) (AgentDriver, 
 	return driver, nil
 }
 
-var openCodeSession = regexp.MustCompile(`^ses_[a-zA-Z0-9_-]+$`)
+var (
+	openCodeSession = regexp.MustCompile(`^ses_[a-zA-Z0-9_-]+$`)
+	piSession       = regexp.MustCompile(`^pi_[a-zA-Z0-9_-]+$`)
+)
 
 // takeoverCommand 仅返回可复制的原生接管命令，不在网关执行。
 func takeoverCommand(client, session string) string {
-	if client == "opencode" && openCodeSession.MatchString(session) {
-		return "opencode -s " + session
+	switch client {
+	case "opencode":
+		if openCodeSession.MatchString(session) {
+			return "opencode -s " + session
+		}
+	case "pi":
+		if piSession.MatchString(session) {
+			return "pi --session " + session
+		}
 	}
 	return ""
 }

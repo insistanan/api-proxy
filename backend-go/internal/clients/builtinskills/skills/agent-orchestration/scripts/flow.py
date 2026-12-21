@@ -36,9 +36,15 @@ def unique_fields(items):
 
 
 def binding():
+    flow_client = os.environ.get('API_PROXY_FLOW_CLIENT', '').strip()
+    flow_session = os.environ.get('API_PROXY_FLOW_SESSION_ID', '').strip()
+    if flow_client and flow_session:
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', flow_client) or not re.fullmatch(r'[A-Za-z0-9_-]{1,512}', flow_session):
+            raise ValueError('受管会话环境变量无效')
+        return {'client': flow_client, 'sessionId': flow_session, 'workspace': os.getcwd()}
     session = os.environ.get('OPENCODE_SESSION_ID', '')
     if not re.fullmatch(r'ses[A-Za-z0-9_-]{1,509}', session):
-        raise ValueError('请在当前 OpenCode 会话中调用编排技能')
+        raise ValueError('请在当前 OpenCode 或受管 Pi 会话中调用编排技能')
     return {'client': 'opencode', 'sessionId': session, 'workspace': os.getcwd()}
 
 
