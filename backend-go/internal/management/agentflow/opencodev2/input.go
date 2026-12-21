@@ -186,7 +186,7 @@ func (d *Driver) Current(ctx context.Context, id, workspace string) (CurrentInpu
 		return empty, errHistory
 	}
 	current, err := d.session(ctx, id, workspace)
-	if err != nil || !active(current) || current.ProjectID != s.ProjectID || current.Time.Created != s.Time.Created || current.Model != s.Model {
+	if err != nil || !active(current) || current.ProjectID != s.ProjectID || current.Time.Created != s.Time.Created || !current.Model.same(s.Model) {
 		return empty, errSession
 	}
 	input.PreviousIdle = b.previous.ID

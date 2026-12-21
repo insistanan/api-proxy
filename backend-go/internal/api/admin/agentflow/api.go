@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -87,7 +88,14 @@ func RegisterAdmin(group *gin.RouterGroup, store *domain.Store, catalog AgentCat
 	})
 	routes.GET("/runs/:id/stream", streamRun(store))
 	routes.DELETE("/runs/:id", func(c *gin.Context) {
-		common.WriteJSON(c, http.StatusNoContent, nil, store.DeleteRun(c.Request.Context(), c.Param("id")), respondError)
+		force := c.Query("force") == "1" || strings.EqualFold(c.Query("force"), "true")
+		var err error
+		if force {
+			err = store.DeleteRunForce(c.Request.Context(), c.Param("id"))
+		} else {
+			err = store.DeleteRun(c.Request.Context(), c.Param("id"))
+		}
+		common.WriteJSON(c, http.StatusNoContent, nil, err, respondError)
 	})
 }
 

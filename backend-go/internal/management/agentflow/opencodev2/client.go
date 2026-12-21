@@ -130,6 +130,10 @@ func (m modelRef) level() string {
 	return m.Variant
 }
 
+func (m modelRef) same(other modelRef) bool {
+	return m.ID == other.ID && m.ProviderID == other.ProviderID && m.level() == other.level()
+}
+
 type location struct {
 	Directory string `json:"directory"`
 }

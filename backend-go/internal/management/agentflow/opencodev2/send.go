@@ -223,7 +223,7 @@ func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.S
 		return empty, rejected("boundary", "原生会话未就绪或上一轮边界已变化")
 	}
 	path := "/api/session/" + s.ID
-	if s.Model != model {
+	if !s.Model.same(model) {
 		if s.Model.name() != r.Model && !r.AllowModelChange || s.Model.level() != r.ThinkingLevel && !r.AllowThinkingChange {
 			return empty, rejected("model", "原生模型或思考等级已变化，请重新确认")
 		}
@@ -231,7 +231,7 @@ func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.S
 			return empty, rejected("model", "切换配置结果未确认，任务尚未投递")
 		}
 		current, err := d.ready(ctx, r)
-		if err != nil || current.Model != model || current.ProjectID != s.ProjectID || current.Time.Created != s.Time.Created {
+		if err != nil || !current.Model.same(model) || current.ProjectID != s.ProjectID || current.Time.Created != s.Time.Created {
 			return empty, rejected("model", "切换后未能确认模型、等级或会话边界，任务尚未投递")
 		}
 	}

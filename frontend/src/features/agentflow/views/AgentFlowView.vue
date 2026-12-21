@@ -93,11 +93,11 @@
           </p>
         </div>
         <ul v-else class="flex-1 divide-y divide-border/70 overflow-y-auto">
-          <li v-for="item in runs" :key="item.id">
+          <li v-for="item in runs" :key="item.id" class="group relative">
             <button
               type="button"
               :aria-pressed="selectedRunId === item.id"
-              class="w-full cursor-pointer px-3.5 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              class="w-full cursor-pointer py-3 pl-3.5 pr-9 text-left transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
               :class="selectedRunId === item.id ? 'bg-primary/10' : 'hover:bg-muted/40'"
               @click="selectedRunId = item.id"
             >
@@ -119,6 +119,15 @@
                 <span v-else>只读归档</span>
                 <span>{{ formatShortDateTime(item.updatedAt) }}</span>
               </div>
+            </button>
+            <button
+              type="button"
+              title="删除记录"
+              aria-label="删除运行记录"
+              class="absolute right-1.5 top-2.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-60 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
+              @click.stop="askDeleteRun(item.id, !item.completedAt || !item.taskCount)"
+            >
+              <UiIcon icon="mdi-delete-outline" :size="15" />
             </button>
           </li>
         </ul>
@@ -151,12 +160,11 @@
               </p>
             </div>
             <UiButton
-              v-if="activeRun.execution && activeRun.completedAt"
               size="small"
               variant="text"
               color="error"
               prepend-icon="mdi-delete"
-              @click="askDeleteRun(activeRun.id)"
+              @click="askDeleteRun(activeRun.id, !activeRun.execution || !activeRun.completedAt)"
             >
               删除记录
             </UiButton>
@@ -471,15 +479,17 @@ function askDeleteFlow() {
   })
 }
 
-function askDeleteRun(runId: string) {
+function askDeleteRun(runId: string, force = false) {
   askConfirm({
     title: '删除运行记录',
-    message: '确定删除该次运行记录及全部事件流吗？',
+    message: force
+      ? '该运行尚未结束或属于归档记录。删除只会移除本机监控记录并释放编排占用，不会删除原生会话或撤销已执行修改，确定删除吗？'
+      : '确定删除该次运行记录及全部事件流吗？',
     confirmText: '删除',
     confirmColor: 'error',
     action: async () => {
       try {
-        if (await removeRun(runId)) showToast('运行记录已删除', 'success')
+        if (await removeRun(runId, force)) showToast('运行记录已删除', 'success')
       } catch (cause) {
         showToast(apiErrorText(cause), 'error')
       }

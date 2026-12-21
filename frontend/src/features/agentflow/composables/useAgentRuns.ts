@@ -191,9 +191,9 @@ export function useAgentRuns() {
     }
   }
 
-  async function removeRun(runId: string) {
+  async function removeRun(runId: string, force = false) {
     const generation = auth.generation
-    await agentFlowApi.deleteRun(runId)
+    await agentFlowApi.deleteRun(runId, force)
     if (generation !== auth.generation) return false
     forget(runId)
     return true

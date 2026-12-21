@@ -63,7 +63,8 @@ export const agentFlowApi = {
   getRun: (runId: string, signal?: AbortSignal) =>
     apiRequest<AgentRunDetail>(`${BASE}/runs/${encodeURIComponent(runId)}`, { signal }),
 
-  deleteRun: (runId: string) => apiRequest<null>(`${BASE}/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+  deleteRun: (runId: string, force = false) =>
+    apiRequest<null>(`${BASE}/runs/${encodeURIComponent(runId)}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
 
   async streamCatalog(onMessage: (message: AgentCatalogStreamMessage) => void, signal: AbortSignal): Promise<void> {
     const response = await apiStreamRequest(`${BASE}/stream`, { signal })

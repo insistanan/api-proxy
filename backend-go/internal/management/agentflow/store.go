@@ -332,8 +332,17 @@ func readDetail(ctx context.Context, tx *sql.Tx, runID string) (RunDetail, error
 	return RunDetail{Run: run, Events: events}, nil
 }
 
-// DeleteRun 删除指定运行实例及其事件历史。
+// DeleteRun 删除指定已结束的受管运行实例及其事件历史。
 func (s *Store) DeleteRun(ctx context.Context, runID string) error {
+	return s.deleteRun(ctx, runID, false)
+}
+
+// DeleteRunForce 强制清理指定运行记录及其事件历史（不删除原生会话）。
+func (s *Store) DeleteRunForce(ctx context.Context, runID string) error {
+	return s.deleteRun(ctx, runID, true)
+}
+
+func (s *Store) deleteRun(ctx context.Context, runID string, force bool) error {
 	err := sqlitedb.WithWriteTx(ctx, s.db, "AgentFlow", func(tx *sql.Tx) error {
 		var managed, active bool
 		err := tx.QueryRowContext(ctx, `SELECT j.run_id IS NOT NULL,r.completed_at=0 FROM agent_flow_runs r
@@ -344,11 +353,13 @@ func (s *Store) DeleteRun(ctx context.Context, runID string) error {
 		if err != nil {
 			return err
 		}
-		if !managed {
-			return fmt.Errorf("%w: 历史归档仅供查看", ErrInvalid)
-		}
-		if active {
-			return fmt.Errorf("%w: 请先停止运行并确认结果，再删除记录", ErrInvalid)
+		if !force {
+			if !managed {
+				return fmt.Errorf("%w: 历史归档仅供查看", ErrInvalid)
+			}
+			if active {
+				return fmt.Errorf("%w: 请先停止运行并确认结果，再删除记录", ErrInvalid)
+			}
 		}
 		res, err := tx.ExecContext(ctx, "DELETE FROM agent_flow_runs WHERE id = ?", runID)
 		if err != nil {
