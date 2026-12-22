@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { SystemLogSummary, TrafficLog } from '@/types/logs'
 import {
+  attemptStatus,
   getLogAttempts,
   getRequestDelta,
   groupLogConversations,
   latestStreamOutput,
   logStatus,
-  requestInputLog
+  requestInputLog,
+  upstreamStatus
 } from '@/features/observability/utils/logConversation'
 
 const traffic = (body: unknown, extra: Partial<TrafficLog> = {}): TrafficLog => ({
@@ -148,6 +150,34 @@ describe('日志会话与请求摘要', () => {
     expect(latestStreamOutput(logs, 'one')).toBe(final)
     expect(latestStreamOutput(logs)).toBe(next)
     expect(latestStreamOutput(logs, 'missing')).toBeUndefined()
+  })
+
+  it('区分上游响应、尝试结果和已经写出的 HTTP 状态', () => {
+    const attempt = { status: 'failed', statusCode: 502, upstreamSent: true, upstreamStatusCode: 200 }
+    expect(upstreamStatus(attempt)).toBe('上游 HTTP 200')
+    expect(attemptStatus(attempt)).toBe('尝试结果：失败 502')
+    expect(upstreamStatus({ upstreamSent: false })).toBe('未发送到上游')
+    expect(upstreamStatus({ upstreamSent: true })).toBe('已发送，未收到响应头')
+    expect(upstreamStatus({})).toBe('未记录上游阶段')
+    const entry = { ...summary('partial'), ...attempt, clientStatusCode: 200, errorType: 'stream_incomplete' }
+    expect(logStatus(entry)).toEqual({ label: '流结束时缺少完成事件', color: 'error' })
+  })
+
+  it.each([
+    ['failed', 'quota', '上游额度不足'],
+    ['failed', 'rate_limit', '上游限流'],
+    ['failed', 'network', '网络请求失败'],
+    ['failed', 'other_code', 'other_code'],
+    ['cancelled', 'downstream_write', '写入客户端失败']
+  ])('按原始分类展示 %s / %s，不从状态码或消息猜测', (status, errorType, label) => {
+    const entry = {
+      ...summary('error'),
+      status,
+      errorType,
+      statusCode: 429,
+      errorMessage: 'timeout awaiting response headers'
+    }
+    expect(logStatus(entry).label).toBe(label)
   })
 
   it('关联多次上游尝试并展示处理、取消和未知状态', () => {

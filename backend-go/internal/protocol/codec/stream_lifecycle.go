@@ -31,7 +31,7 @@ func CheckStreamCompletion(ctx context.Context, completed bool, readErr error) e
 		return nil
 	}
 	if readErr == nil || errors.Is(readErr, io.EOF) {
-		return fmt.Errorf("上游流在完成事件前结束: %w", io.ErrUnexpectedEOF)
+		return fmt.Errorf("%w: %w", ErrStreamIncomplete, io.ErrUnexpectedEOF)
 	}
 	return fmt.Errorf("上游流在完成事件前中断: %w", readErr)
 }

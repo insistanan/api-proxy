@@ -114,8 +114,12 @@ func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult,
 		a.beginAvailabilityObservation(a.Upstream, "")
 		// 只有排队已满才换候选渠道；已等满超时的请求直接返回，不到下一个渠道重新排队。
 		failover := !errors.Is(err, scheduler.ErrBranchQueueTimeout)
+		errorType := "channel_branch_capacity"
+		if !failover {
+			errorType = "channel_branch_timeout"
+		}
 		a.finish(runner.URLResults[0].URL, "", runner.requestLogID, admitStart,
-			attemptResult{status: attemptFailed, statusCode: http.StatusServiceUnavailable, errorType: "channel_branch_capacity", errorMessage: err.Error(), retried: failover})
+			attemptResult{status: attemptFailed, statusCode: http.StatusServiceUnavailable, errorType: errorType, errorMessage: err.Error(), retried: failover})
 		return nil, localAdmissionResult(a.Context, err, failover), false
 	}
 	runner.release = release

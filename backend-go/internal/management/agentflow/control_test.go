@@ -154,7 +154,7 @@ func TestControl_GroupPausePreservesIndividualPause(t *testing.T) {
 	f.counts(t, 1, 1, 1)
 	f.controlRun(t, run, "resume", "task-1")
 	f.counts(t, 1, 2, 1)
-	if got := f.driver.sends[1]; got.Prompt != "继续" || got.PreviousMessageID != f.driver.sends[0].MessageID || got.AllowModelChange {
+	if got := f.driver.sends[1]; got.Prompt != "继续" || got.PreviousMessageID != f.driver.sends[0].MessageID || !got.KeepModel {
 		t.Fatalf("单独继续未续接原会话：%+v", got)
 	}
 }

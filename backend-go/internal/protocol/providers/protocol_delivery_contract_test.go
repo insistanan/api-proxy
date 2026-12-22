@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -73,8 +75,8 @@ func TestProviderResponsesKeepInvalidShapesAndRefusalExplicit(t *testing.T) {
 		state := newResponsesToClaudeStreamState()
 		state.processLine(`data: {"type":"response.incomplete","response":` + body + `}`)
 		if reason == "unknown" {
-			require.Error(t, err)
-			require.True(t, state.failed)
+			require.ErrorIs(t, err, codec.ErrResponseConversion)
+			require.ErrorIs(t, state.failure, codec.ErrResponseConversion)
 		} else {
 			require.NoError(t, err)
 			require.Equal(t, converted.StopReason, state.stopReason)
@@ -90,7 +92,7 @@ func TestResponsesRecoveryKeepsItemIDsBeforeIndexes(t *testing.T) {
 	state.processLine(`data: {"type":"response.output_text.delta","item_id":"a","content_index":0,"delta":"A"}`)
 	state.processLine(`data: {"type":"response.output_text.delta","item_id":"b","content_index":0,"delta":"B"}`)
 	state.processLine(`data: {"type":"response.completed","response":{"status":"completed","output":[{"id":"a","type":"message","content":[{"type":"output_text","text":"A"}]},{"id":"b","type":"message","content":[{"type":"output_text","text":"B!"}]}]}}`)
-	require.False(t, state.failed, state.failedMessage)
+	require.NoError(t, state.failure)
 	require.Equal(t, "AB!", state.assistantText.String())
 }
 
@@ -99,7 +101,7 @@ func TestResponsesRecoveryKeepsBufferedPartsAfterLateIdentity(t *testing.T) {
 	state.processLine(`data: {"type":"response.output_text.delta","output_index":0,"delta":"甲"}`)
 	state.processLine(`data: {"type":"response.output_text.delta","output_index":0,"item_id":"message","delta":"乙"}`)
 	events := state.processLine(`data: {"type":"response.completed","response":{"status":"completed","output":[{"id":"message","type":"message","content":[{"type":"output_text","text":"甲乙丙"}]}]}}`)
-	require.False(t, state.failed, state.failedMessage)
+	require.NoError(t, state.failure)
 	require.Equal(t, "甲乙丙", state.assistantText.String())
 	require.Contains(t, strings.Join(events, ""), `"text":"丙"`)
 	require.NotContains(t, strings.Join(events, ""), `"text":"甲乙丙"`)
@@ -107,7 +109,7 @@ func TestResponsesRecoveryKeepsBufferedPartsAfterLateIdentity(t *testing.T) {
 	invalid := newResponsesToClaudeStreamState()
 	invalid.processLine(`data: {"type":"response.output_text.delta","output_index":0,"delta":"甲"}`)
 	invalid.processLine(`data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"乙"}]}]}}`)
-	require.True(t, invalid.failed, "缓冲优化不能绕过快照与已交付正文的一致性校验")
+	require.ErrorIs(t, invalid.failure, codec.ErrInvalidEvent, "缓冲优化不能绕过快照与已交付正文的一致性校验")
 }
 
 func TestResponsesToolArgumentsUseLatestSnapshot(t *testing.T) {
@@ -117,7 +119,7 @@ func TestResponsesToolArgumentsUseLatestSnapshot(t *testing.T) {
 	state.processLine(`data: {"type":"response.function_call_arguments.delta","item_id":"tool","delta":"1}"}`)
 	require.Equal(t, `{"old":1}`, state.toolCalls["tool"].Arguments.String())
 	events := state.processLine(`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"tool","type":"function_call","call_id":"call","name":"run","arguments":"{\"new\":2}"}}`)
-	require.False(t, state.failed, state.failedMessage)
+	require.NoError(t, state.failure)
 	require.Equal(t, `{"new":2}`, state.toolCalls["tool"].Arguments.String())
 	require.Contains(t, strings.Join(events, ""), "new")
 	require.NotContains(t, strings.Join(events, ""), "old")
@@ -161,7 +163,7 @@ func TestResponsesRecoveryTracksEachItemAndContentPart(t *testing.T) {
 	state := newResponsesToClaudeStreamState()
 	state.processLine(`data: {"type":"response.output_text.delta","item_id":"a","output_index":0,"content_index":0,"delta":"A"}`)
 	events := state.processLine(`data: {"type":"response.completed","response":{"status":"completed","output":[{"id":"a","type":"message","role":"assistant","content":[{"type":"output_text","text":"A+"},{"type":"output_text","text":"B"}]},{"id":"b","type":"message","role":"assistant","content":[{"type":"output_text","text":"C"}]},{"id":"r1","type":"reasoning","summary":[{"type":"summary_text","text":"R1"}]},{"id":"r2","type":"reasoning","summary":[{"type":"summary_text","text":"R2"}]}]}}`)
-	require.False(t, state.failed, state.failedMessage)
+	require.NoError(t, state.failure)
 	require.Equal(t, "A+BC", state.assistantText.String())
 	var thinking strings.Builder
 	for _, line := range strings.Split(strings.Join(events, ""), "\n") {
@@ -197,8 +199,8 @@ func TestResponsesInvalidToolArgumentsFailExplicitly(t *testing.T) {
 		payload, err := json.Marshal(map[string]interface{}{"type": "response.output_item.done", "output_index": 0, "item": map[string]interface{}{"id": "i", "type": "function_call", "status": "completed", "call_id": "c", "name": "run", "arguments": args}})
 		require.NoError(t, err)
 		events := state.processLine("data: " + string(payload))
-		require.True(t, state.failed, args)
-		require.NotEmpty(t, state.failedMessage)
+		require.ErrorIs(t, state.failure, codec.ErrInvalidEvent, args)
+		require.NotEmpty(t, state.failure.Error())
 		require.NotContains(t, strings.Join(events, ""), `"type":"tool_use"`)
 		require.Empty(t, state.finish())
 	}

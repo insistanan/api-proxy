@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -114,7 +115,7 @@ func convertOpenAIChatToResponsesNonStreamValidated(originalRequestRawJSON, rawJ
 				funcName := tc.Get("function.name").String()
 				funcArgs := tc.Get("function.arguments").String()
 				if _, err := restoreResponseToolItem(types.ResponsesItem{Type: "function_call", Name: funcName, CallID: callID, Arguments: funcArgs}, toolContext); err != nil {
-					return "", err
+					return "", fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 				}
 				outputs = append(outputs, buildChatToolCallOutputItem(callID, funcName, funcArgs, toolContext))
 			}

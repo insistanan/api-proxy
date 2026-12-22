@@ -112,8 +112,13 @@ func IsUpstreamModelCapacityMessage(message string) bool {
 }
 
 // IsUpstreamModelCapacityErrorBody 判断上游响应体是否为模型容量错误。
+// 已知的结构化业务错误优先于 message 中偶然出现的容量措辞，避免
+// insufficient_quota 等错误被错误授予同候选重试许可。
 func IsUpstreamModelCapacityErrorBody(bodyBytes []byte) bool {
-	return IsUpstreamModelCapacityMessage(string(bodyBytes))
+	if !IsUpstreamModelCapacityMessage(string(bodyBytes)) {
+		return false
+	}
+	return parseResponseError(bodyBytes).allowsCapacityMessage()
 }
 
 // IsUpstreamErrorEnvelope 判断 body 是否为"HTTP 2xx 但 body 是错误信封"。

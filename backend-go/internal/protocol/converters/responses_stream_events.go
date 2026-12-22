@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -226,12 +228,12 @@ func (s *responsesStreamState) stopReasoningBlock(index int, block *responsesStr
 func (s *responsesStreamState) stopFunctionBlock(index int, block *responsesStreamBlock) []sse.Event {
 	args, err := contract.StreamArguments(block.InitialArgs, block.Args.String(), block.CallID)
 	if err != nil {
-		s.Err = err
+		s.Err = fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 		return nil
 	}
 	item, err := restoreResponseToolItem(types.ResponsesItem{ID: block.ItemID, Type: "function_call", Status: s.Completion.Status, CallID: block.CallID, Name: block.Name, Arguments: args}, s.Tools)
 	if err != nil {
-		s.Err = err
+		s.Err = fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 		return nil
 	}
 	s.Output[index] = item

@@ -8,6 +8,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCommandReviewSnapshot_IsolatesRuleEditsAndKeepsPublishedAI(t *testing.T) {
+	cm := newTransactionTestManager(t, "chat")
+	settings := cm.GetSettings()
+	settings.ContentSafety.DangerousCmd.EnabledRules = []string{DangerousCmdRuleDestructive}
+	// 全量保存允许空协议；缓存键沿用已发布值，不能额外补成 chat。
+	settings.AI = GlobalAISettings{Model: "review-v1"}
+	require.NoError(t, cm.UpdateSettings(settings))
+
+	initial := cm.GetCommandReviewSnapshot()
+	require.Equal(t, settings.ContentSafety.Enabled, initial.SafetyEnabled)
+	require.Equal(t, settings.ContentSafety.DangerousCmd, initial.Command)
+	require.Equal(t, settings.AI, initial.AI)
+	initial.Command.EnabledRules[0] = DangerousCmdRuleDownloadExecute
+	require.Equal(t, settings.ContentSafety.DangerousCmd, cm.GetCommandReviewSnapshot().Command)
+
+	ai := GlobalAISettings{Protocol: "chat", Model: "review-v2"}
+	require.NoError(t, cm.PatchSettings(SettingsPatch{AI: &ai}))
+	current := cm.GetCommandReviewSnapshot()
+	require.Equal(t, []string{DangerousCmdRuleDestructive}, current.Command.EnabledRules)
+	require.Equal(t, "review-v1", initial.AI.Model)
+	require.Equal(t, ai, current.AI)
+}
+
 func TestPatchSettings_ContentSafetyRevisionPreventsStaleOverwrite(t *testing.T) {
 	cm, err := NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
 	require.NoError(t, err)

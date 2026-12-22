@@ -174,9 +174,7 @@ func (s *Store) sendTurn(ctx context.Context, op operation, driver AgentDriver) 
 	req := SendRequest{TurnID: t.ID, RunID: t.RunID, Title: snap.title, Client: t.Client,
 		Workspace: session.Workspace, SessionID: t.NativeSession, MessageID: t.MessageID,
 		PreviousMessageID: session.MessageID, PreviousIdle: snap.boundary.PreviousIdle,
-		Model: t.Model, ThinkingLevel: t.ThinkingLevel, Prompt: t.Input, Images: t.Images,
-		AllowModelChange:    session.ObservedModel != "" && session.ObservedModel != t.Model,
-		AllowThinkingChange: session.ObservedThinkingLevel != "" && session.ObservedThinkingLevel != t.ThinkingLevel}
+		Model: t.Model, ThinkingLevel: t.ThinkingLevel, Prompt: t.Input, Images: t.Images}
 	var send bool
 	_, err = s.mutateTurn(ctx, op.runID, op.turnID, func(u *update, current *turnRecord, step *Step) (bool, error) {
 		if current.Phase != t.Phase || current.NativeSession != t.NativeSession || current.MessageID != t.MessageID || current.ObserveAt <= u.now {
@@ -186,11 +184,9 @@ func (s *Store) sendTurn(ctx context.Context, op operation, driver AgentDriver) 
 			current.Phase, current.Reason, current.ObserveAt = TurnUnsent, "派发前收到控制请求，输入未发送", 0
 			return true, nil
 		}
-		if (req.AllowModelChange && step.RequestedModel == "" && (step.Sent || u.Execution.taskSpec(step.NodeID).Model == "")) ||
-			(req.AllowThinkingChange && step.RequestedLevel == "" && step.Sent) {
-			current.Phase, current.Reason, current.ObserveAt = TurnUnsent, "原生配置已变化，请确认本次模型和思考等级", 0
-			return true, nil
-		}
+		task := u.Execution.taskSpec(step.NodeID)
+		req.KeepModel = step.RequestedModel == "" && step.RequestedLevel == "" &&
+			(step.Sent || (session.MessageID != "" && task.Model == "" && task.ThinkingLevel == ""))
 		current.Phase, current.ObserveAt = TurnSending, u.now+operationTimeout.Milliseconds()
 		send = true
 		return true, nil
@@ -214,13 +210,20 @@ func (s *Store) sendTurn(ctx context.Context, op operation, driver AgentDriver) 
 			current.Phase, current.Reason = TurnUnknown, reason
 			if kind == DriverRejected {
 				current.Phase = TurnUnsent
-				if req.AllowModelChange || req.AllowThinkingChange {
+				if !req.KeepModel {
 					current.ObserveAt = u.now
 				}
 			}
 		case !receipt.Queued || receipt.MessageID != req.MessageID:
 			current.Phase, current.Reason = TurnUnknown, "入队回执与预留消息不符，正在核对原消息"
 		default:
+			if receipt.Model != "" {
+				if validateModelID(receipt.Model) != nil || validateThinkingSpec(receipt.ThinkingLevel) != nil {
+					current.Phase, current.Reason = TurnUnknown, "入队回执中的模型配置无效，正在核对原消息"
+					break
+				}
+				current.Model, current.ThinkingLevel = receipt.Model, receipt.ThinkingLevel
+			}
 			current.Phase, current.Reason = TurnQueued, ""
 		}
 		return true, nil

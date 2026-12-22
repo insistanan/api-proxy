@@ -46,7 +46,7 @@ func TestConnect_RelayUsesTargetBoundaryAndDirectDelivery(t *testing.T) {
 	f.counts(t, 2, 3, 0)
 	fix := f.driver.sends[2]
 	if fix.SessionID != build.SessionID || fix.PreviousMessageID != build.MessageID || fix.PreviousIdle != "end-"+build.TurnID ||
-		fix.AllowModelChange || !fix.AllowThinkingChange || fix.ThinkingLevel != "medium" || !strings.Contains(fix.Prompt, "检查结果") ||
+		fix.KeepModel || fix.ThinkingLevel != "medium" || !strings.Contains(fix.Prompt, "检查结果") ||
 		strings.Contains(fix.Prompt, "实施结果") || !strings.Contains(fix.Prompt, "修正，不提交") {
 		t.Fatalf("返回 B 必须用 B 的边界和 C 的交付：%+v", fix)
 	}
@@ -54,13 +54,13 @@ func TestConnect_RelayUsesTargetBoundaryAndDirectDelivery(t *testing.T) {
 	f.counts(t, 2, 4, 0)
 	review := f.driver.sends[3]
 	if review.SessionID != source.SessionID || review.PreviousMessageID != source.MessageID || review.PreviousIdle != "end-"+receipt.Turn ||
-		!review.AllowModelChange || review.Model != "provider/manual" || !strings.Contains(review.Prompt, "修正结果") || strings.Contains(review.Prompt, "检查结果") {
+		review.KeepModel || review.Model != "provider/manual" || !strings.Contains(review.Prompt, "修正结果") || strings.Contains(review.Prompt, "检查结果") {
 		t.Fatalf("回到 A 未按授权续接：%+v", review)
 	}
 	finish("review", "验收结果")
 	f.counts(t, 2, 4, 0)
 	runs, err := f.ListRuns(t.Context(), 100)
-	if err != nil || len(runs) != 1 || runs[0].ID != receipt.RunID || run.Status != RunStatusCompleted || run.CompletedAt == 0 {
+	if err != nil || len(runs) != 1 || runs[0].ID != receipt.RunID || runs[0].CompletedAt == 0 || run.Status != RunStatusCompleted || run.CompletedAt == 0 {
 		t.Fatalf("接力未在同一条运行完成：%+v，%v", runs, err)
 	}
 	var sessions, tasks, turns int

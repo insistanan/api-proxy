@@ -3,7 +3,14 @@ import { agentFlowApi } from '@/api/agent-flow'
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import { createRequestId } from '@/features/agentflow/utils/graph'
-import type { AgentAction, AgentControl, AgentExecution, AgentRun, AgentStep } from '@/types/agent-flow'
+import type {
+  AgentAction,
+  AgentAppendInput,
+  AgentControl,
+  AgentExecution,
+  AgentRun,
+  AgentStep
+} from '@/types/agent-flow'
 
 interface ControlTarget {
   run: AgentRun
@@ -20,6 +27,8 @@ export function useRunControl(target: ControlTarget) {
   const error = ref('')
   const notice = ref('')
   const reloadRequired = ref(false)
+  const unconfirmed = ref(false)
+  const pendingAppend = ref<AgentAppendInput>()
   const locked = computed(() => busy.value || reloadRequired.value)
   const cancel = () => controller.abort()
   watch([() => auth.generation, () => auth.isAuthenticated, () => target.run.id], cancel, { flush: 'sync' })
@@ -71,29 +80,30 @@ export function useRunControl(target: ControlTarget) {
     }
   }
 
-  async function submit(cmd: AgentControl): Promise<boolean> {
+  async function send(
+    commandId: string,
+    request: () => ReturnType<typeof agentFlowApi.control>,
+    acceptedNotice: string
+  ): Promise<boolean> {
     if (locked.value || controller.signal.aborted) return false
     notice.value = ''
-    if (!eligible(cmd)) {
-      error.value = '目标已变化，请核对最新状态后重新选择。'
-      return false
-    }
+    unconfirmed.value = false
     busy.value = true
     error.value = ''
     let accepted = false
     try {
-      const receipt = await agentFlowApi.control(id, cmd, controller.signal)
+      const receipt = await request()
       if (controller.signal.aborted) return false
       if (
         receipt?.runId !== id ||
-        receipt.commandId !== cmd.commandId ||
+        receipt.commandId !== commandId ||
         !Number.isSafeInteger(receipt.acceptedAt) ||
         receipt.acceptedAt <= 0
       ) {
         throw new Error('未收到对应的命令回执')
       }
       accepted = true
-      notice.value = cmd.action === 'check' ? '已请求核对轮次。' : '操作已受理，请以任务状态为准。'
+      notice.value = acceptedNotice
     } catch (cause) {
       if (controller.signal.aborted) return false
       if (cause instanceof ApiError && cause.committed) {
@@ -104,14 +114,64 @@ export function useRunControl(target: ControlTarget) {
         if (cause.status !== 409 && cause.status !== 404) return false
         notice.value = '操作未提交，请核对最新状态后重新选择。'
       } else {
+        unconfirmed.value = true
         notice.value = `操作结果未确认，请先核对任务状态。${apiErrorText(cause)}`
       }
     } finally {
-      if (notice.value && !controller.signal.aborted) await readBack()
+      if (notice.value && !controller.signal.aborted) {
+        const requestError = error.value
+        await readBack()
+        if (!reloadRequired.value && requestError) error.value = requestError
+      }
       busy.value = false
     }
     return accepted
   }
 
-  return { busy, locked, notice, error, reloadRequired, command, eligible, submit, refresh }
+  function submit(cmd: AgentControl): Promise<boolean> {
+    if (!eligible(cmd)) {
+      error.value = '目标已变化，请核对最新状态后重新选择。'
+      return Promise.resolve(false)
+    }
+    return send(
+      cmd.commandId,
+      () => agentFlowApi.control(id, cmd, controller.signal),
+      cmd.action === 'check' ? '已请求核对轮次。' : '操作已受理，请以任务状态为准。'
+    )
+  }
+
+  async function append(input: AgentAppendInput): Promise<boolean> {
+    if (locked.value || controller.signal.aborted) return false
+    if (
+      pendingAppend.value &&
+      pendingAppend.value !== input &&
+      JSON.stringify(pendingAppend.value) !== JSON.stringify(input)
+    ) {
+      error.value = '上一次追加结果尚未确认，请先核对原请求。'
+      return false
+    }
+    pendingAppend.value = input
+    const accepted = await send(
+      input.id,
+      () => agentFlowApi.appendTasks(id, input, controller.signal),
+      '任务已追加，按前置依赖和会话顺序执行。'
+    )
+    if (accepted || !unconfirmed.value) pendingAppend.value = undefined
+    return accepted
+  }
+
+  return {
+    busy,
+    locked,
+    notice,
+    error,
+    reloadRequired,
+    unconfirmed,
+    pendingAppend,
+    command,
+    eligible,
+    submit,
+    append,
+    refresh
+  }
 }

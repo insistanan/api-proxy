@@ -101,6 +101,7 @@ func parseProtocolResponse(protocol string, body []byte, status int) (*types.Usa
 // 只聚合上游用量，不缓存回复，不经过任何会话写回或工具执行链。
 func parseStreamResponse(protocol string, body []byte, status int) (*types.Usage, error) {
 	scanner := codec.NewSSEEventReader(context.Background(), bytes.NewReader(body))
+	defer scanner.Release()
 	var envelope []byte
 	var merged = []byte(`{}`)
 	done := false

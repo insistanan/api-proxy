@@ -6,16 +6,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/conversion"
-	"insistanan/api-proxy/internal/protocol/prompt"
 	"log"
 	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/items"
+	"insistanan/api-proxy/internal/protocol/prompt"
 	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -124,7 +125,7 @@ func ConvertUpstreamResponseToResponses(serviceType string, originalRequestJSON 
 		for _, item := range resp.Output {
 			if item.Type == "function_call" {
 				if err := contract.ValidateArguments(item.Arguments, item.CallID); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 				}
 			}
 		}
@@ -143,7 +144,7 @@ func ConvertUpstreamResponseToResponses(serviceType string, originalRequestJSON 
 		for i, item := range resp.Output {
 			restored, err := restoreResponseToolItem(item, context)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 			}
 			resp.Output[i] = restored
 		}
@@ -178,17 +179,17 @@ func ConvertUpstreamStreamLineToResponses(ctx context.Context, serviceType strin
 		}
 		if len(payload) > 0 {
 			if !gjson.ValidBytes(payload) {
-				return nil, fmt.Errorf("上游 %s SSE 数据不是有效 JSON 对象", serviceType)
+				return nil, fmt.Errorf("%w：上游 %s SSE 数据不是有效 JSON 对象", codec.ErrInvalidEvent, serviceType)
 			}
 			root := gjson.ParseBytes(payload)
 			if !root.IsObject() {
-				return nil, fmt.Errorf("上游 %s SSE 数据不是有效 JSON 对象", serviceType)
+				return nil, fmt.Errorf("%w：上游 %s SSE 数据不是有效 JSON 对象", codec.ErrInvalidEvent, serviceType)
 			}
 			if serviceType == ResponsesUpstreamResponses {
 				return []string{strings.TrimRight(string(line), "\r\n") + "\n\n"}, nil
 			}
 			if err := contract.ResponseContentResult(serviceType, root); err != nil {
-				return nil, err
+				return nil, contract.ResponseValidationError(codec.ErrInvalidEvent, err)
 			}
 			if root.Get("type").String() == "error" ||
 				(root.Get("error").Exists() && root.Get("error").Type != gjson.Null) {

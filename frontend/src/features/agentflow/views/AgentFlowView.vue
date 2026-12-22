@@ -18,7 +18,7 @@
           size="small"
           variant="outlined"
           prepend-icon="mdi-refresh"
-          :disabled="locked || loadingAgents || loadingFlows"
+          :disabled="locked"
           @click="handleRefreshAgents"
         >
           检测本机智能体
@@ -30,7 +30,7 @@
       class="flex flex-wrap items-center gap-2 rounded-card border border-border bg-(--surface) px-3.5 py-2.5 text-xs"
     >
       <span class="font-medium text-muted-foreground">本机已检测客户端：</span>
-      <span v-if="loadingAgents" class="text-muted-foreground">正在检测…</span>
+      <span v-if="loadingEditor" class="text-muted-foreground">正在检测…</span>
       <template v-else>
         <UiBadge
           v-for="agent in agents"
@@ -127,7 +127,7 @@
               class="absolute right-1.5 top-2.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-60 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
               @click.stop="askDeleteRun(item.id, !item.completedAt || !item.taskCount)"
             >
-              <UiIcon icon="mdi-delete-outline" :size="15" />
+              <UiIcon icon="mdi-delete" :size="15" />
             </button>
           </li>
         </ul>
@@ -307,7 +307,7 @@
             :key="`launch-${auth.generation}`"
             :draft="draft"
             :flow-id="currentFlowId"
-            :disabled="locked || loadingAgents"
+            :disabled="locked"
             @launched="onLaunch"
             @busy="launching = $event"
             @unconfirmed="unconfirmed = $event"
@@ -330,7 +330,7 @@
         :key="`designer-${auth.generation}`"
         v-model:nodes="nodes"
         v-model:edges="edges"
-        :inert="saving || loadingFlows || launching"
+        :inert="saving || loadingEditor || launching"
         flow-id="designer-canvas"
         :agents="agents"
         @upload="onUpload"
@@ -403,8 +403,7 @@ const {
   draft,
   importDraft,
   dirty,
-  loadingAgents,
-  loadingFlows,
+  loading: loadingEditor,
   saving,
   reloadRequired,
   conflict,
@@ -425,7 +424,7 @@ const {
 const uploads = ref(new Set<string>())
 const launching = ref(false)
 const unconfirmed = ref(false)
-const locked = computed(() => saving.value || loadingFlows.value || launching.value || uploads.value.size > 0)
+const locked = computed(() => saving.value || loadingEditor.value || launching.value || uploads.value.size > 0)
 function onUpload(id: string, busy: boolean) {
   if (busy) uploads.value.add(id)
   else uploads.value.delete(id)

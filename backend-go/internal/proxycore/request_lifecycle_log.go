@@ -6,11 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/storage/logger"
 	"log"
 	"net/http"
 	"time"
+
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/storage/logger"
 )
 
 func newRequestLifecycle(c *ProxyContext, body []byte, start time.Time) *logger.RequestLifecycle {
@@ -56,7 +57,9 @@ func recordRequestLifecycle(c *ProxyContext, env *config.EnvConfig, apiType, pha
 }
 
 func finishRequestLifecycle(c *ProxyContext, env *config.EnvConfig, apiType string, state *logger.RequestLifecycle) {
-	if err := c.Request.Context().Err(); err != nil && state.Status != "completed" {
+	// 通知流式失败后客户端断开，不能反过来把已记录的交付故障改成主动取消。
+	deliveryFailed := state.ErrorType == "downstream_write" || (c.Writer.Written() && state.Status == "failed" && state.ErrorType != "")
+	if err := c.Request.Context().Err(); err != nil && state.Status != "completed" && !deliveryFailed {
 		state.Status = "cancelled"
 		state.ErrorType = "client_cancelled"
 		state.ErrorMessage = err.Error()
@@ -64,7 +67,9 @@ func finishRequestLifecycle(c *ProxyContext, env *config.EnvConfig, apiType stri
 		if state.Status != "blocked" {
 			state.Status = "failed"
 		}
-		state.StatusCode = c.Writer.Status()
+		if state.StatusCode == 0 {
+			state.StatusCode = c.Writer.Status()
+		}
 		if state.ErrorType == "" {
 			state.ErrorType = "local_response"
 			state.ErrorMessage = fmt.Sprintf("网关返回 HTTP %d，未记录更具体的终止原因", c.Writer.Status())

@@ -4,15 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
+	"strings"
+
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
-	"io"
-	"log"
-	"strings"
 )
 
 // MessagesResponsesProvider 将 Claude Messages 入口请求转换为 OpenAI Responses 上游协议。
@@ -117,15 +118,15 @@ func (p *MessagesResponsesProvider) HandleStreamResponseCtx(ctx context.Context,
 			if !pump.sendAll(events) {
 				return streamDone
 			}
-			if state.completed || state.failed {
+			if state.completed || state.failure != nil {
 				return streamFinish
 			}
 			return streamNext
 		}) {
 			return
 		}
-		if state.failed {
-			pump.fail(NewUpstreamStreamFailedError(state.capacityError, state.failedMessage))
+		if state.failure != nil {
+			pump.fail(state.failure)
 			return
 		}
 		if !pump.finishRead(state.completed, scanner.Err()) || !pump.sendAll(state.finish()) {

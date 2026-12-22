@@ -46,6 +46,10 @@ func collectStream(ctx context.Context, response *http.Response, serviceType str
 				continue
 			}
 			if err != nil {
+				// 超额的最后一字节也可能让协议解析器先报告帧截断或缺少终态。
+				if limited.N == 0 {
+					return nil, fmt.Errorf("%w：内部调用流式响应超过大小上限: %w", codec.ErrResponseLimit, err)
+				}
 				return nil, err
 			}
 		case raw, open := <-events:
@@ -62,7 +66,6 @@ func collectStream(ctx context.Context, response *http.Response, serviceType str
 					StopReason string `json:"stop_reason"`
 				} `json:"delta"`
 				Usage json.RawMessage `json:"usage"`
-				Error json.RawMessage `json:"error"`
 			}
 			payload, ok := "", false
 			for line := range strings.SplitSeq(raw, "\n") {
@@ -75,10 +78,10 @@ func collectStream(ctx context.Context, response *http.Response, serviceType str
 				continue
 			}
 			if err := json.Unmarshal([]byte(payload), &event); err != nil {
-				return nil, fmt.Errorf("解析内部流式事件失败: %w", err)
+				return nil, fmt.Errorf("%w：解析内部流式事件失败: %w", codec.ErrInvalidEvent, err)
 			}
 			if event.Type == "error" {
-				return nil, fmt.Errorf("内部流式调用返回错误: %s", event.Error)
+				return nil, codec.FailedEvent("内部流式调用返回错误: ", payload)
 			}
 			if event.Message != nil {
 				result.Usage = event.Message.Usage
@@ -88,7 +91,7 @@ func collectStream(ctx context.Context, response *http.Response, serviceType str
 					result.Usage = &types.Usage{}
 				}
 				if err := json.Unmarshal(event.Usage, result.Usage); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%w：解析内部流式用量失败: %w", codec.ErrInvalidEvent, err)
 				}
 			}
 			delta := event.Delta.Text
@@ -100,7 +103,7 @@ func collectStream(ctx context.Context, response *http.Response, serviceType str
 					trace.firstTokenMs = max(1, time.Since(started).Milliseconds())
 				}
 				if text.Len()+len(delta) > maxResponseBodyBytes {
-					return nil, fmt.Errorf("内部调用文本超过大小上限")
+					return nil, fmt.Errorf("%w：内部调用文本超过大小上限", codec.ErrResponseLimit)
 				}
 				text.WriteString(delta)
 			}
@@ -113,10 +116,10 @@ func collectStream(ctx context.Context, response *http.Response, serviceType str
 		}
 	}
 	if limited.N == 0 {
-		return nil, fmt.Errorf("内部调用流式响应超过大小上限")
+		return nil, fmt.Errorf("%w：内部调用流式响应超过大小上限", codec.ErrResponseLimit)
 	}
 	if !completed {
-		return nil, fmt.Errorf("内部调用流式响应未完整结束")
+		return nil, fmt.Errorf("%w：内部调用流式响应未完整结束", codec.ErrStreamIncomplete)
 	}
 	result.Content = []types.ClaudeContent{{Type: "text", Text: text.String()}}
 	return result, nil

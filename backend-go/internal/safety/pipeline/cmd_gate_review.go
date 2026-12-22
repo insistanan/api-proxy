@@ -35,11 +35,7 @@ type inflightGateReview struct {
 	err       error
 }
 
-// askModel 记录实际调用的身份、渠道和结论，供对话与日志相互追溯。
-func (g *CmdGate) askModel(ctx context.Context, metadata HookContext, match sensitive.CommandMatch, settings config.DangerousCmdAIGateConfig) (review sensitive.CommandAIReview, err error) {
-	return g.askModelWithAI(ctx, metadata, match, settings, g.cfgManager.GetGlobalAISettings())
-}
-
+// askModelWithAI 记录实际调用的身份、渠道和结论，供对话与日志相互追溯。
 func (g *CmdGate) askModelWithAI(ctx context.Context, metadata HookContext, match sensitive.CommandMatch, settings config.DangerousCmdAIGateConfig, global config.GlobalAISettings) (review sensitive.CommandAIReview, err error) {
 	startedAt := time.Now()
 	review.RequestID = "cmd-gate-" + logger.NewRequestID()
@@ -106,13 +102,12 @@ func (g *CmdGate) askModelWithAI(ctx context.Context, metadata HookContext, matc
 
 // reviewWithCache 合并同会话同命令的首次 AI 调用，同时限制实际模型并发。
 func (g *CmdGate) reviewWithCache(ctx context.Context, metadata HookContext, match sensitive.CommandMatch) (sensitive.CommandAIReview, error) {
-	snapshot := g.cfgManager.GetSettings()
-	commandSettings := snapshot.ContentSafety.DangerousCmd
-	settings := commandSettings.AIGate
+	snapshot := g.cfgManager.GetCommandReviewSnapshot()
+	settings, global := snapshot.Command.AIGate, snapshot.AI
 	policy, err := json.Marshal(struct {
 		Command config.DangerousCmdConfig
 		AI      config.GlobalAISettings
-	}{commandSettings, snapshot.AI})
+	}{snapshot.Command, global})
 	if err != nil {
 		return sensitive.CommandAIReview{}, fmt.Errorf("序列化命令审核配置失败: %w", err)
 	}
@@ -164,7 +159,7 @@ func (g *CmdGate) reviewWithCache(ctx context.Context, metadata HookContext, mat
 	go func() {
 		defer finish()
 		defer cancel()
-		review, callErr := g.askModelWithAI(callCtx, metadata, match, settings, snapshot.AI)
+		review, callErr := g.askModelWithAI(callCtx, metadata, match, settings, global)
 		<-g.reviewSlots
 		g.aiReviewMu.Lock()
 		flight.review, flight.err = review, callErr

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -55,7 +56,7 @@ func validateResponsesOutputContract(resp *types.ResponsesResponse) error {
 
 func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResponse, error) {
 	if resp == nil || (resp.Status != "completed" && resp.Status != "incomplete") {
-		return nil, fmt.Errorf("Responses 上游没有返回 completed 或 incomplete 响应")
+		return nil, fmt.Errorf("%w：Responses 上游没有返回 completed 或 incomplete 响应", codec.ErrInvalidResponse)
 	}
 	if err := validateResponsesOutputContract(resp); err != nil {
 		return nil, err
@@ -94,7 +95,7 @@ func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResp
 				var err error
 				input, err = contract.Arguments(item.Arguments, item.CallID)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 				}
 			}
 			callID := item.CallID
@@ -130,7 +131,7 @@ func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResp
 		reason, _ := resp.IncompleteDetails["reason"].(string)
 		completion, err := contract.ResponsesCompletion(resp.Status, reason)
 		if err != nil {
-			return nil, err
+			return nil, contract.ResponseValidationError(codec.ErrInvalidResponse, err)
 		}
 		claudeResp.StopReason = completion.ClaudeStopReason(false)
 	}

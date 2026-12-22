@@ -138,6 +138,14 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		s.mu.Unlock()
 		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "Pi 会话边界已变化，请先核对原生会话"}
 	}
+	if req.KeepModel {
+		provider, modelID, ok = splitModel(s.model)
+		if !ok {
+			s.mu.Unlock()
+			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "无法读取 Pi 当前模型"}
+		}
+		level = s.thinkingLevel
+	}
 	needModel := s.model != provider+"/"+modelID
 	needLevel := level != "default" && s.thinkingLevel != level
 	s.mu.Unlock()
@@ -201,7 +209,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		s.mu.Unlock()
 		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverFailed, Stage: "send", Reason: "向 Pi 发送任务失败：" + err.Error()}
 	}
-	return agentflow.SendReceipt{Queued: true, MessageID: req.MessageID}, nil
+	return agentflow.SendReceipt{Queued: true, MessageID: req.MessageID, Model: provider + "/" + modelID, ThinkingLevel: level}, nil
 }
 
 func (d *Driver) Observe(_ context.Context, req agentflow.ObserveRequest) (agentflow.ObserveResult, error) {

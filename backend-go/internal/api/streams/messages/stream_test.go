@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/conversion"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +15,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -197,7 +199,10 @@ func TestHandleStreamResponse_PrimeThenCommit(t *testing.T) {
 
 		provider := &mockPrimeStreamProvider{}
 		_, err := HandleStreamResponse(c, resp, provider, envCfg, time.Now(), upstream, requestBody, "claude-3-5-sonnet")
-		require.Error(t, err, "expected error for non-event-stream response")
+		var envelope *codec.ResponseEnvelopeError
+		require.ErrorAs(t, err, &envelope)
+		require.JSONEq(t, `{"error":{"message":"bad gateway"}}`, string(envelope.Payload))
+		require.ErrorIs(t, err, codec.ErrUnexpectedFormat)
 		require.False(t, c.Writer.Written(), "c.Writer.Written() should be false when non-event-stream fails")
 	})
 
@@ -221,7 +226,8 @@ func TestHandleStreamResponse_PrimeThenCommit(t *testing.T) {
 
 		_, err := HandleStreamResponse(c, resp, provider, envCfg, time.Now(), upstream, requestBody, "claude-3-5-sonnet")
 		require.Error(t, err, "expected error for empty stream")
-		require.True(t, strings.Contains(err.Error(), "closed without sending any events"), "unexpected error message: %v", err)
+		require.ErrorIs(t, err, codec.ErrEmptyResponse)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		require.False(t, c.Writer.Written(), "c.Writer.Written() should be false when empty stream is primed")
 	})
 

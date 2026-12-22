@@ -66,7 +66,7 @@ def exchange(stream, data):
             raise OSError('请求未完整写入')
         frame = frame[sent:]
     size, = struct.unpack('>I', read_exact(stream, 4))
-    if not 0 < size <= 65536:
+    if not 0 < size <= LIMIT:
         raise ValueError('回执长度无效')
     return json.loads(read_exact(stream, size).decode('utf-8'), object_pairs_hook=unique_fields)
 
@@ -193,11 +193,17 @@ def submit(source, request):
             raise ValueError('网关未确认请求结果')
         raise RuntimeError(reply['error'])
     receipt = reply.get('receipt')
-    if not isinstance(receipt, dict) or receipt.get('version') != 1 or not receipt.get('runId') or not receipt.get('turn'):
-        raise ValueError('网关未确认运行和轮次')
+    if not isinstance(receipt, dict) or receipt.get('version') != 1 or not receipt.get('runId'):
+        raise ValueError('网关未确认运行')
     body = request['body']
-    if request['action'] == 'connect':
-        if receipt.get('status') != 'registered' or receipt.get('requestId') != body['id']:
+    if request['action'] == 'context':
+        if receipt.get('status') != 'context' or not isinstance(receipt.get('context'), dict):
+            raise ValueError('编排上下文回执无效')
+    elif request['action'] == 'append':
+        if receipt.get('status') != 'appended' or receipt.get('requestId') != body['id'] or receipt.get('runId') != body['runId']:
+            raise ValueError('追加任务回执与请求不符')
+    elif request['action'] == 'connect':
+        if receipt.get('status') != 'registered' or receipt.get('requestId') != body['id'] or not receipt.get('turn'):
             raise ValueError('登记回执与请求不符')
     elif receipt.get('status') != 'accepted' or any(receipt.get(k) != body[k] for k in ('runId', 'turn', 'eventId')):
         raise ValueError('反馈回执与请求不符')
@@ -247,21 +253,27 @@ def stage(source, request):
 
 def main():
     parser = argparse.ArgumentParser(description='智能体编排')
-    parser.add_argument('action', choices=('connect', *FEEDBACK))
+    parser.add_argument('action', choices=('connect', 'context', 'append', *FEEDBACK))
     parser.add_argument('--lookup', action='store_true', help='只核对原请求回执')
+    parser.add_argument('--input-file', type=Path, help='直接读取 UTF-8 JSON 请求文件，避免 shell 管道转码')
     args = parser.parse_args()
-    raw = sys.stdin.buffer.read(LIMIT + 1)
+    if args.input_file is not None:
+        with args.input_file.open('rb') as stream:
+            raw = stream.read(LIMIT + 1)
+    else:
+        raw = sys.stdin.buffer.read(LIMIT + 1)
     if len(raw) > LIMIT:
         raise ValueError('编排请求超过 512 KiB')
     body = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
     if not isinstance(body, dict):
-        raise ValueError('请从标准输入提供 UTF-8 JSON 对象')
+        raise ValueError('请求必须是 UTF-8 JSON 对象')
     source = binding()
-    key = 'id' if args.action == 'connect' else 'eventId'
-    if key not in body and not args.lookup:
-        body[key] = secrets.token_hex(16)
-    if not re.fullmatch(r'[A-Za-z0-9_-]{16,64}', body.get(key, '')):
-        raise ValueError('需要原请求编号')
+    key = 'id' if args.action in ('connect', 'append', 'context') else 'eventId'
+    if args.action != 'context':
+        if key not in body and not args.lookup:
+            body[key] = secrets.token_hex(16)
+        if not re.fullmatch(r'[A-Za-z0-9_-]{16,64}', body.get(key, '')):
+            raise ValueError('需要原请求编号')
     if args.action in FEEDBACK:
         for field in ('runId', 'turn'):
             if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', body.get(field, '')):
@@ -270,10 +282,12 @@ def main():
     try:
         result = submit(source, request)
     except Unavailable:
-        if args.action == 'connect' or args.lookup:
+        if args.action not in FEEDBACK or args.lookup:
             raise RuntimeError('无法连接网关，本次未取得登记或反馈回执')
         result = stage(source, request)
     except (EOFError, OSError, ValueError) as exc:
+        if args.action == 'context':
+            raise RuntimeError(f'未能读取编排上下文。{exc}') from exc
         raise RuntimeError(f'结果未确认。保留 {key}={body[key]}，使用 --lookup 核对原请求。{exc}') from exc
     print(encode(result).decode('utf-8'))
     return 2 if result['status'] == 'pending' else 0

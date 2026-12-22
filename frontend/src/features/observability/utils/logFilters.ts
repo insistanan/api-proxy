@@ -40,6 +40,10 @@ export const logStatusItems = [
   { title: '状态未知', value: 'unknown' }
 ]
 
+export function logStatusLabel(status?: string): string {
+  return logStatusItems.find(item => item.value && item.value === status)?.title || status || '状态未知'
+}
+
 type RequestDimensions = {
   type: LogAPIType | ''
   status: string

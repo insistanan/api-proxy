@@ -78,27 +78,29 @@ func (c *Caller) recordAttempt(
 	}
 	if store := c.RequestLogStore; store != nil {
 		var sample *availability.Sample
-		switch errorType {
-		case "build_request", "request_body", "local_admission":
-			// 未发出请求时不创建上游可用性样本。
-		default:
-			if trace.sent && upstream.ID != "" && model != "" {
-				identityUpstream := upstream.Clone()
-				identityUpstream.BaseURL = baseURL
-				outcome, reason := availability.Classify(success, statusCode, errorType, errorMessage)
-				sample = &availability.Sample{Kind: string(selection.Kind), ChannelID: upstream.ID, Model: model,
-					CandidateID: identityUpstream.RequestIdentity(apiKey).Fingerprint(), Outcome: outcome, Reason: reason}
-			}
+		sent := trace.sent
+		if sent && upstream.ID != "" && model != "" {
+			identityUpstream := upstream.Clone()
+			identityUpstream.BaseURL = baseURL
+			outcome, reason := availability.Classify(success, statusCode, errorType, errorMessage)
+			sample = &availability.Sample{Kind: string(selection.Kind), ChannelID: upstream.ID, Model: model,
+				CandidateID: identityUpstream.RequestIdentity(apiKey).Fingerprint(), Outcome: outcome, Reason: reason}
+		}
+		upstreamStatus := 0
+		if sent {
+			upstreamStatus = statusCode
 		}
 		store.Record(metrics.RequestLogEntry{
-			Availability:    sample,
-			AttemptLog:      entry.AttemptLog,
-			FirstTokenMs:    trace.firstTokenMs,
-			ResolvedModel:   entry.Model,
-			BaseURL:         entry.BaseURL,
-			KeyMask:         entry.KeyMask,
-			ConversationID:  trace.ConversationID,
-			ParentRequestID: trace.ParentRequestID,
+			UpstreamSent:       &sent,
+			UpstreamStatusCode: upstreamStatus,
+			Availability:       sample,
+			AttemptLog:         entry.AttemptLog,
+			FirstTokenMs:       trace.firstTokenMs,
+			ResolvedModel:      entry.Model,
+			BaseURL:            entry.BaseURL,
+			KeyMask:            entry.KeyMask,
+			ConversationID:     trace.ConversationID,
+			ParentRequestID:    trace.ParentRequestID,
 		})
 	}
 }

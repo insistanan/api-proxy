@@ -57,7 +57,7 @@ func mockSession(workspace string) sessionInfo {
 }
 
 func TestObserveAcrossPages(t *testing.T) {
-	for _, mode := range []string{"正常结束", "后续接管", "缺少目标", "前一边界变化", "待回退", "归档"} {
+	for _, mode := range []string{"正常结束", "加载目录指令", "外部补充输入", "后续接管", "缺少目标", "前一边界变化", "待回退", "归档"} {
 		t.Run(mode, func(t *testing.T) {
 			workspace := t.TempDir()
 			d := mockDriver(t, workspace, func(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +83,12 @@ func TestObserveAcrossPages(t *testing.T) {
 							t.Error("第一页未按原生倒序读取")
 						}
 						items := []marker{{ID: "msg_a", Type: "idle", Outcome: "succeeded"}}
+						if mode == "加载目录指令" {
+							items = append(items, mockInstruction(t, "msg_instruction_frontend"))
+						}
+						if mode == "外部补充输入" {
+							items = append(items, marker{ID: "msg_external", Type: "synthetic"})
+						}
 						if mode == "后续接管" {
 							items = append([]marker{{ID: "msg_other_end", Type: "idle", Outcome: "failed"}, {ID: "msg_other", Type: "user"}}, items...)
 						}
@@ -93,6 +99,9 @@ func TestObserveAcrossPages(t *testing.T) {
 						t.Error("分页参数未保留原生游标")
 					}
 					items := []marker{{ID: "msg_z", Type: "user"}, {ID: "msg_previous", Type: "idle", Outcome: "succeeded"}}
+					if mode == "加载目录指令" {
+						items = append([]marker{mockInstruction(t, "msg_instruction_backend")}, items...)
+					}
 					if mode == "缺少目标" {
 						items = items[1:]
 					}
@@ -109,13 +118,9 @@ func TestObserveAcrossPages(t *testing.T) {
 			}
 			result, err := d.Observe(t.Context(), req)
 			switch mode {
-			case "正常结束":
+			case "正常结束", "加载目录指令", "后续接管", "外部补充输入", "前一边界变化":
 				if err != nil || !result.Delivered || result.State != agentflow.ObserveEnded || result.EndIdle != "msg_a" || result.EndOutcome != "succeeded" {
 					t.Fatalf("未正确恢复本轮结束证据 %+v，%v", result, err)
-				}
-			case "后续接管":
-				if err != nil || result.State != agentflow.ObserveSuperseded || result.EndIdle != "msg_a" {
-					t.Fatalf("错误沿用后续输入的结束证据 %+v，%v", result, err)
 				}
 			default:
 				if err == nil || result.EndIdle != "" {
@@ -181,7 +186,7 @@ func TestSendChecksSkillAndPreviousTurn(t *testing.T) {
 			receipt, err := d.Send(t.Context(), req)
 			var failure *agentflow.DriverError
 			switch mode {
-			case "正常":
+			case "正常", "其他输入":
 				if err != nil || !receipt.Queued || sends.Load() != 1 || receipt.MessageID != req.MessageID {
 					t.Fatalf("入队回执错误 %+v，%v", receipt, err)
 				}

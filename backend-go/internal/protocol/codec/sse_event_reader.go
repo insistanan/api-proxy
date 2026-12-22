@@ -74,7 +74,7 @@ func (e SSEEvent) compactDataLine(scratch *sseCompactScratch) (string, error) {
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("上游 SSE 事件包含无效 JSON: %w", err)
+		return "", fmt.Errorf("%w，包含无效 JSON: %w", ErrInvalidEvent, err)
 	}
 	return line, nil
 }
@@ -96,7 +96,7 @@ func truncatedEventError(readErr error) error {
 	if errors.Is(readErr, io.EOF) {
 		readErr = io.ErrUnexpectedEOF
 	}
-	return fmt.Errorf("上游 SSE 事件未接收完整，JSON 数据被截断: %w", readErr)
+	return fmt.Errorf("%w: %w", ErrTruncatedEvent, readErr)
 }
 
 // WithDataLine 用已校验的规范 data 行重建完整事件。
@@ -201,7 +201,7 @@ func (r *SSEEventReader) DataError(err error) error {
 
 // ResolveDataError 仅在最后一帧未读完且载荷无法解析时报告截断。
 func (e SSEEvent) ResolveDataError(err, readErr error) error {
-	if readErr != nil && e.Data != "" && !json.Valid([]byte(e.Data)) {
+	if readErr != nil && e.Data != "" && e.Data != SSEDoneMarker && !json.Valid([]byte(e.Data)) {
 		return truncatedEventError(readErr)
 	}
 	if errors.Is(readErr, io.EOF) {
@@ -343,7 +343,7 @@ func ReadBoundedSSEData(ctx context.Context, reader *bufio.Reader, maxBytes int6
 			collect = false
 			if name, ok := bytes.CutPrefix(fragment, []byte("event:")); ok {
 				if !last || len(fragment) > 1024 {
-					return fmt.Errorf("SSE 事件名称过长")
+					return fmt.Errorf("%w：SSE 事件名称过长", ErrResponseLimit)
 				}
 				event.Name = strings.TrimSpace(string(name))
 			}
@@ -355,14 +355,14 @@ func ReadBoundedSSEData(ctx context.Context, reader *bufio.Reader, maxBytes int6
 			fragment = bytes.TrimPrefix(part, []byte(" "))
 			if data.Len() > 0 {
 				if int64(data.Len()) >= maxBytes {
-					return fmt.Errorf("SSE 事件超过大小限制（%d 字节）", maxBytes)
+					return fmt.Errorf("%w：SSE 事件超过大小限制（%d 字节）", ErrResponseLimit, maxBytes)
 				}
 				data.WriteByte('\n')
 			}
 		}
 		if collect {
 			if int64(len(fragment)) > maxBytes-int64(data.Len()) {
-				return fmt.Errorf("SSE 事件超过大小限制（%d 字节）", maxBytes)
+				return fmt.Errorf("%w：SSE 事件超过大小限制（%d 字节）", ErrResponseLimit, maxBytes)
 			}
 			data.Write(fragment)
 		}

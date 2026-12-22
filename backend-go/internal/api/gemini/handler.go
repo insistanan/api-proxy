@@ -18,6 +18,7 @@ import (
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
@@ -332,14 +333,14 @@ func handleSuccess(
 	case "gemini":
 		root := gjson.ParseBytes(bodyBytes)
 		if !gjson.ValidBytes(bodyBytes) || !root.IsObject() || root.Get("error").Exists() {
-			return nil, fmt.Errorf("上游 Gemini 响应必须为成功 JSON 对象")
+			return nil, fmt.Errorf("%w：上游 Gemini 响应必须为成功 JSON 对象", codec.ErrInvalidResponse)
 		}
 		if !root.Get("candidates").IsArray() && !root.Get("promptFeedback").IsObject() {
-			return nil, fmt.Errorf("上游 Gemini 响应缺少 candidates 或 promptFeedback")
+			return nil, fmt.Errorf("%w：上游 Gemini 响应缺少 candidates 或 promptFeedback", codec.ErrInvalidResponse)
 		}
 		// 直接解析 Gemini 响应
 		if err := json.Unmarshal(bodyBytes, &geminiResp); err != nil {
-			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
+			return nil, fmt.Errorf("%w (%s): %w", codec.ErrResponseConversion, upstreamType, err)
 		}
 
 	case "claude", "openai":
@@ -349,7 +350,7 @@ func handleSuccess(
 			decoder.UseNumber()
 		}
 		if err := decoder.Decode(&payload); err != nil {
-			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
+			return nil, fmt.Errorf("%w (%s): %w", codec.ErrResponseConversion, upstreamType, err)
 		}
 		if upstreamType == "claude" {
 			geminiResp, err = togemini.ClaudeResponse(payload)
@@ -364,11 +365,11 @@ func handleSuccess(
 		return nil, fmt.Errorf("不支持的 Gemini 上游协议: %q", upstreamType)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
+		return nil, fmt.Errorf("%w (%s): %w", codec.ErrResponseConversion, upstreamType, err)
 	}
 
 	if geminiResp == nil {
-		return nil, fmt.Errorf("上游 Gemini 响应不能为 null")
+		return nil, fmt.Errorf("%w：上游 Gemini 响应不能为 null", codec.ErrInvalidResponse)
 	}
 	respBytes := bodyBytes
 	if upstreamType != "gemini" {

@@ -80,7 +80,7 @@ func TestClassifyErrorType(t *testing.T) {
 
 func TestClassifyByErrorMessage(t *testing.T) {
 	checkClassifier(t, func(body string) (bool, bool) {
-		return classifyByErrorMessage([]byte(body), "Messages")
+		return classifyByErrorMessage([]byte(body))
 	}, []classifyCase{
 		{"quota error in message", `{"error":{"message":"You have exceeded your quota","type":"error"}}`, nextQuotaKey},
 		{"auth error in message", `{"error":{"message":"Invalid API key","type":"error"}}`, nextKey},
@@ -98,7 +98,7 @@ func TestClassifyByErrorMessage(t *testing.T) {
 
 func TestClassifyByErrorMessage_InvalidJSON(t *testing.T) {
 	for _, body := range [][]byte{[]byte("not json"), []byte("{invalid}"), []byte(""), nil} {
-		failover, quota := classifyByErrorMessage(body, "Messages")
+		failover, quota := classifyByErrorMessage(body)
 		assert.False(t, failover || quota, "classifyByErrorMessage(%q) should return (false, false) for invalid JSON", body)
 	}
 }
@@ -117,6 +117,24 @@ func checkRetryResponse(t *testing.T, status int, body string, fuzzy bool, want 
 	}
 	failover, quota := ShouldRetryWithNextKey(status, raw, fuzzy, "Messages")
 	checkRetry(t, want, failover, quota)
+}
+
+func BenchmarkShouldRetryWithNextKey(b *testing.B) {
+	body := []byte(`{"error":{"upstream_error":{"message":"Quota exceeded"}}}`)
+	for _, tc := range []struct {
+		name  string
+		fuzzy bool
+	}{
+		{"normal", false},
+		{"fuzzy", true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				ShouldRetryWithNextKey(503, body, tc.fuzzy, "Messages")
+			}
+		})
+	}
 }
 
 func TestShouldRetryWithNextKey(t *testing.T) {

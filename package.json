@@ -1,6 +1,7 @@
 {
   "name": "api-proxy",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "check": "node scripts/check.mjs"
   }

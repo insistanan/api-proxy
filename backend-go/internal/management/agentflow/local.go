@@ -52,15 +52,16 @@ type localEnvelope struct {
 	Body    json.RawMessage `json:"body"`
 }
 
-// LocalReceipt 仅包含本次登记或反馈的确认，不分发运行正文、凭据或控制能力。
+// LocalReceipt 返回登记、反馈及追加回执；上下文仅包含结构，不分发任务正文或凭据。
 type LocalReceipt struct {
-	Version       int    `json:"version"`
-	Status        string `json:"status"`
-	RunID         string `json:"runId"`
-	Turn          string `json:"turn"`
-	RequestID     string `json:"requestId,omitempty"`
-	EventID       string `json:"eventId,omitempty"`
-	MissingImages int    `json:"missingImages"`
+	Version       int         `json:"version"`
+	Status        string      `json:"status"`
+	RunID         string      `json:"runId"`
+	Turn          string      `json:"turn"`
+	RequestID     string      `json:"requestId,omitempty"`
+	EventID       string      `json:"eventId,omitempty"`
+	MissingImages int         `json:"missingImages"`
+	Context       *RunContext `json:"context,omitempty"`
 }
 
 type feedbackBody struct {
@@ -107,6 +108,9 @@ func (s *Store) HandleLocal(ctx context.Context, source LocalSource, raw []byte)
 	if !req.Lookup && s.scheduler.available() != nil {
 		return empty, ErrRecovering
 	}
+	if req.Action == "context" || req.Action == "append" {
+		return s.localPlan(ctx, source, req)
+	}
 	if req.Action == "connect" {
 		var body connectRequest
 		if err := DecodeRequest(req.Body, &body); err != nil || !nodeIDPattern.MatchString(body.ID) || len(body.ID) < 16 {
@@ -144,7 +148,11 @@ func registrationFor(source nativeInput, req connectRequest) (registration, erro
 	if err != nil {
 		return registration{}, err
 	}
-	digest, err := digestOf([]any{source.Prompt, WorkspaceKey(source.Workspace), source.Model, source.ThinkingLevel, source.PreviousIdle, req.Title, req.Plan})
+	values := []any{source.Prompt, WorkspaceKey(source.Workspace), source.Model, source.ThinkingLevel, source.PreviousIdle, req.Title, req.Plan}
+	if req.RunID != "" || req.NewRun {
+		values = append(values, req.RunID, req.NewRun)
+	}
+	digest, err := digestOf(values)
 	if err != nil {
 		return registration{}, err
 	}
@@ -191,8 +199,8 @@ func (s *Store) LookupRegistration(ctx context.Context, client, session, workspa
 		return empty, LocalSource{}, err
 	}
 	return LocalReceipt{Version: LocalProtocol, Status: "registered", RunID: receipt.RunID, Turn: receipt.Turn,
-			RequestID: body.ID, MissingImages: receipt.MissingImages}, LocalSource{Client: client, SessionID: session,
-			Workspace: workspace, Scope: source.Scope, MessageID: source.MessageID}, nil
+		RequestID: body.ID, MissingImages: receipt.MissingImages}, LocalSource{Client: client, SessionID: session,
+		Workspace: workspace, Scope: source.Scope, MessageID: source.MessageID}, nil
 }
 
 func (s *Store) lookupFeedback(ctx context.Context, source nativeInput, f TurnFeedback) error {

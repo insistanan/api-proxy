@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 )
@@ -81,10 +82,10 @@ func SetUpstreamRequestStream(body []byte, protocol string, stream bool) ([]byte
 func ResponseJSONToSSE(protocol string, body []byte) ([]byte, error) {
 	payload, err := streamObject(body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 	}
 	if err := validateNativeStreamPayload(protocol, payload, body); err != nil {
-		return nil, err
+		return nil, contract.ResponseValidationError(codec.ErrInvalidResponse, err)
 	}
 	var output bytes.Buffer
 	emit := func(name string, value any) error {
@@ -219,7 +220,7 @@ func emitOpenAIJSONStream(payload map[string]any, emit func(string, any) error, 
 // 同协议转换保留原生扩展，只校验结构和完成证据；跨协议能力由后续转换器检查。
 func validateNativeStreamPayload(protocol string, payload map[string]any, body []byte) error {
 	if payload["error"] != nil {
-		return fmt.Errorf("上游返回错误: %s", body)
+		return &codec.ResponseEnvelopeError{Payload: body, Err: fmt.Errorf("上游返回错误: %s", utils.TruncateErrorPayload(string(body)))}
 	}
 	checkFinish := func(value any) error {
 		reason, ok := value.(string)

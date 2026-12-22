@@ -105,11 +105,14 @@ func active(s sessionInfo) bool {
 func (d *Driver) currentMessage(ctx context.Context, id string) (userMessage, error) {
 	var target string
 	err := d.newestFirst(ctx, id, func(m marker) (bool, error) {
+		if m.loadedInstruction() {
+			return false, nil
+		}
 		switch m.Type {
 		case "user":
 			target = m.ID
 			return true, nil
-		case "assistant", "skill", "compaction", "system":
+		case "assistant", "skill", "compaction", "system", "model-switched", "agent-switched", "synthetic":
 			return false, nil
 		default:
 			return false, errHistory
@@ -177,16 +180,12 @@ func (d *Driver) Current(ctx context.Context, id, workspace string) (CurrentInpu
 		input.Models = append(input.Models, model)
 	}
 	d.previews(ctx, m.Files, &input)
-	queue, err := d.inbox(ctx, id)
-	if err != nil || len(queue) != 0 {
-		return empty, errSession
-	}
 	b, err := d.locate(ctx, id, m.ID)
-	if err != nil || b.end.ID != "" || b.changed || b.extra {
+	if err != nil || b.end.ID != "" {
 		return empty, errHistory
 	}
 	current, err := d.session(ctx, id, workspace)
-	if err != nil || !active(current) || current.ProjectID != s.ProjectID || current.Time.Created != s.Time.Created || !current.Model.same(s.Model) {
+	if err != nil || !active(current) || current.ProjectID != s.ProjectID || current.Time.Created != s.Time.Created {
 		return empty, errSession
 	}
 	input.PreviousIdle = b.previous.ID

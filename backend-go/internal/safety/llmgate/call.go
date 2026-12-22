@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -56,7 +57,7 @@ var ErrNoAvailableChannel = errors.New("没有可用的内部调用渠道")
 func IsModelUnavailable(err error) bool {
 	var attempt *gateAttemptError
 	return errors.Is(err, ErrNoAvailableChannel) ||
-		(errors.As(err, &attempt) && upstreamreq.ClassifyResponseError(attempt.Body) == upstreamreq.ErrorModelUnsupported)
+		(errors.As(err, &attempt) && attempt.kind == upstreamreq.ErrorModelUnsupported)
 }
 
 func canRetryGlobal(err error) bool {
@@ -67,7 +68,7 @@ func canRetryGlobal(err error) bool {
 	if !errors.As(err, &attempt) {
 		return true
 	}
-	switch upstreamreq.ClassifyResponseError(attempt.Body) {
+	switch attempt.kind {
 	case upstreamreq.ErrorRequestRejected:
 		return false
 	case upstreamreq.ErrorModelUnsupported, upstreamreq.ErrorCredential:
@@ -221,15 +222,25 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 		// 选渠前失败也要有记录，不能只记成功发到上游的调用。
 		if err != nil && !trace.recorded && c.ChannelScheduler != nil {
 			if store := c.RequestLogStore; store != nil {
+				status, reason := "failed", "internal_call"
+				switch {
+				case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+					status, reason = httpclient.ContextFailure(err, 0)
+				case upstreamcontrol.IsLocalError(err):
+					reason = httpclient.SendErrorType(err)
+				case errors.Is(err, ErrNoAvailableChannel):
+					reason = "unavailable"
+				}
 				store.Record(metrics.RequestLogEntry{
+					UpstreamSent: new(bool),
 					AttemptLog: metrics.AttemptLog{
 						RequestID:    trace.RequestID,
 						AttemptID:    trace.RequestID + "-unavailable",
 						APIType:      trace.APIType,
 						Model:        prompt.Model,
-						Status:       "failed",
+						Status:       status,
 						DurationMs:   time.Since(startedAt).Milliseconds(),
-						ErrorType:    "internal_call",
+						ErrorType:    reason,
 						ErrorMessage: truncateBody([]byte(sensitive.RedactAuditText(err.Error()))),
 					},
 					ConversationID:  trace.ConversationID,

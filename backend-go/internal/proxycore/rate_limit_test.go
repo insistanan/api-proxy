@@ -14,6 +14,7 @@ import (
 	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/storage/logger"
 )
 
 func TestRateLimit_DecisionsBeforeRebuild(t *testing.T) {
@@ -24,7 +25,7 @@ func TestRateLimit_DecisionsBeforeRebuild(t *testing.T) {
 	}{
 		{"long", "120", `{"error":{"type":"rate_limit_error"}}`, 1, false},
 		{"capacity", "120", `{"error":{"message":"selected model is at capacity"}}`, 1, false},
-		{"quota", "0", `{"error":{"code":"insufficient_quota"}}`, 1, false},
+		{"quota", "0", `{"error":{"code":"insufficient_quota","message":"model is at capacity"}}`, 1, false},
 		{"balance", "0", `{"error":{"type":"insufficient_balance"}}`, 1, false},
 		{"client", "0", `{"error":{"code":"unsupported_client"}}`, 1, true},
 		{"policy", "0", `{"error":{"code":"content_policy_violation"}}`, 1, true},
@@ -38,6 +39,8 @@ func TestRateLimit_DecisionsBeforeRebuild(t *testing.T) {
 			})
 			attempt := newHealthAttempt(env, server.server.URL, []string{"key-a"})
 			attempt.LogContext.Model = attempt.RequestedModel
+			state := &logger.RequestLifecycle{}
+			attempt.Context.State.lifecycle = state
 			build, builds := attempt.BuildRequest, 0
 			attempt.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
 				builds++
@@ -55,17 +58,20 @@ func TestRateLimit_DecisionsBeforeRebuild(t *testing.T) {
 			require.JSONEq(t, tc.body, string(result.FailoverError.Body))
 			require.Error(t, result.LastError)
 			require.NotContains(t, result.LastError.Error(), tc.body)
-			errorType := "rate_limit"
-			if tc.name == "capacity" {
-				errorType = availability.ModelCapacity
-			}
-			sample := availabilitySample(attempt.Context, false, 429, errorType, result.LastError.Error())
+			sample := availabilitySample(attempt.Context, false, state.StatusCode, state.ErrorType, state.ErrorMessage)
 			require.NotNil(t, sample)
+			require.Equal(t, state.ErrorType, sample.Reason)
 			switch {
 			case tc.rejected:
-				require.Equal(t, "request_rejected", sample.Reason)
+				require.Equal(t, availability.Ignored, sample.Outcome)
+				if tc.name == "policy" {
+					require.Equal(t, "content_policy", sample.Reason)
+				} else {
+					require.Equal(t, "unsupported_client", sample.Reason)
+				}
 			case tc.name == "quota" || tc.name == "balance":
-				require.Equal(t, "credential_or_quota", sample.Reason)
+				require.Equal(t, availability.Credential, sample.Outcome)
+				require.Equal(t, "quota", sample.Reason)
 			default:
 				require.Equal(t, "rate_limited", sample.Outcome)
 			}

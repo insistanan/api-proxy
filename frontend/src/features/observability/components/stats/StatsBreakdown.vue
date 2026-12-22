@@ -124,7 +124,9 @@ import UiPagination from '@/shared/ui/data/Pagination.vue'
 import { computed, ref, watch } from 'vue'
 import type { RequestStatsDimensionSort, RequestStatsResponse } from '@/types/metrics'
 import { formatStatMs, formatStatNumber, formatStatPercent } from '@/features/observability/utils/statsFormat'
+import { logStatusLabel } from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
+import { errorDescription } from '@/shared/utils/requestErrors'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 
 const dimensions = [
@@ -148,14 +150,6 @@ const sortItems = [
   { title: 'Token 用量', value: 'tokens' },
   { title: '平均耗时', value: 'duration' }
 ]
-const statusLabels: Record<string, string> = {
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  blocked: '已拦截',
-  interrupted: '未正常收尾',
-  unknown: '状态未知'
-}
 const tab = ref<StatsBreakdownKind>('channels')
 const search = ref('')
 const page = ref(1)
@@ -207,8 +201,8 @@ const share = (count: number) =>
   props.stats.summary.totalRequests ? (count / props.stats.summary.totalRequests) * 100 : 0
 
 function displayName(name: string) {
-  if (tab.value === 'statuses') return statusLabels[name] ?? name
-  if (tab.value === 'errors' && name === 'unknown_error') return '未记录错误类型'
+  if (tab.value === 'statuses') return logStatusLabel(name)
+  if (tab.value === 'errors') return errorDescription(name) || '未记录错误类型'
   return name || '未记录'
 }
 
@@ -229,7 +223,7 @@ function exportRows() {
       '平均耗时(ms)'
     ],
     rows.value.map(row => [
-      displayName(row.name),
+      tab.value === 'errors' ? row.name : displayName(row.name),
       row.requestCount,
       share(row.requestCount),
       row.successCount,

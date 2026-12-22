@@ -93,7 +93,9 @@
       <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" class="filter-field" />
       <UiSelect
         v-model="dimensions.errorType"
-        :items="stats?.errors.map(item => item.name) || []"
+        :items="errorItems"
+        searchable
+        creatable
         label="错误类型"
         placeholder="全部错误"
         clearable
@@ -187,11 +189,14 @@ import StatsTrendChart, { type StatsTrendMode } from '@/features/observability/c
 import StatsBreakdown, { type StatsBreakdownKind } from '@/features/observability/components/stats/StatsBreakdown.vue'
 import {
   dimensionQuery,
+  logProtocol,
   logProtocolOptions,
   logStatusItems,
+  logStatusLabel,
   requestDimensions
 } from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
+import { errorLabel, errorOptions } from '@/shared/utils/requestErrors'
 import { formatDateTime, toDateTimeLocal } from '@/shared/utils/datetime'
 import { useAuthStore } from '@/shared/stores/auth'
 
@@ -229,6 +234,7 @@ const refreshItems = [
 
 const loaded = shallowRef<{ result: RequestStatsResponse; filters: RequestStatsDrill } | null>(null)
 const stats = computed(() => loaded.value?.result ?? null)
+const errorItems = computed(() => errorOptions(stats.value?.errors.map(item => item.name) || []))
 const loading = ref(false)
 const lastUpdated = ref(0)
 const errorMessage = ref('')
@@ -258,7 +264,18 @@ const filterLabels: Record<keyof typeof dimensions, string> = {
 const activeFilters = computed(() =>
   (Object.keys(filterLabels) as Array<keyof typeof dimensions>)
     .filter(key => dimensions[key] && (key !== 'type' || dimensions.type !== props.apiType))
-    .map(key => ({ key, label: filterLabels[key], value: dimensions[key] }))
+    .map(key => {
+      const raw = dimensions[key] ?? ''
+      const value =
+        key === 'errorType'
+          ? errorLabel(raw)
+          : key === 'status'
+            ? logStatusLabel(raw)
+            : key === 'type'
+              ? logProtocol(raw)?.title || raw
+              : raw
+      return { key, label: filterLabels[key], value }
+    })
 )
 const activeFilterCount = computed(() => activeFilters.value.length)
 

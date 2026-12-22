@@ -19,11 +19,12 @@
       >
       <UiSelect
         v-if="agent === 'dsh' && !runtimeMode"
-        v-model="profile"
+        :model-value="profile"
         :items="profileOptions"
         label="DSH 配置方案"
         class="min-w-44"
         :disabled="busy"
+        @update:model-value="selectProfile"
       />
     </div>
     <div class="flex flex-wrap items-center gap-3">
@@ -489,6 +490,14 @@ function resetDiscovery() {
   discoverReady.value = false
   discoveredCount.value = null
 }
+function selectProfile(value?: string) {
+  const next = value ?? ''
+  if (next === profile.value) return
+  profile.value = next
+  resetDiscovery()
+  page.value = 1
+  void load()
+}
 watch(agent, () => {
   packageSpec.value = ''
   npmQuery.value = ''
@@ -502,7 +511,6 @@ watch(agent, () => {
   resetDiscovery()
   closeVersions()
 })
-watch(profile, resetDiscovery)
 watch(hasMarketTab, available => {
   if (!available && tab.value === 'markets') tab.value = 'installed'
 })
@@ -511,7 +519,7 @@ watch(runtimeMode, () => {
   resetDiscovery()
   closeVersions()
 })
-watch([agent, profile, tab, runtimeMode], () => {
+watch([agent, tab, runtimeMode], () => {
   page.value = 1
   void load()
 })
@@ -530,7 +538,8 @@ watch(
     resetDiscovery()
     cancelConfirm()
     closeVersions()
-  }
+  },
+  { flush: 'sync' }
 )
 onMounted(() => {
   void load()

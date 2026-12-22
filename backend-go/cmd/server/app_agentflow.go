@@ -50,7 +50,7 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 			if err != nil {
 				return empty, fmt.Errorf("%w: 无法确认本轮原生输入，请核对当前会话、工作区和编排技能", agentflow.ErrInvalid)
 			}
-			ocCap := agentflow.InstalledAgent{ID: driver.ID(), Models: input.Models}
+			ocCap := agentflow.InstalledAgent{ID: driver.ID(), Installed: true, Managed: true, Models: input.Models}
 			caps[driver.ID()] = ocCap
 			return agentflow.LocalSource{
 				Client: driver.ID(), Scope: driver.Scope(), Workspace: filepath.Clean(input.Workspace),

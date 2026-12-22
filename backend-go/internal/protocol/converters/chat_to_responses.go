@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
@@ -80,12 +81,12 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 	}
 
 	if !gjson.ValidBytes(rawJSON) {
-		st.Err = fmt.Errorf("chat SSE 必须是有效 JSON 对象")
+		st.Err = fmt.Errorf("%w：Chat SSE 必须是有效 JSON 对象", codec.ErrInvalidEvent)
 		return nil
 	}
 	root := gjson.ParseBytes(rawJSON)
 	if !root.IsObject() {
-		st.Err = fmt.Errorf("chat SSE 必须是有效 JSON 对象")
+		st.Err = fmt.Errorf("%w：Chat SSE 必须是有效 JSON 对象", codec.ErrInvalidEvent)
 		return nil
 	}
 	return sse.EncodeAll(st.applyChatChunk(root, originalRequestRawJSON, toolContexts...))
@@ -200,15 +201,16 @@ func (st *chatToResponsesState) applyChoice(choice gjson.Result) []sse.Event {
 	}
 
 	// 处理 finish_reason
-	if finishReason := choice.Get("finish_reason").String(); finishReason != "" && finishReason != "null" && finishReason != "none" {
-		events, err := st.closeForFinish(finishReason)
-		if err != nil {
-			st.Err = err
-			return nil
-		}
-		out = append(out, events...)
+	finishReason := choice.Get("finish_reason")
+	if finishReason.Type == gjson.Null || finishReason.Type == gjson.String && (finishReason.Str == "" || finishReason.Str == "null" || finishReason.Str == "none") {
+		return out
 	}
-	return out
+	events, err := st.closeForFinish(finishReason)
+	if err != nil {
+		st.Err = err
+		return nil
+	}
+	return append(out, events...)
 }
 
 // beginResponse 从首个 chunk 初始化响应身份与工具集。
@@ -282,8 +284,8 @@ func (st *chatToResponsesState) emitTextDelta(text string) []sse.Event {
 }
 
 // closeForFinish 处理 finish_reason：记录终态并关闭所有打开的 blocks。
-func (st *chatToResponsesState) closeForFinish(finishReason string) ([]sse.Event, error) {
-	completion, err := contract.Finish("openai", finishReason)
+func (st *chatToResponsesState) closeForFinish(finishReason gjson.Result) ([]sse.Event, error) {
+	completion, err := contract.StreamFinish("openai", finishReason)
 	if err != nil {
 		return nil, err
 	}

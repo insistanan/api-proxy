@@ -3,12 +3,13 @@ package images
 import (
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
@@ -62,32 +63,38 @@ func forwardNativeImageStream(c *gin.Context, resp *http.Response, endpoint stri
 			return false, nil
 		}
 		if !gjson.Valid(event.Data) || !gjson.Parse(event.Data).IsObject() {
-			return false, fmt.Errorf("Images SSE 数据必须是有效 JSON 对象")
+			return false, fmt.Errorf("%w：Images SSE 数据必须是有效 JSON 对象", codec.ErrInvalidEvent)
 		}
 		root := gjson.Parse(event.Data)
 		name := root.Get("type").String()
 		if name == "" {
 			name = event.Name
 		} else if event.Name != "" && name != event.Name {
-			return false, fmt.Errorf("Images SSE 事件名 %q 与 type %q 不一致", event.Name, name)
+			return false, fmt.Errorf("%w：Images SSE 事件名 %q 与 type %q 不一致", codec.ErrInvalidEvent, event.Name, name)
 		}
+		failure := root.Get("error")
+		failed := name == "error" || name == prefix+".failed" || failure.Exists() && failure.Type != gjson.Null
 		if field := root.Get("usage"); field.Exists() {
 			parsed, err := tokenusage.ParseJSONUsage([]byte(field.Raw))
 			if err != nil {
-				return false, fmt.Errorf("解析 Images 流用量失败: %w", err)
+				usageErr := fmt.Errorf("解析 Images 流用量失败: %w", err)
+				if failed {
+					// 保留业务错误，但畸形事件不新增同候选重试许可。
+					return false, fmt.Errorf("%w；%w", codec.FailedEvent("Images 流返回错误: ", event.Data), usageErr)
+				}
+				return false, fmt.Errorf("%w：%w", codec.ErrInvalidEvent, usageErr)
 			}
 			if parsed != nil {
 				usage = parsed
 			}
 		}
-		failure := root.Get("error")
-		if name == "error" || name == prefix+".failed" || failure.Exists() && failure.Type != gjson.Null {
+		if failed {
 			return false, providers.NewUpstreamStreamFailedError(proxycore.IsUpstreamModelCapacityError([]byte(event.Data)), event.Data)
 		}
 		if name == prefix+".completed" {
 			image := root.Get("b64_json")
 			if image.Type != gjson.String || strings.TrimSpace(image.Str) == "" {
-				return false, fmt.Errorf("Images 完成事件缺少图片数据")
+				return false, fmt.Errorf("%w：Images 完成事件缺少图片数据", codec.ErrInvalidEvent)
 			}
 			completed++
 		}

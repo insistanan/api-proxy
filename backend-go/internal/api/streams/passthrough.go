@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -30,7 +31,7 @@ func ForwardEventStream(c *gin.Context, resp *http.Response, protocol string, ob
 		if cancelErr := c.Request.Context().Err(); cancelErr != nil {
 			return cancelErr
 		}
-		return fmt.Errorf("解压上游流失败: %w", err)
+		return fmt.Errorf("%w：解压上游流失败: %w", codec.ErrResponseDecode, err)
 	}
 	defer reader.Close()
 	upstreamreq.ForwardResponseHeadersEx(resp.Header, c.Writer, true)

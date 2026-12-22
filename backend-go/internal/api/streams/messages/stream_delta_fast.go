@@ -56,7 +56,7 @@ func (ctx *Context) tryFastProcessContentBlockDelta(
 		return false, nil
 	}
 	if !ctx.SeenMessageStart {
-		return true, fmt.Errorf("Messages 流在 message_start 前收到 content_block_delta")
+		return true, fmt.Errorf("%w：Messages 流在 message_start 前收到 content_block_delta", codec.ErrInvalidEvent)
 	}
 
 	safety := common.ProxyContext(c)

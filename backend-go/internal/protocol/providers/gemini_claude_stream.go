@@ -21,7 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
@@ -233,7 +233,7 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 	if fr := candidate.Get("finishReason"); fr.Type == gjson.String && fr.Str != "" {
 		stopReason, err := geminiStopReasonFromFinish(fr.Str, s.hasToolCall)
 		if err != nil {
-			s.streamError = err
+			s.streamError = fmt.Errorf("%w: %w", codec.ErrResponseConversion, err)
 			return nil
 		}
 		out = s.blocks.text.stop(out)
@@ -249,24 +249,20 @@ func (s *geminiToClaudeStreamState) decodeChunk(jsonStr string) (gjson.Result, g
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 	if !gjson.Valid(jsonStr) {
-		s.streamError = fmt.Errorf("解析 Gemini SSE 数据失败: 无效 JSON")
+		s.streamError = fmt.Errorf("%w：解析 Gemini SSE 数据失败: 无效 JSON", codec.ErrInvalidEvent)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 	root := gjson.Parse(jsonStr)
 	if !root.IsObject() {
-		if root.Type == gjson.Null {
-			s.streamError = fmt.Errorf("上游 Gemini SSE 数据不是 JSON 对象")
-		} else {
-			s.streamError = fmt.Errorf("解析 Gemini SSE 数据失败: 载荷不是 JSON 对象")
-		}
+		s.streamError = fmt.Errorf("%w：上游 Gemini SSE 数据不是 JSON 对象", codec.ErrInvalidEvent)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 	if err := contract.ResponseContentResult("gemini", root); err != nil {
-		s.streamError = err
+		s.streamError = contract.ResponseValidationError(codec.ErrInvalidEvent, err)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 	if errNode := root.Get("error"); errNode.Exists() && errNode.Type != gjson.Null {
-		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityMessage(jsonStr), jsonStr)
+		s.streamError = NewUpstreamStreamFailedError(isStreamModelCapacity(jsonStr), jsonStr)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 	var firstCandidate gjson.Result
@@ -280,16 +276,16 @@ func (s *geminiToClaudeStreamState) decodeChunk(jsonStr string) (gjson.Result, g
 			return candidateCount < 2
 		})
 		if candidateCount > 1 {
-			s.streamError = fmt.Errorf("Gemini 转 Messages 不支持多个 candidate")
+			s.streamError = fmt.Errorf("%w：Gemini 转 Messages 不支持多个 candidate", codec.ErrResponseConversion)
 			return gjson.Result{}, gjson.Result{}, false, false
 		}
 		if candidateCount == 1 {
 			if !firstCandidate.IsObject() {
-				s.streamError = fmt.Errorf("Gemini 转 Messages 只支持 index 为 0 的 candidate")
+				s.streamError = fmt.Errorf("%w：Gemini candidate 必须是对象", codec.ErrInvalidEvent)
 				return gjson.Result{}, gjson.Result{}, false, false
 			}
 			if idx := firstCandidate.Get("index"); idx.Exists() && idx.Type != gjson.Null && (idx.Type != gjson.Number || idx.Float() != 0) {
-				s.streamError = fmt.Errorf("Gemini 转 Messages 只支持 index 为 0 的 candidate")
+				s.streamError = contract.CandidateIndexError(idx, "Gemini 转 Messages")
 				return gjson.Result{}, gjson.Result{}, false, false
 			}
 		}
@@ -362,7 +358,7 @@ func (s *geminiToClaudeStreamState) processFunctionCallPartGJSON(out []string, p
 	if rawArgs := fc.Get("args"); rawArgs.Exists() {
 		parsedArgs, err := contract.Arguments(rawArgs.Raw, name)
 		if err != nil {
-			s.streamError = err
+			s.streamError = fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 			return nil
 		}
 		args = parsedArgs

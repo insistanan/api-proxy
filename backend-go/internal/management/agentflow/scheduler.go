@@ -201,11 +201,13 @@ func (s *Store) mutateRun(ctx context.Context, id string, change mutation) (Run,
 			return err
 		}
 		u.aggregate()
-		before := make([]controlKey, len(baseline.steps))
-		u.DoneCount = 0
+		before := make(map[string]controlKey, len(baseline.steps))
 		for i := range baseline.steps {
-			before[i] = baseline.steps[i].controlKey()
-			if u.Execution.Steps[i].Status == RunStatusCompleted {
+			before[baseline.steps[i].NodeID] = baseline.steps[i].controlKey()
+		}
+		u.DoneCount, u.TaskCount = 0, len(u.Execution.Steps)
+		for _, step := range u.Execution.Steps {
+			if step.Status == RunStatusCompleted {
 				u.DoneCount++
 			}
 		}
@@ -259,8 +261,8 @@ func (u *update) save(ctx context.Context, tx *sql.Tx, wake int64) error {
 	if err != nil {
 		return err
 	}
-	if err := tx.QueryRowContext(ctx, `UPDATE flow_jobs SET state=?,wake_at=?,revision=revision+1,done_count=?
-		WHERE run_id=? RETURNING revision`, string(state), wake, u.DoneCount, u.ID).Scan(&u.Revision); err != nil {
+	if err := tx.QueryRowContext(ctx, `UPDATE flow_jobs SET state=?,wake_at=?,revision=revision+1,done_count=?,task_count=?
+		WHERE run_id=? RETURNING revision`, string(state), wake, u.DoneCount, u.TaskCount, u.ID).Scan(&u.Revision); err != nil {
 		return err
 	}
 	u.UpdatedAt = u.now

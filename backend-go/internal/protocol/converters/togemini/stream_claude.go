@@ -2,6 +2,8 @@ package togemini
 
 import (
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -32,11 +34,12 @@ func (s *Stream) feedClaude(root gjson.Result) ([]types.GeminiStreamChunk, error
 			parts = append(parts, types.GeminiPart{Text: delta.Get("thinking").String(), Thought: true})
 		}
 	case "message_delta":
-		if reason := root.Get("delta.stop_reason"); reason.Exists() && reason.Type != gjson.Null {
-			s.stopReason, err = FinishReason("claude", reason.String())
+		if reason := root.Get("delta.stop_reason"); reason.Type != gjson.Null {
+			completion, err := contract.StreamFinish("claude", reason)
 			if err != nil {
 				return nil, err
 			}
+			s.stopReason = geminiFinishFromCompletion(completion)
 		}
 	case "message_stop":
 		s.terminated = true

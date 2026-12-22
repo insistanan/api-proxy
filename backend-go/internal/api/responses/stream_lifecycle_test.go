@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/providers"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,12 +15,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/proxycore"
 )
 
 type responsesResetBody struct {
@@ -169,6 +171,18 @@ func TestResponsesStreamLifecycle(t *testing.T) {
 					require.NoError(t, reader.Err())
 				} else {
 					require.Error(t, err)
+					switch {
+					case tc.tail == "" && readErr == io.EOF:
+						require.ErrorIs(t, err, codec.ErrStreamIncomplete)
+						require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+					case tc.tail == "":
+						require.ErrorIs(t, err, readErr)
+						require.NotErrorIs(t, err, codec.ErrStreamIncomplete)
+					case strings.Contains(tc.tail, "boom"):
+						require.ErrorAs(t, err, new(*codec.StreamEventError))
+					default:
+						require.ErrorIs(t, err, codec.ErrInvalidEvent)
+					}
 					require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: error\n"))
 					require.NotContains(t, recorder.Body.String(), `"type":"response.completed"`)
 					if strings.Contains(tc.tail, "boom") {
@@ -181,6 +195,85 @@ func TestResponsesStreamLifecycle(t *testing.T) {
 	}
 }
 
+func TestResponsesStream_BufferingSeparatesMissingTerminalFromEmptyOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, reason string
+		retry                 bool
+	}{
+		{"空流", "", "empty_response", true},
+		{"仅创建事件", `{"type":"response.created","response":{"id":"r1"}}`, "stream_incomplete", true},
+		{"未完成终态无输出", `{"type":"response.incomplete","response":{"id":"r1","status":"incomplete","output":[]}}`, "empty_response", true},
+		{"终态无输出", `{"type":"response.completed","response":{"id":"r1","output":[]}}`, "empty_response", true},
+		{"明确满载", `{"type":"response.failed","response":{"error":{"message":"model is at capacity"}}}`, "model_capacity", true},
+		{"额度不足", `{"type":"response.failed","response":{"error":{"code":"insufficient_quota","message":"model is at capacity"}}}`, "quota", false},
+		{"事件格式损坏", `{broken`, "sse_invalid", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			wire := ""
+			if tc.payload != "" {
+				wire = "data: " + tc.payload + "\n\n"
+			}
+			_, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, io.NopCloser(strings.NewReader(wire)))
+			require.Error(t, err)
+			require.False(t, c.Writer.Written())
+			require.Equal(t, tc.reason, httpclient.BodyErrorType(err, "response_processing"))
+			require.Equal(t, tc.reason == "empty_response", errors.Is(err, codec.ErrEmptyResponse))
+			require.Equal(t, tc.reason == "stream_incomplete", errors.Is(err, codec.ErrStreamIncomplete))
+			require.Equal(t, tc.reason == "stream_incomplete", errors.Is(err, io.ErrUnexpectedEOF))
+			var retry *proxycore.RetrySameCandidateError
+			require.Equal(t, tc.retry, errors.As(err, &retry))
+		})
+	}
+}
+
+func TestResponsesConversion_SeparatesUnsupportedShapeFromInvalidData(t *testing.T) {
+	for _, tc := range []struct {
+		protocol, payload, reason string
+		stream                    bool
+	}{
+		{"claude", `{"content":[],"stop_reason":null}`, "invalid_response", false},
+		{"claude", `{"content":[{"type":"tool_use","id":"a","name":"f","input":null}],"stop_reason":"tool_use"}`, "invalid_response", false},
+		{"claude", `{"type":"message_delta","delta":{"stop_reason":42}}`, "sse_invalid", true},
+		{"openai", `{"choices":[{"delta":{},"finish_reason":false}]}`, "sse_invalid", true},
+		{"claude", `{"content":[],"stop_reason":"pause_turn"}`, "response_conversion", false},
+		{"claude", `{"type":"message_delta","delta":{"stop_reason":"pause_turn"}}`, "response_conversion", true},
+		{"openai", `{"choices":[]}`, "invalid_response", false},
+		{"openai", `{"choices":[{"message":{},"finish_reason":false}]}`, "invalid_response", false},
+		{"openai", `{"choices":[{"message":{},"finish_reason":"custom_stop"}]}`, "response_conversion", false},
+		{"openai", `{"choices":[{"delta":{},"finish_reason":"custom_stop"}]}`, "response_conversion", true},
+		{"openai", `{"choices":[{},{}]}`, "response_conversion", false},
+		{"openai", `{"choices":[{},{}]}`, "response_conversion", true},
+		{"openai", `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"f","arguments":"[]"}}]},"finish_reason":"tool_calls"}]}`, "sse_invalid", true},
+		{"gemini", `{"candidates":[false]}`, "invalid_response", false},
+		{"gemini", `{"candidates":[false]}`, "sse_invalid", true},
+		{"gemini", `{"candidates":[{},{}]}`, "response_conversion", false},
+		{"gemini", `{"candidates":[{},{}]}`, "response_conversion", true},
+		{"gemini", `{"candidates":[{"content":{"parts":[false]}}]}`, "sse_invalid", true},
+		{"gemini", `{"candidates":[{"content":{"parts":[{"inlineData":{}}]}}]}`, "response_conversion", true},
+	} {
+		t.Run(fmt.Sprintf("%s/stream=%t/%s", tc.protocol, tc.stream, tc.reason), func(t *testing.T) {
+			var err error
+			if tc.stream {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				body := io.NopCloser(strings.NewReader("data: " + tc.payload + "\n\n"))
+				_, err = runResponsesLifecycleStream(t, c, tc.protocol, body)
+				require.False(t, c.Writer.Written())
+			} else {
+				_, err = converters.ConvertUpstreamResponseToResponses(tc.protocol, []byte(`{}`), []byte(tc.payload), "")
+			}
+			require.Error(t, err)
+			require.Equal(t, tc.reason, httpclient.BodyErrorType(err, "response_processing"))
+			if !tc.stream {
+				// 不能把普通响应的候选数量限制当成入站请求不支持，改变故障转移结果。
+				require.False(t, types.IsUnsupportedProtocol(err))
+			}
+		})
+	}
+}
+
 func TestResponsesStreamTruncatedEventKeepsReadError(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -188,6 +281,7 @@ func TestResponsesStreamTruncatedEventKeepsReadError(t *testing.T) {
 	body := &responsesResetBody{Reader: strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hel"), err: httpclient.ErrStreamIdleTimeout}
 	_, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, body)
 	require.ErrorIs(t, err, httpclient.ErrStreamIdleTimeout)
+	require.Equal(t, "stream_idle_timeout", httpclient.BodyErrorType(err, "response_processing"))
 	require.ErrorContains(t, err, "JSON 数据被截断")
 	require.NotContains(t, err.Error(), "无效 JSON")
 }
@@ -287,6 +381,18 @@ func (w *responsesLifecycleWriter) Write(data []byte) (int, error) {
 		w.cancel()
 	}
 	return n, err
+}
+
+func TestResponsesStream_FailedNotificationRetainsMissingTerminal(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Writer = &responsesLifecycleWriter{ResponseWriter: c.Writer, fail: io.ErrClosedPipe, failOnType: "error"}
+	wire := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"
+	_, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, io.NopCloser(strings.NewReader(wire)))
+	require.ErrorIs(t, err, codec.ErrStreamIncomplete)
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+	require.True(t, types.IsDownstreamWriteError(err))
+	require.Equal(t, http.StatusOK, c.Writer.Status())
 }
 
 func TestResponsesStream_TerminalWriteFailurePreservesReportedUsage(t *testing.T) {

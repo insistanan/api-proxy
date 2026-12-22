@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tidwall/gjson"
-	"insistanan/api-proxy/internal/infra/utils"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -38,23 +38,23 @@ func (s *Stream) Feed(payload []byte) ([]types.GeminiStreamChunk, error) {
 	}
 	if string(payload) == codec.SSEDoneMarker {
 		if s.protocol != "openai" {
-			return nil, fmt.Errorf("%s 流缺少完成事件", s.protocol)
+			return nil, fmt.Errorf("%w：%s 流缺少完成事件", codec.ErrStreamIncomplete, s.protocol)
 		}
 		s.terminated = true
 		return nil, nil
 	}
 	if !gjson.ValidBytes(payload) {
-		return nil, fmt.Errorf("上游 SSE 数据不是有效 JSON 对象")
+		return nil, fmt.Errorf("%w：上游 SSE 数据不是有效 JSON 对象", codec.ErrInvalidEvent)
 	}
 	root := gjson.ParseBytes(payload)
 	if root.Type == gjson.Null {
-		return nil, fmt.Errorf("上游 SSE 数据不能为 null")
+		return nil, fmt.Errorf("%w：上游 SSE 数据不能为 null", codec.ErrInvalidEvent)
 	}
 	if !root.IsObject() {
-		return nil, fmt.Errorf("上游 SSE 数据不是有效 JSON 对象")
+		return nil, fmt.Errorf("%w：上游 SSE 数据不是有效 JSON 对象", codec.ErrInvalidEvent)
 	}
 	if errField := root.Get("error"); (errField.Exists() && errField.Type != gjson.Null) || root.Get("type").Str == "error" {
-		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(string(payload)))
+		return nil, codec.FailedEvent("上游流返回错误: ", string(payload))
 	}
 	switch s.protocol {
 	case "claude":
@@ -79,7 +79,7 @@ func (s *Stream) Usage() *types.Usage { return s.usage }
 
 func (s *Stream) Final() (types.GeminiStreamChunk, error) {
 	if !s.Completed() {
-		return types.GeminiStreamChunk{}, fmt.Errorf("上游流缺少完成事件")
+		return types.GeminiStreamChunk{}, fmt.Errorf("上游流缺少完成事件: %w", codec.ErrStreamIncomplete)
 	}
 	if err := s.tools.CheckComplete(); err != nil {
 		return types.GeminiStreamChunk{}, err
@@ -101,13 +101,13 @@ func (s *Stream) updateUsage(raw gjson.Result) (*types.GeminiUsageMetadata, erro
 		return nil, nil
 	}
 	if !raw.IsObject() {
-		return nil, fmt.Errorf("上游 usage 必须是对象")
+		return nil, fmt.Errorf("%w：上游 usage 必须是对象", codec.ErrInvalidEvent)
 	}
 	// 单次 usage 块（Chat/Responses 常见路径）直接解析原始片段，避免 map 构建与二次编码。
 	if s.usageFields == nil && s.firstUsageRaw == "" {
 		usage, err := tokenusage.ParseJSONUsage([]byte(raw.Raw))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w：解析 usage 失败: %w", codec.ErrInvalidEvent, err)
 		}
 		s.firstUsageRaw = raw.Raw
 		s.usage = usage
@@ -131,7 +131,7 @@ func (s *Stream) updateUsage(raw gjson.Result) (*types.GeminiUsageMetadata, erro
 	}
 	s.usage, err = tokenusage.ParseJSONUsage(encoded)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w：解析 usage 失败: %w", codec.ErrInvalidEvent, err)
 	}
 	return geminiUsage(s.usage), nil
 }

@@ -1,5 +1,7 @@
 // 会话分组与增量展示只比较实际记录的请求，不把上游响应当作下一轮的输入历史。
-import type { SystemLogSummary, TrafficLog } from '@/types/logs'
+import type { RequestLogEntry, SystemLogSummary, TrafficLog } from '@/types/logs'
+import { errorLabel } from '@/shared/utils/requestErrors'
+import { logStatusLabel } from '@/features/observability/utils/logFilters'
 
 export interface LogConversationGroup {
   key: string
@@ -279,6 +281,17 @@ export function compactionKindLabel(kind?: string): string {
   return (kind && compactionKindLabels[kind]) || kind || ''
 }
 
+export function upstreamStatus(entry: Pick<RequestLogEntry, 'upstreamSent' | 'upstreamStatusCode'>) {
+  if (entry.upstreamSent === false) return '未发送到上游'
+  if (entry.upstreamStatusCode) return `上游 HTTP ${entry.upstreamStatusCode}`
+  return entry.upstreamSent ? '已发送，未收到响应头' : '未记录上游阶段'
+}
+
+export function attemptStatus(entry: Pick<RequestLogEntry, 'status' | 'statusCode'>) {
+  const label = logStatusLabel(entry.status)
+  return `尝试结果：${label}${entry.statusCode ? ` ${entry.statusCode}` : ''}`
+}
+
 export function logStatus(entry: SystemLogSummary): { label: string; color: string } {
   const statuses: Record<string, { label: string; color: string }> = {
     processing: { label: '处理中', color: 'info' },
@@ -288,13 +301,14 @@ export function logStatus(entry: SystemLogSummary): { label: string; color: stri
     interrupted: { label: '未正常收尾', color: 'warning' },
     blocked: { label: '已拦截', color: 'warning' }
   }
+  if (entry.status === 'cancelled' && entry.errorType === 'downstream_write') {
+    return { label: errorLabel(entry.errorType), color: 'secondary' }
+  }
   if (entry.status && statuses[entry.status]) return statuses[entry.status]!
   if (entry.status === 'failed') {
-    if (entry.errorMessage?.includes('timeout awaiting response headers'))
-      return { label: '上游响应头超时', color: 'error' }
-    if (entry.errorType === 'network') return { label: '网络请求失败', color: 'error' }
-    if (entry.statusCode === 429) return { label: '上游限流', color: 'warning' }
-    return { label: '失败', color: 'error' }
+    const code = entry.errorType
+    const warning = code === 'rate_limit' || code === 'model_capacity'
+    return { label: errorLabel(code) || '失败', color: warning ? 'warning' : 'error' }
   }
   return { label: entry.missingPhases?.length ? '阶段记录不完整' : '结束状态未知', color: 'warning' }
 }

@@ -78,7 +78,7 @@ func TestConnect_OccupancyUsesClientAndInstance(t *testing.T) {
 	ctx := t.Context()
 	source := f.native(t, nil)
 	connect := func() error {
-		_, err := f.connect(ctx, source, connectRequest{ID: rand.Text(), Title: "占用"})
+		_, err := f.connect(ctx, source, connectRequest{ID: rand.Text(), Title: "占用", NewRun: true})
 		return err
 	}
 	if err := connect(); err != nil {

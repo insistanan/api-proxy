@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -41,12 +42,8 @@ type responsesToClaudeStreamState struct {
 	cacheReadInputTokens     int
 	cacheCreationInputTokens int
 
-	// 上游失败状态（response.failed / 顶层 error 事件）：
-	// failed 阻止 finish() 伪造成功终止；capacityError 标记 model at capacity
-	// 类容量错误（上层同渠道重试）；failedMessage 保存错误信封供上报。
-	failed        bool
-	capacityError bool
-	failedMessage string
+	// 失败后禁止补成功终态，只有上游明确发送的失败事件携带业务信封。
+	failure error
 }
 
 func newResponsesToClaudeStreamState() *responsesToClaudeStreamState {
@@ -60,8 +57,18 @@ func newResponsesToClaudeStreamState() *responsesToClaudeStreamState {
 	}
 }
 
+func (s *responsesToClaudeStreamState) failValidation(err error) {
+	cause := contract.ResponseValidationError(codec.ErrInvalidEvent, err)
+	// 这里原本只向外返回失败消息，不能让上游扩展被调度层当作不支持的入站请求而返回 400。
+	var unsupported *types.UnsupportedProtocolError
+	if errors.As(err, &unsupported) {
+		cause = fmt.Errorf("%w: %w", codec.ErrResponseConversion, unsupported.Err)
+	}
+	s.failure = &UpstreamStreamFailedError{Payload: err.Error(), cause: cause}
+}
+
 func (s *responsesToClaudeStreamState) processLine(line string) []string {
-	if s.completed || s.failed {
+	if s.completed || s.failure != nil {
 		return nil
 	}
 	if strings.HasPrefix(line, "event:") {
@@ -71,19 +78,13 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 	if !isData {
 		return nil
 	}
-	if !gjson.Valid(data) {
-		s.failed = true
-		s.failedMessage = "上游 Responses SSE 数据不是有效 JSON 对象"
-		return nil
-	}
 	root := gjson.Parse(data)
-	if !root.IsObject() {
-		s.failed = true
-		s.failedMessage = "上游 Responses SSE 数据不是有效 JSON 对象"
+	if !root.IsObject() || !gjson.Valid(data) {
+		s.failValidation(fmt.Errorf("上游 Responses SSE 数据不是有效 JSON 对象"))
 		return nil
 	}
 	if err := contract.ResponseContentResult("responses", root); err != nil {
-		s.failed, s.failedMessage = true, err.Error()
+		s.failValidation(err)
 		return nil
 	}
 
@@ -95,7 +96,6 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 	errNode := root.Get("error")
 	if eventType == "response.failed" || eventType == "error" ||
 		(errNode.Exists() && errNode.Type != gjson.Null) || root.Get("response.status").String() == "failed" {
-		s.failed = true
 		failedPayload := root.Get("response.error").Raw
 		if failedPayload == "" {
 			failedPayload = errNode.Raw
@@ -103,18 +103,14 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 		if failedPayload == "" {
 			failedPayload = data
 		}
-		if proxycoreIsModelCapacity(failedPayload) {
-			s.capacityError = true
-		} else {
-			s.failedMessage = failedPayload
-		}
+		s.failure = NewUpstreamStreamFailedError(isStreamModelCapacity(failedPayload), failedPayload)
 		return nil
 	}
 
 	s.captureUpstreamResponseID(root, eventType)
 	s.captureResponsesUsage(root)
 	s.rememberItemIndex(root)
-	if s.failed {
+	if s.failure != nil {
 		return nil
 	}
 	out := s.ensureMessageStart(root)
@@ -146,14 +142,14 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 			}
 		}
 	case eventType == "response.completed" || eventType == "response.incomplete":
-		completion, err := contract.ResponsesCompletion(strings.TrimPrefix(eventType, "response."), root.Get("response.incomplete_details.reason").String())
+		completion, err := contract.ResponsesCompletion(strings.TrimPrefix(eventType, "response."), root.Get("response.incomplete_details.reason").Str)
 		if err != nil {
-			s.failed, s.failedMessage = true, err.Error()
+			s.failValidation(err)
 			return nil
 		}
 		s.completed = true
 		out = append(out, s.emitCompletedOutput(root)...)
-		if s.failed {
+		if s.failure != nil {
 			return nil
 		}
 		if s.stopReason != "refusal" {
@@ -171,7 +167,7 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 }
 
 func (s *responsesToClaudeStreamState) finish() []string {
-	if s.failed || !s.completed || s.messageStopped {
+	if s.failure != nil || !s.completed || s.messageStopped {
 		// 错误流：不伪造成功终止（message_delta/message_stop 由错误路径统一处理）。
 		return nil
 	}
@@ -189,9 +185,9 @@ func (s *responsesToClaudeStreamState) finish() []string {
 	return out
 }
 
-// 流内错误与 HTTP 错误共用容量判据。
-func proxycoreIsModelCapacity(payload string) bool {
-	return upstreamreq.IsUpstreamModelCapacityMessage(payload)
+// 流内错误与 HTTP 错误共用判据，不能仅凭错误消息授予同候选重试。
+func isStreamModelCapacity(payload string) bool {
+	return upstreamreq.IsUpstreamModelCapacityErrorBody([]byte(payload))
 }
 
 // UpstreamStreamFailedError 表示上游流内失败，包括错误事件和正常结束却仅有思考的无效回复。
@@ -200,7 +196,10 @@ func proxycoreIsModelCapacity(payload string) bool {
 type UpstreamStreamFailedError struct {
 	Capacity bool
 	Payload  string
+	cause    error
 }
+
+func (e *UpstreamStreamFailedError) Unwrap() error { return e.cause }
 
 func (e *UpstreamStreamFailedError) Error() string {
 	if e.Capacity {
@@ -213,9 +212,9 @@ func (e *UpstreamStreamFailedError) Error() string {
 	return "upstream stream failed"
 }
 
-// NewUpstreamStreamFailedError 构造流内失败错误。
+// NewUpstreamStreamFailedError 只给上游实际发送的失败事件附上信封，不把本地校验消息当成上游业务码。
 func NewUpstreamStreamFailedError(capacity bool, payload string) error {
-	return &UpstreamStreamFailedError{Capacity: capacity, Payload: payload}
+	return &UpstreamStreamFailedError{Capacity: capacity, Payload: payload, cause: &codec.StreamEventError{Payload: payload}}
 }
 
 // IsUpstreamStreamFailed 判断 err 是否为流内失败错误（供上层分类）。

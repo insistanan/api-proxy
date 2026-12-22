@@ -63,7 +63,13 @@
       <template v-if="!modelsOpen">
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="min-w-0 space-y-2">
-            <UiSelect v-model="provider" label="智能搜索 · 向量来源" :disabled="blocked" :items="providers" />
+            <UiSelect
+              :model-value="provider"
+              label="智能搜索 · 向量来源"
+              :disabled="blocked"
+              :items="providers"
+              @update:model-value="onProviderChange"
+            />
             <UiInput
               v-if="remote"
               v-model="model"
@@ -76,7 +82,13 @@
             <p v-if="!remote" class="text-xs text-muted-foreground">{{ sourceHint }}</p>
           </div>
           <div class="min-w-0 space-y-2">
-            <UiSelect v-model="ranker" label="智能搜索 · AI 模型渠道" :items="rankers" :disabled="blocked" />
+            <UiSelect
+              :model-value="ranker"
+              label="智能搜索 · AI 模型渠道"
+              :items="rankers"
+              :disabled="blocked"
+              @update:model-value="onRankerChange"
+            />
             <UiInput
               v-if="ranker"
               v-model="form.model"
@@ -402,20 +414,14 @@ function reset(v: Preferences) {
   ranker.value = v.channelId ? v.protocol + '/' + v.channelId : ''
   markSaved()
 }
-watch(
-  provider,
-  () => {
-    model.value = remote.value?.models[0] ?? ''
-  },
-  { flush: 'sync' }
-)
-watch(
-  ranker,
-  () => {
-    if (form.value && form.value.protocol + '/' + form.value.channelId !== ranker.value) form.value.model = ''
-  },
-  { flush: 'sync' }
-)
+function onProviderChange(value?: string) {
+  provider.value = value ?? ''
+  model.value = remote.value?.models[0] ?? ''
+}
+function onRankerChange(value?: string) {
+  ranker.value = value ?? ''
+  if (form.value && form.value.protocol + '/' + form.value.channelId !== ranker.value) form.value.model = ''
+}
 async function reload(force = false, accepted = false) {
   clearTimeout(timer)
   const request = ++sequence

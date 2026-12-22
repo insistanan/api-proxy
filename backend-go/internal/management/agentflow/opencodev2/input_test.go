@@ -55,7 +55,10 @@ func TestCurrentInputMediaAndSkill(t *testing.T) {
 			if r.Header.Get("X-OpenCode-Capabilities") != "experimental-media-uri" {
 				t.Error("历史分页没有请求媒体引用")
 			}
-			items := []marker{{ID: "msg_a", Type: "assistant"}, {ID: "msg_target", Type: "user"}, {ID: "msg_old", Type: "idle", Outcome: "succeeded"}}
+			items := []marker{
+				{ID: "msg_a", Type: "assistant"}, mockInstruction(t, "msg_instruction"),
+				{ID: "msg_target", Type: "user"}, {ID: "msg_old", Type: "idle", Outcome: "succeeded"},
+			}
 			respond(t, w, map[string]any{"data": items, "cursor": map[string]any{}})
 		case "/api/session/ses_test/message/msg_target":
 			if r.Header.Get("X-OpenCode-Capabilities") != "experimental-media-uri" {

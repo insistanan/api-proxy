@@ -26,7 +26,7 @@ var (
 	knownThinkingLevels = []string{"minimal", "low", "medium", "high", "xhigh", "default"}
 )
 
-// SessionSpec 固定首项配置。后续任务未指定模型时只继承已投递的模型。
+// SessionSpec 固定首项配置。后续任务未指定模型时沿用客户端当前配置。
 type SessionSpec struct {
 	ID            string `json:"id"`
 	Kind          string `json:"kind"`
@@ -60,7 +60,7 @@ type Authorization struct {
 	SelectedSkill  bool   `json:"selectedSkill,omitempty"`
 }
 
-// Plan 是不可变的执行计划；Tasks 按稳定拓扑序排列。
+// Plan 是当前已提交的计划修订；Tasks 按稳定拓扑序排列。
 type Plan struct {
 	Version       int           `json:"version"`
 	Title         string        `json:"title"`
@@ -115,7 +115,6 @@ type Step struct {
 	Phase           string           `json:"phase,omitempty"`
 	Actions         []string         `json:"actions"`
 	ModelCheck      bool             `json:"modelCheck,omitempty"`
-	RequiresConfig  bool             `json:"requiresConfig,omitempty"`
 	Retries         int              `json:"retries"`
 	RetryAt         int64            `json:"retryAt,omitempty"`
 	Input           string           `json:"input,omitempty"`
@@ -131,6 +130,7 @@ type Step struct {
 type Execution struct {
 	Plan            *Plan      `json:"plan"`
 	ConfirmedDigest string     `json:"confirmedDigest"`
+	PlanRevision    int64      `json:"planRevision"`
 	Sessions        []*Session `json:"sessions"`
 	Steps           []Step     `json:"steps"`
 	Control         string     `json:"control,omitempty"`
@@ -141,6 +141,9 @@ type Execution struct {
 }
 
 func (e *Execution) index() error {
+	if e.PlanRevision == 0 {
+		e.PlanRevision = 1
+	}
 	if e.Plan == nil || e.Plan.Version != PlanVersion || len(e.Plan.Tasks) != len(e.Steps) || len(e.Plan.Sessions) != len(e.Sessions) || len(e.Steps) == 0 {
 		return fmt.Errorf("%w: 执行计划或快照版本无效", ErrInvalid)
 	}
@@ -318,16 +321,16 @@ func orderTasks(tasks []TaskSpec) ([]TaskSpec, error) {
 	return ordered, nil
 }
 
-func validateTask(task TaskSpec, native bool) error {
+func validateTask(task TaskSpec) error {
 	if err := validateTaskInput(task.Input); err != nil {
 		return err
 	}
-	if native || task.Model != "" {
+	if task.Model != "" {
 		if err := validateModelID(task.Model); err != nil {
 			return err
 		}
 	}
-	if native || task.ThinkingLevel != "" {
+	if task.ThinkingLevel != "" {
 		if err := validateThinkingSpec(task.ThinkingLevel); err != nil {
 			return err
 		}
@@ -399,15 +402,12 @@ func validatePlan(plan *Plan, native bool) error {
 	}
 	plan.Tasks = ordered
 	used := make(map[string]bool)
-	for i, task := range ordered {
+	for _, task := range ordered {
 		spec := byID[task.Session]
 		if spec == nil {
 			return fmt.Errorf("%w: 任务 %s 引用了未定义会话", ErrInvalid, task.ID)
 		}
-		if native && ((i == 0 && task.Session != plan.Origin) || (i > 0 && len(task.Needs) == 0)) {
-			return fmt.Errorf("%w: 原生计划须由当前轮次唯一发起", ErrInvalid)
-		}
-		if err := validateTask(task, native); err != nil {
+		if err := validateTask(task); err != nil {
 			return fmt.Errorf("任务 %s：%w", task.ID, err)
 		}
 		if !used[spec.ID] {

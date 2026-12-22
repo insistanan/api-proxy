@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -13,7 +15,7 @@ import (
 // ConvertToClaudeResponse 转换为 Claude 响应
 func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
 	if !gjson.ValidBytes(providerResp.Body) {
-		return nil, fmt.Errorf("上游 gemini 响应 不是有效 JSON 对象")
+		return nil, fmt.Errorf("%w：上游 gemini 响应不是有效 JSON 对象", codec.ErrInvalidResponse)
 	}
 	root := gjson.ParseBytes(providerResp.Body)
 	if err := contract.ValidateResponseResult("gemini", root); err != nil {

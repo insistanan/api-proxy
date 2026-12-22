@@ -6,10 +6,18 @@ import type {
   AgentFlowInput,
   AgentFlowNode,
   AgentFlowNodeKind,
+  AgentModelOption,
   AgentRun,
   AgentRunStatus,
   InstalledAgent
 } from '@/types/agent-flow'
+
+export function modelThinkingLevelOptions(model?: AgentModelOption) {
+  return [...new Set([...(model?.thinkingLevels ?? []), 'default'])].map(value => ({
+    title: value === 'default' ? '客户端默认' : value,
+    value
+  }))
+}
 
 export function agentAvailability(agent: InstalledAgent) {
   if (!agent.installed) return agent.versionError || '未安装或命令不在 PATH 中'

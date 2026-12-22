@@ -148,7 +148,7 @@ func ConvertGeminiResponseToResponses(originalRequestJSON []byte, upstreamRespon
 				}
 				item, err := restoreResponseToolItem(item, customTools)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 				}
 				resp.Output = append(resp.Output, item)
 			}

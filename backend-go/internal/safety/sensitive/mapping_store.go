@@ -324,18 +324,22 @@ func (s *MappingStore) lookupPlaceholder(ctx context.Context, placeholder string
 	row := s.db.QueryRowContext(ctx, `UPDATE redaction_mappings SET last_access = ?
 		WHERE placeholder = ? AND last_access > ? RETURNING original_ct`,
 		now.Format(auditTimeLayout), placeholder, now.Add(-mappingTTL).Format(auditTimeLayout))
+	return s.scanOriginal(row, placeholder, "持久映射")
+}
+
+func (s *MappingStore) scanOriginal(row *sql.Row, ref, source string) (MappingLookup, error) {
 	var ciphertext []byte
 	if err := row.Scan(&ciphertext); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return MappingLookup{}, nil
 		}
-		return MappingLookup{}, fmt.Errorf("查询持久映射失败: %w", err)
+		return MappingLookup{}, fmt.Errorf("查询%s失败: %w", source, err)
 	}
 	original, err := s.decrypt(ciphertext)
 	if err != nil {
-		return MappingLookup{}, fmt.Errorf("解密持久映射失败: %w", err)
+		return MappingLookup{}, fmt.Errorf("解密%s失败: %w", source, err)
 	}
-	return MappingLookup{Found: true, Placeholder: placeholder, Original: string(original)}, nil
+	return MappingLookup{Found: true, Placeholder: ref, Original: string(original)}, nil
 }
 
 // PutMapping 写入一条映射（原文已存在时复用既有占位符）。

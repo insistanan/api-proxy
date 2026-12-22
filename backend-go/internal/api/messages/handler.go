@@ -133,13 +133,13 @@ func handleNormalResponse(
 	}
 	if contract.IsClaudeOnDemandCompaction(requestBody) {
 		if err := contract.ValidateClaudeCompactionResponse(bodyBytes); err != nil {
-			return tokenusage.ExtractJSONUsage(bodyBytes), err
+			return tokenusage.ExtractJSONUsage(bodyBytes), fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 		}
 	}
 
 	claudeResp, err := provider.ConvertToClaudeResponse(providerResp)
 	if err != nil {
-		return nil, fmt.Errorf("转换上游响应失败: %w", err)
+		return nil, fmt.Errorf("%w: %w", codec.ErrResponseConversion, err)
 	}
 	// 思考缓存限定同一会话、渠道和模型；跨渠道续接依赖客户端回传原文。
 	// 只需要 model，不再整份反序列化请求历史和工具定义。
@@ -179,16 +179,22 @@ func handleNormalResponse(
 
 	// 仅在启用响应日志时监听客户端断开，避免常规非流式请求额外起 goroutine 和 channel。
 	var responded chan struct{}
+	respondedClosed := false
+	closeResponded := func() {
+		if responded != nil && !respondedClosed {
+			respondedClosed = true
+			close(responded)
+		}
+	}
 	if enableResponseLogs {
 		responded = make(chan struct{})
+		defer closeResponded()
 		ctx := c.Request.Context()
 		statusCode := resp.StatusCode
 		go func() {
-			<-ctx.Done()
 			select {
 			case <-responded:
-				// 响应已写出，正常结束
-			default:
+			case <-ctx.Done():
 				responseTime := time.Since(startTime).Milliseconds()
 				log.Printf("[Messages-Timing] 响应中断: %dms, 状态: %d", responseTime, statusCode)
 			}
@@ -254,9 +260,7 @@ func handleNormalResponse(
 	}
 
 	writeErr := common.WriteUpstreamJSON(c, resp, http.StatusOK, clientBody)
-	if responded != nil {
-		close(responded) // 响应已写出，解除断连监听 goroutine 的等待条件
-	}
+	closeResponded() // 响应已写出，立刻退出断连监听 goroutine
 	if writeErr != nil {
 		return metricsUsage, writeErr
 	}

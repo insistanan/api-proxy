@@ -285,15 +285,15 @@ func TestContentPolicyEscapeRetryOnResponsesChannel(t *testing.T) {
 func TestCompatibilityRetry_CapacityAndRateLimitUseCandidateBudget(t *testing.T) {
 	const rateLimit = `{"error":{"message":"Rate limit exceeded, please slow down"}}`
 	for _, tc := range []struct {
-		name       string
-		status     int
-		body       string
-		retryAfter string
-		cooldown   bool
+		name                     string
+		status                   int
+		body, retryAfter, reason string
+		retry, cooldown          bool
 	}{
-		{"capacity", http.StatusServiceUnavailable, `{"error":{"message":"selected model is at capacity"}}`, "", false},
-		{"rate-limit", http.StatusTooManyRequests, rateLimit, "0", false},
-		{"cooldown-beyond-queue-budget", http.StatusTooManyRequests, rateLimit, "120", true},
+		{"capacity", http.StatusServiceUnavailable, `{"error":{"message":"selected model is at capacity"}}`, "", "model_capacity", true, false},
+		{"rate-limit", http.StatusTooManyRequests, rateLimit, "0", "rate_limit", true, false},
+		{"cooldown-beyond-queue-budget", http.StatusTooManyRequests, rateLimit, "120", "rate_limit", false, true},
+		{"quota", http.StatusTooManyRequests, `{"error":{"code":"insufficient_quota","message":"model is at capacity"}}`, "0", "quota", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newHealthAttemptEnv(t)
@@ -323,15 +323,19 @@ func TestCompatibilityRetry_CapacityAndRateLimitUseCandidateBudget(t *testing.T)
 			require.Len(t, admission, 1)
 			require.Zero(t, admission[0].Running)
 			require.Zero(t, admission[0].Queued)
+			require.JSONEq(t, tc.body, string(result.FailoverError.Body))
+			require.False(t, a.Context.Writer.Written())
 			statuses := []int{http.StatusBadRequest, tc.status}
-			if tc.cooldown {
-				require.Equal(t, []bool{false, true}, disabled)
-				require.Positive(t, admission[0].CooldownUntil)
-				require.NotEmpty(t, result.FailoverError.RetryAfter())
-				require.False(t, a.Context.Writer.Written())
-			} else {
+			if tc.retry {
 				statuses = append(statuses, tc.status)
 				require.Equal(t, []bool{false, true, true}, disabled)
+			} else {
+				require.Equal(t, []bool{false, true}, disabled)
+			}
+			if tc.cooldown {
+				require.Positive(t, admission[0].CooldownUntil)
+				require.NotEmpty(t, result.FailoverError.RetryAfter())
+			} else {
 				require.Zero(t, admission[0].CooldownUntil)
 			}
 			require.Len(t, observations, len(statuses))
@@ -347,6 +351,13 @@ func TestCompatibilityRetry_CapacityAndRateLimitUseCandidateBudget(t *testing.T)
 				require.False(t, ids[obs.attemptID])
 				ids[obs.attemptID] = true
 				require.Equal(t, status, obs.upstreamStatusCode)
+				if i == 0 {
+					require.Equal(t, "invalid_request_error", obs.errorType)
+					require.Contains(t, obs.body, "prompt_cache_key")
+				} else {
+					require.Equal(t, tc.reason, obs.errorType)
+					require.JSONEq(t, tc.body, obs.body)
+				}
 				require.Equal(t, "key-a", obs.apiKey)
 			}
 			require.Zero(t, env.channelScheduler.GetChannelInFlight(a.Kind, 0))

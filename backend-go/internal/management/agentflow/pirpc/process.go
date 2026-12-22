@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -306,6 +307,8 @@ func (s *rpcSession) close() {
 	_ = s.stdin.Close()
 	s.writeMu.Unlock()
 	if s.cmd != nil && s.cmd.Process != nil {
-		_ = s.cmd.Process.Kill()
+		if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			log.Printf("[AgentFlow][PiRPC] 结束子进程失败: %v", err)
+		}
 	}
 }

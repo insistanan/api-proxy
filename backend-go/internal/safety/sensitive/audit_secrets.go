@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base32"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -106,18 +104,7 @@ func (s *MappingStore) lookupAuditSecret(ctx context.Context, ref string) (Mappi
 	row := s.db.QueryRowContext(ioCtx, `UPDATE audit_secret_refs SET last_access = ?
 		WHERE ref = ? AND last_access > ? RETURNING original_ct`,
 		now.Format(auditTimeLayout), ref, now.Add(-mappingTTL).Format(auditTimeLayout))
-	var ciphertext []byte
-	if err := row.Scan(&ciphertext); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return MappingLookup{}, nil
-		}
-		return MappingLookup{}, fmt.Errorf("查询拦截原文引用失败: %w", err)
-	}
-	original, err := s.decrypt(ciphertext)
-	if err != nil {
-		return MappingLookup{}, fmt.Errorf("解密拦截原文引用失败: %w", err)
-	}
-	return MappingLookup{Found: true, Placeholder: ref, Original: string(original)}, nil
+	return s.scanOriginal(row, ref, "拦截原文引用")
 }
 
 func (s *MappingStore) purgeAuditSecrets(ctx context.Context, cutoff string) error {

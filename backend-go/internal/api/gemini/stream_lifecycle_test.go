@@ -14,7 +14,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 type geminiResetBody struct {
@@ -61,6 +64,64 @@ func TestGeminiEntry_LargeEventsAndMidstreamFailure(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestGeminiEntry_SeparatesTruncatedAndRejectedEvents(t *testing.T) {
+	for _, tc := range []struct {
+		protocol, data string
+		want           error
+		reason         string
+	}{
+		{"gemini", `{"candidates":`, codec.ErrTruncatedEvent, "sse_truncated"},
+		{"openai", `{"choices":`, codec.ErrTruncatedEvent, "sse_truncated"},
+		{"openai", "{\"choices\":\n\n", codec.ErrInvalidEvent, "sse_invalid"},
+		{"openai", `{"choices":[false]}`, codec.ErrInvalidEvent, "sse_invalid"},
+		{"openai", `{"choices":[{"index":"0"}]}`, codec.ErrInvalidEvent, "sse_invalid"},
+		{"openai", `{"choices":[{"index":1}]}`, codec.ErrResponseConversion, "response_conversion"},
+		{"openai", `{"choices":[{},{}]}`, codec.ErrResponseConversion, "response_conversion"},
+		{"openai", `{"choices":[{"delta":{"audio":{"id":"a"}}}]}`, codec.ErrResponseConversion, "response_conversion"},
+		{"claude", `{"type":"message_start","message":{"usage":false}}`, codec.ErrInvalidEvent, "sse_invalid"},
+		{"claude", `{"type":"message_delta","delta":{"stop_reason":false}}`, codec.ErrInvalidEvent, "sse_invalid"},
+		{"claude", `{"type":"message_delta","delta":{"stop_reason":"pause_turn"}}`, codec.ErrResponseConversion, "response_conversion"},
+		{"openai", `{"choices":[{"finish_reason":42}]}`, codec.ErrInvalidEvent, "sse_invalid"},
+		{"openai", `{"choices":[{"finish_reason":"custom_stop"}]}`, codec.ErrResponseConversion, "response_conversion"},
+		{"responses", `{"type":"response.incomplete","response":{"incomplete_details":{"reason":false}}}`, codec.ErrInvalidEvent, "sse_invalid"},
+		{"responses", `{"type":"response.incomplete","response":{"incomplete_details":{"reason":"extension"}}}`, codec.ErrResponseConversion, "response_conversion"},
+		{"responses", `{"type":"response.output_item.done","item":{"type":"function_call","name":"f","arguments":"[]"}}`, codec.ErrInvalidEvent, "sse_invalid"},
+		{"responses", `[DONE]`, codec.ErrStreamIncomplete, "stream_incomplete"},
+	} {
+		t.Run(tc.protocol+"/"+tc.want.Error(), func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:streamGenerateContent", nil)
+			resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: " + tc.data))}
+			_, err := handleStreamSuccess(c, resp, tc.protocol, &config.EnvConfig{}, time.Now())
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, tc.reason, httpclient.BodyErrorType(err, "response_processing"))
+			require.False(t, c.Writer.Written())
+		})
+	}
+}
+
+func TestGeminiEntry_SeparatesInvalidJSONFieldsFromUnsupportedReason(t *testing.T) {
+	for _, tc := range []struct{ protocol, body, reason string }{
+		{"claude", `{"content":[{"type":"tool_use","name":"f","input":false}],"stop_reason":"tool_use"}`, "invalid_response"},
+		{"openai", `{"choices":[{"message":{},"finish_reason":"stop"}],"usage":false}`, "invalid_response"},
+		{"responses", `{"output":[]}`, "invalid_response"},
+		{"responses", `{"status":"incomplete","output":[]}`, "invalid_response"},
+		{"responses", `{"status":"incomplete","incomplete_details":{"reason":false},"output":[]}`, "invalid_response"},
+		{"responses", `{"status":"incomplete","incomplete_details":{"reason":"extension"},"output":[]}`, "response_conversion"},
+		{"responses", `{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"null"}]}`, "invalid_response"},
+	} {
+		t.Run(tc.protocol+"/"+tc.reason, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:generateContent", nil)
+			resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body))}
+			_, err := handleSuccess(c, resp, tc.protocol, &config.EnvConfig{MaxRequestBodySize: 1 << 20}, time.Now(), false)
+			require.Error(t, err)
+			require.Equal(t, tc.reason, httpclient.BodyErrorType(err, "response_processing"))
+			require.False(t, c.Writer.Written())
+		})
 	}
 }
 

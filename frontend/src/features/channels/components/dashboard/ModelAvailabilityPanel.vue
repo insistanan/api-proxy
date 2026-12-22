@@ -213,6 +213,7 @@ import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, ref, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { apiErrorText } from '@/shared/services/http'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import type { Channel } from '@/types/channel'
 import ModelTestResults from '@/features/channels/components/dashboard/ModelTestResults.vue'
@@ -222,6 +223,7 @@ import { useChannelStore } from '@/features/channels/stores/channel'
 import type { AvailabilityCounts, AvailabilityState, ModelAvailabilityRow } from '@/types/model-availability'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
+import { availabilityReason as reasonLabel } from '@/shared/utils/requestErrors'
 
 const props = defineProps<{ channelType: ApiTab; channels: Channel[] }>()
 const store = useModelAvailabilityStore()
@@ -322,23 +324,6 @@ function bucketTone(counts: AvailabilityCounts) {
 function bucketText(bucket: AvailabilityCounts & { from: number }) {
   return `${formatTime(bucket.from)} 起 · 成功率 ${successRate(bucket)} · ${eligible(bucket)} 个有效样本 · ${bucket.ignored} 个排除`
 }
-function reasonLabel(reason: string) {
-  const labels: Record<string, string> = {
-    success: '最近有效结果成功',
-    model_not_found: '模型不存在或不支持',
-    credential_or_quota: '凭据或额度异常',
-    rate_limited: '上游限流',
-    model_capacity: '模型容量不足',
-    network: '连接失败或超时',
-    read_body: '响应读取中断',
-    read_response: '响应读取中断',
-    response_processing: '响应或流处理失败',
-    empty_response: '空响应',
-    error_envelope: '成功状态中含错误',
-    upstream_error: '上游服务异常'
-  }
-  return labels[reason] ?? '尚无有效结果'
-}
 function refresh() {
   const type = props.channelType
   error.value = ''
@@ -351,13 +336,12 @@ function refresh() {
       error.value = results
         .flatMap((result, index) => {
           if (result.status === 'fulfilled') return []
-          const message = result.reason instanceof Error ? result.reason.message : String(result.reason)
-          return [`${index === 0 ? '模型观测' : '分组'}加载失败：${message}`]
+          return [`${index === 0 ? '模型观测' : '分组'}加载失败：${apiErrorText(result.reason)}`]
         })
         .join('；')
     },
     cause => {
-      error.value = cause instanceof Error ? cause.message : String(cause)
+      error.value = apiErrorText(cause)
     }
   )
 }

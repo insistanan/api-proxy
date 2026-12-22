@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
@@ -54,8 +55,10 @@ type responsesStreamInput struct {
 // responsesStreamRun 承载一次流式交付的全部可变状态。
 // 事件分派、用量累积、日志与收尾各自成为方法，主循环只负责读取和编排。
 type responsesStreamRun struct {
-	in     responsesStreamInput
-	envCfg *config.EnvConfig
+	in                 responsesStreamInput
+	envCfg             *config.EnvConfig
+	enableResponseLogs bool
+	debugResponseLogs  bool
 
 	synthesizer    *codec.StreamSynthesizer
 	logBuffer      logbody.Buffer
@@ -83,9 +86,10 @@ type responsesStreamRun struct {
 	streamResponseID  string
 	committed         bool
 
-	bufferedEvents []string
-	bufferedBytes  int
-	buffering      bool
+	bufferedEvents  []string
+	bufferedBytes   int
+	buffering       bool
+	sawUpstreamData bool
 
 	streamReadErr error
 	// idleControl 为 nil 时不切换上游空闲超时阶段。
@@ -103,17 +107,25 @@ func handleStreamSuccess(in responsesStreamInput) (usage *types.Usage, resultErr
 		return nil, err
 	}
 	defer run.closeUpstream()
+	defer run.sessionCollector.reader.Release()
 	return run.run()
 }
 
 func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error) {
-	run := &responsesStreamRun{in: in, envCfg: common.RequestLogEnv(in.GinCtx, in.EnvConfig)}
-	if run.envCfg.Current().EnableResponseLogs {
+	envCfg := common.RequestLogEnv(in.GinCtx, in.EnvConfig)
+	enableResponseLogs := envCfg.Current().EnableResponseLogs
+	run := &responsesStreamRun{
+		in:                 in,
+		envCfg:             envCfg,
+		enableResponseLogs: enableResponseLogs,
+		debugResponseLogs:  enableResponseLogs && envCfg.ShouldLog("debug"),
+	}
+	if run.enableResponseLogs {
 		log.Printf("[Responses-Stream] Responses 流式响应开始: %dms, 状态: %d",
 			time.Since(in.StartTime).Milliseconds(), in.Resp.StatusCode)
 	}
 
-	run.logBuffer = logbody.Buffer{Limit: logger.StreamLogLimit(in.GinCtx.Request.Context(), run.envCfg.Current().EnableResponseLogs)}
+	run.logBuffer = logbody.Buffer{Limit: logger.StreamLogLimit(in.GinCtx.Request.Context(), run.enableResponseLogs)}
 	run.loggingEnabled = run.logBuffer.Limit > 0
 	if run.loggingEnabled {
 		run.synthesizer = codec.NewStreamSynthesizer(in.UpstreamType, run.logBuffer.Limit)
@@ -164,6 +176,9 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(r.in.GinCtx)); err != nil {
 			return nil, err
 		}
+		if upstreamEvent.Data != "" {
+			r.sawUpstreamData = true
+		}
 		r.collectReportedUsage(line)
 		if finalizing {
 			r.streamReadErr = readErr
@@ -184,7 +199,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 		events, err := r.convertUpstreamLine(finalizing, line, upstreamEvent)
 		if err != nil {
 			log.Printf("[Responses-Stream] 流式响应转换失败: %v", err)
-			return nil, fmt.Errorf("转换上游流式响应失败: %w", err)
+			return nil, fmt.Errorf("%w（流式）: %w", codec.ErrResponseConversion, err)
 		}
 		if usage, err := r.processEvents(events); err != nil {
 			return usage, err
@@ -263,7 +278,7 @@ func (r *responsesStreamRun) convertUpstreamLine(finalizing bool, line string, u
 // 返回 usage 仅用于提交失败时保留已上报统计，其余错误返回 nil。
 func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage, resultErr error) {
 	for _, event := range events {
-		info, err := inspectResponsesStreamEvent(event, r.envCfg.Current().EnableResponseLogs && r.envCfg.ShouldLog("debug"))
+		info, err := inspectResponsesStreamEvent(event, r.debugResponseLogs)
 		r.collectUsage(info)
 		if err != nil {
 			return nil, err
@@ -279,9 +294,9 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 		}
 		if r.buffering && !r.exitBuffering(eventToSend) {
 			if terminal {
-				log.Printf("[Responses-Stream] 检测到空响应 (model at capacity)，buffered=%d, written=%v",
+				log.Printf("[Responses-Stream] 检测到空响应，buffered=%d, written=%v",
 					len(r.bufferedEvents), r.in.GinCtx.Writer.Written())
-				if r.envCfg.Current().EnableResponseLogs {
+				if r.enableResponseLogs {
 					//nolint:errcheck // 内存 buffer 写入不会失败
 					r.logBuffer.WriteString(eventToSend)
 				}
@@ -335,7 +350,7 @@ func (r *responsesStreamRun) collectUsage(info responsesStreamEventInfo) {
 		if !r.hasUsage {
 			r.hasUsage = true
 			r.needTokenPatch = info.needPatch
-			if r.envCfg.Current().EnableResponseLogs && r.envCfg.ShouldLog("debug") && info.needPatch {
+			if r.debugResponseLogs && info.needPatch {
 				log.Printf("[Responses-Stream-Token] 检测到缺失统计，延迟到流结束补全")
 			}
 		}

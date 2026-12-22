@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -58,8 +59,11 @@ func streamEventError(event string) error {
 func isStreamControlEvent(event string) bool {
 	for line := range strings.SplitSeq(event, "\n") {
 		if data, ok := codec.SSEDataJSON(line); ok {
-			parsed, valid := ParseSSEEventData("data: " + data)
-			return valid && parsed["type"] == "ping"
+			if !gjson.Valid(data) {
+				return false
+			}
+			kind := gjson.Get(data, "type")
+			return kind.Type == gjson.String && kind.Str == "ping"
 		}
 	}
 	return true

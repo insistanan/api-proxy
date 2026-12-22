@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
@@ -47,7 +49,7 @@ func handleImagesResponsesSuccess(c *gin.Context, resp *http.Response, envCfg *c
 				return nil, fmt.Errorf("读取 Responses 图片响应中止: %w", cause)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("读取 Responses 图片响应开头失败: %w", err)
+				return nil, fmt.Errorf("%w (Responses 图片开头): %w", codec.ErrResponseRead, err)
 			}
 			if prefix[0] != ' ' && prefix[0] != '\n' && prefix[0] != '\r' && prefix[0] != '\t' {
 				if prefix[0] != '{' && prefix[0] != '[' {
@@ -56,7 +58,7 @@ func handleImagesResponsesSuccess(c *gin.Context, resp *http.Response, envCfg *c
 				break
 			}
 			if _, err := buffered.ReadByte(); err != nil {
-				return nil, fmt.Errorf("读取 Responses 图片响应失败: %w", err)
+				return nil, fmt.Errorf("%w (Responses 图片): %w", codec.ErrResponseRead, err)
 			}
 		}
 	}
@@ -65,19 +67,16 @@ func handleImagesResponsesSuccess(c *gin.Context, resp *http.Response, envCfg *c
 		return nil, fmt.Errorf("读取 Responses 图片响应中止: %w", cause)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读取 Responses 图片响应失败: %w", err)
+		return nil, fmt.Errorf("%w (Responses 图片): %w", codec.ErrResponseRead, err)
 	}
 	var response toimages.ResponsesResponse
 	if err := json.Unmarshal(body, &response); err != nil {
 		return nil, fmt.Errorf("解析 Responses 图片响应失败: %w", err)
 	}
 	usage, usageErr := responsesImageUsage(response.Usage)
-	if usageErr != nil {
-		return nil, fmt.Errorf("解析 Responses 图片用量失败: %w", usageErr)
-	}
 	converted, err := toimages.ConvertResponse(response)
-	if err != nil {
-		return usage, err
+	if err != nil || usageErr != nil {
+		return usage, errors.Join(err, usageErr)
 	}
 	if requestedStream {
 		writer := newImagesStreamWriter(c, resp.Header, endpoint)
@@ -132,21 +131,22 @@ func writeImagesJSONAsCompletedStream(c *gin.Context, resp *http.Response, envCf
 		return nil, cancelErr
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读取 Images 响应失败: %w", err)
+		return nil, fmt.Errorf("%w (Images): %w", codec.ErrResponseRead, err)
 	}
 	var response nativeImagesJSONResponse
 	if err := json.Unmarshal(body, &response); err != nil {
 		return nil, fmt.Errorf("解析 Images 响应失败: %w", err)
 	}
-	usage, err := tokenusage.ParseJSONUsage(response.Usage)
-	if err != nil {
-		return nil, fmt.Errorf("解析 Images 图片用量失败: %w", err)
-	}
+	usage, usageErr := tokenusage.ParseJSONUsage(response.Usage)
 	if len(response.Error) > 0 && string(response.Error) != "null" {
-		return usage, toimages.ResponseErrorFor(response.Error, "Images ")
+		failure := &codec.ResponseEnvelopeError{Payload: response.Error, Err: toimages.ResponseErrorFor(response.Error, "Images ")}
+		return usage, errors.Join(failure, usageErr)
+	}
+	if usageErr != nil {
+		return nil, fmt.Errorf("%w：解析 Images 图片用量失败: %w", codec.ErrInvalidResponse, usageErr)
 	}
 	if len(response.Data) == 0 {
-		return usage, fmt.Errorf("Images 接口未返回任何图片数据")
+		return usage, fmt.Errorf("%w：Images 接口未返回任何图片数据", codec.ErrEmptyResponse)
 	}
 	created := response.Created
 	if created == 0 {
@@ -192,10 +192,10 @@ func writeImagesJSON(c *gin.Context, headers http.Header, payload toimages.Respo
 func quotedImagesBase64JSON(raw json.RawMessage) (string, error) {
 	quoted := strings.TrimSpace(string(raw))
 	if len(quoted) < 2 || quoted[0] != '"' || quoted[len(quoted)-1] != '"' {
-		return "", fmt.Errorf("Images 响应 data.b64_json 必须是 JSON 字符串")
+		return "", fmt.Errorf("%w：Images 响应 data.b64_json 必须是 JSON 字符串", codec.ErrInvalidResponse)
 	}
 	if len(quoted) == 2 {
-		return "", fmt.Errorf("Images 响应缺少图片数据")
+		return "", fmt.Errorf("%w：Images 响应缺少图片数据", codec.ErrInvalidResponse)
 	}
 	return quoted, nil
 }

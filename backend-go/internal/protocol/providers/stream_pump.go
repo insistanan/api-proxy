@@ -2,8 +2,9 @@ package providers
 
 import (
 	"context"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 type streamPump struct {
@@ -19,7 +20,9 @@ func startStream(ctx context.Context, body io.ReadCloser, run func(*streamPump, 
 		defer close(p.eventChan)
 		defer close(p.errChan)
 		defer codec.BindStreamBody(ctx, body)()
-		run(p, codec.NewSSEEventReader(ctx, body))
+		reader := codec.NewSSEEventReader(ctx, body)
+		defer reader.Release()
+		run(p, reader)
 	}()
 	return p.eventChan, p.errChan, nil
 }

@@ -2,22 +2,46 @@ package contract
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // ValidateResponse 校验转换前必需的响应结构，原生未知字段不受影响。
 func ValidateResponse(protocol string, data []byte) error {
 	if !gjson.ValidBytes(data) {
-		return fmt.Errorf("上游 %s 响应 不是有效 JSON 对象", protocol)
+		return fmt.Errorf("%w：上游 %s 响应不是有效 JSON 对象", codec.ErrInvalidResponse, protocol)
 	}
 	return ValidateResponseResult(protocol, gjson.ParseBytes(data))
 }
 
-// ValidateResponseResult 对已通过语法校验的 gjson 根节点执行响应结构校验，避免调用方重复解析。
+// ValidateResponseResult 只把结构或字段错误标为无效响应，跨协议表示限制不属于数据损坏。
 func ValidateResponseResult(protocol string, root gjson.Result) error {
+	return ResponseValidationError(codec.ErrInvalidResponse, validateResponseStructure(protocol, root))
+}
+
+// ResponseValidationError 给结构校验失败标注数据来源，不把已有的表示限制改判为数据损坏。
+func ResponseValidationError(invalid, err error) error {
+	if err == nil || errors.Is(err, codec.ErrResponseConversion) || types.IsUnsupportedProtocol(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", invalid, err)
+}
+
+// CandidateIndexError 区分索引格式错误和转换器只能处理首个候选的限制。调用方决定是否接受该索引。
+func CandidateIndexError(index gjson.Result, label string) error {
+	if index.Type != gjson.Number || index.Float() < 0 || index.Float() != float64(index.Int()) {
+		return fmt.Errorf("%w：%s 索引必须是非负整数", codec.ErrInvalidEvent, label)
+	}
+	return fmt.Errorf("%w：%s 只支持 index 为 0 的候选", codec.ErrResponseConversion, label)
+}
+
+func validateResponseStructure(protocol string, root gjson.Result) error {
 	if root.Type == gjson.Null {
 		return fmt.Errorf("上游 %s 响应 不能为 null", protocol)
 	}
@@ -47,7 +71,10 @@ func ValidateResponseResult(protocol string, root gjson.Result) error {
 			}
 			return false
 		})
-		if choiceCount != 1 {
+		if choiceCount > 1 {
+			return fmt.Errorf("%w：转换 Chat 响应需要恰好一个 choice", codec.ErrResponseConversion)
+		}
+		if choiceCount == 0 {
 			return fmt.Errorf("转换 Chat 响应需要恰好一个 choice")
 		}
 		message := firstChoice.Get("message")
@@ -87,7 +114,10 @@ func ValidateResponseResult(protocol string, root gjson.Result) error {
 			}
 			return false
 		})
-		if candCount != 1 {
+		if candCount > 1 {
+			return fmt.Errorf("%w：转换 Gemini 响应需要恰好一个 candidate", codec.ErrResponseConversion)
+		}
+		if candCount == 0 {
 			return fmt.Errorf("转换 Gemini 响应需要恰好一个 candidate")
 		}
 		if !candidate.IsObject() {
@@ -118,7 +148,7 @@ func ValidateResponseResult(protocol string, root gjson.Result) error {
 	return ResponseContentResult(protocol, root)
 }
 
-// 普通响应必须自带完成证据；流式增量可以暂缺终态，不能套用此校验。
+// 普通响应必须自带完成证据；有结束原因但无法映射时保留 Finish 的转换错误。
 func responseFinish(protocol string, reason gjson.Result) error {
 	if reason.Type != gjson.String || reason.String() == "" {
 		return fmt.Errorf("上游 %s 普通响应缺少有效结束原因", protocol)

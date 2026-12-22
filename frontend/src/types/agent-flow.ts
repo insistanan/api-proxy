@@ -48,7 +48,6 @@ export interface AgentStep {
   phase?: 'reserved' | 'preparing' | 'sending' | 'queued' | 'delivered' | 'ended' | 'unsent' | 'unknown'
   actions: AgentAction[]
   modelCheck?: boolean
-  requiresConfig?: boolean
   inFlight?: boolean
   decisionId?: string
   controlRevision: number
@@ -67,7 +66,7 @@ export interface AgentExecutionTask {
   retrySeconds?: number
 }
 
-interface SessionSpec {
+export interface AgentSessionSpec {
   id: string
   kind: 'current' | 'new'
   agent?: string
@@ -77,7 +76,7 @@ interface SessionSpec {
   thinkingLevel: string
 }
 
-export interface AgentSession extends Pick<SessionSpec, 'id' | 'kind' | 'client' | 'workspace'> {
+export interface AgentSession extends Pick<AgentSessionSpec, 'id' | 'kind' | 'client' | 'workspace'> {
   scope: string
   nativeId?: string
   model?: string
@@ -94,13 +93,14 @@ export interface AgentExecutionPlan {
   version: number
   title: string
   origin?: string
-  sessions: SessionSpec[]
+  sessions: AgentSessionSpec[]
   tasks: AgentExecutionTask[]
 }
 
 export interface AgentExecution {
   plan: AgentExecutionPlan
   confirmedDigest: string
+  planRevision?: number
   sessions: AgentSession[]
   steps: AgentStep[]
   control?: 'pause' | 'stop' | 'hold' | ''
@@ -119,6 +119,14 @@ export interface AgentControl {
   model?: string
   thinkingLevel?: string
   input?: string
+}
+
+export interface AgentAppendInput {
+  id: string
+  planRevision: number
+  sessions?: AgentSessionSpec[]
+  tasks: AgentExecutionTask[]
+  dependencies?: { task: string; needs: string[] }[]
 }
 
 export interface AgentControlReceipt {
@@ -230,6 +238,7 @@ export interface AgentRunSummary {
   status: AgentRunStatus
   revision: number
   updatedAt: number
+  completedAt?: number
   taskCount: number
   doneCount: number
 }
@@ -249,7 +258,6 @@ export interface AgentRun extends Omit<AgentRunSummary, 'taskCount' | 'doneCount
   execution?: AgentExecution
   eventCount: number
   createdAt: number
-  completedAt?: number
 }
 
 export interface AgentRunDetail {
@@ -262,6 +270,10 @@ export interface AgentRunDelta extends Pick<
   'steps' | 'sessions' | 'control' | 'controlRevision' | 'actions'
 > {
   kind: 'delta'
+  plan?: AgentExecutionPlan
+  planRevision?: number
+  confirmedDigest?: string
+  taskCount?: number
   runId: string
   baseRevision: number
   revision: number

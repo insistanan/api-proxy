@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -38,7 +39,7 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 			return nil
 		}
 		if item.Status != "" && item.Status != "completed" {
-			return fmt.Errorf("Responses 图片生成未完成，状态为 %s", item.Status)
+			return fmt.Errorf("%w：Responses 图片生成未完成，状态为 %s", codec.ErrIncompleteResponse, item.Status)
 		}
 		key := imageStreamItemKey(item)
 		if index, exists := seen[key]; exists {
@@ -52,7 +53,7 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 			pending = append(pending, item)
 		}
 		if pendingBytes > maximumBytes {
-			return fmt.Errorf("Responses 图片结果超过大小限制")
+			return fmt.Errorf("%w：Responses 图片结果超过大小限制", codec.ErrResponseLimit)
 		}
 
 		return nil
@@ -66,13 +67,13 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 		if raw != "" && raw != codec.SSEDoneMarker {
 			event, err := parseResponsesImageEvent(raw, frame.Name)
 			if err != nil {
-				return nil, writer.failure(errors.Join(err, readErr))
+				return nil, writer.failure(frame.ResolveDataError(fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err), readErr))
 			}
 			switch event.Type {
 			case "response.image_generation_call.partial_image":
 				if requestedStream {
 					if event.ImageJSON == "" {
-						return nil, writer.failure(fmt.Errorf("Responses 预览事件缺少图片数据"))
+						return nil, writer.failure(fmt.Errorf("%w：Responses 预览事件缺少图片数据", codec.ErrInvalidEvent))
 					}
 					if err := writer.imageEvent(writer.prefix+".partial_image", event.ImageJSON, map[string]interface{}{
 						"partial_image_index": event.PartialIndex, "output_format": event.OutputFormat,
@@ -93,7 +94,7 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 					created = time.Now().Unix()
 				}
 				if output.Exists() && !output.IsArray() {
-					return usage, writer.failure(fmt.Errorf("Responses 完成事件的 output 必须是数组"))
+					return usage, writer.failure(fmt.Errorf("%w：Responses 完成事件的 output 必须是数组", codec.ErrInvalidEvent))
 				}
 				output.ForEach(func(_, value gjson.Result) bool {
 					err = collect(imageItemFromJSON(value), created)
@@ -103,11 +104,11 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 					return usage, writer.failure(err)
 				}
 				if len(seen) == 0 {
-					return usage, writer.failure(fmt.Errorf("Responses 接口未返回任何已完成的图片生成结果"))
+					return usage, writer.failure(fmt.Errorf("%w：Responses 接口未返回任何已完成的图片生成结果", codec.ErrEmptyResponse))
 				}
 				for i := range pending {
 					if pending[i].ResultJSON == "" {
-						return usage, writer.failure(fmt.Errorf("Responses 图片生成结果缺少图片数据"))
+						return usage, writer.failure(fmt.Errorf("%w：Responses 图片生成结果缺少图片数据", codec.ErrInvalidEvent))
 					}
 					if requestedStream {
 						if err := writer.completed(pending[i], created); err != nil {
@@ -136,14 +137,20 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 				if !failure.Exists() || failure.Type == gjson.Null {
 					failure = event.Response.Get("error")
 				}
+				var cause error
 				if failure.Exists() && failure.Type != gjson.Null {
-					return usage, writer.failure(errors.Join(toimages.ResponseError(json.RawMessage(failure.Raw)), usageErr))
+					cause = toimages.ResponseError(json.RawMessage(failure.Raw))
+				} else {
+					cause = fmt.Errorf("Responses 图片流失败（%s）: %s", event.Type, event.Message)
+					if event.Type == "response.incomplete" {
+						cause = fmt.Errorf("%w: %w", codec.ErrIncompleteResponse, cause)
+					}
 				}
-				return usage, writer.failure(errors.Join(fmt.Errorf("Responses 图片流失败（%s）: %s", event.Type, event.Message), usageErr))
+				return usage, writer.failure(errors.Join(&codec.StreamEventError{Payload: raw, Err: cause}, usageErr))
 			}
 		}
 		if readErr == io.EOF {
-			return nil, writer.failure(fmt.Errorf("Responses 图片流提前结束，未收到 response.completed: %w", io.ErrUnexpectedEOF))
+			return nil, writer.failure(fmt.Errorf("Responses 图片流提前结束，未收到 response.completed: %w", codec.CheckStreamCompletion(readContext, false, nil)))
 		}
 		if readErr != nil {
 			return nil, writer.failure(fmt.Errorf("读取 Responses 图片流失败: %w", readErr))

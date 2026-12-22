@@ -4,6 +4,7 @@ package converters
 import (
 	"fmt"
 
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -37,12 +38,12 @@ func (st *chatToResponsesState) closeFuncBlocks() []sse.Event {
 	for _, idx := range sortedResponseIndices(st.Tools) {
 		tool := st.Tools[idx]
 		if !tool.added {
-			st.Err = fmt.Errorf("Chat 工具 index=%d 结束时缺少调用 ID 或名称", idx)
+			st.Err = fmt.Errorf("%w：Chat 工具 index=%d 结束时缺少调用 ID 或名称", codec.ErrInvalidEvent, idx)
 			return nil
 		}
 		args := tool.args.String()
 		if _, err := restoreResponseToolItem(types.ResponsesItem{Type: "function_call", Name: tool.name, CallID: tool.id, Arguments: args}, st.CustomTools); err != nil {
-			st.Err = err
+			st.Err = fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 			return nil
 		}
 		id, kind, name, namespace, execution, value := classifyChatToolCall(tool.name, tool.id, args, st.CustomTools)

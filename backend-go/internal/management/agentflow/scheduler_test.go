@@ -259,7 +259,7 @@ func TestSchedule_WaitsForDeliveryAndNativeEnd(t *testing.T) {
 			f.counts(t, 1, 2, 0)
 			first, next := f.driver.sends[0], f.driver.sends[1]
 			if next.PreviousMessageID != first.MessageID || next.SessionID != first.SessionID || next.Model != "provider/second" ||
-				next.AllowModelChange || !strings.Contains(next.Prompt, "第一项产出") || !run.Execution.step("next").Sent {
+				!next.KeepModel || !strings.Contains(next.Prompt, "第一项产出") || !run.Execution.step("next").Sent {
 				t.Fatalf("续接参数错误：%+v", next)
 			}
 		})

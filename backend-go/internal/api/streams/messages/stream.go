@@ -193,8 +193,12 @@ func HandleStreamResponse(
 		}
 		log.Printf("[Messages-Stream] 上游返回非 event-stream Content-Type: %s, body: %s",
 			resp.Header.Get("Content-Type"), codec.RedactSensitivePlaceholdersForLog(snippet))
-		return nil, fmt.Errorf("upstream returned non-stream response (Content-Type: %s): %s",
-			resp.Header.Get("Content-Type"), snippet)
+		err := fmt.Errorf("%w: upstream returned non-stream response (Content-Type: %s): %s",
+			codec.ErrUnexpectedFormat, resp.Header.Get("Content-Type"), snippet)
+		if readErr == nil && len(bodySnippet) < 512 && upstreamreq.IsUpstreamErrorEnvelope(bodySnippet) {
+			return nil, &codec.ResponseEnvelopeError{Payload: bodySnippet, Err: err}
+		}
+		return nil, err
 	}
 
 	wrappedBody, err := common.DecodeUpstreamStream(c, resp, "Messages")
@@ -304,7 +308,7 @@ func (s *upstreamMessageEvents) firstContentEvent(c *gin.Context) (string, error
 			if s.pendingErr != nil {
 				return "", s.pendingErr
 			}
-			return "", fmt.Errorf("upstream stream closed without sending any events: %w", io.ErrUnexpectedEOF)
+			return "", fmt.Errorf("upstream stream closed without sending any events: %w: %w", codec.ErrEmptyResponse, io.ErrUnexpectedEOF)
 		}
 		if err := streamEventError(event); err != nil {
 			return "", err
@@ -357,7 +361,7 @@ func processStreamEvents(
 		return ctx.upstreamUsageSnapshot(), err
 	}
 	if ctx.onDemandCompact && !ctx.Compaction.Complete {
-		return ctx.upstreamUsageSnapshot(), fmt.Errorf("Claude 压缩流缺少完整终态，保留旧历史")
+		return ctx.upstreamUsageSnapshot(), fmt.Errorf("%w：Claude 压缩流缺少完整终态，保留旧历史", codec.ErrStreamIncomplete)
 	}
 	return logStreamCompletion(c, ctx, envCfg, startTime), nil
 }

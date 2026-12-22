@@ -143,39 +143,9 @@ func (d *Driver) Create(ctx context.Context, r agentflow.CreateSessionRequest) (
 }
 
 func (d *Driver) ready(ctx context.Context, r agentflow.SendRequest) (sessionInfo, error) {
-	s, err := d.session(ctx, r.SessionID, r.Workspace)
-	if err != nil {
-		return sessionInfo{}, err
-	}
-	if s.Time.Busy != nil && (s.Time.Idle == nil || *s.Time.Busy > *s.Time.Idle) {
-		return sessionInfo{}, errSession
-	}
-	if r.PreviousMessageID == "" {
-		if r.PreviousIdle != "" {
-			return sessionInfo{}, errHistory
-		}
-		err := d.newestFirst(ctx, s.ID, func(m marker) (bool, error) {
-			if m.Type != "model-switched" && m.Type != "agent-switched" {
-				return false, errHistory
-			}
-			return false, nil
-		})
-		if err != nil {
-			return sessionInfo{}, err
-		}
-	} else {
-		b, err := d.locate(ctx, s.ID, r.PreviousMessageID)
-		if err != nil || b.extra || b.end.ID == "" || b.end.ID != r.PreviousIdle {
-			return sessionInfo{}, errHistory
-		}
-	}
-	if waiting, err := d.pending(ctx, s.ID); err != nil || waiting {
-		return sessionInfo{}, errSession
-	}
-	if queue, err := d.inbox(ctx, s.ID); err != nil || len(queue) != 0 {
-		return sessionInfo{}, errSession
-	}
-	return s, nil
+	// 派发顺序由内核保证。原生会话允许人工对话，回答使用 queue 等待送达，
+	// 不要求历史最后一条输入仍是上一次网关消息。
+	return d.session(ctx, r.SessionID, r.Workspace)
 }
 
 type fileInput struct {
@@ -214,19 +184,20 @@ func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.S
 	if err != nil {
 		return empty, rejected("skill", "无法确认工作区已加载启用的编排技能")
 	}
-	model, err := d.model(ctx, r.Workspace, r.Model, r.ThinkingLevel, len(files) > 0)
+	s, err := d.ready(ctx, r)
+	if err != nil {
+		return empty, rejected("session", "原生会话不可用或工作区已变化")
+	}
+	name, level := r.Model, r.ThinkingLevel
+	if r.KeepModel {
+		name, level = s.Model.name(), s.Model.level()
+	}
+	model, err := d.model(ctx, r.Workspace, name, level, len(files) > 0)
 	if err != nil {
 		return empty, rejected("model", err.Error())
 	}
-	s, err := d.ready(ctx, r)
-	if err != nil {
-		return empty, rejected("boundary", "原生会话未就绪或上一轮边界已变化")
-	}
 	path := "/api/session/" + s.ID
-	if !s.Model.same(model) {
-		if s.Model.name() != r.Model && !r.AllowModelChange || s.Model.level() != r.ThinkingLevel && !r.AllowThinkingChange {
-			return empty, rejected("model", "原生模型或思考等级已变化，请重新确认")
-		}
+	if !r.KeepModel && !s.Model.same(model) {
 		if err := d.request(ctx, http.MethodPost, path+"/model", map[string]modelRef{"model": model}, nil, 0); err != nil {
 			return empty, rejected("model", "切换配置结果未确认，任务尚未投递")
 		}
@@ -247,5 +218,5 @@ func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.S
 	if item.ID != r.MessageID || item.SessionID != s.ID || item.Type != "user" || item.Delivery != "queue" {
 		return empty, uncertain("prompt")
 	}
-	return agentflow.SendReceipt{MessageID: item.ID, Queued: true}, nil
+	return agentflow.SendReceipt{MessageID: item.ID, Queued: true, Model: model.name(), ThinkingLevel: model.level()}, nil
 }

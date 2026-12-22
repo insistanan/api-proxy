@@ -7,11 +7,9 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/dialogue/conversation"
-	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
-	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -136,20 +134,28 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) candidateOutco
 		log.Printf("[%s-SSE] attemptId=%s 流处理耗时=%s 成功=%t", apiType, logger.AttemptIDFromContext(c.Request.Context()),
 			deliveredAt.Sub(startedDelivery).Round(time.Millisecond), err == nil)
 	}
-	if streamFailure, ok := providers.IsUpstreamStreamFailed(err); ok {
-		if observation := currentAvailabilityObservation(c); observation != nil {
-			observation.evidence = streamFailure.Payload
-		}
-	}
 	// 回调结束即交还响应所有权；失败重试前也必须释放共享名额。
 	if closeErr := resp.Body.Close(); closeErr != nil {
 		log.Printf("[%s-Body] 关闭上游响应体失败: %v", apiType, closeErr)
 	}
 	// HandleSuccess 成功返回代表协议响应已交付。客户端随后结束 SSE 或
 	// 关闭连接，不应覆盖本轮成功；交付前的取消仍由响应处理器返回错误。
+	// 失败通知也可能触发取消；已写出的流应保留原始故障或明确的下游写错。
 	if cancelErr := c.Request.Context().Err(); err != nil && cancelErr != nil {
-		lifecycle.finalizeClientCancelled()
-		step.finish(attemptResult{status: attemptCancelled, statusCode: resp.StatusCode, errorType: "client_cancelled", errorMessage: cancelErr.Error(), usage: usage})
+		result := attemptResult{status: attemptCancelled, statusCode: resp.StatusCode, errorType: "client_cancelled", errorMessage: cancelErr.Error(), usage: usage}
+		if types.IsDownstreamWriteError(err) || (c.Writer.Written() && hasStreamFailure(err)) {
+			result.errorType, result.errorMessage = responseFailureType(err), err.Error()
+			cancelErr = err
+			if !isClientSideError(err) {
+				result.status, result.statusCode = attemptFailed, upstreamNetworkFailure(err).Status
+			}
+		}
+		if result.status == attemptFailed {
+			lifecycle.finalizeNeutral()
+		} else {
+			lifecycle.finalizeClientCancelled()
+		}
+		step.finish(result)
 		return candidateDone(UpstreamAttemptResult{Handled: true, Usage: usage, LastError: cancelErr, Health: channelHealthNeutral})
 	}
 	if err != nil {
@@ -208,7 +214,7 @@ func (step candidateAttempt) deliveredResponseFailure(resp *http.Response, err e
 	case responseProcessingClientCancelled:
 		// 客户端取消/断开：计入总请求数但不计入失败
 		lifecycle.finalizeClientCancelled()
-		step.finish(attemptResult{status: attemptCancelled, statusCode: resp.StatusCode, errorType: "client_cancelled", errorMessage: err.Error(), usage: usage})
+		step.finish(attemptResult{status: attemptCancelled, statusCode: resp.StatusCode, errorType: responseFailureType(err), errorMessage: err.Error(), usage: usage})
 		log.Printf("[%s-Cancel] 请求已取消，停止渠道 failover", apiType)
 
 	case responseProcessingContentSafety:
@@ -242,15 +248,15 @@ func (step candidateAttempt) deliveredResponseFailure(resp *http.Response, err e
 
 	case responseProcessingRetryCandidate:
 		lifecycle.finalizeNeutral()
-		// 容量类错误（上游未产出内容）：中性结束候选。
+		// 重试许可不等于模型满载，日志和可用性仍记录本次失败的原始原因。
 		failoverState.markNeutralTermination()
 
 		candidate := currentBaseURL + "\x00" + apiKey
 		canRetry := retryState.CanRetryCandidate(candidate, c.Request.Context())
-		step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: availability.ModelCapacity, errorMessage: err.Error(), retried: canRetry, usage: usage})
+		step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: responseFailureType(err), errorMessage: err.Error(), retried: canRetry, usage: usage})
 		if canRetry {
 			retryCount := retryState.RecordCandidateRetry(candidate)
-			log.Printf("[%s-Capacity] 上游未产出内容，使用同一 BaseURL 和 Key 重试 (%d/%d)", apiType, retryCount, defaultMaxSameCandidateRetries)
+			log.Printf("[%s-Retry] 上游未产出内容，使用同一 BaseURL 和 Key 重试 (%d/%d)", apiType, retryCount, defaultMaxSameCandidateRetries)
 			return candidateRetry()
 		}
 
@@ -266,9 +272,10 @@ func (step candidateAttempt) deliveredResponseFailure(resp *http.Response, err e
 			failureStatus = http.StatusBadGateway
 		}
 		shouldRetryResponseProcessing := !c.Writer.Written()
+		errorType := responseFailureType(err)
 		if isTransportError(err) {
 			failureStatus = upstreamNetworkFailure(err).Status
-			step.finish(attemptResult{status: attemptFailed, statusCode: failureStatus, errorType: "network", errorMessage: err.Error(), retried: shouldRetryResponseProcessing, usage: usage})
+			step.finish(attemptResult{status: attemptFailed, statusCode: failureStatus, errorType: errorType, errorMessage: err.Error(), retried: shouldRetryResponseProcessing, usage: usage})
 			log.Printf("[%s-BaseURL] 上游响应读取中断 attemptId=%s: %s", apiType, logger.AttemptIDFromContext(c.Request.Context()), truncateLogMessage(err.Error(), utils.ErrorPayloadLimit))
 			if shouldRetryResponseProcessing {
 				return step.failAddress(err)
@@ -278,16 +285,11 @@ func (step candidateAttempt) deliveredResponseFailure(resp *http.Response, err e
 		}
 		cfgManager.MarkKeyAsFailed(upstreamCopy, apiKey, apiType)
 		lifecycle.finalizeFailed()
-		step.finish(attemptResult{status: attemptFailed, statusCode: failureStatus, errorType: "response_processing", errorMessage: err.Error(), retried: shouldRetryResponseProcessing, usage: usage})
+		step.finish(attemptResult{status: attemptFailed, statusCode: failureStatus, errorType: errorType, errorMessage: err.Error(), retried: shouldRetryResponseProcessing, usage: usage})
 		log.Printf("[%s-Key] 警告: 响应处理失败: %s", apiType, truncateLogMessage(err.Error(), utils.ErrorPayloadLimit))
 		if shouldRetryResponseProcessing {
 			retryState.MarkKeyFailed(apiKey)
-			endpointFailure := true
-			if streamFailure, ok := providers.IsUpstreamStreamFailed(err); ok {
-				// 流内错误沿用结构化分类，凭据或模型拒绝同样不能降序整个地址。
-				endpointFailure = !streamFailure.Capacity && upstreamreq.IsEndpointFailure(failureStatus, []byte(streamFailure.Payload))
-			}
-			if a.MarkURLFailure != nil && endpointFailure {
+			if a.MarkURLFailure != nil && !upstreamreq.IsResponseRejection(err) {
 				a.MarkURLFailure(currentBaseURL)
 			}
 			failoverState.lastFailoverError = &FailoverError{

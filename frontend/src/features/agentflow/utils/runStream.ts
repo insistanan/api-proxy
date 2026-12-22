@@ -2,7 +2,7 @@ import { runStatusMeta } from '@/features/agentflow/utils/graph'
 import type { AgentRun, AgentRunDelta, AgentRunDetail, AgentRunSummary } from '@/types/agent-flow'
 
 export function runSummary(run: AgentRun): AgentRunSummary {
-  const { id, title, source, status, revision, updatedAt } = run
+  const { id, title, source, status, revision, updatedAt, completedAt } = run
   return {
     id,
     title,
@@ -10,6 +10,7 @@ export function runSummary(run: AgentRun): AgentRunSummary {
     status,
     revision,
     updatedAt,
+    ...(completedAt ? { completedAt } : {}),
     taskCount: run.taskCount ?? 0,
     doneCount: run.doneCount ?? 0
   }
@@ -108,6 +109,7 @@ export function applyDelta(current: AgentRunDetail | undefined, msg: AgentRunDel
     thinkingLevel: msg.thinkingLevel,
     summary: msg.summary,
     doneCount: msg.doneCount,
+    taskCount: msg.taskCount ?? run.taskCount,
     status: msg.status,
     eventCount: msg.eventCount,
     execution: {
@@ -115,8 +117,11 @@ export function applyDelta(current: AgentRunDetail | undefined, msg: AgentRunDel
       actions: msg.actions,
       control: msg.control,
       controlRevision: msg.controlRevision,
-      steps: replaceItems(execution.steps, msg.steps, step => step.nodeId),
-      sessions: replaceItems(execution.sessions, msg.sessions, session => session.id)
+      plan: msg.plan ?? execution.plan,
+      planRevision: msg.planRevision ?? execution.planRevision,
+      confirmedDigest: msg.confirmedDigest ?? execution.confirmedDigest,
+      steps: msg.plan ? msg.steps : replaceItems(execution.steps, msg.steps, step => step.nodeId),
+      sessions: msg.plan ? msg.sessions : replaceItems(execution.sessions, msg.sessions, session => session.id)
     }
   }
   validateRun(next)

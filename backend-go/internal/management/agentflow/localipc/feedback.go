@@ -152,6 +152,22 @@ func (g *Gateway) handle(ctx context.Context, binding Binding, raw []byte, pendi
 	if len(raw) > agentflow.MaxLocalRequest || agentflow.DecodeRequest(raw, &req) != nil || req.Version != agentflow.LocalProtocol {
 		return empty, agentflow.ErrInvalid
 	}
+	if req.Action == "context" || req.Action == "append" {
+		if pendingName != "" {
+			return empty, agentflow.ErrInvalid
+		}
+		if req.Action == "append" && req.Lookup {
+			return g.store.LookupAppend(ctx, binding.Client, binding.SessionID, binding.Workspace, raw)
+		}
+		source, err := g.source(ctx, binding)
+		if err != nil {
+			return empty, err
+		}
+		if source.Client != binding.Client || source.SessionID != binding.SessionID || !agentflow.SameWorkspace(source.Workspace, binding.Workspace) {
+			return empty, agentflow.ErrConflict
+		}
+		return g.store.HandleLocal(ctx, source, raw)
+	}
 	if req.Action == "connect" {
 		if pendingName != "" {
 			return empty, agentflow.ErrInvalid

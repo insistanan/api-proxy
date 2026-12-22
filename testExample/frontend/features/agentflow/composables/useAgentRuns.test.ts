@@ -26,6 +26,7 @@ function run(id: string, revision: number): AgentRun {
     ...config,
     execution: {
       confirmedDigest: 'mock-digest',
+      planRevision: 1,
       controlRevision: 2,
       actions: ['pause', 'stop'],
       plan: {
@@ -127,6 +128,43 @@ describe('运行目录与详情同步', () => {
     expect(snapshot.events).toEqual([])
   })
 
+  it('计划修订一次更新任务、会话、顺序和计数，不清除已有交付', () => {
+    const initial = run('a', 8)
+    const execution = initial.execution!
+    execution.steps[0].delivery = '已有交付'
+    const original = { ...execution.steps[0] }
+    const extra = {
+      ...original,
+      nodeId: 'extra',
+      session: 'new-session',
+      status: 'pending' as const,
+      delivery: undefined,
+      needs: ['task'],
+      sent: false
+    }
+    const session = { ...execution.sessions[0], id: 'new-session', nativeId: undefined, turn: undefined }
+    const msg = progress(initial)
+    msg.planRevision = 2
+    msg.confirmedDigest = 'revised-digest'
+    msg.taskCount = 2
+    msg.eventCount = 0
+    msg.events = []
+    msg.plan = {
+      ...execution.plan,
+      sessions: [...execution.plan.sessions, { ...execution.plan.sessions[0], id: session.id }],
+      tasks: [...execution.plan.tasks, { id: 'extra', session: session.id, input: '增加复核', needs: ['task'] }]
+    }
+    msg.steps = [original, extra]
+    msg.sessions = [...execution.sessions, session]
+    const result = applyDelta({ run: initial, events: [] }, msg)
+    expect(result.run.taskCount).toBe(2)
+    expect(result.run.execution).toMatchObject({ planRevision: 2, confirmedDigest: 'revised-digest' })
+    expect(result.run.execution!.steps.map(s => s.nodeId)).toEqual(['task', 'extra'])
+    expect(result.run.execution!.sessions.map(s => s.id)).toEqual(['origin', 'new-session'])
+    expect(result.run.execution!.steps[0].delivery).toBe('已有交付')
+    expect(execution.steps).toHaveLength(1)
+  })
+
   it('截断目录时保留选中项，迟到更新不能覆盖新详情，切换和删除后忽略旧回调', () => {
     const state = scope.run(useAgentRuns)!
     state.startCatalogStream()
@@ -189,6 +227,11 @@ describe('运行目录与详情同步', () => {
     expect(state.runs.value.map(item => item.id)).toEqual(['next'])
     expect(agentFlowApi.streamRun).toHaveBeenCalledTimes(2)
   })
+
+  it('runSummary 保留已结束运行的 completedAt，不把未结束运行标成已结束', () => {
+    expect(runSummary(run('active', 1)).completedAt).toBeUndefined()
+    expect(runSummary({ ...run('done', 2), status: 'completed', completedAt: 1700000000 }).completedAt).toBe(1700000000)
+  })
 })
 
 describe('运行控制命令', () => {
@@ -239,6 +282,26 @@ describe('运行控制命令', () => {
     expect(control.locked.value).toBe(false)
     expect(reload).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('追加断线保留原请求，禁止换编号，核对后只重发同一请求', async () => {
+    const { reload, control } = setup()
+    const input = {
+      id: 'append-request-001',
+      planRevision: 1,
+      tasks: [{ id: 'extra', session: 'origin', input: '增加复核', needs: ['task-1'] }]
+    }
+    const send = vi.spyOn(agentFlowApi, 'appendTasks').mockRejectedValueOnce(new Error('连接中断'))
+    expect(await control.append(input)).toBe(false)
+    expect(control.pendingAppend.value).toEqual(input)
+    expect(control.unconfirmed.value).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(await control.append({ ...input, id: 'append-request-002' })).toBe(false)
+    expect(send).toHaveBeenCalledTimes(1)
+    send.mockResolvedValueOnce({ commandId: input.id, runId: 'a', acceptedAt: 10 })
+    expect(await control.append(input)).toBe(true)
+    expect(send.mock.calls[1].slice(0, 2)).toEqual(['a', input])
+    expect(control.pendingAppend.value).toBeUndefined()
   })
 
   it('已受理后读取失败仍返回受理事实，保留只重读入口', async () => {

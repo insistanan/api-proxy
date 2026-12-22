@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -26,8 +28,8 @@ func (s *Stream) feedChat(root gjson.Result) ([]types.GeminiStreamChunk, error) 
 	if choiceCount > 1 {
 		return nil, fmt.Errorf("Chat 转 Gemini 不支持多个 choice")
 	}
-	if choiceCount == 1 && firstChoice.Get("index").Exists() && firstChoice.Get("index").Raw != "0" {
-		return nil, fmt.Errorf("Chat 转 Gemini 只支持 index 为 0 的 choice")
+	if index := firstChoice.Get("index"); index.Exists() && index.Raw != "0" {
+		return nil, contract.CandidateIndexError(index, "Chat 转 Gemini")
 	}
 	metadata, err := s.updateUsage(root.Get("usage"))
 	if err != nil {
@@ -46,7 +48,7 @@ func (s *Stream) feedChat(root gjson.Result) ([]types.GeminiStreamChunk, error) 
 	}
 	if choiceCount == 1 {
 		if !firstChoice.IsObject() {
-			return nil, fmt.Errorf("Chat 流式 choice 必须是对象")
+			return nil, fmt.Errorf("%w：Chat 流式 choice 必须是对象", codec.ErrInvalidEvent)
 		}
 		delta := firstChoice.Get("delta")
 		if delta.IsObject() {
@@ -62,11 +64,12 @@ func (s *Stream) feedChat(root gjson.Result) ([]types.GeminiStreamChunk, error) 
 		if content := delta.Get("content").String(); content != "" {
 			parts = append(parts, types.GeminiPart{Text: content})
 		}
-		if reason := firstChoice.Get("finish_reason"); reason.Exists() && reason.Type != gjson.Null && reason.String() != "" {
-			s.stopReason, err = FinishReason("openai", reason.String())
+		if reason := firstChoice.Get("finish_reason"); reason.Type != gjson.Null && (reason.Type != gjson.String || reason.Str != "") {
+			completion, err := contract.StreamFinish("openai", reason)
 			if err != nil {
 				return nil, err
 			}
+			s.stopReason = geminiFinishFromCompletion(completion)
 		}
 	}
 	if len(parts) > 0 {

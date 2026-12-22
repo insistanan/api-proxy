@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -51,7 +53,7 @@ func (s *StreamTools) feedRoot(protocol string, root gjson.Result) ([]types.Gemi
 			}
 		case "message_stop":
 			if len(s.calls) > 0 {
-				return nil, fmt.Errorf("Claude 流结束时工具块尚未关闭")
+				return nil, fmt.Errorf("%w：Claude 流结束时工具块尚未关闭", codec.ErrInvalidEvent)
 			}
 		}
 		return nil, nil
@@ -97,15 +99,15 @@ func (s *StreamTools) finish(indices []int) ([]types.GeminiPart, error) {
 	for _, index := range indices {
 		call := s.calls[index]
 		if call.CallID == "" || call.Name == "" {
-			return nil, fmt.Errorf("上游工具调用缺少 ID 或 name")
+			return nil, fmt.Errorf("%w：上游工具调用缺少 ID 或 name", codec.ErrInvalidEvent)
 		}
 		arguments, err := contract.StreamArguments(call.initial, call.Arguments.String(), call.CallID)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 		}
 		parsed, err := contract.Arguments(arguments, call.CallID)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 		}
 		parts = append(parts, types.GeminiPart{FunctionCall: &types.GeminiFunctionCall{ID: call.CallID, Name: call.Name, Args: parsed}})
 		delete(s.calls, index)
@@ -115,7 +117,7 @@ func (s *StreamTools) finish(indices []int) ([]types.GeminiPart, error) {
 
 func (s *StreamTools) CheckComplete() error {
 	if len(s.calls) != 0 {
-		return fmt.Errorf("上游流结束时仍有未完成工具参数")
+		return fmt.Errorf("%w：上游流结束时仍有未完成工具参数", codec.ErrInvalidEvent)
 	}
 	return nil
 }

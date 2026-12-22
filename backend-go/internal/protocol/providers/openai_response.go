@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -15,7 +17,7 @@ import (
 // ConvertToClaudeResponse 转换为 Claude 响应
 func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
 	if !gjson.ValidBytes(providerResp.Body) {
-		return nil, fmt.Errorf("上游 openai 响应 不是有效 JSON 对象")
+		return nil, fmt.Errorf("%w：上游 openai 响应不是有效 JSON 对象", codec.ErrInvalidResponse)
 	}
 	root := gjson.ParseBytes(providerResp.Body)
 	// 少数 OpenAI 兼容网关会接受 Chat Completions 请求却返回 Responses

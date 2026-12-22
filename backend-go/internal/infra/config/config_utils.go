@@ -62,6 +62,10 @@ type ConfigError struct {
 	Cause   error
 }
 
+func proxyConfigErrorf(format string, args ...interface{}) error {
+	return &ConfigError{Message: fmt.Sprintf(format, args...)}
+}
+
 func (e *ConfigError) Unwrap() error { return e.Cause }
 
 func (e *ConfigError) Error() string {

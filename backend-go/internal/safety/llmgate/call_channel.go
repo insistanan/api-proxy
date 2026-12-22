@@ -111,6 +111,7 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 			}
 			attemptStart := time.Now()
 			attemptID := logger.NewRequestID()
+			trace.sent, trace.stream, trace.firstTokenMs = false, false, 0
 			upstreamCopy := keySelection.Clone()
 			request, requestErr := buildRequest(ctx, upstreamCopy, apiKey, body)
 			if requestErr != nil {
@@ -163,9 +164,10 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 // 响应体谓词一票否决，再叠加状态码分类）。
 type gateAttemptError struct {
 	StatusCode int
-	Body       []byte
 	Err        error
 	message    string
+	kind       upstreamreq.ResponseErrorKind
+	noRetry    bool // 仅由原始 error.code 否决当前渠道内的重试，范围窄于全局换模判据。
 }
 
 func (e *gateAttemptError) Error() string {
@@ -189,7 +191,7 @@ func isRetryable(err error) bool {
 	if gateErr.StatusCode == 0 {
 		return true
 	}
-	if upstreamreq.IsNonRetryableUpstreamErrorBody(gateErr.Body) {
+	if gateErr.noRetry {
 		return false
 	}
 	retryable, _ := upstreamreq.ClassifyUpstreamStatus(gateErr.StatusCode)
@@ -208,9 +210,6 @@ func (c *Caller) sendRequest(
 	attemptStart time.Time,
 	retried bool,
 ) (*CallResult, error) {
-	trace.sent = false
-	trace.firstTokenMs = 0
-	trace.stream = false
 	timeout := c.timeoutDuration()
 	if c.EnvConfig != nil && c.EnvConfig.Current().EnableRequestLogs && trace.APIType != "cmd_gate" && trace.APIType != "ai_search" {
 		body, readErr := io.ReadAll(request.Body)
@@ -238,15 +237,15 @@ func (c *Caller) sendRequest(
 	response, requestErr := httpclient.SendForUpstream(request, timeout, c.CfgManager, upstream, apiKey)
 	if requestErr != nil && upstreamcontrol.IsLocalError(requestErr) {
 		c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
-		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", requestErr.Error(), retried, nil)
+		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, httpclient.SendErrorType(requestErr), requestErr.Error(), retried, nil)
 		return nil, requestErr
 	}
 	var streamed *types.ClaudeResponse
 	var body []byte
-	statusCode, errorType := 0, "network"
+	statusCode := 0
 	if requestErr == nil {
 		defer response.Body.Close()
-		statusCode, errorType = response.StatusCode, "read_response"
+		statusCode = response.StatusCode
 		if statusCode >= 200 && statusCode < 300 && sse.IsEventStreamContentType(response.Header.Get("Content-Type")) {
 			trace.stream = true
 			streamed, requestErr = collectStream(request.Context(), response, upstream.ServiceType, trace, attemptStart)
@@ -270,34 +269,45 @@ func (c *Caller) sendRequest(
 		}
 	}
 	if requestErr != nil {
-		if request.Context().Err() != nil {
+		if ctxErr := request.Context().Err(); ctxErr != nil {
 			c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
-			c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "cancelled", statusCode, false, attemptStart, "cancelled", request.Context().Err().Error(), retried, nil)
-			return nil, request.Context().Err()
+			status, reason := httpclient.ContextFailure(ctxErr, statusCode)
+			c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, status, statusCode, false, attemptStart, reason, ctxErr.Error(), retried, nil)
+			return nil, ctxErr
 		}
 		c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
-		c.ChannelScheduler.MarkURLFailure(selection.Kind, selection.ChannelIndex, baseURL)
+		if !errors.Is(requestErr, httpclient.ErrClientSetup) && !upstreamreq.IsResponseRejection(requestErr) {
+			c.ChannelScheduler.MarkURLFailure(selection.Kind, selection.ChannelIndex, baseURL)
+		}
+		var errorType string
+		if response == nil {
+			errorType = httpclient.SendErrorType(requestErr)
+		} else {
+			errorType = httpclient.BodyErrorType(requestErr, "read_response")
+		}
 		err := &gateAttemptError{Err: requestErr, message: redactCallText(requestErr.Error(), apiKey)}
 		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", statusCode, false, attemptStart, errorType, requestErr.Error(), retried, nil)
 		return nil, err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		failure := upstreamreq.ClassifyResponseFailure(response.StatusCode, body)
 		if response.StatusCode == http.StatusTooManyRequests {
 			c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
 		} else {
 			c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
-			if upstreamreq.IsEndpointFailure(response.StatusCode, body) {
+			if failure.EndpointFailure {
 				c.ChannelScheduler.MarkURLFailure(selection.Kind, selection.ChannelIndex, baseURL)
 			}
 		}
 		err := &gateAttemptError{
 			StatusCode: response.StatusCode,
-			Body:       body,
+			kind:       failure.Kind,
+			noRetry:    upstreamreq.IsNonRetryableUpstreamErrorBody(body),
 			Err: fmt.Errorf("内部调用渠道 %q 返回 HTTP %d（协议=%s，模型=%s，URL=%s）: %s",
 				upstream.Name, response.StatusCode, upstream.ServiceType, model, baseURL, truncateBody([]byte(redactCallText(string(body), apiKey)))),
 		}
 		err.message = redactCallText(err.Err.Error(), apiKey)
-		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, "upstream", string(body), retried, nil)
+		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, failure.Reason, string(body), retried, nil)
 		return nil, err
 	}
 	claudeResponse := streamed
@@ -307,18 +317,32 @@ func (c *Caller) sendRequest(
 	}
 	if convertErr != nil {
 		c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
-		if !upstreamreq.IsUpstreamErrorEnvelope(body) || upstreamreq.IsEndpointFailure(response.StatusCode, body) {
+		var errorType string
+		var endpointFailure bool
+		if upstreamreq.IsUpstreamErrorEnvelope(body) {
+			failure := upstreamreq.ClassifyResponseFailure(response.StatusCode, body)
+			errorType, endpointFailure = failure.Reason, failure.EndpointFailure
+		} else {
+			errorType = httpclient.BodyErrorType(convertErr, "response_conversion")
+			endpointFailure = !upstreamreq.IsResponseRejection(convertErr)
+		}
+		if endpointFailure {
 			c.ChannelScheduler.MarkURLFailure(selection.Kind, selection.ChannelIndex, baseURL)
 		}
 		err := fmt.Errorf("解析内部调用响应失败: %w", convertErr)
-		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, "response_processing", err.Error(), retried, nil)
+		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, errorType, err.Error(), retried, nil)
 		return nil, &gateAttemptError{Err: err, message: redactCallText(err.Error(), apiKey)}
 	}
 	result := types.ClaudeResponseText(claudeResponse)
 	if result == "" {
 		c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
 		err := fmt.Errorf("内部调用渠道 %q 未返回文字结果", upstream.Name)
-		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, "empty_response", err.Error(), retried, nil)
+		// Claude 原生透传可能把 2xx 错误信封解为零值消息，不能把明确的拒绝记成空回复。
+		reason := "empty_response"
+		if upstreamreq.IsUpstreamErrorEnvelope(body) {
+			reason = upstreamreq.ResponseErrorType(response.StatusCode, body)
+		}
+		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, reason, err.Error(), retried, nil)
 		return nil, err
 	}
 	c.ChannelScheduler.RecordRequestFinalizeSuccess(baseURL, apiKey, selection.ChannelIndex, metricsRequestID, claudeResponse.Usage, selection.Kind)
@@ -335,7 +359,7 @@ func readBoundedResponse(response *http.Response) ([]byte, error) {
 			return nil, fmt.Errorf("读取内部调用响应失败: %w", err)
 		}
 		if len(body) > maxResponseBodyBytes {
-			return nil, fmt.Errorf("内部调用响应超过 %d 字节上限", maxResponseBodyBytes)
+			return nil, fmt.Errorf("%w：内部调用响应超过 %d 字节上限", codec.ErrResponseLimit, maxResponseBodyBytes)
 		}
 		return body, nil
 	}
@@ -343,11 +367,7 @@ func readBoundedResponse(response *http.Response) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	encoding := codec.GetContentEncoding(response.Header)
-	if encoding == "" && len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
-		// 兼容漏写 gzip 响应头的上游，同时保留其他已支持的编码。
-		encoding = "gzip"
-	}
+	encoding := codec.ContentEncodingWithGzipSniff(response.Header, body)
 	if encoding == "" {
 		return body, nil
 	}

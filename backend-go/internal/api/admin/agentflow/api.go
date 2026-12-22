@@ -67,6 +67,12 @@ func RegisterAdmin(group *gin.RouterGroup, store *domain.Store, catalog AgentCat
 	routes.POST("/runs/:id/control", common.JSONBody(http.StatusOK, bindJSON("控制参数无效"), func(c *gin.Context, input domain.Control) (domain.ControlReceipt, error) {
 		return store.Control(c.Request.Context(), c.Param("id"), input)
 	}, respondError))
+	routes.POST("/runs/:id/tasks", common.JSONBody(http.StatusOK, bindJSON("追加任务参数无效"), func(c *gin.Context, input domain.AppendInput) (domain.ControlReceipt, error) {
+		if catalog == nil {
+			return domain.ControlReceipt{}, fmt.Errorf("%w: 智能体目录不可用", domain.ErrInvalid)
+		}
+		return store.Append(c.Request.Context(), c.Param("id"), input, catalog(c.Request.Context(), true))
+	}, respondError))
 	registerImages(routes, store)
 	routes.GET("/stream", streamCatalog(store))
 	routes.GET("/runs", func(c *gin.Context) {
@@ -112,7 +118,7 @@ func ensureAvailable(store *domain.Store) gin.HandlerFunc {
 func bindJSON(invalid string) func(*gin.Context, any) bool {
 	return func(c *gin.Context, target any) bool {
 		switch target.(type) {
-		case *domain.LaunchInput, *domain.Control:
+		case *domain.LaunchInput, *domain.Control, *domain.AppendInput:
 			raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, domain.MaxBundleBytes))
 			if err != nil || domain.DecodeRequest(raw, target) != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": invalid})

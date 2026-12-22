@@ -1,6 +1,6 @@
 <template>
   <section class="space-y-3" aria-label="运行控制">
-    <div v-if="plan.actions.length" class="flex flex-wrap items-center gap-2">
+    <div v-if="plan.actions.length || pendingAppend" class="flex flex-wrap items-center gap-2">
       <UiButton
         v-if="plan.actions.includes('pause')"
         size="small"
@@ -29,12 +29,21 @@
       >
         停止全部
       </UiButton>
+      <UiButton
+        v-if="pendingAppend || (!run.completedAt && plan.control !== 'stop')"
+        size="small"
+        variant="outlined"
+        :disabled="locked"
+        @click="appending = true"
+      >
+        {{ pendingAppend ? '核对追加请求' : '追加任务' }}
+      </UiButton>
     </div>
     <UiAlert v-if="plan.control === 'hold' && !run.completedAt" type="warning">
       网关已重启，后续调度已暂停。继续编排后，已暂停或中断的任务仍需单独继续。
     </UiAlert>
     <UiAlert v-if="plan.steps.some(step => step.status === 'unknown')" type="warning">
-      部分轮次的执行结果尚未确认。请在原生客户端核对执行和排队情况，暂勿发送新消息。
+      部分轮次的执行结果尚未确认。可在原生客户端核对或继续原任务，请勿重复创建同一任务。
     </UiAlert>
     <p v-if="notice" role="status" class="text-sm text-muted-foreground">{{ notice }}</p>
     <UiAlert v-if="error && !editor" type="error">{{ error }}</UiAlert>
@@ -119,13 +128,7 @@
                 @click="edit(step, 'answer')"
                 >回答并继续</UiButton
               >
-              <UiButton
-                v-else-if="!step.requiresConfig"
-                size="small"
-                color="primary"
-                :disabled="locked"
-                @click="submit(command('resume', step))"
-              >
+              <UiButton v-else size="small" color="primary" :disabled="locked" @click="submit(command('resume', step))">
                 {{ step.sent ? '继续' : '恢复派发' }}
               </UiButton>
               <UiButton
@@ -137,7 +140,7 @@
                 >补充指令</UiButton
               >
               <UiButton size="small" variant="outlined" :disabled="locked" @click="edit(step, 'model')">
-                {{ step.requiresConfig ? '确认模型和等级' : '更换模型' }}
+                更换模型
               </UiButton>
             </template>
             <UiButton
@@ -213,6 +216,18 @@
         <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       </div>
     </AppDialog>
+    <AppendTasksDialog
+      v-if="appending"
+      :plan="plan"
+      :agents="agents"
+      :busy="busy"
+      :error="error"
+      :pending="pendingAppend"
+      :reload-required="reloadRequired"
+      :refresh="refresh"
+      :submit="append"
+      @close="appending = false"
+    />
     <ConfirmDialog v-bind="dialog" />
   </section>
 </template>
@@ -229,7 +244,9 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import ExecutionTask from '@/features/agentflow/components/ExecutionTask.vue'
+import AppendTasksDialog from '@/features/agentflow/components/AppendTasksDialog.vue'
 import { executionGroups, statusTone, type MonitorTask } from '@/features/agentflow/utils/execution'
+import { modelThinkingLevelOptions } from '@/features/agentflow/utils/graph'
 import { useRunControl } from '@/features/agentflow/composables/useRunControl'
 import type { AgentStep, AgentRun, AgentControl, AgentExecution, InstalledAgent } from '@/types/agent-flow'
 
@@ -243,7 +260,9 @@ const props = defineProps<{
 const { askConfirm, dialog } = useConfirm()
 const closed = reactive(new Set<string>())
 const groups = computed(() => executionGroups(props.plan.steps, props.run.graph?.nodes ?? [], props.plan.plan.tasks))
-const { busy, locked, notice, error, reloadRequired, command, eligible, submit, refresh } = useRunControl(props)
+const { busy, locked, notice, error, reloadRequired, pendingAppend, command, eligible, submit, append, refresh } =
+  useRunControl(props)
+const appending = ref(false)
 
 type EditMode = 'answer' | 'instruction' | 'model'
 const editor = ref<{
@@ -256,17 +275,13 @@ const editor = ref<{
 }>()
 const drafts = new Map<string, string>()
 const stale = computed(() => !!editor.value && !eligible(editor.value.cmd))
-const changeModel = computed(() => editor.value?.mode === 'model' || !!editor.value?.step.requiresConfig)
+const changeModel = computed(() => editor.value?.mode === 'model')
 const needsInput = computed(() => editor.value?.mode === 'instruction' || !!editor.value?.step.decision)
 const choices = computed(() => props.agents.find(a => a.id === editor.value?.step.client && a.managed)?.models ?? [])
 const models = computed(() => choices.value.map(m => ({ title: m.id, value: m.id })))
 const levels = computed(() => {
   const model = choices.value.find(m => m.id === editor.value?.model)
-  if (!model) return []
-  return [...new Set([...(model.thinkingLevels ?? []), 'default'])].map(value => ({
-    title: value === 'default' ? '客户端默认' : value,
-    value
-  }))
+  return model ? modelThinkingLevelOptions(model) : []
 })
 const canSubmit = computed(() => {
   const e = editor.value

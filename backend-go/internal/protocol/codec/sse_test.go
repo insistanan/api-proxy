@@ -14,11 +14,14 @@ func TestSSEDataLine_DistinguishesTruncatedAndMalformedEvents(t *testing.T) {
 	_, err := reader.DataLine()
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	require.ErrorContains(t, err, "被截断")
+	require.ErrorIs(t, err, ErrTruncatedEvent)
+	require.NotErrorIs(t, err, ErrStreamIncomplete)
 
 	reader.Reset(strings.NewReader("data: {\"type\":\n\n"))
 	require.True(t, reader.Scan())
 	_, err = reader.DataLine()
 	require.ErrorContains(t, err, "无效 JSON")
+	require.ErrorIs(t, err, ErrInvalidEvent)
 	require.NotErrorIs(t, err, io.ErrUnexpectedEOF)
 
 	reader.Reset(strings.NewReader("data: {\"type\":\"message_stop\"}"))

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
 
@@ -34,6 +35,7 @@ func TestHeaderTimeout_CancelsBlockedSendAndReleasesAdmission(t *testing.T) {
 		require.Nil(t, response)
 		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
 		require.ErrorContains(t, err, "获取连接")
+		require.Equal(t, "connect_timeout", SendErrorType(err))
 		require.NotContains(t, err.Error(), "上传停滞")
 		var timeout net.Error
 		require.ErrorAs(t, err, &timeout)
@@ -158,6 +160,7 @@ func TestHeaderTimeout_StalledUploadReportsProgress(t *testing.T) {
 		_, err = uploadingTransport(time.Second, 0).RoundTrip(request)
 		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
 		require.Contains(t, err.Error(), "上传停滞于 3/10 字节")
+		require.Equal(t, "upload_timeout", SendErrorType(err))
 		var timeout net.Error
 		require.ErrorAs(t, err, &timeout)
 		require.True(t, timeout.Timeout())
@@ -172,6 +175,7 @@ func TestHeaderTimeout_BudgetRestartsAfterUploadForHeaders(t *testing.T) {
 		_, err = uploadingTransport(time.Second, 2*time.Second).RoundTrip(request)
 		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
 		require.ErrorContains(t, err, "等待响应头")
+		require.Equal(t, "response_header_timeout", SendErrorType(err))
 	})
 }
 

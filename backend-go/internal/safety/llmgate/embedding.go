@@ -67,7 +67,10 @@ func (c *Caller) Embed(ctx context.Context, id, model string, dim int, texts []s
 	url := upstreamreq.BuildUpstreamURL(base, "/v1", "/embeddings", up.UseFullURL)
 	ctx, cancel := context.WithTimeout(upstreamcontrol.WithScope(ctx), 60*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	// 读取拒绝正文的短期限只中止 HTTP 传输，不能把已收到的拒绝记为调用方取消。
+	requestCtx, stopRequest := context.WithCancel(ctx)
+	defer stopRequest()
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("向量渠道地址无效")
 	}
@@ -81,10 +84,16 @@ func (c *Caller) Embed(ctx context.Context, id, model string, dim int, texts []s
 	started := time.Now()
 	status := 0
 	var usage types.Usage
+	var reason string
 	defer func() {
-		state, reason, detail := "completed", "", ""
+		state, detail := "completed", ""
 		if err != nil {
-			state, reason, detail = "failed", "embedding", err.Error()
+			state, detail = "failed", err.Error()
+			if ctxErr := ctx.Err(); ctxErr != nil && (status == 0 || status == http.StatusOK) {
+				state, reason = httpclient.ContextFailure(ctxErr, status)
+			} else if reason == "" {
+				reason = "invalid_embedding"
+			}
 			if ctx.Err() != nil || status == 429 || upstreamcontrol.IsLocalError(err) {
 				c.recordFinalizeNeutral(base, key, selection, mid)
 			} else {
@@ -101,18 +110,25 @@ func (c *Caller) Embed(ctx context.Context, id, model string, dim int, texts []s
 	req = req.WithContext(httpclient.WithSendObserver(req.Context(), func() { trace.sent = true }))
 	res, err := httpclient.SendForUpstream(req, 60*time.Second, c.CfgManager, &target, key)
 	if err != nil {
+		reason = httpclient.SendErrorType(err)
 		if upstreamcontrol.IsLocalError(err) {
 			return nil, err
 		}
-		return nil, fmt.Errorf("向量请求失败: %s", redactCallText(err.Error(), key))
+		return nil, fmt.Errorf("向量请求失败: %w", upstreamreq.RedactError(err, []string{url}, key))
 	}
 	defer res.Body.Close()
 	status = res.StatusCode
-	if status != 200 {
+	if status != http.StatusOK {
+		if status >= 200 && status < 300 {
+			reason = "unexpected_response_format"
+		} else {
+			reason = httpclient.ReadRejectionType(requestCtx, res, stopRequest)
+		}
 		return nil, fmt.Errorf("向量渠道 %s 返回 HTTP %d", up.Name, status)
 	}
 	b, err := readBoundedResponse(res)
 	if err != nil {
+		reason = httpclient.BodyErrorType(err, "read_response")
 		return nil, err
 	}
 	var data struct {
@@ -126,6 +142,7 @@ func (c *Caller) Embed(ctx context.Context, id, model string, dim int, texts []s
 		}
 	}
 	if err = json.Unmarshal(b, &data); err != nil {
+		reason = "invalid_response"
 		return nil, fmt.Errorf("无法解析向量结果: %w", err)
 	}
 	if data.Model != "" && data.Model != model {
@@ -133,6 +150,9 @@ func (c *Caller) Embed(ctx context.Context, id, model string, dim int, texts []s
 	}
 	usage.InputTokens = data.Usage.Prompt
 	if len(data.Data) != len(texts) {
+		if upstreamreq.IsUpstreamErrorEnvelope(b) {
+			reason = upstreamreq.ResponseErrorType(status, b)
+		}
 		return nil, fmt.Errorf("向量结果数量不匹配")
 	}
 	out = make([][]float32, len(texts))

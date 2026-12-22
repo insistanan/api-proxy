@@ -11,9 +11,20 @@ import (
 
 // 历史定位只解码边界所需字段，正文、工具调用和推理不进入观察结果。
 type marker struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	Outcome string `json:"outcome"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Outcome  string `json:"outcome"`
+	Metadata struct {
+		Instruction *struct {
+			Paths []string `json:"paths"`
+		} `json:"instruction"`
+	} `json:"metadata"`
+}
+
+// 原生服务用 instruction.paths 标记执行中自动加载的指令；它不是新的用户输入。
+// 其他 synthetic 为中断操作保留介入标记，不靠正文或显示描述猜测来源。
+func (m marker) loadedInstruction() bool {
+	return m.Type == "synthetic" && m.Metadata.Instruction != nil && len(m.Metadata.Instruction.Paths) > 0
 }
 
 type inboxItem struct {
@@ -105,14 +116,17 @@ type boundary struct {
 	extra               bool
 }
 
-// 逆序经过多个 idle 时保留离目标输入最近的一个。另有输入介入而无独立结束证据时不能归给目标。
+// 逆序经过多个 idle 时保留目标输入之后最近的结束记录。人工对话与换模只为中断操作保留标记。
 func (b *boundary) accept(m marker, target string) (bool, error) {
+	if m.loadedInstruction() {
+		return false, nil
+	}
 	if b.user.ID != "" {
 		switch m.Type {
 		case "idle":
 			b.previous = m
 			return true, nil
-		case "user", "synthetic", "shell", "location-switched":
+		case "location-switched":
 			return false, errHistory
 		}
 		return false, nil
@@ -133,8 +147,10 @@ func (b *boundary) accept(m marker, target string) (bool, error) {
 			b.extra = true
 		}
 		b.end = m
-	case "user", "synthetic", "shell", "location-switched":
-		b.changed, b.extra, b.end = true, true, marker{}
+	case "location-switched":
+		return false, errHistory
+	case "user", "synthetic", "shell":
+		b.changed, b.extra = true, true
 	case "agent-switched":
 		b.changed, b.extra = true, true
 	case "model-switched":
@@ -186,16 +202,12 @@ func (d *Driver) Observe(ctx context.Context, r agentflow.ObserveRequest) (agent
 		}
 	}
 	b, err := d.locate(ctx, s.ID, r.MessageID)
-	if err != nil || b.previous.ID != r.PreviousIdle {
+	if err != nil {
 		return result, errHistory
 	}
 	result.Delivered = true
-	if b.changed || b.extra || len(queue) > 0 {
-		result.State = agentflow.ObserveSuperseded
-		result.EndIdle = b.end.ID
-		result.Reason = "原生会话已有其他操作，请核对目标轮次"
-		return result, nil
-	}
+	// 对话中的补充输入和换模由用户掌控，不再视为任务被接管。
+	// 中断仍在 Interrupt 中单独核对目标，避免误中断其他在途输入。
 	if b.end.ID != "" {
 		result.State, result.EndIdle, result.EndOutcome = agentflow.ObserveEnded, b.end.ID, b.end.Outcome
 		return result, nil

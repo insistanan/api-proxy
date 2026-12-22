@@ -1,7 +1,7 @@
 {
   "name": "api-proxy-frontend",
   "version": "1.2.7",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "scripts": {

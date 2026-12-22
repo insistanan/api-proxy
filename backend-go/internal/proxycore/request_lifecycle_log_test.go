@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
@@ -285,7 +286,9 @@ func TestLifecycleRecordsGatewayTimingAndPreservesTerminalReason(t *testing.T) {
 		{"安全拦截", "blocked", "blocked", 403, false},
 		{"本地拒绝", "", "failed", 400, false},
 		{"客户端取消", "failed", "cancelled", 0, true},
+		{"网关返回与尝试结果不同", "failed", "failed", 503, false},
 		{"流式交付后中断", "failed", "failed", 200, false},
+		{"失败通知后断开", "failed", "failed", 200, true},
 		{"交付后断开", "completed", "completed", 200, true},
 		{"没有交付响应", "", "interrupted", 0, false},
 	} {
@@ -317,7 +320,8 @@ func TestLifecycleRecordsGatewayTimingAndPreservesTerminalReason(t *testing.T) {
 			require.Equal(t, state.DurationMs, detail.Summary.DurationMs)
 			require.Equal(t, test.want, detail.Summary.Status)
 			require.Equal(t, test.status, detail.Summary.ClientStatusCode)
-			if test.initial == "failed" && !test.cancelled {
+			if test.initial == "failed" && test.want == "failed" {
+				require.Equal(t, "response_processing", detail.Summary.ErrorType)
 				require.Equal(t, 502, detail.Summary.StatusCode)
 			}
 			if test.want == "failed" || test.want == "interrupted" {

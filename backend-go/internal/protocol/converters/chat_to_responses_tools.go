@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/sse"
 )
 
@@ -38,14 +40,14 @@ func (st *chatToResponsesState) receiveToolCalls(calls gjson.Result) []sse.Event
 		}
 		if id := call.Get("id").String(); id != "" {
 			if tool.added && tool.id != id {
-				st.Err = fmt.Errorf("Chat 工具 index=%d 的调用 ID 在交付后改变", index)
+				st.Err = fmt.Errorf("%w：Chat 工具 index=%d 的调用 ID 在交付后改变", codec.ErrInvalidEvent, index)
 				return nil
 			}
 			tool.id = id
 		}
 		if name := call.Get("function.name").String(); name != "" {
 			if tool.added && tool.name != name {
-				st.Err = fmt.Errorf("Chat 工具 index=%d 的名称在交付后改变", index)
+				st.Err = fmt.Errorf("%w：Chat 工具 index=%d 的名称在交付后改变", codec.ErrInvalidEvent, index)
 				return nil
 			}
 			tool.name = name

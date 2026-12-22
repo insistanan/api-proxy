@@ -104,9 +104,11 @@ func (s *Store) admit(ctx context.Context, plan *Execution) error {
 type nativeInput = LocalSource
 
 type connectRequest struct {
-	ID    string          `json:"id"`
-	Title string          `json:"title"`
-	Plan  *nativeProposal `json:"plan,omitempty"`
+	ID     string          `json:"id"`
+	Title  string          `json:"title"`
+	Plan   *nativeProposal `json:"plan,omitempty"`
+	RunID  string          `json:"runId,omitempty"`
+	NewRun bool            `json:"newRun,omitempty"`
 }
 
 type connectReceipt struct {
@@ -128,8 +130,22 @@ func (s *Store) connect(ctx context.Context, source nativeInput, req connectRequ
 		return connectReceipt{}, fmt.Errorf("%w: 缺少有效的请求、会话或消息标识", ErrInvalid)
 	}
 	managed := strings.HasPrefix(source.MessageID, managedMessagePrefix)
-	if managed && req.Plan != nil {
-		return connectReceipt{}, fmt.Errorf("%w: 受管轮次不能追加计划", ErrInvalid)
+	if managed && (req.Plan != nil || req.NewRun) || req.RunID != "" && req.NewRun {
+		return connectReceipt{}, fmt.Errorf("%w: 已有轮次不能同时新建运行或替换计划", ErrInvalid)
+	}
+	// 同一条输入的登记摘要沿用已保存的起始配置和边界，人工换模不改变请求身份。
+	var storedRun, model, level, previous string
+	err := s.db.QueryRowContext(ctx, `SELECT t.run_id,t.model,t.thinking_level,b.previous_idle FROM flow_turns t
+		JOIN flow_turn_boundaries b ON b.turn_id=t.id WHERE t.client=? AND t.scope=? AND t.native_session=? AND t.message_id=?`,
+		source.Client, source.Scope, source.SessionID, source.MessageID).Scan(&storedRun, &model, &level, &previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return connectReceipt{}, err
+	}
+	if storedRun != "" && req.RunID != "" && storedRun != req.RunID {
+		return connectReceipt{}, fmt.Errorf("%w: 未找到匹配的受管轮次", ErrConflict)
+	}
+	if storedRun != "" {
+		source.Model, source.ThinkingLevel, source.PreviousIdle = model, level, previous
 	}
 	reg, err := registrationFor(source, req)
 	if err != nil {
@@ -141,6 +157,11 @@ func (s *Store) connect(ctx context.Context, source nativeInput, req connectRequ
 	var receipt connectReceipt
 	if managed {
 		receipt, err = s.reconnect(ctx, source, req.ID, reg)
+	} else if !req.NewRun {
+		receipt, err = s.continueNative(ctx, source, req, reg)
+		if errors.Is(err, ErrNotFound) && req.RunID == "" {
+			receipt, err = s.registerOrigin(ctx, source, req, reg)
+		}
 	} else {
 		receipt, err = s.registerOrigin(ctx, source, req, reg)
 	}
@@ -240,7 +261,7 @@ func (s *Store) reconnect(ctx context.Context, source nativeInput, requestID str
 			return false, err
 		}
 		if turn.Ended || !slices.Contains([]string{TurnSending, TurnQueued, TurnDelivered, TurnUnknown}, turn.Phase) ||
-			boundary.PreviousIdle != source.PreviousIdle || turn.Model != source.Model || turn.ThinkingLevel != source.ThinkingLevel ||
+			boundary.PreviousIdle != source.PreviousIdle ||
 			!SameWorkspace(step.Workspace, source.Workspace) || turn.Input != source.Prompt {
 			return false, ErrConflict
 		}

@@ -5,12 +5,14 @@
 package proxycore
 
 import (
-	"insistanan/api-proxy/internal/infra/availability"
-	"insistanan/api-proxy/internal/protocol/providers"
-	"insistanan/api-proxy/internal/safety/pipeline"
-
 	"errors"
-	"net/http"
+
+	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
 type upstreamFailureAction uint8
@@ -44,12 +46,11 @@ type responseProcessingDecision struct {
 	hookErr   *pipeline.ContentSafetyHookError
 }
 
-func (a UpstreamAttempt) decideUpstreamFailure(statusCode int, body []byte) upstreamFailureDecision {
-	if a.isFreeAttempt() {
-		if outcome, _ := availability.Classify(false, statusCode, "upstream", string(body)); outcome == availability.Unsupported {
-			// 明确的模型不存在只淘汰本模型，不提前把 400/404 写给客户端，交给免费池继续选模。
-			return upstreamFailureDecision{action: upstreamFailureTryNextKey, errorType: "model_unavailable"}
-		}
+func (a UpstreamAttempt) decideUpstreamFailure(statusCode int, rejection upstreamRejection) upstreamFailureDecision {
+	body := rejection.body
+	if a.isFreeAttempt() && rejection.failure.Kind == upstreamreq.ErrorModelUnsupported {
+		// 明确的模型不存在只淘汰本模型，不提前把 400/404 写给客户端，交给免费池继续选模。
+		return upstreamFailureDecision{action: upstreamFailureTryNextKey, errorType: rejection.failure.Reason}
 	}
 	if a.LogContext.AllowContentPolicyChannelFailover && shouldFailoverToNextChannel(
 		body,
@@ -67,18 +68,12 @@ func (a UpstreamAttempt) decideUpstreamFailure(statusCode int, body []byte) upst
 		a.ConfigManager.GetFuzzyModeEnabledForProtocol(string(a.Kind)),
 		a.APIType,
 	)
+	decision := upstreamFailureDecision{action: upstreamFailureRespond, errorType: rejection.failure.Reason}
 	if shouldFailover {
-		return upstreamFailureDecision{
-			action:       upstreamFailureTryNextKey,
-			quotaRelated: quotaRelated,
-			errorType:    classifyUpstreamError(statusCode, quotaRelated),
-		}
+		decision.action = upstreamFailureTryNextKey
+		decision.quotaRelated = quotaRelated
 	}
-
-	return upstreamFailureDecision{
-		action:    upstreamFailureRespond,
-		errorType: classifyUpstreamError(statusCode, false),
-	}
+	return decision
 }
 
 func classifyResponseProcessingError(err error, responseWritten bool) responseProcessingDecision {
@@ -115,28 +110,41 @@ func classifyResponseProcessingError(err error, responseWritten bool) responsePr
 	return responseProcessingDecision{action: responseProcessingChannelFailure}
 }
 
+// 失败通知可能触发客户端断开。只保留已经确认的协议、转换或读取故障，不从裸连接错误推断先后。
+func hasStreamFailure(err error) bool {
+	var event *codec.StreamEventError
+	switch {
+	case errors.Is(err, codec.ErrStreamIncomplete), errors.Is(err, codec.ErrTruncatedEvent), errors.Is(err, codec.ErrInvalidEvent),
+		errors.Is(err, codec.ErrResponseConversion), errors.Is(err, codec.ErrInvalidResponse), types.IsUnsupportedProtocol(err),
+		errors.Is(err, codec.ErrEmptyResponse), errors.Is(err, codec.ErrIncompleteResponse),
+		errors.Is(err, codec.ErrResponseLimit), errors.Is(err, codec.ErrDecompressedBodyTooLarge), errors.As(err, &event):
+		return true
+	case errors.Is(err, httpclient.ErrStreamIdleTimeout), errors.Is(err, httpclient.ErrStreamRead):
+		return !isClientSideError(err)
+	default:
+		return false
+	}
+}
+
+// responseFailureType 不参与重试判定。失败通知的下游写错不能遮住原来的上游错误。
+func responseFailureType(err error) string {
+	err = responseCause(err)
+	if types.IsDownstreamWriteError(err) {
+		return "downstream_write"
+	}
+	if isClientSideError(err) {
+		return "client_cancelled"
+	}
+	if isTransportError(err) {
+		return httpclient.BodyErrorType(err, "read_body")
+	}
+	return httpclient.BodyErrorType(err, "response_processing")
+}
+
 func contentSafetyHookError(err error) *pipeline.ContentSafetyHookError {
 	var target *pipeline.ContentSafetyHookError
 	if errors.As(err, &target) {
 		return target
 	}
 	return nil
-}
-
-func classifyUpstreamError(statusCode int, quotaRelated bool) string {
-	if quotaRelated {
-		return "quota"
-	}
-	switch {
-	case statusCode == http.StatusTooManyRequests:
-		return "rate_limit"
-	case statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden:
-		return "auth"
-	case statusCode >= 500:
-		return "upstream_5xx"
-	case statusCode >= 400:
-		return "upstream_4xx"
-	default:
-		return "upstream"
-	}
 }

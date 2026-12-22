@@ -1,9 +1,10 @@
-import { computed, ref, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { settingsApi } from '@/api/settings'
 import type { FingerprintScheduleStatus, ScheduleConfig } from '@/types/settings'
 import { settingsSaver } from '@/features/settings/composables/reportSettingsSaveError'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { apiErrorText } from '@/shared/services/http'
 
 export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
   const value = ref<ScheduleConfig | null>(null)
@@ -28,7 +29,7 @@ export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
       loaded.value = true
       markSaved()
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : '加载定时配置失败'
+      error.value = apiErrorText(cause, '加载定时配置失败')
     } finally {
       loading.value = false
     }
@@ -51,7 +52,7 @@ export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
       try {
         await refreshStatus()
       } catch (cause) {
-        error.value = cause instanceof Error ? cause.message : '读取检测状态失败'
+        error.value = apiErrorText(cause, '读取检测状态失败')
         notice.value = { type: 'warning', message: '定时配置已保存，但刷新检测状态失败。' }
       }
     },
@@ -65,7 +66,7 @@ export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     loaded,
     notice,
     error,
-    dirty: computed(() => dirty.value),
+    dirty,
     load,
     refreshStatus,
     save

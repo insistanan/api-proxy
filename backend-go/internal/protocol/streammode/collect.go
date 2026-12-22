@@ -21,13 +21,14 @@ func ResponseSSEToJSON(ctx context.Context, protocol string, body io.Reader, max
 	}
 	limited := &io.LimitedReader{R: body, N: maximum + 1}
 	scanner := codec.NewSSEEventReader(ctx, limited)
+	defer scanner.Release()
 	collector := nativeStreamCollector{protocol: protocol, blocks: make(map[int]map[string]any), arguments: make(map[int]*strings.Builder), closed: make(map[int]bool), choices: make(map[int]map[string]any)}
 	if protocol == "responses" {
 		collector.responses = respitems.NewResponsesOutputCollector()
 	}
 	for scanner.Scan() {
 		if limited.N <= 0 {
-			return nil, fmt.Errorf("上游流式汇总超过 %d 字节上限", maximum)
+			return nil, fmt.Errorf("%w：上游流式汇总超过 %d 字节上限", codec.ErrResponseLimit, maximum)
 		}
 		event := scanner.Event()
 		if event.Data == "" {
@@ -38,21 +39,21 @@ func ResponseSSEToJSON(ctx context.Context, protocol string, body io.Reader, max
 		}
 		payload, err := streamObject([]byte(event.Data))
 		if err != nil {
-			return nil, scanner.DataError(err)
+			return nil, scanner.DataError(fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err))
 		}
 		if event.Name == "error" || payload["type"] == "error" || payload["error"] != nil || payload["type"] == "response.failed" {
-			return nil, fmt.Errorf("上游流返回错误: %s", event.Data)
+			return nil, &codec.StreamEventError{Payload: event.Data}
 		}
 		stop, err := collector.feed(payload)
 		if err != nil {
-			return nil, err
+			return nil, contract.ResponseValidationError(codec.ErrInvalidEvent, err)
 		}
 		if stop {
 			break
 		}
 	}
 	if limited.N <= 0 {
-		return nil, fmt.Errorf("上游流式汇总超过 %d 字节上限", maximum)
+		return nil, fmt.Errorf("%w：上游流式汇总超过 %d 字节上限", codec.ErrResponseLimit, maximum)
 	}
 	if err := codec.CheckStreamCompletion(ctx, collector.completed(), scanner.Err()); err != nil {
 		return nil, err
@@ -67,7 +68,7 @@ func ResponseSSEToJSON(ctx context.Context, protocol string, body io.Reader, max
 		return nil, err
 	}
 	if err := validateNativeStreamPayload(protocol, payload, encoded); err != nil {
-		return nil, err
+		return nil, contract.ResponseValidationError(codec.ErrInvalidEvent, err)
 	}
 	return encoded, nil
 }
@@ -225,7 +226,10 @@ func (s *nativeStreamCollector) feedClaude(payload map[string]any) (bool, error)
 		case "citations_delta":
 			block["citations"] = append(streamArray(block["citations"]), delta["citation"])
 		default:
-			return false, fmt.Errorf("无法无损汇总 Claude 增量 %v", delta["type"])
+			if name, _ := delta["type"].(string); name == "" {
+				return false, fmt.Errorf("Claude 增量缺少有效类型")
+			}
+			return false, fmt.Errorf("%w：无法无损汇总 Claude 增量 %v", codec.ErrResponseConversion, delta["type"])
 		}
 	case "message_delta":
 		for key, value := range streamMap(payload["delta"]) {
@@ -244,8 +248,10 @@ func (s *nativeStreamCollector) feedClaude(payload map[string]any) (bool, error)
 		}
 		s.terminal = true
 		return true, nil
+	case "":
+		return false, fmt.Errorf("Claude 事件缺少有效类型")
 	default:
-		return false, fmt.Errorf("无法无损汇总 Claude 事件 %s", kind)
+		return false, fmt.Errorf("%w：无法无损汇总 Claude 事件 %s", codec.ErrResponseConversion, kind)
 	}
 	return false, nil
 }
@@ -372,7 +378,7 @@ func appendStreamFields(target, delta map[string]any) error {
 			target[key] = buffer
 		} else {
 			if target[key] != nil {
-				return fmt.Errorf("无法无损汇总重复的非文本字段 %s", key)
+				return fmt.Errorf("%w：无法无损汇总重复的非文本字段 %s", codec.ErrResponseConversion, key)
 			}
 			target[key] = value
 		}

@@ -23,24 +23,20 @@ func TestResume_UnsentModelChangeKeepsDecisionAndLastDeliveredModel(t *testing.T
 	f.counts(t, 1, 2, 0)
 	step := run.Execution.Steps[0]
 	if !step.ModelCheck || !step.InFlight || step.Sent == false || step.Model != first.Model || step.RequestedModel != "" || step.MessageID != first.MessageID ||
-		step.DecisionID != cmd.DecisionID || step.Input != cmd.Input || !f.driver.sends[1].AllowModelChange {
+		step.DecisionID != cmd.DecisionID || step.Input != cmd.Input || f.driver.sends[1].KeepModel {
 		t.Fatalf("尚未投递的换模覆盖了已确认记录或回答：%+v", step)
 	}
 	run = f.observe(t, run, "task-1", ObserveResult{State: ObserveConfig, Model: cmd.Model, ThinkingLevel: first.ThinkingLevel})
-	if !run.Execution.Steps[0].RequiresConfig || run.Execution.Steps[0].ModelCheck {
-		t.Fatal("配置漂移时应要求明确目标")
+	if run.Execution.Steps[0].ModelCheck {
+		t.Fatal("人工换模不应要求重复确认")
 	}
 	cmd = command(run, "resume", "task-1")
 	cmd.Input = "方案二"
-	if _, err := f.Control(t.Context(), run.ID, cmd); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("自动沿用了未获授权的原生变更：%v", err)
-	}
-	cmd.Model, cmd.ThinkingLevel = first.Model, first.ThinkingLevel
 	f.driver.onSend = nil
 	run = f.submit(t, run, cmd)
 	f.counts(t, 1, 3, 0)
 	answer := f.driver.sends[2]
-	if answer.Prompt != cmd.Input || answer.PreviousMessageID != first.MessageID || !answer.AllowModelChange || answer.Model != first.Model ||
+	if answer.Prompt != cmd.Input || answer.PreviousMessageID != first.MessageID || !answer.KeepModel || answer.Model != "provider/manual" ||
 		run.Execution.Steps[0].Decision != nil || run.Execution.Steps[0].DecisionID != "" || run.Execution.Steps[0].Input != "" {
 		t.Fatalf("回答未正确投递或消费：%+v", answer)
 	}
@@ -79,7 +75,7 @@ func TestRetry_RequiresConfirmedEndAndNeverChangesModel(t *testing.T) {
 			f.counts(t, 1, 3, 0)
 			manual, retry := f.driver.sends[1], f.driver.sends[2]
 			if retry.SessionID != manual.SessionID || retry.PreviousMessageID != manual.MessageID || retry.Model != cmd.Model || retry.ThinkingLevel != cmd.ThinkingLevel ||
-				retry.Prompt != "继续" || retry.AllowModelChange || retry.AllowThinkingChange {
+				retry.Prompt != "继续" || !retry.KeepModel {
 				t.Fatalf("自动继续错误地切换模型、档位或会话：%+v", retry)
 			}
 			run = f.end(t, run, "task-1", OutcomeFailed)

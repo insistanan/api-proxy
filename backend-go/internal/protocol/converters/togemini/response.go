@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -44,7 +45,7 @@ func ClaudeResponse(claudeResp map[string]interface{}) (*types.GeminiResponse, e
 			name, _ := contentBlock["name"].(string)
 			args, ok := contentBlock["input"].(map[string]interface{})
 			if !ok || args == nil {
-				return nil, fmt.Errorf("Claude 工具 %q 的 input 必须是对象", name)
+				return nil, fmt.Errorf("%w：Claude 工具 %q 的 input 必须是对象", codec.ErrInvalidResponse, name)
 			}
 
 			functionCall := &types.GeminiFunctionCall{
@@ -115,7 +116,7 @@ func ChatResponse(openaiResp map[string]interface{}) (*types.GeminiResponse, err
 		name := codec.StringValue(function["name"])
 		args, err := contract.Arguments(codec.StringValue(function["arguments"]), name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 		}
 		// Chat 工具调用没有 Gemini 签名，转换时只保留工具内容。
 		parts = append(parts, types.GeminiPart{
@@ -147,7 +148,7 @@ func buildResponseWithUsageResult(parts []types.GeminiPart, finishReason string,
 			return nil, err
 		}
 		if parsed == nil {
-			return nil, fmt.Errorf("响应 usage 必须是对象")
+			return nil, fmt.Errorf("%w：响应 usage 必须是对象", codec.ErrInvalidResponse)
 		}
 		usage = geminiUsage(parsed)
 	}
@@ -185,7 +186,7 @@ func responseUsage(raw interface{}) (*types.GeminiUsageMetadata, error) {
 		return nil, err
 	}
 	if usage == nil {
-		return nil, fmt.Errorf("响应 usage 必须是对象")
+		return nil, fmt.Errorf("%w：响应 usage 必须是对象", codec.ErrInvalidResponse)
 	}
 	return geminiUsage(usage), nil
 }
@@ -201,7 +202,7 @@ func geminiUsage(usage *types.Usage) *types.GeminiUsageMetadata {
 func responseFinishReason(protocol string, object map[string]interface{}, key string) (string, error) {
 	reason, ok := object[key].(string)
 	if !ok || reason == "" {
-		return "", fmt.Errorf("上游 %s 普通响应缺少有效 %s", protocol, key)
+		return "", fmt.Errorf("%w：上游 %s 普通响应缺少有效 %s", codec.ErrInvalidResponse, protocol, key)
 	}
 	return FinishReason(protocol, reason)
 }

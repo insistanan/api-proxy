@@ -67,8 +67,8 @@ func (s *candidateRetryState) RecordCandidateRetry(candidate string) int {
 	return s.sameCandidateRetries[candidate]
 }
 
-// RetrySameCandidateError 表示响应已成功到达代理，但模型暂时无法产出内容。
-// 这类错误属于模型容量状态，不应污染 API Key、BaseURL 或渠道的失败指标。
+// RetrySameCandidateError 表示尚未交付时允许使用同一候选的重试预算。
+// 空回复、缓冲期缺终态和明确满载分别保留原始原因。
 type RetrySameCandidateError struct {
 	err error
 }
@@ -128,25 +128,34 @@ func isClientSideError(err error) bool {
 	}
 }
 
+// responseCause 剥离上游失败后附加的下游通知写错，保留原始错误链和单独的下游错误。
+func responseCause(err error) error {
+	if !types.IsDownstreamWriteError(err) || isClientSideError(err) {
+		return err
+	}
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) {
+		return err
+	}
+	// 多个 %w 可能分别携带协议标记和底层读取错误，不能只取第一个。
+	var upstream []error
+	for _, cause := range joined.Unwrap() {
+		if !isClientSideError(cause) {
+			upstream = append(upstream, responseCause(cause))
+		}
+	}
+	return errors.Join(upstream...)
+}
+
 // isTransportError 判断错误是否为传输/网络层错误（DNS、TCP 连接拒绝、TLS 握手、超时、EOF 等），
 // 排除客户端主动取消和同候选容量重试错误。这类错误归因于网络或 BaseURL 可达性，而非单个 API Key。
 func isTransportError(err error) bool {
 	if err == nil || localSendFailureKind(err) != "" || isClientSideError(err) || isRetrySameCandidateError(err) {
 		return false
 	}
+	err = responseCause(err)
 	if errors.Is(err, httpclient.ErrStreamRead) || errors.Is(err, httpclient.ErrStreamIdleTimeout) {
 		return true
-	}
-	if types.IsDownstreamWriteError(err) {
-		// 通知客户端失败时，附加的下游 socket 错误不能改变上游错误归因。
-		if joined, ok := err.(interface{ Unwrap() []error }); ok {
-			for _, cause := range joined.Unwrap() {
-				if isTransportError(cause) {
-					return true
-				}
-			}
-		}
-		return false
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {

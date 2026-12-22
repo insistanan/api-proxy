@@ -25,7 +25,7 @@ func TestConnectRollbackKeepsSharedPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	source.MessageID = "msg_occupied"
-	_, err = f.connect(t.Context(), source, connectRequest{ID: rand.Text(), Title: "同会话占用冲突"})
+	_, err = f.connect(t.Context(), source, connectRequest{ID: rand.Text(), Title: "同会话占用冲突", NewRun: true})
 	if !errors.Is(err, errOccupied) {
 		t.Fatalf("登记未因占用回滚，%v", err)
 	}

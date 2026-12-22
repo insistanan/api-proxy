@@ -11,19 +11,8 @@
     "
     size="lg"
   >
-    <p v-if="log" class="mb-2 text-sm">
-      {{
-        log.upstreamSent === false
-          ? '未发送到上游'
-          : log.upstreamStatusCode
-            ? `上游 HTTP ${log.upstreamStatusCode}`
-            : log.upstreamSent
-              ? '已发送到上游'
-              : '未记录上游阶段'
-      }}
-      · {{ log.status }}
-    </p>
-    <div class="failure-type">{{ log?.errorType || '未提供错误类型' }}</div>
+    <p v-if="log" class="mb-2 text-sm">{{ upstreamStatus(log) }} · {{ attemptStatus(log) }}</p>
+    <div class="failure-type">{{ errorDescription(log?.errorType) || '未提供错误类型' }}</div>
     <JsonPreviewTrigger :data="log?.errorMessage || ''" title="完整失败原因" :disabled="!log?.errorMessage">
       <pre class="failure-message" tabindex="0" aria-label="完整失败原因">{{
         log?.errorMessage || '此记录未提供详细原因。'
@@ -54,6 +43,8 @@ import type { RequestLogEntry } from '@/types/logs'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
+import { errorDescription } from '@/shared/utils/requestErrors'
+import { attemptStatus, upstreamStatus } from '@/features/observability/utils/logConversation'
 
 const log = defineModel<RequestLogEntry | null>({ default: null })
 const emit = defineEmits<{ locate: [requestId: string] }>()
@@ -94,19 +85,10 @@ function openRequest() {
 <style scoped>
 @reference "@/styles/index.css";
 
-.failure-title {
-  @apply flex items-center justify-between gap-3 whitespace-normal;
-}
-.failure-context {
-  @apply whitespace-normal [overflow-wrap:anywhere];
-}
 .failure-type {
   @apply mb-3 font-semibold [overflow-wrap:anywhere];
 }
 .failure-message {
   @apply m-0 p-4 [border:1px_solid_color-mix(in_srgb,_var(--outline)_24%,_transparent)] rounded-control bg-background text-foreground whitespace-pre-wrap [overflow-wrap:anywhere] [font-size:0.8125rem] [line-height:1.7];
-}
-.failure-actions {
-  @apply [padding:12px_20px_16px] flex-wrap gap-2;
 }
 </style>

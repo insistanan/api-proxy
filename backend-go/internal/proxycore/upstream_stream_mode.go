@@ -68,21 +68,22 @@ func adaptUpstreamStreamMode(ctx context.Context, resp *http.Response, up *confi
 	}
 	reader, _, err := codec.WrapStreamReaderIfNeeded(resp)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", codec.ErrResponseDecode, err)
 	}
 	defer reader.Close()
 	var body []byte
 	if requested {
 		body, err = codec.ReadWithOutputLimit(reader, maximum)
-		if err == nil {
-			codec.ObserveUpstreamJSON(ctx, body)
-			body, err = streammode.ResponseJSONToSSE(up.ServiceType, body)
+		if err != nil {
+			return fmt.Errorf("%w: %w", codec.ErrResponseRead, err)
 		}
+		codec.ObserveUpstreamJSON(ctx, body)
+		body, err = streammode.ResponseJSONToSSE(up.ServiceType, body)
 	} else {
 		body, err = streammode.ResponseSSEToJSON(ctx, up.ServiceType, reader, maximum)
 	}
 	if err != nil {
-		return fmt.Errorf("转换上游响应方式失败: %w", err)
+		return fmt.Errorf("%w（响应方式）: %w", codec.ErrResponseConversion, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

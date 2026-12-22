@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -129,7 +130,7 @@ func DecodeUpstreamStream(c *gin.Context, resp *http.Response, protocol string) 
 		if contextErr := c.Request.Context().Err(); contextErr != nil {
 			return nil, contextErr
 		}
-		return nil, fmt.Errorf("包装 %s 流式解压 Reader 失败 (%s): %w", protocol, encoding, err)
+		return nil, fmt.Errorf("%w (%s 流式 %s): %w", codec.ErrResponseDecode, protocol, encoding, err)
 	}
 	if !wrapped {
 		return nil, nil

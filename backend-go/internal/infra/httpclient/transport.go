@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -53,16 +54,16 @@ var upstreamDial = preferIPv4(upstreamDialer.DialContext)
 var ErrResponseHeaderTimeout error = responseHeaderTimeoutError{}
 
 type responseHeaderTimeoutError struct {
-	phase       string
+	phase       int32
 	sent, total int64
 }
 
 func (e responseHeaderTimeoutError) Error() string {
-	if e.phase == "上传请求" && e.total > 0 && e.sent < e.total {
+	if e.phase == headerPhaseUpload && e.total > 0 && e.sent < e.total {
 		return fmt.Sprintf("上游发送至响应头阶段超时（请求体上传停滞于 %d/%d 字节）", e.sent, e.total)
 	}
-	if e.phase != "" {
-		return fmt.Sprintf("上游发送至响应头阶段超时（%s）", e.phase)
+	if e.phase != 0 {
+		return fmt.Sprintf("上游发送至响应头阶段超时（%s）", headerPhaseName(e.phase))
 	}
 	return "上游发送至响应头阶段超时"
 }
@@ -107,6 +108,8 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	return transport, nil
 }
 
+var errProxyTLS = errors.New("出站代理 TLS 握手失败")
+
 func proxyTLSDialer(insecure bool, timeout time.Duration) dialFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, _, err := net.SplitHostPort(address)
@@ -131,7 +134,7 @@ func proxyTLSDialer(insecure bool, timeout time.Duration) dialFunc {
 		}
 		if err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("出站代理 TLS 握手失败: %w", err)
+			return nil, fmt.Errorf("%w: %w", errProxyTLS, err)
 		}
 		return proxy, nil
 	}
@@ -166,6 +169,19 @@ func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 	budget.phase.Store(headerPhaseGetConn)
 	budget.timer = time.AfterFunc(t.timeout, func() { budget.expire(cancel) })
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// 细分建连阶段仅用于超时归因，不能重置预算或覆盖已复用连接的上传进展。
+		DNSStart: func(httptrace.DNSStartInfo) {
+			budget.phase.CompareAndSwap(headerPhaseGetConn, headerPhaseDNS)
+		},
+		DNSDone: func(httptrace.DNSDoneInfo) {
+			budget.phase.CompareAndSwap(headerPhaseDNS, headerPhaseGetConn)
+		},
+		TLSHandshakeStart: func() {
+			budget.phase.CompareAndSwap(headerPhaseGetConn, headerPhaseTLS)
+		},
+		TLSHandshakeDone: func(tls.ConnectionState, error) {
+			budget.phase.CompareAndSwap(headerPhaseTLS, headerPhaseGetConn)
+		},
 		GotConn: func(httptrace.GotConnInfo) {
 			budget.advance(headerPhaseUpload, 0)
 		},
@@ -210,13 +226,19 @@ func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 }
 
 const (
-	headerPhaseGetConn int32 = iota
+	headerPhaseGetConn int32 = iota + 1
+	headerPhaseDNS
+	headerPhaseTLS
 	headerPhaseUpload
 	headerPhaseWaitHeader
 )
 
 func headerPhaseName(phase int32) string {
 	switch phase {
+	case headerPhaseDNS:
+		return "DNS 解析"
+	case headerPhaseTLS:
+		return "TLS 握手"
 	case headerPhaseUpload:
 		return "上传请求"
 	case headerPhaseWaitHeader:
@@ -269,7 +291,7 @@ func (b *headerBudget) expire(cancel context.CancelCauseFunc) {
 		return
 	}
 	b.done.Store(true)
-	cancel(responseHeaderTimeoutError{phase: headerPhaseName(b.phase.Load()), sent: b.sent.Load(), total: b.total})
+	cancel(responseHeaderTimeoutError{phase: b.phase.Load(), sent: b.sent.Load(), total: b.total})
 }
 
 func (b *headerBudget) finish() {

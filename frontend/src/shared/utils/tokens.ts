@@ -14,6 +14,31 @@ export function totalInputTokens(input?: number, cacheRead?: number, cacheCreati
     : Math.max(inputTokens, readTokens + creationTokens)
 }
 
+export interface InputTokenFields {
+  inputTotalTokens?: number
+  totalInputTokens?: number
+  inputTokens?: number
+  cacheReadTokens?: number
+  cacheCreationTokens?: number
+}
+
+/**
+ * 优先取后端逐条归一的输入总量（兼容 RequestLogEntry.inputTotalTokens 与 KeyHistoryDataPoint.totalInputTokens）；
+ * 旧记录缺总量时按单条缓存明细回退。三项明细全缺失时返回 undefined。
+ */
+export function resolveInputTotalTokens(fields: InputTokenFields): number | undefined {
+  const normalized = fields.inputTotalTokens ?? fields.totalInputTokens
+  if (normalized !== undefined) return normalized
+  if (
+    fields.inputTokens === undefined &&
+    fields.cacheReadTokens === undefined &&
+    fields.cacheCreationTokens === undefined
+  ) {
+    return undefined
+  }
+  return totalInputTokens(fields.inputTokens, fields.cacheReadTokens, fields.cacheCreationTokens)
+}
+
 /**
  * 缓存命中率口径（%），与后端请求日志、渠道指标的归一结果一致。
  *

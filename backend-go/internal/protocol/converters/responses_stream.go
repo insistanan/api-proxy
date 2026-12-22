@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
@@ -55,11 +56,11 @@ func ConvertClaudeStreamToResponses(_ context.Context, model string, originalReq
 		return nil, nil
 	}
 	if !gjson.ValidBytes(payload) {
-		return nil, fmt.Errorf("上游 Claude SSE 数据不是有效 JSON 对象")
+		return nil, fmt.Errorf("%w：上游 Claude SSE 数据不是有效 JSON 对象", codec.ErrInvalidEvent)
 	}
 	root := gjson.ParseBytes(payload)
 	if !root.IsObject() {
-		return nil, fmt.Errorf("上游 Claude SSE 数据不是有效 JSON 对象")
+		return nil, fmt.Errorf("%w：上游 Claude SSE 数据不是有效 JSON 对象", codec.ErrInvalidEvent)
 	}
 	return convertClaudeStreamRootToResponses(st, originalRequestJSON, root)
 }
@@ -102,7 +103,7 @@ func convertClaudeStreamRootToResponses(st *responsesStreamState, originalReques
 			out = append(out, st.stopBlock(idx)...)
 		}
 	case "message_delta":
-		st.Completion, st.Err = contract.Finish("claude", root.Get("delta.stop_reason").String())
+		st.Completion, st.Err = contract.StreamFinish("claude", root.Get("delta.stop_reason"))
 		if st.Err != nil {
 			return nil, st.Err
 		}
@@ -139,7 +140,7 @@ func convertGeminiPayloadToResponses(model string, originalRequestJSON []byte, p
 func convertGeminiStreamPayloadToResponses(st *responsesStreamState, originalRequestJSON []byte, payload []byte) ([]string, error) {
 	var chunk types.GeminiStreamChunk
 	if err := json.Unmarshal(payload, &chunk); err != nil {
-		return nil, fmt.Errorf("解析 Gemini 流式响应失败: %w", err)
+		return nil, fmt.Errorf("%w：解析 Gemini 流式响应失败: %w", codec.ErrInvalidEvent, err)
 	}
 	// usage 必须在 candidates 循环之前无条件吸收，并且不能拿"有没有 usage"当定稿信号。
 	// Gemini 流的每个 chunk 都可能带 usageMetadata（累积值），所以"见到 usage 就定稿"

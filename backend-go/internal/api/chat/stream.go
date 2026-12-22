@@ -14,7 +14,6 @@ import (
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -39,6 +38,7 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 	defer closeUpstream()
 
 	reader := codec.NewSSEEventReader(c.Request.Context(), resp.Body)
+	defer reader.Release()
 	safety := common.ProxyContext(c)
 	var streamUsage *types.Usage
 	completion := chatStreamCompletion{choices: make(map[int]bool)}
@@ -100,7 +100,7 @@ func (s *chatStreamCompletion) consume(line string) error {
 		if len(trimmed) > 0 && trimmed[0] == '{' && gjson.Valid(payload) {
 			if strings.Contains(payload, `"error"`) {
 				if errRes := gjson.Get(payload, "error"); errRes.Exists() && errRes.Type != gjson.Null {
-					return fmt.Errorf("上游 Chat 流返回错误: %s", utils.TruncateErrorPayload(payload))
+					return codec.FailedEvent("上游 Chat 流返回错误: ", payload)
 				}
 			}
 			if choices := gjson.Get(payload, "choices"); choices.IsArray() {
@@ -123,13 +123,13 @@ func (s *chatStreamCompletion) consume(line string) error {
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-		return fmt.Errorf("解析 Chat SSE 数据失败: %w", err)
+		return fmt.Errorf("%w：解析 Chat SSE 数据失败: %w", codec.ErrInvalidEvent, err)
 	}
 	if strings.TrimSpace(payload) == "null" {
-		return fmt.Errorf("上游 Chat SSE 数据不是 JSON 对象")
+		return fmt.Errorf("%w：上游 Chat SSE 数据不是 JSON 对象", codec.ErrInvalidEvent)
 	}
 	if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-		return fmt.Errorf("上游 Chat 流返回错误: %s", utils.TruncateErrorPayload(payload))
+		return codec.FailedEvent("上游 Chat 流返回错误: ", payload)
 	}
 	for _, choice := range chunk.Choices {
 		finished := choice.FinishReason != "" && choice.FinishReason != "none" && choice.FinishReason != "null"

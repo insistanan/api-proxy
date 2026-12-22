@@ -1,7 +1,15 @@
 package visionlayer
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
@@ -14,12 +22,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"insistanan/api-proxy/internal/storage/metrics"
-	"io"
-	"log"
-	"net/http"
-	"strings"
-	"sync/atomic"
-	"time"
 )
 
 type visionHealthOutcome uint8
@@ -118,13 +120,17 @@ func requestImageDescriptions(
 				if c.Context().Err() != nil || upstreamcontrol.IsLocalError(requestErr) {
 					channelScheduler.MetricsManager(channelKind).RecordRequestFinalizeNeutral(baseURL, apiKey, selection.ChannelIndex, metricsRequestID)
 					channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, channelKind)
-					recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "cancelled", 0, false, attemptStart, "local_admission", requestErr.Error(), false, nil)
+					status, reason := "failed", httpclient.SendErrorType(requestErr)
+					if ctxErr := c.Context().Err(); ctxErr != nil {
+						status, reason = httpclient.ContextFailure(ctxErr, 0)
+					}
+					recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, status, 0, false, attemptStart, reason, requestErr.Error(), retried, nil)
 					return visionAttemptResult{
 						retryable: c.Context().Err() == nil,
 						err:       requestErr,
 					}
 				}
-				recordVisionTransportFailure(channelScheduler, cfgManager, selection, upstream, upstreamCopy, visionRequestID, visionModel, baseURL, apiKey, metricsRequestID, 0, attemptStart, "network", requestErr, retried)
+				recordVisionTransportFailure(channelScheduler, cfgManager, selection, upstream, upstreamCopy, visionRequestID, visionModel, baseURL, apiKey, metricsRequestID, 0, attemptStart, httpclient.SendErrorType(requestErr), requestErr, retried)
 				failedKeys[apiKey] = true
 				lastResult = visionAttemptResult{retryable: true, health: visionHealthFailure, err: requestErr}
 				failCount++
@@ -139,11 +145,12 @@ func requestImageDescriptions(
 			if cancelErr := c.Context().Err(); cancelErr != nil {
 				channelScheduler.MetricsManager(channelKind).RecordRequestFinalizeNeutral(baseURL, apiKey, selection.ChannelIndex, metricsRequestID)
 				channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, channelKind)
-				recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "cancelled", response.StatusCode, false, attemptStart, "client_cancelled", cancelErr.Error(), false, nil)
+				status, reason := httpclient.ContextFailure(cancelErr, response.StatusCode)
+				recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, status, response.StatusCode, false, attemptStart, reason, cancelErr.Error(), retried, nil)
 				return visionAttemptResult{err: cancelErr}
 			}
 			if readErr != nil {
-				recordVisionTransportFailure(channelScheduler, cfgManager, selection, upstream, upstreamCopy, visionRequestID, visionModel, baseURL, apiKey, metricsRequestID, response.StatusCode, attemptStart, "read_response", readErr, retried)
+				recordVisionTransportFailure(channelScheduler, cfgManager, selection, upstream, upstreamCopy, visionRequestID, visionModel, baseURL, apiKey, metricsRequestID, response.StatusCode, attemptStart, httpclient.BodyErrorType(readErr, "read_response"), readErr, retried)
 				failedKeys[apiKey] = true
 				lastResult = visionAttemptResult{retryable: true, health: visionHealthFailure, err: readErr}
 				failCount++
@@ -215,7 +222,10 @@ func recordVisionTransportFailure(
 	kind := selection.Kind
 	channelScheduler.RecordRequestFinalizeFailure(baseURL, apiKey, selection.ChannelIndex, metricsRequestID, kind)
 	channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, kind)
-	channelScheduler.MarkURLFailure(kind, selection.ChannelIndex, baseURL)
+	// 初始化失败不能说明地址不可达，Key 轮换和渠道结算仍沿用原策略。
+	if !errors.Is(cause, httpclient.ErrClientSetup) {
+		channelScheduler.MarkURLFailure(kind, selection.ChannelIndex, baseURL)
+	}
 	cfgManager.MarkKeyAsFailed(upstreamCopy, apiKey, "VisionLayer")
 	recordVisionAttempt(channelScheduler, selection, upstream, requestID, model, baseURL, apiKey, "failed", statusCode, false, startedAt, errorType, cause.Error(), retried, nil)
 }

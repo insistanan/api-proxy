@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"insistanan/api-proxy/internal/infra/utils"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
@@ -189,13 +189,13 @@ func inspectResponsesStreamEvent(event string, enableLog bool) (info responsesSt
 		var data map[string]interface{}
 		if err := json.Unmarshal([]byte(payload), &data); err != nil {
 			if firstErr == nil {
-				firstErr = fmt.Errorf("解析 Responses SSE 数据失败: %w", err)
+				firstErr = fmt.Errorf("%w：解析 Responses SSE 数据失败: %w", codec.ErrInvalidEvent, err)
 			}
 			continue
 		}
 		if data == nil {
 			if firstErr == nil {
-				firstErr = fmt.Errorf("上游 Responses SSE 数据不是 JSON 对象")
+				firstErr = fmt.Errorf("%w：上游 Responses SSE 数据不是 JSON 对象", codec.ErrInvalidEvent)
 			}
 			continue
 		}
@@ -216,10 +216,9 @@ func inspectResponsesStreamEvent(event string, enableLog bool) (info responsesSt
 		if !failed {
 			continue
 		}
+		firstErr = &codec.StreamEventError{Payload: payload}
 		if proxycore.IsUpstreamModelCapacityError([]byte(payload)) {
-			firstErr = proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
-		} else {
-			firstErr = fmt.Errorf("upstream stream failed: %s", utils.TruncateErrorPayload(payload))
+			firstErr = proxycore.NewRetrySameCandidateError(firstErr)
 		}
 	}
 	return info, firstErr

@@ -51,7 +51,7 @@ func ProcessStreamEvent(
 	if hasEventData && !ctx.SeenMessageStart {
 		switch eventType {
 		case "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop":
-			return fmt.Errorf("Messages 流在 message_start 前收到 %s", eventType)
+			return fmt.Errorf("%w：Messages 流在 message_start 前收到 %s", codec.ErrInvalidEvent, eventType)
 		}
 	}
 	if hasEventData {
@@ -70,17 +70,19 @@ func ProcessStreamEvent(
 	}
 
 	// 检测并收集 usage
-	hasUsage, preserveCompactionUsage := ctx.collectStreamEventUsage(event, eventData, hasEventData, envCfg)
+	enableResponseLogs := envCfg.Current().EnableResponseLogs
+	debugResponseLogs := enableResponseLogs && envCfg.ShouldLog("debug")
+	hasUsage, preserveCompactionUsage := ctx.collectStreamEventUsage(event, eventData, hasEventData, debugResponseLogs)
 
 	// 日志缓存（带内存上限保护）
 	if hasEventData && ctx.onDemandCompact {
 		if err := ctx.Compaction.Observe(eventData); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 		}
 	}
 	ctx.recordStreamEventLog(event, eventData, hasEventData)
 
-	eventToSend := ctx.prepareStreamEventOutput(event, eventData, hasEventData, eventType, hasUsage, preserveCompactionUsage, envCfg, requestBody)
+	eventToSend := ctx.prepareStreamEventOutput(event, eventData, hasEventData, eventType, hasUsage, preserveCompactionUsage, envCfg, enableResponseLogs, debugResponseLogs, requestBody)
 	eventToSend, err := pipeline.RestoreAttachedSSEEvent(common.ProxyContext(c), eventToSend)
 	if err != nil {
 		return err
@@ -96,8 +98,7 @@ func ProcessStreamEvent(
 	return ctx.writeEvent(c, w, flusher, eventToSend)
 }
 
-func (ctx *Context) collectStreamEventUsage(event string, eventData map[string]interface{}, hasEventData bool, envCfg *config.EnvConfig) (bool, bool) {
-	debugResponseLogs := envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs
+func (ctx *Context) collectStreamEventUsage(event string, eventData map[string]interface{}, hasEventData bool, debugResponseLogs bool) (bool, bool) {
 	var hasUsage, needInputPatch, needOutputPatch bool
 	var usageData CollectedUsageData
 	if hasEventData {
@@ -161,6 +162,8 @@ func (ctx *Context) prepareStreamEventOutput(
 	hasUsage bool,
 	preserveCompactionUsage bool,
 	envCfg *config.EnvConfig,
+	enableResponseLogs bool,
+	debugResponseLogs bool,
 	requestBody []byte,
 ) string {
 	eventToSend := event
@@ -174,7 +177,7 @@ func (ctx *Context) prepareStreamEventOutput(
 		ctx.SeenMessageStart = true
 		// 处理 message_start 事件：补全空 id 和检查 model 一致性（可选）
 		if ctx.RequestModel != "" {
-			eventToSend = PatchMessageStartEvent(eventToSend, ctx.RequestModel, envCfg.RewriteResponseModel, envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs)
+			eventToSend = PatchMessageStartEvent(eventToSend, ctx.RequestModel, envCfg.RewriteResponseModel, debugResponseLogs)
 		}
 	}
 
@@ -197,7 +200,6 @@ func (ctx *Context) prepareStreamEventOutput(
 			}
 
 			// 只修补输入、输出量，不推断缓存命中。
-			debugResponseLogs := envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs
 			if hasEventData {
 				PatchTokensInEventData(eventData, inputTokens, outputTokens, debugResponseLogs)
 				eventToSend = ReplaceSSEData(eventToSend, eventData)
@@ -216,7 +218,7 @@ func (ctx *Context) prepareStreamEventOutput(
 	// 会同时清理缓存字段，避免留下 input=0、cache_read=20万这种仍然虚假的总量。
 	// 只改客户端事件，ctx.UpstreamUsage 保持上游原值用于指标。
 	if eventHasUsage && !preserveCompactionUsage {
-		if corrected, ok := ctx.sanityCheckMessageStreamInputTokens(eventToSend, requestBody, envCfg.Current().EnableResponseLogs); ok {
+		if corrected, ok := ctx.sanityCheckMessageStreamInputTokens(eventToSend, requestBody, enableResponseLogs); ok {
 			eventToSend = corrected
 		}
 	}

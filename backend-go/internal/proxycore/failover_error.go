@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -39,8 +38,8 @@ func (f *FailoverError) RetryAfter() string {
 
 // 底层地址和系统错误留在请求日志，客户端只接收可操作的故障类型。
 func upstreamNetworkFailure(err error) *FailoverError {
-	var networkErr net.Error
-	if errors.Is(err, httpclient.ErrStreamIdleTimeout) || (errors.As(err, &networkErr) && networkErr.Timeout()) {
+	err = responseCause(err)
+	if errors.Is(err, httpclient.ErrStreamIdleTimeout) || httpclient.IsTimeout(err) {
 		return &FailoverError{Status: http.StatusGatewayTimeout, Body: []byte("上游响应超时，请稍后重试")}
 	}
 	return &FailoverError{Status: http.StatusBadGateway, Body: []byte("上游连接失败或响应不完整，请稍后重试")}

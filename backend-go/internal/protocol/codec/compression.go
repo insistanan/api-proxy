@@ -156,6 +156,16 @@ func GetContentEncoding(headers http.Header) string {
 	return strings.Join(codings, ", ")
 }
 
+// ContentEncodingWithGzipSniff 优先使用响应头声明的 Content-Encoding；
+// 若未声明且正文以 gzip 魔数 (0x1f 0x8b) 开头，则兼容按 gzip 解压。
+func ContentEncodingWithGzipSniff(headers http.Header, body []byte) string {
+	encoding := GetContentEncoding(headers)
+	if encoding == "" && len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
+		return "gzip"
+	}
+	return encoding
+}
+
 // ReadWithOutputLimit 从 reader 中读取解压内容，最多读取 maximumBytes 字节。
 // 一旦解压输出超过预算立即截停并返回 ErrDecompressedBodyTooLarge，
 // 防御压缩炸弹在内存中完全展开导致 OOM。
@@ -295,7 +305,10 @@ func decompressCodingsWithLimit(codings []string, bodyBytes []byte, maximumBytes
 		targetCoding := codings[reverseIndex]
 		decompressedResult, err := DecompressSingle(targetCoding, currentBytes, maximumBytes)
 		if err != nil {
-			return nil, false, err
+			if errors.Is(err, ErrDecompressedBodyTooLarge) {
+				return nil, false, err
+			}
+			return nil, false, fmt.Errorf("%w (%s): %w", ErrResponseDecode, targetCoding, err)
 		}
 		currentBytes = decompressedResult
 	}
@@ -367,7 +380,11 @@ type decompressReadCloser struct {
 func (wrapper *decompressReadCloser) Read(p []byte) (int, error) {
 	wrapper.readMu.Lock()
 	defer wrapper.readMu.Unlock()
-	return wrapper.reader.Read(p)
+	n, err := wrapper.reader.Read(p)
+	if err != nil && err != io.EOF {
+		return n, fmt.Errorf("%w: %w", ErrResponseDecode, err)
+	}
+	return n, err
 }
 
 func (wrapper *decompressReadCloser) Close() error {
@@ -402,7 +419,7 @@ func WrapStreamReaderIfNeeded(response *http.Response) (io.ReadCloser, bool, err
 		return response.Body, false, nil
 	}
 	if len(codings) != 1 {
-		return response.Body, false, fmt.Errorf("不支持多层堆叠流式编码: %s", strings.Join(codings, ", "))
+		return response.Body, false, fmt.Errorf("%w：不支持多层堆叠流式编码: %s", ErrUnsupportedContentEncoding, strings.Join(codings, ", "))
 	}
 
 	singleCoding := codings[0]
@@ -410,7 +427,7 @@ func WrapStreamReaderIfNeeded(response *http.Response) (io.ReadCloser, bool, err
 	case "gzip", "x-gzip":
 		gzipReader, err := gzip.NewReader(response.Body)
 		if err != nil {
-			return response.Body, false, fmt.Errorf("创建流式 gzip reader 失败: %w", err)
+			return response.Body, false, fmt.Errorf("%w：创建流式 gzip reader 失败: %w", ErrResponseDecode, err)
 		}
 		return &decompressReadCloser{
 			reader:       gzipReader,
@@ -433,7 +450,7 @@ func WrapStreamReaderIfNeeded(response *http.Response) (io.ReadCloser, bool, err
 	case "zstd", "zst":
 		zstdDecoder, err := zstd.NewReader(response.Body, zstd.WithDecoderMaxMemory(minZstdDecoderMemory), zstd.WithDecoderConcurrency(1))
 		if err != nil {
-			return response.Body, false, fmt.Errorf("创建流式 zstd reader 失败: %w", err)
+			return response.Body, false, fmt.Errorf("%w：创建流式 zstd reader 失败: %w", ErrResponseDecode, err)
 		}
 		return &decompressReadCloser{
 			reader:       zstdDecoder,

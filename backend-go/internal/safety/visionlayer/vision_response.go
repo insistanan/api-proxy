@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -25,7 +26,7 @@ func processVisionResponse(provider providers.Provider, response *http.Response,
 	decoded, _, err := codec.DecompressBodyWithLimit(codec.GetContentEncoding(response.Header), body, 64<<20)
 	if err != nil {
 		result.err = fmt.Errorf("解压图片理解响应失败: %w", err)
-		result.errorType = "decode_response"
+		result.errorType = httpclient.BodyErrorType(err, "decode_response")
 		result.endpointFailure = true
 		result.retryable = true
 		return result
@@ -33,17 +34,15 @@ func processVisionResponse(provider providers.Provider, response *http.Response,
 	body = decoded
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices || upstreamreq.IsUpstreamErrorEnvelope(body) {
 		result.err = fmt.Errorf("上游返回错误: %s", truncateErrorBody(body))
-		result.errorType = "upstream"
-		result.endpointFailure = upstreamreq.IsEndpointFailure(response.StatusCode, body)
-		result.retryable = shouldRetryVisionAttempt(response.StatusCode, body)
-		errorKind := upstreamreq.ClassifyResponseError(body)
+		failure := upstreamreq.ClassifyResponseFailure(response.StatusCode, body)
+		result.errorType = failure.Reason
+		result.endpointFailure = failure.EndpointFailure
+		result.retryable = shouldRetryVisionAttempt(response.StatusCode, failure.Kind)
 		switch {
-		case errorKind == upstreamreq.ErrorRequestRejected:
+		case failure.Kind == upstreamreq.ErrorRequestRejected:
 			result.health = visionHealthNeutral
-			result.errorType = "request_rejected"
-		case response.StatusCode == http.StatusTooManyRequests || errorKind == upstreamreq.ErrorRateLimited:
+		case response.StatusCode == http.StatusTooManyRequests || failure.Kind == upstreamreq.ErrorRateLimited:
 			result.health = visionHealthNeutral
-			result.errorType = "rate_limit"
 			result.rateLimited = true
 		}
 		return result
@@ -56,8 +55,8 @@ func processVisionResponse(provider providers.Provider, response *http.Response,
 	})
 	if err != nil {
 		result.err = fmt.Errorf("解析图片理解响应失败: %w", err)
-		result.errorType = "response_processing"
-		result.endpointFailure = true
+		result.errorType = httpclient.BodyErrorType(err, "response_conversion")
+		result.endpointFailure = !upstreamreq.IsResponseRejection(err)
 		return result
 	}
 	if claudeResponse != nil {
@@ -93,15 +92,15 @@ func processVisionResponse(provider providers.Provider, response *http.Response,
 	return result
 }
 
-func shouldRetryVisionAttempt(statusCode int, body []byte) bool {
-	switch upstreamreq.ClassifyResponseError(body) {
+// 调用方已确认是非 2xx 或 2xx 错误信封。重试资格只看原有业务类别和状态码。
+func shouldRetryVisionAttempt(statusCode int, kind upstreamreq.ResponseErrorKind) bool {
+	switch kind {
 	case upstreamreq.ErrorRequestRejected:
 		return false
 	case upstreamreq.ErrorRateLimited:
 		return true
 	}
-	// 2xx 错误对象不应落入成功状态码分支；业务拒绝已在上方排除。
-	if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices && upstreamreq.IsUpstreamErrorEnvelope(body) {
+	if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
 		return true
 	}
 	retryable, _ := upstreamreq.ClassifyUpstreamStatus(statusCode)

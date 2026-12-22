@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 type claudeStreamResetBody struct {
@@ -59,6 +62,41 @@ func TestClaudeStream_MidstreamFailureStopsBeforeTerminal(t *testing.T) {
 			require.Contains(t, failure.Payload, "upstream boom")
 			require.NotContains(t, output.String(), "message_stop")
 			require.NotContains(t, output.String(), "event: error")
+		}
+	}
+}
+
+func TestProviderStream_CapacityRespectsBusinessCode(t *testing.T) {
+	for _, protocol := range []struct {
+		name     string
+		provider Provider
+	}{
+		{"Claude", &ClaudeProvider{}},
+		{"Chat", &OpenAIProvider{}},
+		{"Gemini", &GeminiProvider{}},
+		{"Responses", &MessagesResponsesProvider{}},
+	} {
+		for _, code := range []string{"insufficient_quota", "rate_limit_exceeded"} {
+			t.Run(protocol.name+"/"+code, func(t *testing.T) {
+				detail := fmt.Sprintf(`{"code":%q,"message":"selected model is at capacity"}`, code)
+				payload := `{"type":"error","error":` + detail + `}`
+				if protocol.name == "Responses" {
+					payload = `{"type":"response.failed","response":{"error":` + detail + `}}`
+				}
+				body := io.NopCloser(strings.NewReader("data: " + payload + "\n\n"))
+				events, failures, err := protocol.provider.HandleStreamResponseCtx(t.Context(), body)
+				require.NoError(t, err)
+				for event := range events {
+					require.NotContains(t, event, "message_stop")
+				}
+				failure, ok := IsUpstreamStreamFailed(<-failures)
+				require.True(t, ok)
+				require.Contains(t, failure.Payload, code)
+				var event *codec.StreamEventError
+				require.ErrorAs(t, failure, &event)
+				require.Equal(t, failure.Payload, event.Payload)
+				require.Equal(t, code == "rate_limit_exceeded", failure.Capacity)
+			})
 		}
 	}
 }
@@ -148,6 +186,33 @@ func TestProviderStreamCompletion(t *testing.T) {
 	}
 }
 
+func TestResponsesProvider_OnlyActualFailuresCarryBusinessPayload(t *testing.T) {
+	for _, tc := range []struct {
+		payload string
+		want    error
+	}{
+		{`{"type":"response.incomplete","response":{"incomplete_details":{"reason":"extension"}}}`, codec.ErrResponseConversion},
+		{`{"type":"response.incomplete","response":{}}`, codec.ErrInvalidEvent},
+		{`{"type":"response.incomplete","response":{"incomplete_details":{"reason":42}}}`, codec.ErrInvalidEvent},
+		{`{"type":"response.output_item.done","item":{"type":"extension"}}`, codec.ErrResponseConversion},
+		{`{"type":"response.output_item.done","item":{"type":"function_call","arguments":"[]"}}`, codec.ErrInvalidEvent},
+	} {
+		t.Run(tc.payload, func(t *testing.T) {
+			body := io.NopCloser(strings.NewReader("data: " + tc.payload + "\n\n"))
+			events, failures, err := (&MessagesResponsesProvider{}).HandleStreamResponseCtx(t.Context(), body)
+			require.NoError(t, err)
+			for event := range events {
+				require.NotContains(t, event, "message_stop")
+			}
+			failure := <-failures
+			require.ErrorIs(t, failure, tc.want)
+			require.Equal(t, tc.want == codec.ErrInvalidEvent, errors.Is(failure, codec.ErrInvalidEvent))
+			require.False(t, errors.As(failure, new(*codec.StreamEventError)))
+			require.False(t, types.IsUnsupportedProtocol(failure))
+		})
+	}
+}
+
 func TestConvertedProviderInvalidStream(t *testing.T) {
 	for _, provider := range []Provider{&OpenAIProvider{}, &GeminiProvider{}, &MessagesResponsesProvider{}} {
 		for _, payload := range []string{`{broken`, `null`, `{"error":{"message":"upstream boom"}}`} {
@@ -162,6 +227,13 @@ func TestConvertedProviderInvalidStream(t *testing.T) {
 				streamErrors = append(streamErrors, failure)
 			}
 			require.Len(t, streamErrors, 1)
+			if strings.Contains(payload, "upstream boom") {
+				_, ok := IsUpstreamStreamFailed(streamErrors[0])
+				require.True(t, ok)
+				require.NotErrorIs(t, streamErrors[0], codec.ErrInvalidEvent)
+			} else {
+				require.ErrorIs(t, streamErrors[0], codec.ErrInvalidEvent)
+			}
 			require.NotContains(t, output.String(), `"type":"message_stop"`)
 		}
 	}

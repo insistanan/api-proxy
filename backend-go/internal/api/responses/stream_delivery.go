@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"strings"
 	"time"
 
 	"insistanan/api-proxy/internal/api/common"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -42,7 +42,7 @@ func (r *responsesStreamRun) writeEvent(event string, terminal bool) bool {
 	if err := common.WriteStreamString(r.in.GinCtx.Writer, r.flusher, event); err != nil {
 		r.clientGone = true
 		r.streamWriteErr = err
-		if !isClientDisconnectError(err) {
+		if !httpclient.IsClientDisconnect(err) {
 			log.Printf("[Responses-Stream] 警告: 流式响应传输错误: %v", err)
 		}
 		return false
@@ -122,25 +122,26 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 	toolCallCompletedCancellation := r.toolCallDelivered && errors.Is(contextErr, context.Canceled)
 	// 已成功写出终止事件后，客户端关闭 SSE 属于正常收尾；仍未交付的
 	// 流以及写出失败继续按取消或传输错误处理，不能仅凭 HTTP 200 判成功。
-	if contextErr != nil && !r.streamCompleted && !toolCallCompletedCancellation {
-		return nil, contextErr
-	}
 	if r.streamWriteErr != nil && !toolCallCompletedCancellation {
 		return nil, r.streamWriteErr
+	}
+	if contextErr != nil && !r.streamCompleted && !toolCallCompletedCancellation {
+		return nil, contextErr
 	}
 	if toolCallCompletedCancellation && r.envCfg.ShouldLog("info") {
 		log.Printf("[Responses-Stream] 工具调用已完整交付，客户端结束当前流，按成功回合记录")
 	}
 
-	// 流正常结束但没有内容时才按瞬时空响应重试；不要覆盖转换或读取错误。
-	if r.buffering && !r.in.GinCtx.Writer.Written() && (r.streamReadErr == nil || errors.Is(r.streamReadErr, io.EOF)) {
-		log.Printf("[Responses-Stream] 流结束仍无内容，判定为空响应 (buffered=%d)", len(r.bufferedEvents))
-		return nil, proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
-	}
 	if !r.streamCompleted && !toolCallCompletedCancellation {
-		if err := codec.CheckStreamCompletion(r.in.GinCtx.Request.Context(), r.streamCompleted, r.streamReadErr); err != nil {
-			return nil, err
+		err := codec.CheckStreamCompletion(r.in.GinCtx.Request.Context(), false, r.streamReadErr)
+		// 缓冲期空流和缺终态沿用同一重试预算；明确终态无输出由 processEvents 处理。
+		if r.buffering && !r.in.GinCtx.Writer.Written() && errors.Is(err, codec.ErrStreamIncomplete) {
+			if !r.sawUpstreamData {
+				err = ErrEmptyStreamResponse
+			}
+			return nil, proxycore.NewRetrySameCandidateError(err)
 		}
+		return nil, err
 	}
 	remaining, err := pipeline.DrainAttachedStreamRestoration(common.ProxyContext(r.in.GinCtx))
 	if err != nil {
@@ -170,7 +171,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 }
 
 func (r *responsesStreamRun) logCompletion() {
-	if !r.envCfg.Current().EnableResponseLogs {
+	if !r.enableResponseLogs {
 		return
 	}
 	log.Printf("[Responses-Stream] Responses 流式响应完成: %dms", time.Since(r.in.StartTime).Milliseconds())
@@ -207,10 +208,4 @@ func (r *responsesStreamRun) recordStreamLog(content, label string, truncated bo
 			logger.AttemptIDFromContext(r.in.GinCtx.Request.Context()), label, len(content))
 	}
 	logger.RecordStreamSynth(r.in.GinCtx.Request.Context(), "Responses", content, truncated)
-}
-
-// isClientDisconnectError 判断是否为客户端断开连接错误
-func isClientDisconnectError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "broken pipe") || strings.Contains(msg, "connection reset")
 }

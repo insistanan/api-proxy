@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
@@ -82,7 +83,7 @@ func (s *responsesToClaudeStreamState) emitToolUse(root, item gjson.Result, key 
 	call.SetArguments(root.Get("arguments").String())
 	input, err := contract.Arguments(call.Arguments.String(), call.CallID)
 	if err != nil {
-		s.failed, s.failedMessage = true, err.Error()
+		s.failValidation(err)
 		return nil
 	}
 	s.stopReason = "tool_use"

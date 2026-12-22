@@ -13,7 +13,6 @@ import (
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -61,6 +60,7 @@ func handleStreamSuccess(
 // streamGeminiToGemini Gemini 上游直接透传
 func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, error) {
 	scanner := codec.NewSSEEventReader(c.Request.Context(), resp.Body)
+	defer scanner.Release()
 
 	var totalUsage *types.Usage
 	expectedCandidates := 1
@@ -116,7 +116,7 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 				for _, raw := range candidates {
 					candidate, ok := raw.(map[string]any)
 					if !ok {
-						return totalUsage, fmt.Errorf("Gemini candidate 必须是对象")
+						return totalUsage, fmt.Errorf("%w：Gemini candidate 必须是对象", codec.ErrInvalidEvent)
 					}
 					index, _ := candidate["index"].(float64)
 					if !finishedCandidates[int(index)] {
@@ -135,7 +135,7 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 		}
 		var chunk types.GeminiStreamChunk
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-			return totalUsage, fmt.Errorf("解析 Gemini 流式数据失败: %w", err)
+			return totalUsage, fmt.Errorf("%w：解析 Gemini 流式数据失败: %w", codec.ErrInvalidEvent, err)
 		}
 		if usage := tokenusage.GeminiUsageFromMetadata(chunk.UsageMetadata); usage != nil {
 			totalUsage = usage
@@ -168,13 +168,13 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 func parseUpstreamStreamObject(payload string) (map[string]interface{}, error) {
 	var object map[string]interface{}
 	if err := json.Unmarshal([]byte(payload), &object); err != nil {
-		return nil, fmt.Errorf("解析上游 SSE 数据失败: %w", err)
+		return nil, fmt.Errorf("%w：解析上游 SSE 数据失败: %w", codec.ErrInvalidEvent, err)
 	}
 	if object == nil {
-		return nil, fmt.Errorf("上游 SSE 数据不是 JSON 对象")
+		return nil, fmt.Errorf("%w：上游 SSE 数据不是 JSON 对象", codec.ErrInvalidEvent)
 	}
 	if object["error"] != nil || object["type"] == "error" {
-		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(payload))
+		return nil, codec.FailedEvent("上游流返回错误: ", payload)
 	}
 	return object, nil
 }

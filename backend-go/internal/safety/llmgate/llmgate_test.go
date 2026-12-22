@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
 	"log"
 	"net/http"
@@ -21,9 +20,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/orchestration/urlhealth"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
@@ -43,11 +45,6 @@ func newGateTestEnv(t *testing.T) (*config.ConfigManager, *scheduler.ChannelSche
 		metrics.NewMetricsManager(), metrics.NewMetricsManager(),
 		metrics.NewMetricsManager(), metrics.NewMetricsManager(),
 	}
-	t.Cleanup(func() {
-		for _, manager := range metricsManagers {
-			manager.Stop()
-		}
-	})
 	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{
 		scheduler.ChannelKindMessages:   metricsManagers[0],
 		scheduler.ChannelKindResponses:  metricsManagers[1],
@@ -56,7 +53,8 @@ func newGateTestEnv(t *testing.T) (*config.ConfigManager, *scheduler.ChannelSche
 		scheduler.ChannelKindImages:     metricsManagers[4],
 		scheduler.ChannelKindEmbeddings: metricsManagers[5],
 		scheduler.ChannelKindDecisions:  metricsManagers[6],
-	}, nil, nil)
+	}, nil, urlhealth.NewURLManager(time.Minute, 1))
+	t.Cleanup(channelScheduler.Stop)
 	return cfgManager, channelScheduler
 }
 
@@ -438,6 +436,9 @@ func TestCallClaudeUpstream(t *testing.T) {
 	require.NoError(t, json.Unmarshal(payloads[0], &recorded))
 	require.False(t, recorded.ParentRequestID != "request-1" || recorded.ConversationID != "conversation-1" || recorded.APIType != "cmd_gate" || !recorded.Success, "复核日志应关联原请求与原会话: %+v", recorded)
 	require.False(t, recorded.InputTokens != 10 || recorded.InputTotalTokens != 10, "请求日志应写入归一输入口径: %+v", recorded)
+	require.NotNil(t, recorded.UpstreamSent)
+	require.True(t, *recorded.UpstreamSent)
+	require.Equal(t, http.StatusOK, recorded.UpstreamStatusCode)
 	// 渠道日志与请求日志共用 tokenusage.AttemptNumbers，界面展示的也是同一份总量。
 	channelLogs := sch.GetChannelLogStore(scheduler.ChannelKindMessages).Get(0)
 	require.False(t, len(channelLogs) != 1 || channelLogs[0].InputTokens != 10 || channelLogs[0].InputTotalTokens != 10, "渠道日志应写入归一输入口径: %+v", channelLogs)
@@ -481,6 +482,81 @@ func TestCallClaudeUpstream(t *testing.T) {
 	require.False(t, err != nil || len(payloads) != 1, "关闭正文日志不应丢失请求元数据: %d err=%v", len(payloads), err)
 }
 
+func TestCall_HTTPRejectionSeparatesKeyRetryFromModelFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, reason                string
+		status                            int
+		retryKey, retryModel, unavailable bool
+	}{
+		{"审核错误码否决两种重试", `{"error":{"code":"content_policy_violation"}}`, "content_policy", 500, false, false, false},
+		{"仅类型拒绝不扩大换 Key 否决", `{"error":{"type":"invalid_request_error"}}`, "invalid_request_error", 500, true, false, false},
+		{"模型不存在允许换模型", `{"error":{"code":"model_not_found","param":"model"}}`, "model_unavailable", 404, false, true, true},
+		{"普通 404 不推断模型不存在", `{"error":{"message":"not found"}}`, "upstream_not_found", 404, false, false, false},
+		{"凭据错误允许换模型", `{"error":{"code":"invalid_api_key"}}`, "auth", 400, false, true, false},
+		{"嵌套拒绝仅参与观测", `{"response":{"error":{"error":{"code":"content_filter"}}}}`, "content_policy", 502, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			cfg, sch := newGateTestEnv(t)
+			channel, err := cfg.AddChannel("messages", config.UpstreamConfig{
+				UpstreamIdentity:     config.UpstreamIdentity{Name: "test", BaseURL: server.URL, APIKeys: []string{"test-key"}, ServiceType: "claude"},
+				UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "test-model"},
+			})
+			require.NoError(t, err)
+			caller := Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfg, ChannelScheduler: sch}
+			_, err = caller.Call(t.Context(), channel.ID, Prompt{Messages: []PromptMessage{{Role: "user", Content: "ping"}}})
+			var attempt *gateAttemptError
+			require.ErrorAs(t, err, &attempt)
+			require.Equal(t, tc.status, attempt.StatusCode)
+			require.Equal(t, tc.retryKey, isRetryable(err))
+			require.Equal(t, tc.retryModel, canRetryGlobal(err))
+			require.Equal(t, tc.unavailable, IsModelUnavailable(err))
+			logs := sch.GetChannelLogStore(scheduler.ChannelKindMessages).Get(channel.Index)
+			require.Len(t, logs, 1)
+			require.Equal(t, tc.reason, logs[0].ErrorType)
+		})
+	}
+}
+
+func TestCall_DistinguishesRejectionFromBrokenStream(t *testing.T) {
+	const quota = `{"type":"error","error":{"code":"insufficient_quota"}}`
+	for _, tc := range []struct {
+		name, contentType, body, reason string
+		endpointFailure                 bool
+	}{
+		{"错误信封", "application/json", quota, "quota", false},
+		{"流内拒绝", "text/event-stream", "data: " + quota + "\n\n", "quota", false},
+		{"缺少终态", "text/event-stream", "data: {\"type\":\"message_start\",\"message\":{}}\n\n", "stream_incomplete", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			cfg, sch := newGateTestEnv(t)
+			_, err := cfg.AddChannel("messages", config.UpstreamConfig{
+				UpstreamIdentity:     config.UpstreamIdentity{ID: "gate", Name: "test", BaseURL: server.URL, APIKeys: []string{"test-key"}, ServiceType: "claude"},
+				UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "test-model"},
+			})
+			require.NoError(t, err)
+			caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfg, ChannelScheduler: sch}
+			_, err = caller.Call(t.Context(), "gate", Prompt{Messages: []PromptMessage{{Role: "user", Content: "ping"}}})
+			require.Error(t, err)
+			attempts := sch.GetChannelLogStore(scheduler.ChannelKindMessages).Get(0)
+			require.Len(t, attempts, 1)
+			require.Equal(t, tc.reason, attempts[0].ErrorType)
+			require.Equal(t, http.StatusOK, attempts[0].StatusCode)
+			urls := sch.GetSortedURLsForChannel(scheduler.ChannelKindMessages, 0, []string{server.URL, "https://backup.example"})
+			require.Equal(t, tc.endpointFailure, urls[0].URL != server.URL)
+		})
+	}
+}
+
 // TestCallTimeout 锁定整体超时生效：超时必须作为错误返回，由闸门按失败即拦截处理。
 func TestCallTimeout(t *testing.T) {
 	release := make(chan struct{})
@@ -503,6 +579,10 @@ func TestCallTimeout(t *testing.T) {
 	if _, err := caller.Call(context.Background(), "", Prompt{Messages: []PromptMessage{{Role: "user", Content: "ping"}}}); err == nil {
 		t.Fatal("上游超时应返回错误")
 	}
+	attempts := sch.GetChannelLogStore(scheduler.ChannelKindMessages).Get(0)
+	require.Len(t, attempts, 1)
+	require.Equal(t, "failed", attempts[0].Status)
+	require.Equal(t, "request_timeout", attempts[0].ErrorType)
 }
 
 // TestPickChannelAutoScansNamedPools 锁定：空模型的自动选渠必须扫描命名分组内的渠道，

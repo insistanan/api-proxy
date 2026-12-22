@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cacheHitRate } from '@/shared/utils/tokens'
+import { cacheHitRate, resolveInputTotalTokens } from '@/shared/utils/tokens'
 
 describe('cacheHitRate', () => {
   it('总量式上报：input 已含缓存读取，分母取 input', () => {
@@ -29,5 +29,18 @@ describe('cacheHitRate', () => {
     expect(cacheHitRate(400, 600, 0, 1000)).toBe(60)
     // inputTotal=0 表示无输入，不能再回落到按原始字段估算。
     expect(cacheHitRate(10, 500, 0, 0)).toBeUndefined()
+  })
+})
+
+describe('resolveInputTotalTokens', () => {
+  it('优先返回归一后的输入总量（兼容 inputTotalTokens 与 totalInputTokens），显式 0 不回退', () => {
+    expect(resolveInputTotalTokens({ inputTotalTokens: 1200, inputTokens: 100, cacheReadTokens: 500 })).toBe(1200)
+    expect(resolveInputTotalTokens({ totalInputTokens: 900, inputTokens: 100, cacheReadTokens: 500 })).toBe(900)
+    expect(resolveInputTotalTokens({ inputTotalTokens: 0, inputTokens: 100, cacheReadTokens: 500 })).toBe(0)
+  })
+
+  it('缺少归一总量时按缓存明细估算，三项皆缺返回 undefined', () => {
+    expect(resolveInputTotalTokens({ inputTokens: 400, cacheReadTokens: 600 })).toBe(1000)
+    expect(resolveInputTotalTokens({})).toBeUndefined()
   })
 })

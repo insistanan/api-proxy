@@ -2,167 +2,86 @@ package proxycore
 
 import (
 	"encoding/json"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"log"
 	"strings"
+
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
 
 // ShouldRetryWithNextKey 判断是否应该使用下一个密钥重试
 // 返回: (shouldFailover bool, isQuotaRelated bool)
 //
-// apiType 用于五协议日志标签；Fuzzy 放宽状态码分类，但仍排除请求尺寸和不可重试错误。
-//
-// HTTP 状态码分类策略（非 fuzzy 模式）：
-//   - 4xx 客户端错误：部分应触发 failover（密钥/配额问题）
-//   - 5xx 服务端错误：应触发 failover（上游临时故障）
-//   - 2xx/3xx：不应触发 failover（成功或重定向）
-//
-// isQuotaRelated 标记用于调度器优先级调整：
-//   - true: 额度/配额相关，降低密钥优先级
-//   - false: 临时错误，不影响优先级
-func ShouldRetryWithNextKey(statusCode int, bodyBytes []byte, fuzzyMode bool, apiType string) (bool, bool) {
-	log.Printf("[%s-Failover-Entry] ShouldRetryWithNextKey 入口: statusCode=%d, bodyLen=%d, fuzzyMode=%v",
-		apiType, statusCode, len(bodyBytes), fuzzyMode)
+// 保留协议参数以兼容调用方。分类不记录上游正文，最终决策由请求处理层记录。
+func ShouldRetryWithNextKey(statusCode int, bodyBytes []byte, fuzzyMode bool, _ string) (bool, bool) {
 	if fuzzyMode {
-		return shouldRetryWithNextKeyFuzzy(statusCode, bodyBytes, apiType)
+		return shouldRetryWithNextKeyFuzzy(statusCode, bodyBytes)
 	}
-	return shouldRetryWithNextKeyNormal(statusCode, bodyBytes, apiType)
+	return shouldRetryWithNextKeyNormal(statusCode, bodyBytes)
 }
 
-// shouldRetryWithNextKeyFuzzy 排除请求尺寸和不可重试错误后，对其余非 2xx 响应允许 failover。
-// 配额关键词与 402/429 状态共同决定是否降级 Key。
-func shouldRetryWithNextKeyFuzzy(statusCode int, bodyBytes []byte, apiType string) (bool, bool) {
-	log.Printf("[%s-Failover-Fuzzy] 进入 Fuzzy 模式处理: statusCode=%d, bodyLen=%d", apiType, statusCode, len(bodyBytes))
+// Fuzzy 模式排除请求尺寸和不可重试错误后，对其余非 2xx 响应允许 failover。
+func shouldRetryWithNextKeyFuzzy(statusCode int, bodyBytes []byte) (bool, bool) {
 	if statusCode >= 200 && statusCode < 300 {
 		return false, false
 	}
-
-	// 请求尺寸类 4xx：请求体/URI 过大，换 Key 或换渠道不会改变请求体大小，
-	// failover 纯属浪费并把无辜 Key 标记失败。直接返回，让客户端收到原始错误。
-	// 411=Length Required, 413=Payload Too Large, 414=URI Too Long, 431=Request Headers Too Large
 	if statusCode == 411 || statusCode == 413 || statusCode == 414 || statusCode == 431 {
-		log.Printf("[%s-Failover-Fuzzy] 状态码 %d 为请求尺寸类错误，不进行 failover", apiType, statusCode)
 		return false, false
 	}
-
-	// 1. 检查是否为不可重试错误（内容审核等），无论是 500 还是其他状态码，这类错误都不应重试
-	if len(bodyBytes) > 0 {
-		if upstreamreq.IsNonRetryableUpstreamErrorBody(bodyBytes) {
-			log.Printf("[%s-Failover-Fuzzy] 检测到不可重试错误，不进行 failover", apiType)
-			return false, false
-		}
+	if len(bodyBytes) > 0 && upstreamreq.IsNonRetryableUpstreamErrorBody(bodyBytes) {
+		return false, false
 	}
-
-	// 2. 优先检查消息体是否包含配额相关关键词，或者状态码直接为配额相关
-	// 这样 500 + "Quota exceeded" 或者是 403 + "预扣费额度" 消息 → isQuotaRelated=true
 	if statusCode == 402 || statusCode == 429 {
-		log.Printf("[%s-Failover-Fuzzy] 状态码 %d 直接标记为配额相关", apiType, statusCode)
 		return true, true
 	}
 	if len(bodyBytes) > 0 {
-		_, msgQuota := classifyByErrorMessage(bodyBytes, apiType)
-		if msgQuota {
-			log.Printf("[%s-Failover-Fuzzy] 消息体包含配额相关关键词，标记为配额相关", apiType)
-			return true, true
-		}
+		_, quota := classifyByErrorMessage(bodyBytes)
+		return true, quota
 	}
-
-	// 3. 服务端错误，进行 failover (非配额相关)
-	if statusCode >= 500 {
-		log.Printf("[%s-Failover-Fuzzy] 状态码 %d 为上游服务端错误，进行 failover", apiType, statusCode)
-		return true, false
-	}
-
-	// 4. Fuzzy 模式下，其他所有非 2xx 状态码都进行 failover (非配额相关)
-	log.Printf("[%s-Failover-Fuzzy] Fuzzy 模式结果: shouldFailover=true, isQuotaRelated=false", apiType)
 	return true, false
 }
 
-// shouldRetryWithNextKeyNormal 非 fuzzy 模式下的精确错误分类
-func shouldRetryWithNextKeyNormal(statusCode int, bodyBytes []byte, apiType string) (bool, bool) {
-	// 先检查是否为不可重试错误（内容审核等），这类错误无论状态码如何都不应重试
+func shouldRetryWithNextKeyNormal(statusCode int, bodyBytes []byte) (bool, bool) {
 	if len(bodyBytes) > 0 && upstreamreq.IsNonRetryableUpstreamErrorBody(bodyBytes) {
-		log.Printf("[%s-Failover-Debug] 检测到不可重试错误，不进行 failover", apiType)
 		return false, false
 	}
-
-	shouldFailover, isQuotaRelated := upstreamreq.ClassifyUpstreamStatus(statusCode)
-
-	log.Printf("[%s-Failover-Debug] shouldRetryWithNextKeyNormal: statusCode=%d, bodyLen=%d, shouldFailover=%v, isQuotaRelated=%v",
-		apiType, statusCode, len(bodyBytes), shouldFailover, isQuotaRelated)
-
-	if shouldFailover {
-		// 如果状态码已标记为 quota 相关，直接返回
-		if isQuotaRelated {
-			return true, true
-		}
-		// 否则，仍检查消息体是否包含 quota 相关关键词
-		// 这样 403 + "预扣费额度" 消息 → isQuotaRelated=true
-		log.Printf("[%s-Failover-Debug] 调用 classifyByErrorMessage, bodyLen=%d", apiType, len(bodyBytes))
-		_, msgQuota := classifyByErrorMessage(bodyBytes, apiType)
-		log.Printf("[%s-Failover-Debug] classifyByErrorMessage 返回: msgQuota=%v", apiType, msgQuota)
-		if msgQuota {
-			return true, true
-		}
-		return true, false
+	failover, quota := upstreamreq.ClassifyUpstreamStatus(statusCode)
+	if failover && quota {
+		return true, true
 	}
-
-	// statusCode 不触发 failover 时，完全依赖消息体判断
-	return classifyByErrorMessage(bodyBytes, apiType)
+	// 即使状态码已触发切换，正文仍可能表明需要降低 Key 优先级。
+	msgFailover, msgQuota := classifyByErrorMessage(bodyBytes)
+	return failover || msgFailover, msgQuota
 }
 
-func classifyByErrorMessage(bodyBytes []byte, apiType string) (bool, bool) {
+func classifyByErrorMessage(bodyBytes []byte) (bool, bool) {
 	var errResp map[string]interface{}
 	if err := json.Unmarshal(bodyBytes, &errResp); err != nil {
-		log.Printf("[%s-Failover-Debug] JSON解析失败: %v, body长度=%d", apiType, err, len(bodyBytes))
 		return false, false
 	}
-
 	errObj, ok := errResp["error"].(map[string]interface{})
 	if !ok {
-		log.Printf("[%s-Failover-Debug] 未找到error对象, keys=%v", apiType, getMapKeys(errResp))
+		return false, false
+	}
+	if code, ok := errObj["code"].(string); ok && upstreamreq.IsNonRetryableUpstreamErrorCode(code) {
 		return false, false
 	}
 
-	// 检查 error.code 字段，某些错误码不应重试（内容审核、无效请求等）
-	if errCode, ok := errObj["code"].(string); ok {
-		if upstreamreq.IsNonRetryableUpstreamErrorCode(errCode) {
-			log.Printf("[%s-Failover-Debug] 检测到不可重试错误码: %s", apiType, errCode)
-			return false, false
-		}
-	}
-
-	// 尝试多个可能的消息字段: message, upstream_error, detail
-	messageFields := []string{"message", "upstream_error", "detail"}
-	for _, field := range messageFields {
+	for _, field := range []string{"message", "upstream_error", "detail"} {
 		if msg, ok := errObj[field].(string); ok {
-			log.Printf("[%s-Failover-Debug] 提取到消息 (字段: %s): %s", apiType, field, truncateLogMessage(msg, 500))
 			if failover, quota := classifyMessage(msg); failover {
-				log.Printf("[%s-Failover-Debug] 消息分类结果: failover=%v, quota=%v", apiType, failover, quota)
 				return true, quota
 			}
 		}
 	}
-
-	// 如果 upstream_error 是嵌套对象，尝试提取其中的消息
 	if upstreamErr, ok := errObj["upstream_error"].(map[string]interface{}); ok {
 		if msg, ok := upstreamErr["message"].(string); ok {
-			log.Printf("[%s-Failover-Debug] 提取到嵌套 upstream_error.message: %s", apiType, truncateLogMessage(msg, 500))
 			if failover, quota := classifyMessage(msg); failover {
-				log.Printf("[%s-Failover-Debug] 消息分类结果: failover=%v, quota=%v", apiType, failover, quota)
 				return true, quota
 			}
 		}
 	}
-
-	// 检查 type 字段
 	if errType, ok := errObj["type"].(string); ok {
-		if failover, quota := classifyErrorType(errType); failover {
-			return true, quota
-		}
+		return classifyErrorType(errType)
 	}
-
-	log.Printf("[%s-Failover-Debug] 未匹配任何关键词, errObj keys=%v", apiType, getMapKeys(errObj))
 	return false, false
 }
 
@@ -212,12 +131,4 @@ func containsKeyword(text string, keywords ...string) bool {
 		}
 	}
 	return false
-}
-
-func getMapKeys(m map[string]interface{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	return keys
 }

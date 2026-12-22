@@ -145,8 +145,8 @@ func TestReadUpstreamErrorBodyLimitsAndCloses(t *testing.T) {
 			resp := &http.Response{Header: make(http.Header), Body: reader}
 			resp.Header.Set("Content-Encoding", test.encoding)
 			got, err := readUpstreamErrorBody(resp)
-			if (err != nil) != test.wantErr || len(got) != test.wantLen {
-				t.Fatalf("读取结果长度=%d, err=%v，预期长度=%d, 错误=%v", len(got), err, test.wantLen, test.wantErr)
+			if (err != nil) != test.wantErr || len(got.body) != test.wantLen {
+				t.Fatalf("读取结果长度=%d, err=%v，预期长度=%d, 错误=%v", len(got.body), err, test.wantLen, test.wantErr)
 			}
 			require.False(t, test.tooLarge && !errors.Is(err, codec.ErrDecompressedBodyTooLarge), "解压超限错误未保留: %v", err)
 			require.Falsef(t, !reader.closed || reader.readBytes > maxEnvelopeSniffBytes+1, "未关闭或继续排空超限正文: closed=%v, readBytes=%d", reader.closed, reader.readBytes)

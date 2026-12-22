@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 func TestStreamMode_RoundTripPreservesNativeResponse(t *testing.T) {
@@ -67,6 +69,29 @@ func TestStreamMode_RejectsMissingTerminalAndErrors(t *testing.T) {
 	cancel()
 	_, err = ResponseSSEToJSON(ctx, "openai", strings.NewReader(""), 1024)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestStreamMode_SeparatesMissingFinishFromUnsupportedReason(t *testing.T) {
+	for _, tc := range []struct {
+		stop         string
+		json, stream error
+	}{
+		{`null`, codec.ErrInvalidResponse, codec.ErrInvalidEvent},
+		{`"pause_turn"`, codec.ErrResponseConversion, codec.ErrResponseConversion},
+	} {
+		t.Run(tc.stop, func(t *testing.T) {
+			body := `{"content":[],"stop_reason":` + tc.stop + `}`
+			_, err := ResponseJSONToSSE("claude", []byte(body))
+			require.ErrorIs(t, err, tc.json)
+			wire := `data: {"type":"message_start","message":` + body + "}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+			_, streamErr := ResponseSSEToJSON(t.Context(), "claude", strings.NewReader(wire), 1024)
+			require.ErrorIs(t, streamErr, tc.stream)
+			if tc.json == codec.ErrResponseConversion {
+				require.NotErrorIs(t, err, codec.ErrInvalidResponse)
+				require.NotErrorIs(t, streamErr, codec.ErrInvalidEvent)
+			}
+		})
+	}
 }
 
 func TestStreamMode_RequestOptions(t *testing.T) {

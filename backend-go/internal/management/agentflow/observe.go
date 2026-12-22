@@ -52,9 +52,6 @@ func (s *Store) acceptObservation(ctx context.Context, op operation, result Obse
 			}
 			session.ObservedModel, session.ObservedThinkingLevel = result.Model, result.ThinkingLevel
 			t.ObserveAt, t.Reason = 0, "已核对原生配置，输入未投递"
-			if session.Model != "" && (session.Model != result.Model || session.ThinkingLevel != result.ThinkingLevel) {
-				t.Reason = "原生配置与上次投递不一致，请明确选择模型和思考等级"
-			}
 			return true, u.record(ctx, tx, t)
 		}
 		if phase != TurnQueued && phase != TurnDelivered && phase != TurnUnknown {
@@ -84,15 +81,7 @@ func (s *Store) acceptObservation(ctx context.Context, op operation, result Obse
 		}
 		configChanged := (result.Model != "" && result.Model != session.ObservedModel) ||
 			(result.ThinkingLevel != "" && result.ThinkingLevel != session.ObservedThinkingLevel)
-		if step.RequiresConfig || (result.Model != "" && result.Model != t.Model) || (result.ThinkingLevel != "" && result.ThinkingLevel != t.ThinkingLevel) {
-			step.RequiresConfig = true
-			t.Reason = "原生模型或等级与本次授权不符，请核对客户端"
-			if t.Ended {
-				t.EndOutcome = OutcomeSuperseded
-			} else {
-				t.Phase = TurnUnknown
-			}
-		}
+		// 起始配置保留在轮次中；用户执行中换模只更新观察值，不撤销交付或结束证据。
 		if !configChanged && t.Phase == phase && delivered == t.Delivered && reason == t.Reason {
 			return false, saveTurnTx(ctx, tx, t)
 		}

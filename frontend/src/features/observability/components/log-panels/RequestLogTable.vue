@@ -94,7 +94,7 @@
               @click="emit('failure', log)"
             >
               <span class="error-summary__heading">
-                <span>{{ formatErrorType(log.errorType) }}</span>
+                <span :title="log.errorType">{{ errorLabel(log.errorType) || '未记录错误类型' }}</span>
                 <UiIcon size="16" aria-hidden="true">mdi-chevron-right</UiIcon>
               </span>
               <span v-if="log.errorMessage" class="error-summary__message">{{ log.errorMessage }}</span>
@@ -145,10 +145,11 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import ResponseModelLine from '@/features/observability/components/log-panels/ResponseModelLine.vue'
 import { modelSummary } from '@/features/observability/utils/responseModel'
-import { logProtocol } from '@/features/observability/utils/logFilters'
+import { logProtocol, logStatusLabel } from '@/features/observability/utils/logFilters'
+import { errorLabel } from '@/shared/utils/requestErrors'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { formatDuration, formatNumber, formatTokenCount } from '@/shared/utils/format'
-import { cacheHitRate, totalInputTokens } from '@/shared/utils/tokens'
+import { cacheHitRate, resolveInputTotalTokens } from '@/shared/utils/tokens'
 import type { RequestLogEntry } from '@/types/logs'
 
 defineProps<{ requestLogs: RequestLogEntry[]; loading: boolean; totalLogs: number; totalPages: number }>()
@@ -177,25 +178,20 @@ const entryColor = (value?: string) => logProtocol(value)?.color || 'secondary'
 
 const statusColor = (status: string) => {
   if (status === 'completed') return 'success'
-  if (status === 'cancelled') return 'warning'
+  if (status === 'cancelled' || status === 'interrupted' || status === 'unknown') return 'warning'
   return 'error'
 }
 
 const formatStatus = (log: RequestLogEntry) => {
-  if (log.status === 'cancelled') return '客户端中止'
-  const label = log.status === 'completed' ? '成功' : '失败'
+  if (log.status === 'cancelled' || log.status === 'blocked') return logStatusLabel(log.status)
+  const label = log.status === 'completed' ? '成功' : logStatusLabel(log.status)
   return log.statusCode ? `${label} ${log.statusCode}` : label
 }
 
 const formatStatusMeta = (log: RequestLogEntry) => {
-  const parts = [
-    log.statusCode && log.status === 'cancelled' ? `上游 ${log.statusCode}` : '',
-    log.stream ? 'stream' : 'normal'
-  ]
-  return parts.filter(Boolean).join(' · ')
+  const upstream = log.upstreamStatusCode && !log.success ? `上游 ${log.upstreamStatusCode}` : ''
+  return [upstream, log.stream ? '流式' : '非流式'].filter(Boolean).join(' · ')
 }
-
-const formatErrorType = (value?: string) => (value === 'client_cancelled' ? '客户端已中止' : value || 'error')
 
 const formatPair = (left?: number, right?: number) => {
   if (typeof left !== 'number' && typeof right !== 'number') return '--'
@@ -211,13 +207,7 @@ const formatPairPercent = (left?: number, right?: number, leftLabel = 'L', right
   return `${leftLabel} ${leftPercent}% / ${rightLabel} ${rightPercent}%`
 }
 const formatTPM = (value?: number) => (value && value > 0 ? value.toFixed(1) : '--')
-const logInputTotalTokens = (log: RequestLogEntry): number | undefined => {
-  if (log.inputTotalTokens !== undefined) return log.inputTotalTokens
-  if (log.inputTokens === undefined && log.cacheReadTokens === undefined && log.cacheCreationTokens === undefined)
-    return undefined
-  // 旧记录只能逐条按缓存明细估算，显示值与命中率必须共用同一个分母。
-  return totalInputTokens(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens)
-}
+const logInputTotalTokens = (log: RequestLogEntry): number | undefined => resolveInputTotalTokens(log)
 const formatCacheHitRate = (log: RequestLogEntry) => {
   const rate = cacheHitRate(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens, logInputTotalTokens(log))
   return rate === undefined ? '--' : `${rate.toFixed(1)}%`

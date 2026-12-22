@@ -153,6 +153,11 @@ func compileNativePlan(source nativeInput, title, turnID string, proposal *nativ
 			return nil, err
 		}
 	}
+	for i, task := range plan.Tasks {
+		if (i == 0 && task.Session != plan.Origin) || (i > 0 && len(task.Needs) == 0) {
+			return nil, fmt.Errorf("%w: 原生计划须由当前轮次唯一发起", ErrInvalid)
+		}
+	}
 	exec, err := newExecution(plan, true)
 	if err != nil {
 		return nil, err

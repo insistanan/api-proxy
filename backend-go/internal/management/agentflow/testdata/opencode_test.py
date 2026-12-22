@@ -1,4 +1,4 @@
-"""Skill 4.0 本机协议用例。模拟网关传输，文件只写临时目录。"""
+"""本机协议用例。模拟网关传输，文件只写临时目录。"""
 import contextlib
 import importlib.util
 import io
@@ -70,9 +70,19 @@ class OpenCodeTest(unittest.TestCase):
         payload = flow.encode({'text': '本机请求'})
         self.assertEqual(flow.exchange(wire, payload), reply)
         self.assertEqual(wire.sent, struct.pack('>I', len(payload)) + payload)
-        for response in (b'', struct.pack('>I', 2) + b'{', struct.pack('>I', 65537), bytes(4)):
+        for response in (b'', struct.pack('>I', 2) + b'{', struct.pack('>I', flow.LIMIT + 1), bytes(4)):
             with self.subTest(response=response), self.assertRaises((ValueError, EOFError)):
                 flow.exchange(FragmentedChannel(response), payload)
+
+    def test_frame_accepts_large_context_within_protocol_limit(self):
+        reply = {'receipt': {'context': {'tasks': [
+            {'id': f'task-{i}', 'needs': ['dependency-' + 'x' * 56] * 6} for i in range(200)
+        ]}}}
+        raw = flow.encode(reply)
+        self.assertGreater(len(raw), 65536)
+        self.assertLess(len(raw), flow.LIMIT)
+        wire = FragmentedChannel(struct.pack('>I', len(raw)) + raw)
+        self.assertEqual(flow.exchange(wire, b'{}'), reply)
 
     def test_connect_and_read_only_lookup_keep_request(self):
         request_id = 'abcd' * 8
@@ -90,6 +100,81 @@ class OpenCodeTest(unittest.TestCase):
             self.assertEqual(data['request'], {'version': 1, 'action': 'connect', 'lookup': lookup,
                                                'body': {'id': request_id, 'title': '核对计划'}})
         self.assertEqual(self.endpoint.call_count, 2)
+
+    def test_input_file_preserves_unicode_for_connect_and_feedback(self):
+        request_id = 'abcd' * 8
+        plan = {'version': 1, 'sessions': ['review'], 'tasks': [
+            {'id': 'prepare', 'session': 'origin', 'input': '确定只读范围，不写文档', 'needs': []},
+            {'id': 'audit', 'session': 'review', 'model': 'local-m/deepseek',
+             'input': '分析代码质量，列出 3—5 项问题，再交回原会话评分。🔎', 'needs': ['prepare']},
+        ]}
+        connect = {'id': request_id, 'title': '项目代码质量分析与评分', 'plan': plan}
+        feedback = dict(self.body, text='交付：后端与管理台只读分析完成，不改代码。🔎')
+        decision = {key: value for key, value in self.body.items() if key != 'text'}
+        decision['decision'] = {'question': '选择评审范围？', 'options': [
+            {'id': 'all', 'label': '完整项目', 'reason': '分析后交回原会话'},
+        ]}
+        path = self.root / '中文请求.json'
+        for action, body in [('connect', connect), ('progress', feedback), ('decision', decision),
+                             ('finish', feedback), ('fail', feedback)]:
+            for bom in (b'', b'\xef\xbb\xbf'):
+                with self.subTest(action=action, bom=bom):
+                    path.write_bytes(bom + flow.encode(body))
+                    if action == 'connect':
+                        receipt = {'version': 1, 'status': 'registered', 'requestId': request_id,
+                                   'runId': 'skill-' + request_id, 'turn': 'turn_sample'}
+                    else:
+                        receipt = {key: body[key] for key in ('runId', 'turn', 'eventId')}
+                        receipt.update(version=1, status='accepted')
+                    self.endpoint.return_value = {'receipt': receipt}
+                    for lookup in (False, True):
+                        args = [action, '--input-file', str(path)]
+                        if lookup:
+                            args.append('--lookup')
+                        # 即使 stdin 已损坏，文件路径模式也不能读取或回退到 stdin。
+                        self.assertEqual(self.invoke(args, b'???'), (0, receipt))
+                        sent = json.loads(self.endpoint.call_args.args[0])
+                        self.assertEqual(sent['request']['body'], body)
+                        self.assertEqual(sent['request']['lookup'], lookup)
+                    self.assertEqual(path.read_bytes(), bom + flow.encode(body))
+
+    def test_context_and_append_keep_run_revision_and_request_id(self):
+        request_id = 'abcd' * 8
+        context = {'version': 1, 'status': 'context', 'runId': 'run_sample',
+                   'context': {'planRevision': 3, 'session': 'origin', 'tasks': []}}
+        self.endpoint.return_value = {'receipt': context}
+        self.assertEqual(self.invoke(['context'], {}), (0, context))
+        sent = json.loads(self.endpoint.call_args.args[0])['request']
+        self.assertEqual(sent['body'], {})
+        body = {'runId': 'run_sample', 'planRevision': 3,
+                'tasks': [{'id': 'extra', 'session': 'origin', 'input': '增加复核', 'needs': ['build']}],
+                'dependencies': [{'task': 'accept', 'needs': ['extra']}]}
+        reply = {'version': 1, 'status': 'appended', 'runId': 'run_sample', 'requestId': request_id}
+        self.endpoint.return_value = {'receipt': reply}
+        self.assertEqual(self.invoke(['append'], body), (0, reply))
+        original = json.loads(self.endpoint.call_args.args[0])['request']['body']
+        self.assertEqual(original, dict(body, id=request_id))
+        self.assertEqual(self.invoke(['append', '--lookup'], original), (0, reply))
+        self.assertEqual(json.loads(self.endpoint.call_args.args[0])['request']['body'], original)
+        self.endpoint.return_value = {'receipt': dict(reply, runId='other_run')}
+        with self.assertRaisesRegex(RuntimeError, 'id=' + request_id + '.*--lookup'):
+            self.invoke(['append'], original)
+        self.endpoint.side_effect = flow.Unavailable
+        for action, request in [('context', {}), ('append', original)]:
+            with self.subTest(action=action), self.assertRaises(RuntimeError):
+                self.invoke([action], request)
+        self.assertEqual(list((self.root / 'pending').iterdir()), [])
+
+    def test_input_file_failure_never_submits_or_falls_back_to_stdin(self):
+        path = self.root / 'request.json'
+        with self.assertRaises(OSError):
+            self.invoke(['connect', '--input-file', str(path)], {'title': '禁止兜底'})
+        for raw in (b'x' * (flow.LIMIT + 1), b'{', b'[]', b'\xff',
+                    b'{"title":"A","title":"B"}', '{"title":"中文"}'.encode('utf-16')):
+            with self.subTest(raw=raw[:40]), self.assertRaises(ValueError):
+                path.write_bytes(raw)
+                self.invoke(['connect', '--input-file', str(path)], {'title': '禁止兜底'})
+        self.endpoint.assert_not_called()
 
     def test_all_feedback_actions_require_matching_receipt(self):
         for action in ('progress', 'decision', 'finish', 'fail'):

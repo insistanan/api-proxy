@@ -51,16 +51,8 @@ func (s *Store) Control(ctx context.Context, id string, cmd Control) (ControlRec
 	}
 	receipt := ControlReceipt{CommandID: cmd.CommandID, RunID: id}
 	_, err = s.mutateRun(ctx, id, func(ctx context.Context, tx *sql.Tx, u *update) (bool, error) {
-		var old string
-		err := tx.QueryRowContext(ctx, `SELECT digest,accepted_at FROM flow_commands WHERE run_id=? AND command_id=?`, id, cmd.CommandID).
-			Scan(&old, &receipt.Accepted)
-		if err == nil {
-			if old != digest {
-				return false, fmt.Errorf("%w: 控制命令编号已用于其他操作", ErrConflict)
-			}
-			return false, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if previous, err := lookupCommand(ctx, tx, id, cmd.CommandID, digest, "控制命令编号已用于其他操作"); !errors.Is(err, ErrNotFound) {
+			receipt = previous
 			return false, err
 		}
 		if u.CompletedAt != 0 || u.Execution.ControlRevision != cmd.ControlRevision {
@@ -128,18 +120,18 @@ func (e *Execution) actions(step *Step) []string {
 
 // 普通进展、说明文字与观察时间不参与控制资格，其他分支的进展不会使当前回答过期。
 type controlKey struct {
-	turn, status, intent, phase, decision             string
-	model, level, requested, requestedLevel           string
-	inFlight, groupPaused, modelCheck, requiresConfig bool
-	intentRevision                                    int64
+	turn, status, intent, phase, decision   string
+	model, level, requested, requestedLevel string
+	inFlight, groupPaused, modelCheck       bool
+	intentRevision                          int64
 }
 
 func (s *Step) controlKey() controlKey {
 	return controlKey{s.Turn, s.Status, s.Intent, s.Phase, s.DecisionID, s.Model, s.ThinkingLevel, s.RequestedModel,
-		s.RequestedLevel, s.InFlight, s.GroupPaused, s.ModelCheck, s.RequiresConfig, s.IntentRevision}
+		s.RequestedLevel, s.InFlight, s.GroupPaused, s.ModelCheck, s.IntentRevision}
 }
 
-func (e *Execution) refreshControls(before []controlKey, previous string, completed bool) {
+func (e *Execution) refreshControls(before map[string]controlKey, previous string, completed bool) {
 	if e.ControlRevision == 0 || e.Control != previous || completed {
 		e.ControlRevision++
 	}
@@ -149,7 +141,7 @@ func (e *Execution) refreshControls(before []controlKey, previous string, comple
 	}
 	for i := range e.Steps {
 		step := &e.Steps[i]
-		if before == nil || step.controlKey() != before[i] {
+		if before == nil || step.controlKey() != before[step.NodeID] {
 			step.ControlRevision++
 		}
 		step.Actions = e.actions(step)
@@ -186,9 +178,6 @@ func (u *update) control(ctx context.Context, tx *sql.Tx, cmd Control) error {
 			if step.Decision != nil && strings.TrimSpace(cmd.Input) == "" {
 				return fmt.Errorf("%w: 请先回答待决策问题", ErrInvalid)
 			}
-			if step.RequiresConfig && (cmd.Model == "" || cmd.ThinkingLevel == "") {
-				return fmt.Errorf("%w: 请明确选择本次派发的模型和思考等级", ErrInvalid)
-			}
 			if !step.Sent && cmd.Input != "" {
 				return fmt.Errorf("%w: 任务尚未下发，不能发送补充指令", ErrInvalid)
 			}
@@ -212,7 +201,7 @@ func (u *update) control(ctx context.Context, tx *sql.Tx, cmd Control) error {
 				switch {
 				case step.Decision != nil:
 					step.Status = RunStatusWaitingDecision
-				case step.RequiresConfig || step.Input != "":
+				case step.Input != "":
 					step.Status = "interrupted"
 				}
 			}

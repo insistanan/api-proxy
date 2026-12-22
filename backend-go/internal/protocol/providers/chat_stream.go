@@ -20,7 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
@@ -118,7 +118,7 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 		if reasoningContent := extractOpenAIReasoningContentGJSON(delta); reasoningContent != "" {
 			if s.hasEmbeddedReasoning {
 				s.streamFailed = true
-				s.streamError = fmt.Errorf("上游在嵌入思考之后又返回独立推理字段，无法保证原始推理历史一致")
+				s.streamError = fmt.Errorf("%w：上游在嵌入思考之后又返回独立推理字段，无法保证原始推理历史一致", codec.ErrInvalidEvent)
 				return nil
 			}
 			s.hasDedicatedReasoning = true
@@ -192,21 +192,17 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 func (s *chatToClaudeStreamState) decodeChatChunk(jsonStr string) (gjson.Result, gjson.Result, bool, bool) {
 	if !gjson.Valid(jsonStr) {
 		s.streamFailed = true
-		s.streamError = fmt.Errorf("解析 Chat SSE 数据失败: 无效 JSON")
+		s.streamError = fmt.Errorf("%w：解析 Chat SSE 数据失败: 无效 JSON", codec.ErrInvalidEvent)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 	root := gjson.Parse(jsonStr)
 	if !root.IsObject() {
 		s.streamFailed = true
-		if root.Type == gjson.Null {
-			s.streamError = fmt.Errorf("上游 Chat SSE 数据不是 JSON 对象")
-		} else {
-			s.streamError = fmt.Errorf("解析 Chat SSE 数据失败: 载荷不是 JSON 对象")
-		}
+		s.streamError = fmt.Errorf("%w：上游 Chat SSE 数据不是 JSON 对象", codec.ErrInvalidEvent)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 	if err := contract.ResponseContentResult("openai", root); err != nil {
-		s.streamFailed, s.streamError = true, err
+		s.streamFailed, s.streamError = true, contract.ResponseValidationError(codec.ErrInvalidEvent, err)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 
@@ -220,7 +216,7 @@ func (s *chatToClaudeStreamState) decodeChatChunk(jsonStr string) (gjson.Result,
 	// BuildStreamErrorEvent 会按协议补终止序列）。不再伪造 message_stop。
 	if errNode := root.Get("error"); errNode.Exists() && errNode.Type != gjson.Null {
 		s.streamFailed = true
-		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityMessage(jsonStr), jsonStr)
+		s.streamError = NewUpstreamStreamFailedError(isStreamModelCapacity(jsonStr), jsonStr)
 		return gjson.Result{}, gjson.Result{}, false, false
 	}
 
@@ -236,18 +232,18 @@ func (s *chatToClaudeStreamState) decodeChatChunk(jsonStr string) (gjson.Result,
 		})
 		if choiceCount > 1 {
 			s.streamFailed = true
-			s.streamError = fmt.Errorf("Chat 转 Messages 不支持多个 choice")
+			s.streamError = fmt.Errorf("%w：Chat 转 Messages 不支持多个 choice", codec.ErrResponseConversion)
 			return gjson.Result{}, gjson.Result{}, false, false
 		}
 		if choiceCount == 1 {
 			if !firstChoice.IsObject() {
 				s.streamFailed = true
-				s.streamError = fmt.Errorf("Chat 转 Messages 只支持 index 为 0 的 choice")
+				s.streamError = fmt.Errorf("%w：Chat choice 必须是对象", codec.ErrInvalidEvent)
 				return gjson.Result{}, gjson.Result{}, false, false
 			}
 			if idx := firstChoice.Get("index"); idx.Exists() && idx.Type != gjson.Null && (idx.Type != gjson.Number || idx.Float() != 0) {
 				s.streamFailed = true
-				s.streamError = fmt.Errorf("Chat 转 Messages 只支持 index 为 0 的 choice")
+				s.streamError = contract.CandidateIndexError(idx, "Chat 转 Messages")
 				return gjson.Result{}, gjson.Result{}, false, false
 			}
 		}
@@ -261,7 +257,7 @@ func (s *chatToClaudeStreamState) finishEmbedded() ([]reasoningTextPart, bool) {
 	tail, err := s.embeddedReasoning.finish()
 	if err != nil {
 		s.streamFailed = true
-		s.streamError = err
+		s.streamError = fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 		return nil, false
 	}
 	return tail, true
@@ -269,13 +265,13 @@ func (s *chatToClaudeStreamState) finishEmbedded() ([]reasoningTextPart, bool) {
 
 func (s *chatToClaudeStreamState) accumulateToolCallGJSON(tool gjson.Result) bool {
 	if !tool.IsObject() {
-		s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具增量必须是对象")
+		s.streamFailed, s.streamError = true, fmt.Errorf("%w：上游 Chat 工具增量必须是对象", codec.ErrInvalidEvent)
 		return false
 	}
 	index := 0
 	if idx := tool.Get("index"); idx.Exists() {
 		if idx.Type != gjson.Number || idx.Float() < 0 || idx.Float() != float64(idx.Int()) {
-			s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具索引必须是非负整数")
+			s.streamFailed, s.streamError = true, fmt.Errorf("%w：上游 Chat 工具索引必须是非负整数", codec.ErrInvalidEvent)
 			return false
 		}
 		index = int(idx.Int())
@@ -313,7 +309,7 @@ func (s *chatToClaudeStreamState) Finish() []string {
 	tail, err := s.embeddedReasoning.finish()
 	if err != nil {
 		s.streamFailed = true
-		s.streamError = err
+		s.streamError = fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 		return nil
 	}
 	out := s.appendContentParts(nil, tail)
@@ -322,7 +318,7 @@ func (s *chatToClaudeStreamState) Finish() []string {
 	if s.reasoningDeltaBuffer.Len() > 0 && strings.TrimSpace(s.assistantTextBuffer.String()) == "" &&
 		len(s.assistantToolCalls) == 0 && len(s.toolCallAccumulator) == 0 && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
 		s.streamFailed = true
-		s.streamError = NewUpstreamStreamFailedError(false, "上游模型仅返回思考内容，没有回复正文或工具调用；请重试或更换模型")
+		s.streamError = &UpstreamStreamFailedError{Payload: "上游模型仅返回思考内容，没有回复正文或工具调用；请重试或更换模型", cause: codec.ErrEmptyResponse}
 		return nil
 	}
 	out = s.appendCloseTextBlock(out)
@@ -423,12 +419,12 @@ func (s *chatToClaudeStreamState) appendCloseAllToolCalls(out []string) []string
 	for _, index := range indices {
 		call := s.toolCallAccumulator[index]
 		if strings.TrimSpace(call.CallID) == "" || strings.TrimSpace(call.Name) == "" {
-			s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具 %d 缺少调用 ID 或名称", index)
+			s.streamFailed, s.streamError = true, fmt.Errorf("%w：上游 Chat 工具 %d 缺少调用 ID 或名称", codec.ErrInvalidEvent, index)
 			return nil
 		}
 		arguments := call.Arguments.String()
 		if !gjson.Valid(arguments) || !gjson.Parse(arguments).IsObject() {
-			s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具 %d 的参数不是有效 JSON 对象", index)
+			s.streamFailed, s.streamError = true, fmt.Errorf("%w：上游 Chat 工具 %d 的参数不是有效 JSON 对象", codec.ErrInvalidEvent, index)
 			return nil
 		}
 	}

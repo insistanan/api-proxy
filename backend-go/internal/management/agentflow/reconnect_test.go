@@ -42,12 +42,9 @@ func TestManagedRegistrationIsBoundToOneTurn(t *testing.T) {
 		if _, err := lookup(request(id, title, true)); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("仅凭投递证据返回了未经登记的回执，%v", err)
 		}
-		wrong := source
-		wrong.PreviousIdle = "msg_wrong"
-		if _, err := f.HandleLocal(ctx, wrong, request(id, title, false)); !errors.Is(err, ErrConflict) {
-			t.Fatalf("接受了错误的前一边界，%v", err)
-		}
-		registered, err := f.HandleLocal(ctx, source, request(id, title, false))
+		current := source
+		current.PreviousIdle, current.Model, current.ThinkingLevel = "msg_manual_idle", "provider/manual", "medium"
+		registered, err := f.HandleLocal(ctx, current, request(id, title, false))
 		if err != nil || registered.Turn != run.Execution.step(node).Turn || registered.RunID != run.ID || registered.RequestID != id {
 			t.Fatalf("受管回连未绑定当前轮次，%+v，%v", registered, err)
 		}

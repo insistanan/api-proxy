@@ -30,7 +30,9 @@
       </div>
       <div v-if="detail.summary.errorMessage || currentCallAttempt?.errorMessage" class="attempt-error mb-4">
         <div class="attempt-error__heading">
-          <strong>{{ currentCallAttempt?.errorType || detail.summary.errorType || '调用未正常完成' }}</strong>
+          <strong>{{
+            errorDescription(currentCallAttempt?.errorType || detail.summary.errorType) || '调用未正常完成'
+          }}</strong>
           <UiButton size="x-small" variant="text" prepend-icon="mdi-content-copy" @click="copyError"
             >复制完整原因</UiButton
           >
@@ -58,7 +60,7 @@
                     attempt.thinkingRepair
                   }}</span>
                   <UiBadge size="x-small" :color="attempt.success ? 'success' : 'error'" variant="tonal">{{
-                    attempt.success ? '成功' : attempt.status || '失败'
+                    attempt.success ? '成功' : errorLabel(attempt.errorType) || '失败'
                   }}</UiBadge>
                   <time>{{ formatClockTimeMs(attempt.timestamp) }}</time>
                 </span>
@@ -77,11 +79,14 @@
           </li>
         </ol>
         <div v-if="currentCallAttempt" class="selected-attempt-meta">
-          <span>渠道 HTTP {{ currentCallAttempt.statusCode || '--' }}</span>
+          <span>{{ upstreamStatus(currentCallAttempt) }}</span>
+          <span>{{ attemptStatus(currentCallAttempt) }}</span>
           <span>响应头 {{ formatDuration(currentCallAttempt.responseHeadersMs) }}</span>
           <span>{{ currentCallAttempt.stream ? '流式' : '非流式' }}</span>
-          <span>{{ currentCallAttempt.retried ? '重试尝试' : '首次尝试' }}</span>
-          <span v-if="currentCallAttempt.errorType" class="text-destructive">{{ currentCallAttempt.errorType }}</span>
+          <span>重试标记：{{ currentCallAttempt.retried ? '是' : '否' }}</span>
+          <span v-if="currentCallAttempt.errorType" class="text-destructive">{{
+            errorDescription(currentCallAttempt.errorType)
+          }}</span>
           <code>{{ currentCallAttempt.attemptId }}</code>
         </div>
       </section>
@@ -176,11 +181,13 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useLogSession } from '@/features/observability/composables/useLogSession'
 import {
+  attemptStatus,
   compactionKindLabel,
   getLogAttempts,
   latestStreamOutput,
   logStatus,
-  requestInputLog
+  requestInputLog,
+  upstreamStatus
 } from '@/features/observability/utils/logConversation'
 import type { RequestLogEntry, SystemLogDetail } from '@/types/logs'
 import SessionInspector from '@/features/observability/components/conversation/SessionInspector.vue'
@@ -193,6 +200,7 @@ import { useClipboard } from '@/shared/composables/useClipboard'
 import { apiErrorText } from '@/shared/services/http'
 import { formatClockTimeMs } from '@/shared/utils/datetime'
 import { formatDuration, formatNumber } from '@/shared/utils/format'
+import { errorDescription, errorLabel } from '@/shared/utils/requestErrors'
 
 const props = defineProps<{ requestId: string; sourceVersion?: string }>()
 const emit = defineEmits<{ locate: [requestId: string] }>()

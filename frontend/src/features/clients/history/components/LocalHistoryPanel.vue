@@ -3,9 +3,9 @@
     <UiAlert v-if="deleting" type="info" role="status">正在备份并处理会话，请等待完成后再切换页面。</UiAlert>
     <HistorySessionList
       v-if="!selected"
-      v-model:project="project"
       v-model:grouping="grouping"
       v-model:opened-groups="openedGroups"
+      :project="project"
       :sessions="sessions"
       :sources="sources"
       :projects="projects"
@@ -16,6 +16,7 @@
       :offset="listOffset"
       :page="listPage"
       :pages="listPages"
+      @update:project="onProjectChange"
       @refresh="loadList(true)"
       @open="open"
       @remove="removeSession"
@@ -516,14 +517,18 @@ function rememberSource(agent: string, query?: string) {
     sourceFilters.set(agent, { project: project.value, grouping: grouping.value, offset: listOffset.value, query })
   }
 }
-let restoringSource = false
 function restoreSource() {
   const saved = sourceFilters.get(props.agent)
   grouping.value = saved?.grouping ?? 'project'
-  restoringSource = true
   project.value = saved?.project ?? ''
-  restoringSource = false
   listOffset.value = saved && saved.query === props.globalQuery ? saved.offset : 0
+  void loadList()
+}
+function onProjectChange(value: string) {
+  if (value === project.value) return
+  project.value = value
+  listOffset.value = 0
+  openedGroups.value = {}
   void loadList()
 }
 watch(
@@ -536,16 +541,6 @@ watch(
     clearList()
     restoreSource()
   }
-)
-watch(
-  project,
-  () => {
-    if (restoringSource) return
-    listOffset.value = 0
-    openedGroups.value = {}
-    void loadList()
-  },
-  { flush: 'sync' }
 )
 watch(grouping, () => {
   openedGroups.value = {}
@@ -571,7 +566,8 @@ watch(
     deleteResult.value = undefined
     cancelConfirm()
     clearList()
-  }
+  },
+  { flush: 'sync' }
 )
 onBeforeRouteLeave(() => !deleting.value)
 onBeforeRouteUpdate(() => !deleting.value)

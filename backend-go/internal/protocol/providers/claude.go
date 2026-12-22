@@ -143,12 +143,12 @@ func (p *ClaudeProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 			hasError := false
 			if payload != "" {
 				if !gjson.Valid(payload) {
-					pump.fail(fmt.Errorf("解析 Claude SSE 数据失败: 无效 JSON"))
+					pump.fail(fmt.Errorf("%w：解析 Claude SSE 数据失败: 无效 JSON", codec.ErrInvalidEvent))
 					return streamDone
 				}
 				root := gjson.Parse(payload)
 				if !root.IsObject() {
-					pump.fail(fmt.Errorf("解析 Claude SSE 数据失败: 载荷不是 JSON 对象"))
+					pump.fail(fmt.Errorf("%w：解析 Claude SSE 数据失败: 载荷不是 JSON 对象", codec.ErrInvalidEvent))
 					return streamDone
 				}
 				eventType = root.Get("type").Str
@@ -156,7 +156,7 @@ func (p *ClaudeProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 				hasError = errField.Exists() && errField.Type != gjson.Null
 			}
 			if event.Name == "error" || eventType == "error" || hasError {
-				pump.fail(NewUpstreamStreamFailedError(proxycoreIsModelCapacity(payload), payload))
+				pump.fail(NewUpstreamStreamFailedError(isStreamModelCapacity(payload), payload))
 				return streamDone
 			}
 			// 下游安全与用量钩子共享一个已校验的载荷；未知字段保持原样。

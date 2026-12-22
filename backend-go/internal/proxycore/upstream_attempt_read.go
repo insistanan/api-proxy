@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -36,30 +37,37 @@ func readBodyWithLimit(body io.Reader, contentLength, limit int64) ([]byte, erro
 		return nil, fmt.Errorf("读取上游响应体失败: %w", err)
 	}
 	if int64(len(limited)) > limit {
-		return nil, fmt.Errorf("上游响应体超过 %d MB 上限", limit/1024/1024)
+		return nil, fmt.Errorf("%w（%d MB）", codec.ErrResponseLimit, limit/1024/1024)
 	}
 	return limited, nil
 }
 
+// 同候选重建后必须同时替换正文和判据，避免沿用上一次拒绝的原因。
+type upstreamRejection struct {
+	body    []byte
+	failure upstreamreq.ResponseFailure
+}
+
 // readUpstreamErrorBody 对线上读取和解压后的错误正文应用同一上限。
 // 超限或读取失败立即关闭响应，不排空异常正文，也不把截断内容用于错误分类。
-func readUpstreamErrorBody(resp *http.Response) ([]byte, error) {
+func readUpstreamErrorBody(resp *http.Response) (upstreamRejection, error) {
 	defer resp.Body.Close()
 	body, err := readBodyWithLimit(resp.Body, resp.ContentLength, maxEnvelopeSniffBytes)
 	if err != nil {
-		return nil, err
+		return upstreamRejection{}, err
 	}
 	body, _, err = codec.DecompressBodyWithLimit(codec.GetContentEncoding(resp.Header), body, maxEnvelopeSniffBytes)
 	if err != nil {
-		return nil, fmt.Errorf("解压上游错误响应体失败: %w", err)
+		return upstreamRejection{}, fmt.Errorf("解压上游错误响应体失败: %w", err)
 	}
+	failure := upstreamreq.ClassifyResponseFailure(resp.StatusCode, body)
 	if resp.StatusCode == http.StatusTooManyRequests {
-		if err := httpclient.FinishRateLimit(resp, IsUpstreamModelCapacityError(body)); err != nil {
+		if err := httpclient.FinishRateLimit(resp, failure.ModelCapacity); err != nil {
 			// 正文已完整读完并解压、限流也已结算释放，保留 429 分类与正文，与其余状态码的 defer Close 对称。
 			log.Printf("[Upstream-RateLimit] 警告: 关闭已读取的 429 响应体失败: %v", err)
 		}
 	}
-	return body, nil
+	return upstreamRejection{body: body, failure: failure}, nil
 }
 
 // readImagesErrorEnvelopePrefix 只缓冲有限前缀。超过预算时立即恢复完整响应流，

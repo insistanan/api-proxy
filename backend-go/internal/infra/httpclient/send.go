@@ -184,9 +184,9 @@ func SendForUpstream(req *http.Request, timeout time.Duration, cfgManager *confi
 	proxyURL, err := cfgManager.ResolveUpstreamProxyURL(upstream)
 	if err != nil {
 		if req.Body != nil {
-			_ = req.Body.Close()
+			err = errors.Join(err, req.Body.Close())
 		}
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrClientSetup, err)
 	}
 	ctx := cfgManager.UpstreamRequestContext(upstreamcontrol.WithScope(req.Context()), upstream, apiKey)
 	return Send(req.WithContext(ctx), SendOptions{
@@ -231,7 +231,7 @@ func sendWithAdmission(client *http.Client, req *http.Request, classifyRateLimit
 			deferRateLimit(req, resp, lease)
 			return resp, nil
 		}
-		// 辅助调用不分类错误正文，保留原始等待，避免误缩短模型满载冷却。
+		// 辅助调用不按正文调整冷却，保留原始等待；后续日志分类不参与准入结算。
 		lease.RecordRateLimit(resp.Header.Get("Retry-After"), time.Now(), true)
 	} else {
 		lease.RecordResponse(resp.StatusCode, resp.Header)

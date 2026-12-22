@@ -4,11 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -116,35 +119,39 @@ func imageStreamItemKey(item toimages.ImageItem) string {
 
 func responsesImageStreamMetadata(raw gjson.Result) (int64, *types.Usage, gjson.Result, error) {
 	if !raw.IsObject() {
-		return 0, nil, gjson.Result{}, fmt.Errorf("Responses 完成事件缺少 response 对象")
+		return 0, nil, gjson.Result{}, fmt.Errorf("%w：Responses 完成事件缺少 response 对象", codec.ErrInvalidEvent)
 	}
 	var created int64
 	var usage *types.Usage
 	var output gjson.Result
-	var resultErr error
+	var status string
+	var failure, usageErr error
 	raw.ForEach(func(key, value gjson.Result) bool {
 		switch key.Str {
 		case "created_at":
 			created = value.Int()
 		case "status":
-			if value.Str != "" && value.Str != "completed" {
-				resultErr = fmt.Errorf("Responses 图片请求未完成，状态为 %s", value.Str)
-			}
+			status = value.Str
 		case "error":
 			if value.Type != gjson.Null {
-				resultErr = toimages.ResponseError(json.RawMessage(value.Raw))
+				failure = &codec.StreamEventError{Payload: strings.Clone(value.Raw), Err: toimages.ResponseError(json.RawMessage(value.Raw))}
 			}
 		case "usage":
-			parsed, err := responsesImageUsage(json.RawMessage(value.Raw))
-			if err != nil {
-				resultErr = fmt.Errorf("解析 Responses 图片用量失败: %w", err)
-			} else {
-				usage = parsed
-			}
+			usage, usageErr = responsesImageUsage(json.RawMessage(value.Raw))
 		case "output":
 			output = value
 		}
 		return true
 	})
-	return created, usage, output, resultErr
+	// 同一事件里的状态和用量不能随字段顺序覆盖明确的失败原因。
+	if failure == nil && status != "" && status != "completed" {
+		failure = fmt.Errorf("%w：Responses 图片请求未完成，状态为 %s", codec.ErrIncompleteResponse, status)
+	}
+	if failure != nil {
+		return created, usage, output, errors.Join(failure, usageErr)
+	}
+	if usageErr != nil {
+		return created, nil, output, fmt.Errorf("%w：解析 Responses 图片用量失败: %w", codec.ErrInvalidEvent, usageErr)
+	}
+	return created, usage, output, nil
 }

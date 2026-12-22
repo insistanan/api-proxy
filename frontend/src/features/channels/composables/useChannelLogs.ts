@@ -8,7 +8,8 @@ import { channelsApi } from '@/features/channels/services/channels'
 import { useChartColors } from '@/shared/theme'
 import { formatDateTimeOr, formatShortDateTime } from '@/shared/utils/datetime'
 import { formatCompactNumber, formatDuration, formatNumber } from '@/shared/utils/format'
-import { totalInputTokens } from '@/shared/utils/tokens'
+import { resolveInputTotalTokens } from '@/shared/utils/tokens'
+import { errorDescription } from '@/shared/utils/requestErrors'
 
 const trendModes = [
   { value: 'traffic', label: '请求' },
@@ -161,26 +162,13 @@ const formatLogStatus = (status: string, statusCode?: number): string => {
   return statusCode ? `${label} ${statusCode}` : label
 }
 
-const formatLogBaseUrl = (value?: string): string => {
-  const raw = String(value || '').trim()
-  if (!raw) return '--'
-  try {
-    const url = new URL(raw)
-    const path = url.pathname && url.pathname !== '/' ? url.pathname : ''
-    return `${url.host}${path}`
-  } catch {
-    return raw
-  }
-}
-
 const formatLogError = (log: ChannelLogEntry): string => {
-  return [log.errorType, log.errorMessage].filter(Boolean).join('\n') || '--'
+  return [errorDescription(log.errorType), log.errorMessage].filter(Boolean).join('\n') || '--'
 }
 
 // 输入总量优先取后端归一值；旧记录没有该字段时按单条缓存明细回退，
 // 不能在加总后再套公式——同一窗口常混有总量式与未缓存式上游。
-const logInputTotalTokens = (log: ChannelLogEntry): number =>
-  log.inputTotalTokens ?? totalInputTokens(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens)
+const logInputTotalTokens = (log: ChannelLogEntry): number => resolveInputTotalTokens(log) ?? 0
 
 export function useChannelLogs(props: { channelType: ApiTab }) {
   const showLogsDialog = ref(false)
@@ -260,7 +248,6 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     formatLogTime,
     getLogStatusColor,
     formatLogStatus,
-    formatLogBaseUrl,
     formatLogError,
     logInputTotalTokens
   }

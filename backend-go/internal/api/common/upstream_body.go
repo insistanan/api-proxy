@@ -51,7 +51,7 @@ func ReadProxyJSON(c *gin.Context, resp *http.Response, env *config.EnvConfig, s
 // 避免无 Content-Encoding 的超大响应绕过限额占满内存。
 func ReadDecodedUpstreamBody(resp *http.Response, maximumBytes int64) ([]byte, error) {
 	if resp == nil || resp.Body == nil {
-		return nil, fmt.Errorf("读取上游响应缺少响应体")
+		return nil, fmt.Errorf("%w：缺少响应体", codec.ErrResponseRead)
 	}
 	if maximumBytes <= 0 {
 		return nil, codec.ErrDecompressedBodyTooLarge
@@ -67,7 +67,7 @@ func ReadDecodedUpstreamBody(resp *http.Response, maximumBytes int64) ([]byte, e
 		// 预读 maximumBytes+1 字节即可判断是否超限，不会把超额响应体整块读进内存。
 		body, err = utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maximumBytes)
 		if err != nil {
-			return nil, fmt.Errorf("读取上游响应失败: %w", err)
+			return nil, fmt.Errorf("%w: %w", codec.ErrResponseRead, err)
 		}
 	}
 	if int64(len(body)) > maximumBytes {

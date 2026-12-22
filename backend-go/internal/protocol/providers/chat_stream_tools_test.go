@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -21,6 +23,8 @@ func TestChatStreamFinishReasons(t *testing.T) {
 			events, failures := collectChatToolStream(t, body)
 			if tc.stop == "" {
 				require.Len(t, failures, 1)
+				require.ErrorIs(t, failures[0], codec.ErrResponseConversion)
+				require.NotErrorIs(t, failures[0], codec.ErrInvalidEvent)
 				require.NotContains(t, events, "event: message_stop")
 			} else {
 				require.Empty(t, failures)
@@ -49,6 +53,7 @@ func TestChatStreamTools_InvalidIndexNeverExecutes(t *testing.T) {
 		body := `data: {"choices":[{"delta":{"tool_calls":[{"index":` + index + `,"id":"c","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
 		events, failures := collectChatToolStream(t, body)
 		require.Len(t, failures, 1, index)
+		require.ErrorIs(t, failures[0], codec.ErrInvalidEvent, index)
 		require.NotContains(t, events, `"type":"tool_use"`, index)
 	}
 }
@@ -107,6 +112,7 @@ func TestChatStreamTools_InvalidCallsNeverComplete(t *testing.T) {
 				body += "data: [DONE]\n\n"
 				events, failures := collectChatToolStream(t, body)
 				require.Len(t, failures, 1)
+				require.ErrorIs(t, failures[0], codec.ErrInvalidEvent)
 				require.NotContains(t, events, `"type":"tool_use"`, "同批任一调用无效时不能交付其它工具")
 				require.NotContains(t, events, "event: message_stop")
 				require.NotContains(t, events, "event: message_delta")

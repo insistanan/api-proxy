@@ -30,8 +30,8 @@ type availabilityObservation struct {
 	recorded           bool
 	retryAfterUntil    time.Time
 	status             int
+	errorType          string
 	body               string
-	evidence           string
 }
 
 func currentAvailabilityObservation(c *ProxyContext) *availabilityObservation {
@@ -46,7 +46,7 @@ func (a UpstreamAttempt) beginAvailabilityObservation(upstream *config.UpstreamC
 		previousAttempt := a
 		previousAttempt.Upstream = previous.upstream
 		previousAttempt.finish(previous.upstream.BaseURL, previous.apiKey, BindRequestLogID(a.Context), previous.startedAt,
-			attemptResult{status: attemptFailed, statusCode: previous.status, errorType: "upstream", errorMessage: previous.body, retried: true})
+			attemptResult{status: attemptFailed, statusCode: previous.status, errorType: previous.errorType, errorMessage: previous.body, retried: true})
 	}
 	model := config.ResolveUpstreamModel(a.LogContext.Model, upstream)
 	if string(a.Kind) == "images" && upstream.ServiceType == "responses" {
@@ -91,10 +91,11 @@ func (a UpstreamAttempt) observeAvailabilityResponse(resp *http.Response) {
 	}
 }
 
-func (a UpstreamAttempt) rememberAvailabilityFailure(resp *http.Response, body []byte) {
+func (a UpstreamAttempt) rememberAvailabilityFailure(resp *http.Response, rejection upstreamRejection) {
 	if observation := currentAvailabilityObservation(a.Context); observation != nil {
 		observation.status = resp.StatusCode
-		observation.body = string(body)
+		observation.errorType = rejection.failure.Reason
+		observation.body = string(rejection.body)
 	}
 }
 
@@ -104,12 +105,6 @@ func availabilitySample(c *ProxyContext, success bool, status int, errorType, me
 		return nil
 	}
 	identity := observation.upstream.RequestIdentity(observation.apiKey)
-	if observation.evidence != "" {
-		message = observation.evidence
-	} else if observation.status == http.StatusTooManyRequests {
-		// 429 的日志只保留决策摘要，可用性仍按完整的结构化错误分类。
-		message = observation.body
-	}
 	outcome, reason := availability.Classify(success, status, errorType, message)
 	sample := &availability.Sample{Kind: observation.kind, ChannelID: observation.upstream.ID, Model: observation.model, CandidateID: identity.Fingerprint(), Outcome: outcome, Reason: reason}
 	if reason == availability.ModelCapacity && !observation.retryAfterUntil.IsZero() {

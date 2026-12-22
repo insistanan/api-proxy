@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -638,6 +639,32 @@ func TestToClaudeImageBlockSupportsGeminiFileData(t *testing.T) {
 	require.False(t, source["type"] != "url" || source["url"] != "https://example.com/image.png", "source = %#v", source)
 }
 
+func TestVisionResponse_BusinessReasonDoesNotDecideRetry(t *testing.T) {
+	for _, tc := range []struct {
+		status                   int
+		body, reason             string
+		health                   visionHealthOutcome
+		retry, limited, endpoint bool
+	}{
+		{429, `{"error":{"code":"insufficient_quota","message":"model is at capacity"}}`, "quota", visionHealthNeutral, true, true, false},
+		{429, `{"error":{"code":"content_policy_violation"}}`, "content_policy", visionHealthNeutral, false, false, false},
+		{200, `{"error":{"code":"invalid_api_key"}}`, "auth", visionHealthFailure, true, false, false},
+		{200, `{"error":{"code":"do_request_failed"}}`, "upstream_request_failed", visionHealthFailure, true, false, true},
+		{503, `{"error":{"message":"selected model is at capacity"}}`, "model_capacity", visionHealthFailure, true, false, false},
+		{502, `bad gateway`, "upstream_bad_gateway", visionHealthFailure, true, false, true},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			result := processVisionResponse(nil, &http.Response{StatusCode: tc.status}, []byte(tc.body), nil)
+			require.Error(t, result.err)
+			require.Equal(t, tc.reason, result.errorType)
+			require.Equal(t, tc.health, result.health)
+			require.Equal(t, tc.retry, result.retryable)
+			require.Equal(t, tc.limited, result.rateLimited)
+			require.Equal(t, tc.endpoint, result.endpointFailure)
+		})
+	}
+}
+
 // TestShouldRetryVisionAttemptSkipsNonRetryableBody 锁定图片理解层的重试判定
 // 与主链路 failover 一致：状态码可重试不代表值得重试，响应体里的内容审核 /
 // 请求内容非法错误码必须一票否决。收敛前这里只看状态码，审核类 403 会被判为
@@ -665,9 +692,9 @@ func TestShouldRetryVisionAttemptSkipsNonRetryableBody(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := shouldRetryVisionAttempt(tt.statusCode, []byte(tt.body)); got != tt.want {
-				t.Errorf("shouldRetryVisionAttempt(%d, %q) = %v, want %v", tt.statusCode, tt.body, got, tt.want)
-			}
+			result := processVisionResponse(nil, &http.Response{StatusCode: tt.statusCode}, []byte(tt.body), nil)
+			require.Error(t, result.err)
+			require.Equal(t, tt.want, result.retryable)
 		})
 	}
 }

@@ -10,6 +10,11 @@ import (
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
+type safetySnapshotReader interface {
+	ContentSafetyRevision() uint64
+	GetContentSafetySnapshot() (config.ContentSafetyConfig, uint64)
+}
+
 type snapshotAccessor[T any] struct {
 	revision func(*T) uint64
 	settings func(*T) config.ContentSafetyConfig
@@ -19,7 +24,7 @@ type snapshotAccessor[T any] struct {
 func cachedSnapshot[T any](
 	requestSettings *config.ContentSafetyConfig,
 	requestRevision uint64,
-	cfgManager *config.ConfigManager,
+	cfgManager safetySnapshotReader,
 	cache *atomic.Pointer[T],
 	mu *sync.Mutex,
 	access snapshotAccessor[T],

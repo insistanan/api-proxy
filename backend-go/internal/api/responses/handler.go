@@ -4,9 +4,7 @@ package responses
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
@@ -26,7 +24,7 @@ import (
 )
 
 // ErrEmptyStreamResponse 表示上游返回 HTTP 200，但没有产出任何 output。
-var ErrEmptyStreamResponse = errors.New("upstream returned empty stream response (model at capacity)")
+var ErrEmptyStreamResponse = codec.ErrEmptyResponse
 
 // Handler Responses API 代理处理器
 // 支持多渠道调度：当配置多个渠道时自动启用。
@@ -57,8 +55,6 @@ func responsesHandler(
 		Kind:         scheduler.ChannelKindResponses,
 		LogName:      "Responses",
 		HookPipeline: contentSafetyPipeline,
-		// 多渠道模式下内容审核错误跨渠道转移（与历史行为一致；单渠道不生效）。
-		AllowContentPolicyChannelFailover: cfgManager.GetFuzzyModeEnabledForProtocol("responses"),
 		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			var responsesReq types.ResponsesRequest
 			if len(body) > 0 {
@@ -81,7 +77,7 @@ func responsesHandler(
 		},
 		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 			c := common.HTTPContext(core)
-			if err := beginResponsesTurn(c, sessionManager, body, common.ProxyContext(c).State.ConversationID); err != nil {
+			if err := beginResponsesTurn(c, sessionManager, body, core.State.ConversationID); err != nil {
 				return nil, err
 			}
 			req, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
@@ -109,17 +105,20 @@ func responsesHandler(
 	if compact {
 		spec.BuildUpstreamRequest = func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 			c := common.HTTPContext(core)
-			return buildCompactRequest(c, up, apiKey, body, cfgManager, sessionManager, common.ProxyContext(c).State.ConversationID)
+			return buildCompactRequest(c, up, apiKey, body, cfgManager, sessionManager, core.State.ConversationID)
 		}
 		spec.HandleSuccess = func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
 			defer resp.Body.Close()
-			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, common.ProxyContext(c).State.ConversationID)
+			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, core.State.ConversationID)
 		}
 	}
 	return gin.HandlerFunc(func(c *gin.Context) {
 		defer closeResponsesTurn(c)
-		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
+		// 按请求读取实时设置，避免运行时切换模糊模式后路由闭包仍沿用旧值。
+		reqSpec := spec
+		reqSpec.AllowContentPolicyChannelFailover = cfgManager.GetFuzzyModeEnabledForProtocol("responses")
+		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, reqSpec)
 	})
 }
 
@@ -171,7 +170,7 @@ func handleSuccess(
 	responsesResp, err := converters.ConvertUpstreamResponseToResponses(upstreamType, originalRequestJSON, bodyBytes, "", common.ResponseToolsForRequest(c))
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Failed to convert response"})
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", codec.ErrResponseConversion, err)
 	}
 
 	// 先把用于指标的 usage 固化成上游原值快照——后续客户端补全/剥离/校正不应影响
@@ -185,10 +184,13 @@ func handleSuccess(
 		}
 	}
 	// 容量错误有时会以 HTTP 200 的空结果返回。重试时保留上游已经报告的用量。
-	if (len(responsesResp.Output) == 0 && responsesResp.Usage.OutputTokens == 0) ||
-		(proxycore.IsUpstreamModelCapacityError(bodyBytes) && responsesResp.Usage.OutputTokens == 0) {
-		log.Printf("[Responses] 检测到空响应 (非流式, output 为空), 尝试 failover")
-		return &metricsUsage, proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
+	if responsesResp.Usage.OutputTokens == 0 {
+		if proxycore.IsUpstreamModelCapacityError(bodyBytes) {
+			return &metricsUsage, proxycore.NewRetrySameCandidateError(codec.ErrModelCapacity)
+		}
+		if len(responsesResp.Output) == 0 {
+			return &metricsUsage, proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
+		}
 	}
 	// 会话清理只使用上游原始 total_tokens；如果上游没有提供 total_tokens，
 	// 在客户端副本补全后再采用 input+output 的有限回退。严重错报的校正值只

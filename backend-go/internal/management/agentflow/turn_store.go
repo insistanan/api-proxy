@@ -73,10 +73,10 @@ func insertTurnTx(ctx context.Context, tx *sql.Tx, t *turnRecord, previousIdle s
 // 消息身份与输入一经预留就不再改写。迟到回执不能撤销已提交的投递或结束证据。
 func saveTurnTx(ctx context.Context, tx *sql.Tx, t *turnRecord) error {
 	res, err := tx.ExecContext(ctx, `UPDATE flow_turns SET native_session=?,phase=?,delivered=?,ended=?,end_outcome=?,end_idle=?,
-		failed=?,fail_reason=?,intent=?,delivery=?,reason=?,progress=?,decision=?,observe_at=?,updated_at=?
+		failed=?,fail_reason=?,intent=?,delivery=?,reason=?,progress=?,decision=?,observe_at=?,updated_at=?,model=?,thinking_level=?
 		WHERE id=? AND run_id=? AND message_id=? AND (native_session='' OR native_session=?) AND delivered<=? AND ended<=?`,
 		t.NativeSession, t.Phase, t.Delivered, t.Ended, t.EndOutcome, t.EndIdle, t.Failed, t.FailReason, t.Intent, t.Delivery,
-		t.Reason, t.Progress, t.Decision, t.ObserveAt, t.UpdatedAt, t.ID, t.RunID, t.MessageID, t.NativeSession, t.Delivered, t.Ended)
+		t.Reason, t.Progress, t.Decision, t.ObserveAt, t.UpdatedAt, t.Model, t.ThinkingLevel, t.ID, t.RunID, t.MessageID, t.NativeSession, t.Delivered, t.Ended)
 	if err != nil {
 		return err
 	}

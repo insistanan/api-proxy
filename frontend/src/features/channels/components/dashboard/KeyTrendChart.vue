@@ -95,7 +95,7 @@ import { useChartColors } from '@/shared/theme'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 import { formatNumber, formatTokenCount } from '@/shared/utils/format'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
-import { totalInputTokens } from '@/shared/utils/tokens'
+import { resolveInputTotalTokens } from '@/shared/utils/tokens'
 
 const apexchart = defineLazyChart(() => import('vue3-apexcharts'))
 
@@ -111,8 +111,7 @@ const trendMetrics = {
   tokens: [
     {
       label: 'Input',
-      value: (point: KeyHistoryDataPoint) =>
-        point.totalInputTokens ?? totalInputTokens(point.inputTokens, point.cacheReadTokens, point.cacheCreationTokens)
+      value: (point: KeyHistoryDataPoint) => resolveInputTotalTokens(point) ?? 0
     },
     { label: 'Output', value: (point: KeyHistoryDataPoint) => point.outputTokens }
   ],

@@ -252,6 +252,13 @@ func TestGateMasterSwitchAndLargeReviewInput(t *testing.T) {
 	require.False(t, h.gate.Enabled(), "关闭总开关后，子规则与 AI 配置仍开启也不能启用审批")
 }
 
+func TestGateDisabled_WithoutConfigManager(t *testing.T) {
+	gate := NewCmdGate(nil, nil, nil, nil)
+	t.Cleanup(func() { require.NoError(t, gate.Close()) })
+	require.False(t, gate.Enabled())
+	require.Equal(t, config.DefaultAIGateWaitSeconds, gate.waitSeconds())
+}
+
 // TestGateDisabledWhenConfigOff 闸门关闭时 Enabled 为 false。
 func TestGateDisabledWhenConfigOff(t *testing.T) {
 	h := newGateTestHarness(t, 10)
@@ -398,7 +405,7 @@ func TestGateDecisionReviewUsesConfiguredProtocolAndModel(t *testing.T) {
 				}
 			}
 			settings := config.DangerousCmdAIGateConfig{Protocol: protocol, Model: "approval-model", ChannelID: channel.ID}
-			review, err := h.gate.askModel(context.Background(), h.metadata(), h.match(), settings)
+			review, err := h.gate.askModelWithAI(context.Background(), h.metadata(), h.match(), settings, h.cfgManager.GetGlobalAISettings())
 			require.False(t, err != nil || review.Verdict != "allow" || review.Model != "approval-model" || review.ChannelName != channel.Name || review.Reason == "", "审批链路未使用配置目标或未解析决策答案: review=%+v err=%v", review, err)
 			require.False(t, h.aiCalls.Load() != 0, "指定审批渠道不能调用原来的自动对话渠道")
 		})

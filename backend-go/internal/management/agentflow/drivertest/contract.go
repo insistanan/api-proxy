@@ -97,7 +97,7 @@ func Run(t *testing.T, f Fixture) {
 	req.PreviousMessageID, req.PreviousIdle = req.MessageID, end.EndIdle
 	req.TurnID, req.MessageID, req.Prompt, req.Images = "second", "msg_apxf_second", "继续", nil
 	bad = req
-	bad.PreviousIdle = "msg_stale"
+	bad.Workspace = t.TempDir()
 	reject(bad)
 	counts(1, 1, 0)
 	observe = send()

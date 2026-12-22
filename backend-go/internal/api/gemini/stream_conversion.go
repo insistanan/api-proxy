@@ -1,9 +1,11 @@
 package gemini
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
@@ -17,6 +19,7 @@ func streamConvertedToGemini(c *gin.Context, resp *http.Response, protocol strin
 		return nil, err
 	}
 	reader := codec.NewSSEEventReader(c.Request.Context(), resp.Body)
+	defer reader.Release()
 	for !converter.Terminated() {
 		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(c)); err != nil {
 			return converter.Usage(), err
@@ -30,7 +33,7 @@ func streamConvertedToGemini(c *gin.Context, resp *http.Response, protocol strin
 		}
 		chunks, err := converter.Feed([]byte(event.Data))
 		if err != nil {
-			return converter.Usage(), err
+			return converter.Usage(), reader.DataError(fmt.Errorf("%w（Gemini 流式）: %w", codec.ErrResponseConversion, err))
 		}
 		for _, chunk := range chunks {
 			if err := feedGeminiStreamChunk(c, &chunk); err != nil {
@@ -46,7 +49,7 @@ func streamConvertedToGemini(c *gin.Context, resp *http.Response, protocol strin
 	}
 	final, err := converter.Final()
 	if err != nil {
-		return converter.Usage(), err
+		return converter.Usage(), fmt.Errorf("%w（Gemini 流式）: %w", codec.ErrResponseConversion, err)
 	}
 	if err := common.FlushStreamRestoration(c); err != nil {
 		return converter.Usage(), err

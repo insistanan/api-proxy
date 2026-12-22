@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 type ImageItem struct {
@@ -46,10 +48,10 @@ type Response struct {
 
 func ConvertResponse(response ResponsesResponse) (Response, error) {
 	if len(response.Error) > 0 && string(response.Error) != "null" {
-		return Response{}, ResponseError(response.Error)
+		return Response{}, &codec.ResponseEnvelopeError{Payload: response.Error, Err: ResponseError(response.Error)}
 	}
 	if response.Status != "" && response.Status != "completed" {
-		return Response{}, fmt.Errorf("Responses 图片请求未完成，状态为 %s", response.Status)
+		return Response{}, fmt.Errorf("%w：Responses 图片请求未完成，状态为 %s", codec.ErrIncompleteResponse, response.Status)
 	}
 	created := response.CreatedAt
 	if created == 0 {
@@ -61,10 +63,10 @@ func ConvertResponse(response ResponsesResponse) (Response, error) {
 			continue
 		}
 		if item.Status != "" && item.Status != "completed" {
-			return Response{}, fmt.Errorf("Responses 图片生成未完成，状态为 %s", item.Status)
+			return Response{}, fmt.Errorf("%w：Responses 图片生成未完成，状态为 %s", codec.ErrIncompleteResponse, item.Status)
 		}
 		if strings.TrimSpace(item.Result) == "" {
-			return Response{}, fmt.Errorf("Responses 图片生成结果缺少图片数据")
+			return Response{}, fmt.Errorf("%w：Responses 图片生成结果缺少图片数据", codec.ErrInvalidResponse)
 		}
 		result.Data = append(result.Data, ImageData{Base64: item.Result, RevisedPrompt: item.RevisedPrompt})
 		if len(result.Data) == 1 {
@@ -73,7 +75,7 @@ func ConvertResponse(response ResponsesResponse) (Response, error) {
 		}
 	}
 	if len(result.Data) == 0 {
-		return Response{}, fmt.Errorf("Responses 接口未返回任何已完成的图片生成结果")
+		return Response{}, fmt.Errorf("%w：Responses 接口未返回任何已完成的图片生成结果", codec.ErrEmptyResponse)
 	}
 	return result, nil
 }

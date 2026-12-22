@@ -16,8 +16,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
+	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -74,6 +78,7 @@ func TestResponsesStreamConvertsPreviewAndReportsTruncation(t *testing.T) {
 		`{"type":"response.image_generation_call.partial_image","partial_image_b64":"AQID","partial_image_index":2}` + "\n\n"
 	_, err := convertResponsesImageStream(c, strings.NewReader(stream), make(http.Header), "/images/edits", true, 1024*1024)
 	require.ErrorContains(t, err, "未收到 response.completed")
+	require.ErrorIs(t, err, codec.ErrStreamIncomplete)
 	require.True(t, recorder.Flushed)
 	require.Contains(t, recorder.Body.String(), "event: image_edit.partial_image")
 	require.Contains(t, recorder.Body.String(), `"partial_image_index":2`)
@@ -82,15 +87,62 @@ func TestResponsesStreamConvertsPreviewAndReportsTruncation(t *testing.T) {
 }
 
 func TestResponsesStreamFailuresAreNotSuccessfulImages(t *testing.T) {
-	for _, stream := range []string{
-		"event: response.failed\ndata: " + `{"type":"response.failed","response":{"error":{"message":"上游生图失败"}}}` + "\n\n",
-		"event: response.completed\ndata: " + `{"type":"response.completed","response":{"status":"completed","output":[{"type":"message"}]}}` + "\n\n",
-		"event: response.completed\ndata: {broken}\n\n",
+	for _, tc := range []struct{ event, data, reason string }{
+		{"response.failed", `{"type":"response.failed","response":{"error":{"message":"上游生图失败"}}}`, "stream_error"},
+		{"response.completed", `{"response":{"status":"completed","output":[{"type":"message"}]}}`, "empty_response"},
+		{"response.completed", `{broken}`, "sse_invalid"},
+		{"response.completed", `{"response":{"usage":false}}`, "sse_invalid"},
+		{"response.completed", `{"response":{"status":"incomplete"}}`, "incomplete_response"},
+		{"response.completed", `{"response":{"error":{"code":"insufficient_quota"},"status":"failed","usage":false}}`, "quota"},
+		{"response.completed", `{"response":{"usage":false,"status":"failed","error":{"code":"insufficient_quota"}}}`, "quota"},
 	} {
-		c, recorder := imageStreamContext()
-		_, err := convertResponsesImageStream(c, strings.NewReader(stream), make(http.Header), "/images/generations", true, 1024*1024)
-		require.Error(t, err)
-		require.NotContains(t, recorder.Body.String(), "image_generation.completed")
+		t.Run(tc.reason, func(t *testing.T) {
+			c, recorder := imageStreamContext()
+			stream := "event: " + tc.event + "\ndata: " + tc.data + "\n\n"
+			_, err := convertResponsesImageStream(c, strings.NewReader(stream), make(http.Header), "/images/generations", true, 1024*1024)
+			require.Error(t, err)
+			require.Equal(t, tc.reason, httpclient.BodyErrorType(err, "response_processing"))
+			require.NotContains(t, recorder.Body.String(), "image_generation.completed")
+		})
+	}
+}
+
+func TestImagesFailure_SeparatesBusinessErrorFromInvalidUsage(t *testing.T) {
+	const failure = `{"type":"error","error":{"code":"insufficient_quota","message":"model is at capacity"},"usage":false}`
+	for _, tc := range []struct {
+		name, body, reason string
+		responses          bool
+	}{
+		{"原生流", "data: " + failure + "\n\n", "quota", false},
+		{"原生 JSON", failure, "quota", false},
+		{"Responses JSON", failure, "quota", true},
+		{"原生用量异常", "data: {\"type\":\"image_generation.completed\",\"usage\":false}\n\n", "sse_invalid", false},
+		{"图片字段类型错误", `{"data":[{"b64_json":123}]}`, "invalid_response", false},
+		{"空图片", `{"data":[{"b64_json":""}]}`, "invalid_response", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, recorder := imageStreamContext()
+			resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body))}
+			env := &config.EnvConfig{MaxRequestBodySize: 1 << 20}
+			var err error
+			switch {
+			case strings.HasPrefix(tc.body, "data: "):
+				_, err = forwardNativeImageStream(c, resp, "/images/generations")
+			case tc.responses:
+				_, err = handleImagesResponsesSuccess(c, resp, env, "/images/generations", false)
+			default:
+				_, err = writeImagesJSONAsCompletedStream(c, resp, env, "/images/generations")
+			}
+			require.Error(t, err)
+			require.Equal(t, tc.reason, httpclient.BodyErrorType(err, "response_processing"))
+			if tc.reason == "quota" {
+				var usageErr *json.UnmarshalTypeError
+				require.ErrorAs(t, err, &usageErr)
+				_, retryable := providers.IsUpstreamStreamFailed(err)
+				require.False(t, retryable)
+			}
+			require.Empty(t, recorder.Body.String())
+		})
 	}
 }
 

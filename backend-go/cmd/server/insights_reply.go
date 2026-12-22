@@ -42,6 +42,7 @@ func insightsReplyText(ctx context.Context, entry logger.TrafficLog) (string, er
 
 func insightsReplyStreamProtocol(ctx context.Context, body string) (string, error) {
 	reader := codec.NewSSEEventReader(ctx, strings.NewReader(body))
+	defer reader.Release()
 	for reader.Scan() {
 		data := reader.Event().Data
 		if data == "" || data == codec.SSEDoneMarker {

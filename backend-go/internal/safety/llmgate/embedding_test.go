@@ -10,8 +10,32 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
 )
+
+func TestEmbedding_RejectionPreservesHTTPStatus(t *testing.T) {
+	cfg, sch := newGateTestEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = fmt.Fprint(w, `{"error":{"code":"insufficient_quota","message":"private detail"}}`)
+	}))
+	defer server.Close()
+	channel, err := cfg.AddChannel("embeddings", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+		Name: "test", BaseURL: server.URL, ServiceType: "openai", APIKeys: []string{"test-key"},
+	}})
+	require.NoError(t, err)
+	caller := Caller{CfgManager: cfg, ChannelScheduler: sch, EnvConfig: config.DefaultEnvConfig()}
+	_, err = caller.Embed(t.Context(), channel.ID, "test-model", 0, []string{"甲"})
+	require.ErrorContains(t, err, "HTTP 429")
+	require.NotContains(t, err.Error(), "private detail")
+	attempts := sch.GetChannelLogStore(scheduler.ChannelKindEmbeddings).Get(0)
+	require.Len(t, attempts, 1)
+	require.Equal(t, "quota", attempts[0].ErrorType)
+	require.Equal(t, http.StatusTooManyRequests, attempts[0].StatusCode)
+	require.NotContains(t, attempts[0].ErrorMessage, "private detail")
+}
 
 // 测试上游故意乱序返回合成向量，验证通过实际渠道选择与协议发送后仍对应每个输入。
 func TestEmbeddingChannelAndOrder(t *testing.T) {

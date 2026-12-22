@@ -197,12 +197,6 @@ func (u *update) settle(step *Step, t *turnRecord) {
 		return
 	}
 	step.Intent, step.RetryAt, step.IntentRevision = "", 0, 0
-	if t.Phase == TurnUnsent {
-		session := u.Execution.session(step.SessionKey)
-		model := firstValue(session.Model, step.Model)
-		level := firstValue(session.ThinkingLevel, step.ThinkingLevel)
-		step.RequiresConfig = session.NativeID != "" && (session.ObservedModel != model || session.ObservedThinkingLevel != level)
-	}
 	switch {
 	case t.Failed:
 		step.Status, step.Reason = RunStatusFailed, t.FailReason
@@ -231,13 +225,10 @@ func (u *update) settle(step *Step, t *turnRecord) {
 
 func (u *update) canRetry(step *Step, t *turnRecord) bool {
 	spec := u.Execution.taskSpec(step.NodeID)
-	session := u.Execution.session(step.SessionKey)
 	return t.Ended && t.Delivered && t.EndIdle != "" && (t.EndOutcome == OutcomeSucceeded || t.EndOutcome == OutcomeFailed) &&
 		t.Intent == "" && !t.Failed && t.Decision == "" && t.Delivery == "" && u.Execution.Control == "" &&
-		step.Decision == nil && step.Input == "" && !step.ModelCheck && !step.RequiresConfig && step.Intent == "" && step.RequestedModel == "" && step.RequestedLevel == "" &&
-		spec.RetryLimit > step.Retries && spec.RetryLimit <= 5 && spec.RetrySeconds >= 10 && spec.RetrySeconds <= 3600 &&
-		session.Turn == t.ID && session.Model == t.Model && session.ThinkingLevel == t.ThinkingLevel &&
-		session.ObservedModel == t.Model && session.ObservedThinkingLevel == t.ThinkingLevel
+		step.Decision == nil && step.Input == "" && !step.ModelCheck && step.Intent == "" && step.RequestedModel == "" && step.RequestedLevel == "" &&
+		spec.RetryLimit > step.Retries && spec.RetryLimit <= 5 && spec.RetrySeconds >= 10 && spec.RetrySeconds <= 3600
 }
 
 // project 和事实写入同属一个事务，不能先发事件再提交。
@@ -303,11 +294,11 @@ func (u *update) reserveTurn(ctx context.Context, tx *sql.Tx, step *Step) error 
 	if session.MessageID != "" && session.EndIdle == "" {
 		return fmt.Errorf("%w: 上一轮次缺少已确认的结束边界", ErrConflict)
 	}
-	drift := session.Model != "" && (session.ObservedModel != session.Model || session.ObservedThinkingLevel != session.ThinkingLevel)
-	if (drift || step.RequiresConfig) && (step.RequestedModel == "" || step.RequestedLevel == "") {
-		step.Status, step.Reason = "interrupted", "原生配置已变化，请明确选择模型和思考等级"
-		step.RequiresConfig, step.RequestedModel, step.RequestedLevel, step.RetryAt = true, "", "", 0
-		return nil
+	if step.Sent && step.RequestedModel == "" {
+		model = firstValue(session.ObservedModel, session.Model, model)
+	}
+	if step.Sent && step.RequestedLevel == "" {
+		level = firstValue(session.ObservedThinkingLevel, session.ThinkingLevel, level)
 	}
 	turnID := rand.Text()
 	t := &turnRecord{
@@ -345,7 +336,7 @@ func (u *update) reserveTurn(ctx context.Context, tx *sql.Tx, step *Step) error 
 	}
 	session.bind(step)
 	step.Turn, step.InFlight, step.Status, step.Phase = t.ID, true, "dispatching", TurnReserved
-	step.IntentRevision, step.RequiresConfig = 0, false
+	step.IntentRevision = 0
 	step.Reason, step.Progress, step.RetryAt = "", "", 0
 	u.operations = append(u.operations, operation{action: "prepare", runID: u.ID, turnID: t.ID})
 	return nil

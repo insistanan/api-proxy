@@ -17,6 +17,7 @@ import (
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/search"
@@ -73,8 +74,7 @@ func searchFailure(ctx context.Context, err error, stage string) *SearchFailure 
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return &SearchFailure{499, "cancelled", "请求已取消"}
 	}
-	var netErr net.Error
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || httpclient.IsTimeout(err) {
 		return &SearchFailure{504, "timeout", stage + "超时"}
 	}
 	if errors.Is(err, upstreamcontrol.ErrRemoved) {
@@ -104,21 +104,24 @@ func searchFailure(ctx context.Context, err error, stage string) *SearchFailure 
 	return &SearchFailure{502, "upstream_error", stage}
 }
 
-func searchResponse(resp *http.Response, q search.Query, c config.SearchChannel, op conversion.SearchOperation, entry *metrics.RequestLogEntry) (map[string]any, *SearchFailure) {
+func searchResponse(ctx context.Context, resp *http.Response, stopRequest context.CancelFunc, q search.Query, c config.SearchChannel, op conversion.SearchOperation, entry *metrics.RequestLogEntry) (map[string]any, *SearchFailure) {
 	defer resp.Body.Close()
 	entry.UpstreamStatusCode = resp.StatusCode
-	if resp.StatusCode == 429 {
-		return nil, &SearchFailure{429, "rate_limit", "上游请求过多"}
-	}
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return nil, &SearchFailure{502, "upstream_denied", "上游拒绝访问，请核对密钥与服务权限"}
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &SearchFailure{502, "upstream_error", fmt.Sprintf("搜索服务返回 HTTP %d", resp.StatusCode)}
+		entry.ErrorType = httpclient.ReadRejectionType(ctx, resp, stopRequest)
+		switch resp.StatusCode {
+		case http.StatusTooManyRequests:
+			return nil, &SearchFailure{429, "rate_limit", "上游请求过多"}
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return nil, &SearchFailure{502, "upstream_denied", "上游拒绝访问，请核对密钥与服务权限"}
+		default:
+			return nil, &SearchFailure{502, "upstream_error", fmt.Sprintf("搜索服务返回 HTTP %d", resp.StatusCode)}
+		}
 	}
 	const maxBytes = 8 << 20
 	data, err := utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maxBytes)
 	if err != nil {
+		entry.ErrorType = httpclient.BodyErrorType(err, "read_body")
 		return nil, searchFailure(resp.Request.Context(), err, "读取搜索服务响应")
 	}
 	if len(data) > maxBytes {
@@ -132,6 +135,9 @@ func searchResponse(resp *http.Response, q search.Query, c config.SearchChannel,
 	entry.SearchUsage = searchUsage(fields)
 	result, err := search.Convert(c.Provider, q, op.Response, obj)
 	if err != nil {
+		if upstreamreq.IsUpstreamErrorEnvelope(data) {
+			entry.ErrorType = upstreamreq.ResponseErrorType(resp.StatusCode, data)
+		}
 		return nil, &SearchFailure{502, "invalid_response", err.Error()}
 	}
 	if q.Native != nil {
@@ -203,12 +209,14 @@ func SearchWeb(ctx context.Context, cm *config.ConfigManager, logs *metrics.Requ
 		entry.Success = failure == nil
 		if failure != nil {
 			if failure.Code == "cancelled" {
-				entry.Status = "cancelled"
+				entry.Status, entry.ErrorType = "cancelled", "client_cancelled"
 			} else {
 				entry.Status = "failed"
 			}
 			entry.StatusCode = failure.Status
-			entry.ErrorType = failure.Code
+			if entry.ErrorType == "" {
+				entry.ErrorType = failure.Code
+			}
 			entry.ErrorMessage = failure.Message
 		}
 		logs.Record(entry)
@@ -218,6 +226,9 @@ func SearchWeb(ctx context.Context, cm *config.ConfigManager, logs *metrics.Requ
 	defer cancel()
 	lease, err := cm.AcquireSearch(ctx, c)
 	if err != nil {
+		if upstreamcontrol.IsLocalError(err) {
+			entry.ErrorType = httpclient.SendErrorType(err)
+		}
 		return nil, searchFailure(ctx, err, "等待搜索渠道")
 	}
 	defer lease.Release()
@@ -242,11 +253,12 @@ func SearchWeb(ctx context.Context, cm *config.ConfigManager, logs *metrics.Requ
 	resp, err := client.Do(req)
 	trace.record(req, resp, "Search", proxyURL != "")
 	if err != nil {
+		entry.ErrorType = httpclient.SendErrorType(err)
 		stage := "直连搜索服务"
 		if proxyURL != "" {
 			stage = "通过代理访问搜索服务"
 		}
 		return nil, searchFailure(ctx, err, stage)
 	}
-	return searchResponse(resp, q, c, op, &entry)
+	return searchResponse(ctx, resp, cancel, q, c, op, &entry)
 }

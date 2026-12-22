@@ -32,7 +32,7 @@ func (s *responsesToClaudeStreamState) bindItemIndex(id string, index int) {
 	}
 	knownIndex, known := s.itemIndexes[id]
 	if (known && knownIndex != index) || (s.indexItems[index] != "" && s.indexItems[index] != id) {
-		s.failed, s.failedMessage = true, "Responses 输出条目的 ID 与索引发生冲突"
+		s.failValidation(fmt.Errorf("Responses 输出条目的 ID 与索引发生冲突"))
 		return
 	}
 	s.itemIndexes[id], s.indexItems[index] = index, id
@@ -72,8 +72,7 @@ func (s *responsesToClaudeStreamState) deliverPart(key responsesPartKey, value s
 			previous = buffer.String()
 		}
 		if !strings.HasPrefix(value, previous) {
-			s.failed = true
-			s.failedMessage = "Responses 完成内容与已交付增量不一致: " + key.kind + " " + key.itemID
+			s.failValidation(fmt.Errorf("Responses 完成内容与已交付增量不一致: %s %s", key.kind, key.itemID))
 			return nil
 		}
 		value = value[len(previous):]
@@ -101,7 +100,7 @@ func (s *responsesToClaudeStreamState) emitCompletedOutput(root gjson.Result) []
 		}
 		id := item.Get("id").String()
 		s.bindItemIndex(id, index)
-		if s.failed {
+		if s.failure != nil {
 			return nil
 		}
 		switch item.Get("type").String() {
@@ -135,7 +134,7 @@ func (s *responsesToClaudeStreamState) emitCompletedOutput(root gjson.Result) []
 			call := s.captureToolCall(gjson.Result{}, item, key)
 			out = append(out, s.emitToolUse(gjson.Result{}, item, key, call)...)
 		}
-		if s.failed {
+		if s.failure != nil {
 			return nil
 		}
 	}

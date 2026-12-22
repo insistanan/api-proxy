@@ -45,7 +45,15 @@
     <div class="advanced-filters__grid">
       <UiInput v-model="filters.dimensions.channel" label="渠道名称（精确）" density="compact" hide-details clearable />
       <UiInput v-model="filters.dimensions.model" label="映射目标（精确）" density="compact" hide-details clearable />
-      <UiInput v-model="filters.dimensions.errorType" label="错误类型" density="compact" hide-details clearable />
+      <UiSelect
+        v-model="filters.dimensions.errorType"
+        :items="errorItems"
+        label="错误类型"
+        placeholder="全部错误"
+        searchable
+        creatable
+        clearable
+      />
       <UiInput v-model="filters.dimensions.upstream" label="上游地址" density="compact" hide-details clearable />
       <UiInput v-model="filters.dimensions.keyMask" label="密钥掩码" density="compact" hide-details clearable />
       <UiSelect v-model="filters.retriedFilter" :items="booleanFilterItems" label="是否重试" />
@@ -76,6 +84,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatNumber } from '@/shared/utils/format'
+import { errorLabel, errorOptions } from '@/shared/utils/requestErrors'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
@@ -87,6 +96,7 @@ defineProps<{ loading: boolean; hasRows: boolean; totalLogs: number }>()
 const emit = defineEmits<{ search: []; refresh: []; clear: [] }>()
 
 const typeItems = logProtocolOptions('全部')
+const errorItems = errorOptions()
 
 const datePresetItems: Array<{ title: string; value: DatePreset }> = [
   { title: '今天', value: 'today' },
@@ -114,7 +124,7 @@ const advancedSummary = computed(() =>
     filters.value.dimensions.channel && `渠道 ${filters.value.dimensions.channel}`,
     filters.value.dimensions.model && `映射目标 ${filters.value.dimensions.model}`,
     filters.value.dimensions.upstream && `上游 ${filters.value.dimensions.upstream}`,
-    filters.value.dimensions.errorType,
+    errorLabel(filters.value.dimensions.errorType),
     filters.value.dimensions.keyMask,
     filters.value.retriedFilter && (filters.value.retriedFilter === 'true' ? '已重试' : '未重试'),
     filters.value.streamFilter && (filters.value.streamFilter === 'true' ? '流式' : '非流式'),

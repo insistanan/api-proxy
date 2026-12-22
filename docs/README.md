@@ -32,6 +32,6 @@
 
 ## 仓库内其他说明文件
 
-- [中文首页](../README.md) · [English](../README-en.md) · [版本历史](../CHANGELOG.md) · [MIT 许可](../LICENSE)
+- [中文首页](../README.md) · [English](../README-en.md) · [版本历史](../CHANGELOG.md) · [MIT + NO CLAUDE 许可](../LICENSE)
 - 协作指令见[仓库根目录](../AGENTS.md)、[Go 后端](../backend-go/AGENTS.md)和[Vue 管理台](../frontend/AGENTS.md)。各级 `CLAUDE.md` 只引用同级 `AGENTS.md`。
 - 随源码维护的资源包括[内置技能](../backend-go/internal/clients/builtinskills/skills/)、[会话分析提示词](../backend-go/internal/insights/prompts/)与[敏感凭据规则来源](../backend-go/internal/safety/sensitive/rules/SOURCES.md)。

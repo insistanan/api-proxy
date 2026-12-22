@@ -6,9 +6,9 @@ import (
 	"log"
 	"net/http"
 
-	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -146,7 +146,7 @@ func (r *allKeysRunner) handleSendError(step candidateAttempt, err error) candid
 		// 换同 URL 下的其他 Key 无法恢复，直接跳过该 BaseURL 剩余 Key，且不污染单个 Key 指标。
 		step.recordAddressFailure()
 		r.failover.lastFailoverError = upstreamNetworkFailure(err)
-		step.finish(attemptResult{status: attemptFailed, statusCode: r.failover.lastFailoverError.Status, errorType: "network", errorMessage: err.Error(), retried: true})
+		step.finish(attemptResult{status: attemptFailed, statusCode: r.failover.lastFailoverError.Status, errorType: httpclient.SendErrorType(err), errorMessage: err.Error(), retried: true})
 		log.Printf("[%s-BaseURL] 警告: 传输层错误，跳过当前 BaseURL 剩余 Key: %v", r.APIType, err)
 		return candidateBreakURL()
 	}
@@ -158,13 +158,13 @@ func (r *allKeysRunner) handleSendError(step candidateAttempt, err error) candid
 	if r.MarkURLFailure != nil {
 		r.MarkURLFailure(step.baseURL)
 	}
-	step.finish(attemptResult{status: attemptFailed, errorType: "network", errorMessage: err.Error(), retried: true})
+	step.finish(attemptResult{status: attemptFailed, errorType: httpclient.SendErrorType(err), errorMessage: err.Error(), retried: true})
 	log.Printf("[%s-Key] 警告: API密钥失败: %v", r.APIType, err)
 	return candidateRetry()
 }
 
 func (step candidateAttempt) localFailure(err error) candidateOutcome {
-	step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusServiceUnavailable, errorType: "local_admission", errorMessage: err.Error(), retried: true})
+	step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusServiceUnavailable, errorType: httpclient.SendErrorType(err), errorMessage: err.Error(), retried: true})
 	if skipLocalAdmissionCandidate(err, step.failover, step.retries, step.apiKey) {
 		return candidateRetry()
 	}
@@ -183,7 +183,7 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 	currentBaseURL := step.baseURL
 	apiKey := step.apiKey
 
-	respBodyBytes, readErr := readUpstreamErrorBody(resp)
+	rejection, readErr := readUpstreamErrorBody(resp)
 	if cancelErr := r.Context.Request.Context().Err(); cancelErr != nil {
 		return nil, step.cancelResponse(resp.StatusCode, cancelErr)
 	}
@@ -193,21 +193,22 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 		r.failover.lastFailoverError = upstreamNetworkFailure(readErr)
 		step.retries.MarkKeyFailed(apiKey)
 		step.recordAddressFailure()
-		step.finish(attemptResult{status: attemptFailed, statusCode: r.failover.lastFailoverError.Status, errorType: "read_body", errorMessage: readErr.Error(), retried: true})
+		step.finish(attemptResult{status: attemptFailed, statusCode: r.failover.lastFailoverError.Status, errorType: httpclient.BodyErrorType(readErr, "read_body"), errorMessage: readErr.Error(), retried: true})
 		log.Printf("[%s-BaseURL] 警告: 读取上游错误响应体失败 (状态: %d): %v", r.APIType, resp.StatusCode, readErr)
 		return nil, candidateRetry()
 	}
-	if outcome := r.handleRejection(step, resp, respBodyBytes); outcome.action != candidateContinue {
+	if outcome := r.handleRejection(step, resp, rejection); outcome.action != candidateContinue {
 		return nil, outcome
 	}
 
-	resp, respBodyBytes, outcome := r.retryCompatibility(step, resp, respBodyBytes)
+	resp, rejection, outcome := r.retryCompatibility(step, resp, rejection)
 	if outcome.action != candidateContinue {
 		return nil, outcome
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		decision := r.decideUpstreamFailure(resp.StatusCode, respBodyBytes)
+		respBodyBytes := rejection.body
+		decision := r.decideUpstreamFailure(resp.StatusCode, rejection)
 		switch decision.action {
 		case upstreamFailureTryNextChannel:
 			// 内容审核与当前请求正文、上游策略相关。不要换 Key，也不要计入渠道故障；
@@ -226,7 +227,7 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 			step.retries.MarkKeyFailed(apiKey)
 			r.ConfigManager.MarkKeyAsFailed(step.upstream, apiKey, r.APIType)
 			step.lifecycle.finalizeFailed()
-			if r.MarkURLFailure != nil && !decision.quotaRelated && upstreamreq.IsEndpointFailure(resp.StatusCode, respBodyBytes) {
+			if r.MarkURLFailure != nil && !decision.quotaRelated && rejection.failure.EndpointFailure {
 				r.MarkURLFailure(currentBaseURL)
 			}
 			log.Printf("[%s-Key] 警告: API密钥失败 (状态: %d)，尝试下一个密钥", r.APIType, resp.StatusCode)
@@ -261,19 +262,19 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 }
 
 // 首次发送和兼容重试都按本次完整的拒绝响应决定是否消耗同一份容量重试额度。
-func (r *allKeysRunner) handleRejection(step candidateAttempt, resp *http.Response, body []byte) candidateOutcome {
-	r.rememberAvailabilityFailure(resp, body)
+func (r *allKeysRunner) handleRejection(step candidateAttempt, resp *http.Response, rejection upstreamRejection) candidateOutcome {
+	r.rememberAvailabilityFailure(resp, rejection)
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return r.handleRateLimited(step, resp, body)
+		return r.handleRateLimited(step, resp, rejection)
 	}
-	return r.handleModelCapacity(step, resp, body)
+	if rejection.failure.ModelCapacity {
+		return r.handleModelCapacity(step, resp, rejection.body)
+	}
+	return candidateOutcome{}
 }
 
-// handleModelCapacity 识别“模型暂时满载”并按中性结束处理。
+// handleModelCapacity 对已确认的模型满载按中性结束处理。
 func (r *allKeysRunner) handleModelCapacity(step candidateAttempt, resp *http.Response, body []byte) candidateOutcome {
-	if !IsUpstreamModelCapacityError(body) {
-		return candidateOutcome{}
-	}
 	step.lifecycle.finalizeNeutral()
 
 	r.failover.lastError = fmt.Errorf("上游模型暂时满载")
@@ -282,7 +283,7 @@ func (r *allKeysRunner) handleModelCapacity(step candidateAttempt, resp *http.Re
 	r.failover.markNeutralTermination()
 	candidate := step.baseURL + "\x00" + step.apiKey
 	canRetry := step.retries.CanRetryCandidate(candidate, r.Context.Request.Context())
-	step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: availability.ModelCapacity, errorMessage: string(body), retried: canRetry})
+	step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: "model_capacity", errorMessage: string(body), retried: canRetry})
 	if canRetry {
 		retryCount := step.retries.RecordCandidateRetry(candidate)
 		log.Printf("[%s-Capacity] 模型暂时满载，使用同一 BaseURL 和 Key 重试 (%d/%d)", r.APIType, retryCount, defaultMaxSameCandidateRetries)
@@ -293,7 +294,7 @@ func (r *allKeysRunner) handleModelCapacity(step candidateAttempt, resp *http.Re
 }
 
 // handleRateLimited 在完整读取拒绝响应后决定是否重建。冷却只由发送出口登记。
-func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Response, body []byte) candidateOutcome {
+func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Response, rejection upstreamRejection) candidateOutcome {
 	ctx := r.Context.Request.Context()
 	r.Context.State.sawRateLimit = true
 	cooldown := r.ConfigManager.RetryCooldown(ctx, step.upstream, step.apiKey)
@@ -302,21 +303,18 @@ func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Resp
 		cooldown.Until = currentAvailabilityObservation(r.Context).retryAfterUntil
 		cooldown.Source = "removed"
 	}
-	failure := &FailoverError{Status: resp.StatusCode, Body: body, retryAt: cooldown.Until}
+	failure := &FailoverError{Status: resp.StatusCode, Body: rejection.body, retryAt: cooldown.Until}
 	candidate := step.baseURL + "\x00" + step.apiKey
-	kind := upstreamreq.ClassifyResponseError(body)
-	errorType, decision := "rate_limit", "retry"
+	kind, errorType := rejection.failure.Kind, rejection.failure.Reason
+	decision := "retry"
 	switch kind {
 	case upstreamreq.ErrorRequestRejected:
-		errorType, decision = "invalid_request_error", "request_rejected"
+		decision = "request_rejected"
 	case upstreamreq.ErrorCredential:
-		errorType, decision = "credential_or_quota", "credential_or_quota"
+		decision = "credential_or_quota"
 	case upstreamreq.ErrorModelUnsupported:
-		errorType, decision = "model_unavailable", "model_unsupported"
+		decision = "model_unsupported"
 	default:
-		if IsUpstreamModelCapacityError(body) {
-			errorType = availability.ModelCapacity
-		}
 		if cooldown.Removed {
 			decision = "candidate_removed"
 		} else if cooldown.ExceedsBudget {
@@ -379,7 +377,7 @@ func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Respons
 			if cancelErr := r.Context.Request.Context().Err(); cancelErr != nil {
 				return step.cancelResponse(resp.StatusCode, cancelErr)
 			}
-			step.finish(attemptResult{status: attemptFailed, statusCode: upstreamNetworkFailure(readErr).Status, errorType: "read_body", errorMessage: readErr.Error(), retried: true})
+			step.finish(attemptResult{status: attemptFailed, statusCode: upstreamNetworkFailure(readErr).Status, errorType: httpclient.BodyErrorType(readErr, "read_body"), errorMessage: readErr.Error(), retried: true})
 			log.Printf("[%s-BaseURL] 警告: 读取上游响应体失败 (状态: %d): %v", r.APIType, resp.StatusCode, readErr)
 			return step.failAddress(readErr)
 		}
@@ -390,10 +388,11 @@ func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Respons
 			step.retries.MarkKeyFailed(step.apiKey)
 			r.ConfigManager.MarkKeyAsFailed(step.upstream, step.apiKey, r.APIType)
 			step.lifecycle.finalizeFailed()
-			if r.MarkURLFailure != nil && upstreamreq.IsEndpointFailure(resp.StatusCode, sniff) {
+			failure := upstreamreq.ClassifyResponseFailure(resp.StatusCode, sniff)
+			if r.MarkURLFailure != nil && failure.EndpointFailure {
 				r.MarkURLFailure(step.baseURL)
 			}
-			step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusBadGateway, errorType: "error_envelope", errorMessage: string(sniff), retried: true})
+			step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusBadGateway, errorType: failure.Reason, errorMessage: string(sniff), retried: true})
 			log.Printf("[%s-Envelope] 渠道 %s 返回 2xx 错误信封，尝试下一个密钥", r.APIType, r.Upstream.Name)
 			return candidateRetry()
 		}

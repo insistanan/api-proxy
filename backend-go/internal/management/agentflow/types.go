@@ -143,27 +143,28 @@ type SessionIdentity struct {
 
 // SendRequest 携带一次发送的持久化身份、目标模型与本次任务输入。
 type SendRequest struct {
-	TurnID              string   `json:"turnId"`
-	RunID               string   `json:"runId"`
-	Title               string   `json:"title"`
-	Client              string   `json:"client"`
-	Workspace           string   `json:"workspace"`
-	SessionID           string   `json:"sessionId"`
-	MessageID           string   `json:"messageId"`
-	PreviousMessageID   string   `json:"previousMessageId,omitempty"`
-	PreviousIdle        string   `json:"previousIdle,omitempty"`
-	Model               string   `json:"model"`
-	ThinkingLevel       string   `json:"thinkingLevel"`
-	Prompt              string   `json:"prompt"`
-	Images              []string `json:"images,omitempty"`
-	AllowModelChange    bool     `json:"allowModelChange"`
-	AllowThinkingChange bool     `json:"allowThinkingChange"`
+	TurnID            string   `json:"turnId"`
+	RunID             string   `json:"runId"`
+	Title             string   `json:"title"`
+	Client            string   `json:"client"`
+	Workspace         string   `json:"workspace"`
+	SessionID         string   `json:"sessionId"`
+	MessageID         string   `json:"messageId"`
+	PreviousMessageID string   `json:"previousMessageId,omitempty"`
+	PreviousIdle      string   `json:"previousIdle,omitempty"`
+	Model             string   `json:"model"`
+	ThinkingLevel     string   `json:"thinkingLevel"`
+	Prompt            string   `json:"prompt"`
+	Images            []string `json:"images,omitempty"`
+	KeepModel         bool     `json:"keepModel,omitempty"`
 }
 
 // SendReceipt 是原生发送接口的入队回执；它不等于已投递证据。
 type SendReceipt struct {
-	MessageID string `json:"messageId"`
-	Queued    bool   `json:"queued"`
+	MessageID     string `json:"messageId"`
+	Queued        bool   `json:"queued"`
+	Model         string `json:"model,omitempty"`
+	ThinkingLevel string `json:"thinkingLevel,omitempty"`
 }
 
 // 原生观察状态。

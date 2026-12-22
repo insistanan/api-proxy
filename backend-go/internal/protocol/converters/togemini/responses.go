@@ -5,7 +5,8 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"insistanan/api-proxy/internal/infra/utils"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -32,10 +33,10 @@ func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
 		return nil, err
 	}
 	status := root.Get("status").String()
-	incompleteReason := root.Get("incomplete_details.reason").String()
+	incompleteReason := root.Get("incomplete_details.reason").Str
 	completion, err := contract.ResponsesCompletion(status, incompleteReason)
 	if err != nil {
-		return nil, err
+		return nil, contract.ResponseValidationError(codec.ErrInvalidResponse, err)
 	}
 
 	parts := []types.GeminiPart{}
@@ -52,7 +53,7 @@ func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
 		return true
 	})
 	if itemErr != nil {
-		return nil, itemErr
+		return nil, contract.ResponseValidationError(codec.ErrInvalidResponse, itemErr)
 	}
 
 	finishReason := geminiFinishFromCompletion(completion)
@@ -172,7 +173,7 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 	}
 	eventType := root.Get("type").String()
 	if eventType == "response.failed" || root.Get("response.status").String() == "failed" {
-		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(string(payload)))
+		return nil, codec.FailedEvent("上游流返回错误: ", string(payload))
 	}
 
 	var chunks []types.GeminiStreamChunk
@@ -224,9 +225,9 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 		items := root.Get("response.output").Array()
 		stopReason := s.stopReason
 		if terminal {
-			completion, err := contract.ResponsesCompletion(strings.TrimPrefix(eventType, "response."), root.Get("response.incomplete_details.reason").String())
+			completion, err := contract.ResponsesCompletion(strings.TrimPrefix(eventType, "response."), root.Get("response.incomplete_details.reason").Str)
 			if err != nil {
-				return nil, err
+				return nil, contract.ResponseValidationError(codec.ErrInvalidEvent, err)
 			}
 			stopReason = geminiFinishFromCompletion(completion)
 		} else {
@@ -241,7 +242,7 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 				if !s.responses.emittedCalls[key] {
 					call, err := s.finishResponsesCall(key, item)
 					if err != nil {
-						return nil, err
+						return nil, fmt.Errorf("%w: %w", codec.ErrInvalidEvent, err)
 					}
 					parts = append(parts, types.GeminiPart{FunctionCall: call})
 				}

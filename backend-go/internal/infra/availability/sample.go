@@ -1,11 +1,7 @@
 // Package availability 解释真实请求结果，供管理台展示和免费模型排序使用，不执行主动探测。
 package availability
 
-import (
-	"net/http"
-
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-)
+import "insistanan/api-proxy/internal/infra/upstreamreq"
 
 const (
 	Success     = "success"
@@ -16,10 +12,8 @@ const (
 	Ignored     = "ignored"
 )
 
-// 由调用方与分类器共用的错误阶段；ModelCapacity 同时标识明确的模型容量原因。
-const (
-	ModelCapacity = "model_capacity"
-)
+// ModelCapacity 仅表示明确的模型满载，可使用上游给出的冷却截止时间。
+const ModelCapacity = "model_capacity"
 
 // Sample 不包含正文和明文凭据。CandidateID 是 URL、实际协议和 Key 的组合指纹。
 type Sample struct {
@@ -38,44 +32,37 @@ func Classify(success bool, status int, errorType, message string) (string, stri
 	switch errorType {
 	case "client_cancelled", "cancelled":
 		return Ignored, "client_cancelled"
-	case "local_admission", "build_request", "request_body", "configuration_error", "unsupported_protocol", "vision_layer", "local_response", "content_safety", "content_safety_hook":
-		return Ignored, "local_error"
+	case "downstream_write", "local_admission", "queue_full", "queue_timeout", "queue_cooldown", "candidate_removed", "background_busy",
+		"channel_branch_capacity", "channel_branch_timeout", "build_request", "request_body", "request_log", "configuration_error",
+		"unsupported_protocol", "vision_layer", "image_compress", "local_response", "content_safety", "content_safety_hook",
+		"internal_call", "route_validation", "unavailable", "client_error", "local_error", "missing_response", "process_interrupted":
+		return Ignored, errorType
 	}
 	if success {
 		return Success, Success
 	}
-	rateLimitReason := RateLimited
-	if errorType == ModelCapacity {
-		rateLimitReason = ModelCapacity
-	}
-	switch upstreamreq.ClassifyResponseError([]byte(message)) {
-	case upstreamreq.ErrorModelUnsupported:
-		return Unsupported, "model_not_found"
-	case upstreamreq.ErrorCredential:
-		return Credential, "credential_or_quota"
-	case upstreamreq.ErrorRequestRejected:
-		return Ignored, "request_rejected"
-	case upstreamreq.ErrorRateLimited:
-		return RateLimited, rateLimitReason
-	}
-	if status == http.StatusUnauthorized || status == http.StatusPaymentRequired {
-		return Credential, "credential_or_quota"
-	}
-	if status == http.StatusTooManyRequests || errorType == ModelCapacity {
-		return RateLimited, rateLimitReason
-	}
-	// 这些阶段意味着响应未能完整交付，即便曾收到 HTTP 200 也不是成功。
+	// 新记录在产生错误时已按完整证据分类，不再从可能被截断的展示文案反推。
+	// 兼容仍传入笼统 HTTP 类型的调用方，不能用网关合成的 502 覆盖流中断原因。
 	switch errorType {
-	case "network", "read_body", "read_response", "response_processing", "empty_response", "error_envelope":
+	case "", "upstream":
+		if status >= 300 || upstreamreq.IsUpstreamErrorEnvelope([]byte(message)) {
+			errorType = upstreamreq.ResponseErrorType(status, []byte(message))
+		}
+	}
+	switch errorType {
+	case "model_unavailable", "model_not_found":
+		return Unsupported, errorType
+	case "auth", "quota", "credential_or_quota":
+		return Credential, errorType
+	case "rate_limit", "rate_limited", ModelCapacity:
+		return RateLimited, errorType
+	case "content_policy", "content_policy_error", "invalid_request_error", "invalid_request", "request_rejected",
+		"unsupported_client", "context_length_exceeded", "request_too_large", "upstream_forbidden", "upstream_not_found", "upstream_4xx":
+		return Ignored, errorType
+	case "", "upstream":
+		return Ignored, "unclassified"
+	default:
+		// 调用方只对实际送出的尝试采样；未正常完成的流即使返回 200 也要计为失败。
 		return Failure, errorType
-	case "content_policy", "content_policy_error", "invalid_request_error":
-		return Ignored, "request_rejected"
 	}
-	if status >= 500 || status == http.StatusRequestTimeout {
-		return Failure, "upstream_error"
-	}
-	if status >= 400 && status < 500 {
-		return Ignored, "request_rejected"
-	}
-	return Ignored, "unclassified"
 }

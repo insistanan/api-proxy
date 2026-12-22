@@ -15,6 +15,10 @@ import (
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
+type commandReviewConfig interface {
+	GetCommandReviewSnapshot() config.CommandReviewSnapshot
+}
+
 // CmdGate 危险命令 AI 闸门：命中危险命令后不直接拦截，而是
 //  1. 查会话内完整命令及执行上下文对应的人工决定；
 //  2. 查同一命令及审核配置的短期 AI 结论；
@@ -25,7 +29,7 @@ import (
 //
 // 旧记录缺少命令身份时不参与放行或拦截；展示用的脱敏片段不能作为授权依据。
 type CmdGate struct {
-	cfgManager *config.ConfigManager
+	cfgManager commandReviewConfig
 	caller     *llmgate.Caller
 	store      *sensitive.GateStore
 	recorder   BlockedLogRecorder
@@ -64,11 +68,16 @@ type GateVerdict struct {
 
 // NewCmdGate 创建闸门。caller / store 为 nil 时闸门不可用（Review 一律拦截）。
 func NewCmdGate(cfgManager *config.ConfigManager, caller *llmgate.Caller, store *sensitive.GateStore, recorder BlockedLogRecorder) *CmdGate {
+	// 不将空管理器装入非 nil 接口，未装配时仍按闸门未启用处理。
+	var settings commandReviewConfig
+	if cfgManager != nil {
+		settings = cfgManager
+	}
 	lifecycle, stop := context.WithCancel(context.Background())
 	return &CmdGate{
 		lifecycle:   lifecycle,
 		stop:        stop,
-		cfgManager:  cfgManager,
+		cfgManager:  settings,
 		caller:      caller,
 		store:       store,
 		recorder:    recorder,
@@ -85,7 +94,7 @@ func (g *CmdGate) gateSettings() config.DangerousCmdAIGateConfig {
 	if g == nil || g.cfgManager == nil {
 		return config.DangerousCmdAIGateConfig{}
 	}
-	return g.cfgManager.GetContentSafetyConfig().DangerousCmd.AIGate
+	return g.cfgManager.GetCommandReviewSnapshot().Command.AIGate
 }
 
 // Enabled 报告当前总开关、危险命令检测与 AI 闸门是否同时启用。
@@ -93,8 +102,8 @@ func (g *CmdGate) Enabled() bool {
 	if g == nil || g.cfgManager == nil {
 		return false
 	}
-	settings := g.cfgManager.GetContentSafetyConfig()
-	return settings.Enabled && settings.DangerousCmd.Enabled && settings.DangerousCmd.AIGate.Enabled
+	settings := g.cfgManager.GetCommandReviewSnapshot()
+	return settings.SafetyEnabled && settings.Command.Enabled && settings.Command.AIGate.Enabled
 }
 
 func (g *CmdGate) enabledForRequest(metadata HookContext) bool {
