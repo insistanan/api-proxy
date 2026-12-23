@@ -67,8 +67,8 @@ func TestNativePlan_DefaultsOriginConfigAndNewSessionThinkingLevel(t *testing.T)
 		t.Fatalf("省略默认配置时应自动继承：%v", err)
 	}
 	if e.Plan.Tasks[0].Model != source.Model || e.Plan.Tasks[0].ThinkingLevel != source.ThinkingLevel ||
-		e.Plan.Tasks[1].ThinkingLevel != "default" ||
-		e.Plan.Tasks[2].Model != source.Model || e.Plan.Tasks[2].ThinkingLevel != source.ThinkingLevel {
+		e.sessionSpec("review").ThinkingLevel != "default" ||
+		e.Plan.Tasks[2].Model != "" || e.Plan.Tasks[2].ThinkingLevel != "" {
 		t.Fatalf("未按预期继承模型或思考等级：%+v", e.Plan.Tasks)
 	}
 }

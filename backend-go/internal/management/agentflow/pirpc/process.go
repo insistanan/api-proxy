@@ -44,6 +44,7 @@ type turnRecord struct {
 	Model         string
 	ThinkingLevel string
 	Prompt        string
+	Queued        bool
 	Delivered     bool
 	Ended         bool
 	EndOutcome    string
@@ -52,26 +53,26 @@ type turnRecord struct {
 }
 
 type rpcSession struct {
-	id            string
-	workspace     string
-	sessionFile   string
-	cmd           *exec.Cmd
-	stdin         io.WriteCloser
-	writeMu       sync.Mutex
-	mu            sync.Mutex
-	pending       map[string]chan rpcResponse
-	nextReq       atomic.Int64
-	closed        bool
-	exitErr       error
-	model         string
-	thinkingLevel string
-	activeMsgID   string
-	aborted       bool
-	lastIdle      string
-	turns         map[string]*turnRecord
+	id          string
+	workspace   string
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	writeMu     sync.Mutex
+	mu          sync.Mutex
+	pending     map[string]chan rpcResponse
+	nextReq     atomic.Int64
+	closed      bool
+	exitErr     error
+	activeMsgID string
+	aborted     bool
+	lastIdle    string
+	turns       map[string]*turnRecord
 }
 
-func startRPCSession(ctx context.Context, binary, sessionID, workspace, model, level string, resume bool, skillDirs []string) (*rpcSession, error) {
+func (d *Driver) startRPCSession(ctx context.Context, sessionID, workspace, model string, resume bool, skillDirs []string) (*rpcSession, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	args := []string{"--mode", "rpc"}
 	if resume {
 		args = append(args, "--session", sessionID)
@@ -81,17 +82,18 @@ func startRPCSession(ctx context.Context, binary, sessionID, workspace, model, l
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	if level != "" && level != "default" {
-		args = append(args, "--thinking", level)
-	}
 	for _, dir := range skillDirs {
 		if strings.TrimSpace(dir) != "" {
 			args = append(args, "--skill", dir)
 		}
 	}
-	cmd := exec.Command(binary, args...)
+	cmd, err := rpcCommand(d.binary, args)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Dir = workspace
 	cmd.Env = append(os.Environ(),
+		"PI_CODING_AGENT_DIR="+d.configDir,
 		"API_PROXY_FLOW_CLIENT=pi",
 		"API_PROXY_FLOW_SESSION_ID="+sessionID,
 	)
@@ -110,22 +112,16 @@ func startRPCSession(ctx context.Context, binary, sessionID, workspace, model, l
 		return nil, err
 	}
 	s := &rpcSession{
-		id:            sessionID,
-		workspace:     workspace,
-		cmd:           cmd,
-		stdin:         stdin,
-		pending:       make(map[string]chan rpcResponse),
-		model:         model,
-		thinkingLevel: level,
-		turns:         make(map[string]*turnRecord),
+		id:        sessionID,
+		workspace: workspace,
+		cmd:       cmd,
+		stdin:     stdin,
+		pending:   make(map[string]chan rpcResponse),
+		turns:     make(map[string]*turnRecord),
 	}
 	go s.readLoop(stdout)
 	go s.waitLoop()
 
-	if err := s.syncState(ctx); err != nil {
-		s.close()
-		return nil, err
-	}
 	return s, nil
 }
 
@@ -256,6 +252,9 @@ func (s *rpcSession) call(ctx context.Context, payload map[string]any) (rpcRespo
 		if !ok {
 			return rpcResponse{}, errors.New("Pi 会话进程在响应前退出")
 		}
+		if resp.Type != "response" || resp.Command != payload["type"] {
+			return rpcResponse{}, errors.New("Pi RPC 回执与请求命令不符")
+		}
 		if !resp.Success {
 			msg := strings.TrimSpace(resp.Error)
 			if msg == "" {
@@ -270,36 +269,6 @@ func (s *rpcSession) call(ctx context.Context, payload map[string]any) (rpcRespo
 		s.mu.Unlock()
 		return rpcResponse{}, ctx.Err()
 	}
-}
-
-func (s *rpcSession) syncState(ctx context.Context) error {
-	resp, err := s.call(ctx, map[string]any{"type": "get_state"})
-	if err != nil {
-		return err
-	}
-	var state struct {
-		SessionID     string `json:"sessionId"`
-		SessionFile   string `json:"sessionFile"`
-		ThinkingLevel string `json:"thinkingLevel"`
-		Model         struct {
-			Provider string `json:"provider"`
-			ID       string `json:"id"`
-		} `json:"model"`
-	}
-	if len(resp.Data) > 0 && json.Unmarshal(resp.Data, &state) == nil {
-		s.mu.Lock()
-		if state.SessionFile != "" {
-			s.sessionFile = state.SessionFile
-		}
-		if state.Model.Provider != "" && state.Model.ID != "" {
-			s.model = state.Model.Provider + "/" + state.Model.ID
-		}
-		if state.ThinkingLevel != "" && s.thinkingLevel != "default" {
-			s.thinkingLevel = state.ThinkingLevel
-		}
-		s.mu.Unlock()
-	}
-	return nil
 }
 
 func (s *rpcSession) close() {

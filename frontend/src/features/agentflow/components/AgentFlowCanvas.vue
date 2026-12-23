@@ -153,7 +153,7 @@
                 class="w-full rounded-control border border-input bg-background/70 px-2 py-1.5 text-xs text-foreground outline-none focus:border-primary disabled:opacity-80"
               >
                 <option v-for="level in thinkingOptionsFor(data.agentId, data.model)" :key="level" :value="level">
-                  {{ level }}{{ level === 'high' ? '（默认）' : '' }}
+                  {{ level === 'default' ? '客户端默认' : level }}
                 </option>
               </select>
             </div>
@@ -240,6 +240,7 @@ import {
   DEFAULT_THINKING_LEVEL,
   agentAvailability,
   inferEdgeKind,
+  modelThinkingLevelOptions,
   runStatusMeta,
   toCanvasEdge,
   type FlowCanvasNode,
@@ -315,13 +316,10 @@ function modelOptionsFor(agentId: string): AgentModelOption[] {
 
 function thinkingOptionsFor(agentId: string, modelId: string): string[] {
   const info = agentById.value.get(agentId)
-  const modelLevels = info?.models.find(item => item.id === modelId)?.thinkingLevels
-  const base = modelLevels?.length
-    ? modelLevels
-    : info?.thinkingLevels?.length
-      ? info.thinkingLevels
-      : ['low', 'medium', 'high']
-  return [...new Set([...base, DEFAULT_THINKING_LEVEL, 'default'])]
+  return modelThinkingLevelOptions(
+    info?.models.find(item => item.id === modelId),
+    info
+  ).map(item => item.value)
 }
 
 function onAgentChange(data: FlowCardData, event: Event) {

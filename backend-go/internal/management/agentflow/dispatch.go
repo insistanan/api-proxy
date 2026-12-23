@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -94,6 +96,11 @@ func (s *Store) rejectReserved(ctx context.Context, op operation, reason string)
 	return err
 }
 
+func matchesConfiguration(model, level, actualModel, actualLevel string) bool {
+	return validateModelID(actualModel) == nil && validateThinkingSpec(actualLevel) == nil &&
+		(model == "" || model == actualModel) && (level == "default" || level == actualLevel)
+}
+
 func (s *Store) createSession(ctx context.Context, op operation, driver AgentDriver, snap turnSnapshot) error {
 	_, err := s.mutateTurn(ctx, op.runID, op.turnID, func(u *update, t *turnRecord, _ *Step) (bool, error) {
 		if t.Phase != TurnReserved || t.NativeSession != "" || t.Intent != "" || u.Execution.Control != "" || t.ObserveAt <= u.now {
@@ -108,16 +115,24 @@ func (s *Store) createSession(ctx context.Context, op operation, driver AgentDri
 	callCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	t := snap.turn
+	started := time.Now()
 	identity, callErr := driver.Create(callCtx, CreateSessionRequest{TurnID: t.ID, RunID: t.RunID, Title: snap.title,
 		Client: t.Client, Workspace: snap.session.Workspace, Model: t.Model, ThinkingLevel: t.ThinkingLevel})
+	slog.Debug("[AgentFlow-Create] 原生会话创建与配置耗时", "client", t.Client, "turn", t.ID,
+		"elapsed_ms", time.Since(started).Milliseconds(), "success", callErr == nil)
 	// 即使停机取消了调用，已收到的会话身份仍须在关闭存储前登记。
 	recordCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), observeLease)
 	defer finish()
-	_, err = s.mutateTurn(recordCtx, op.runID, op.turnID, func(u *update, t *turnRecord, _ *Step) (bool, error) {
+	_, err = s.mutateTurn(recordCtx, op.runID, op.turnID, func(u *update, t *turnRecord, step *Step) (bool, error) {
 		if t.Phase != TurnPreparing && (t.Phase != TurnUnknown || t.NativeSession != "") {
 			return false, errStaleTurn
 		}
 		t.ObserveAt = 0
+		if validIdentity(identity.SessionID) {
+			t.NativeSession = identity.SessionID
+			session := u.Execution.session(t.SessionKey)
+			session.ObservedModel, session.ObservedThinkingLevel = identity.Model, identity.ThinkingLevel
+		}
 		if callErr != nil {
 			kind, reason := driverReason(callErr, "创建会话结果未知")
 			t.Phase, t.Reason = TurnUnknown, reason
@@ -130,27 +145,34 @@ func (s *Store) createSession(ctx context.Context, op operation, driver AgentDri
 			t.Phase, t.Reason = TurnUnknown, "创建回执缺少会话身份，请核对原生客户端"
 			return true, nil
 		}
-		t.NativeSession = identity.SessionID
-		session := u.Execution.session(t.SessionKey)
-		session.ObservedModel, session.ObservedThinkingLevel = identity.Model, identity.ThinkingLevel
 		switch {
-		case identity.Model != t.Model || identity.ThinkingLevel != t.ThinkingLevel:
+		case !matchesConfiguration(t.Model, t.ThinkingLevel, identity.Model, identity.ThinkingLevel):
 			t.Phase, t.Reason, t.ObserveAt = TurnUnsent, "新会话配置不符，输入未发送", u.now
-		case t.Phase == TurnUnknown || t.Intent != "" || u.Execution.Control != "" || ctx.Err() != nil || callCtx.Err() != nil:
-			t.Phase, t.Reason = TurnUnsent, "会话已创建，输入未发送"
 		default:
-			// 此时还未发送，下一事务重新复核控制意图后才允许发送。
-			t.ObserveAt = u.now + operationTimeout.Milliseconds()
+			// 保留计划请求值，成功解析的配置与会话身份一起提交，首次未投递重试沿用。
+			t.Model, t.ThinkingLevel = identity.Model, identity.ThinkingLevel
+			step.Model, step.ThinkingLevel = identity.Model, identity.ThinkingLevel
+			if t.Phase == TurnUnknown || t.Intent != "" || u.Execution.Control != "" || ctx.Err() != nil || callCtx.Err() != nil {
+				t.Phase, t.Reason = TurnUnsent, "会话已创建，输入未发送"
+			} else {
+				t.ObserveAt = u.now + operationTimeout.Milliseconds()
+			}
 		}
 		return true, nil
 	})
-	if err != nil && validIdentity(identity.SessionID) && callErr == nil {
+	if err != nil && validIdentity(identity.SessionID) {
 		// 只补写已知身份，不重做创建，也不在回执状态不确定时继续发送。
-		_, reconcileErr := s.mutateTurn(recordCtx, op.runID, op.turnID, func(_ *update, t *turnRecord, _ *Step) (bool, error) {
+		_, reconcileErr := s.mutateTurn(recordCtx, op.runID, op.turnID, func(u *update, t *turnRecord, step *Step) (bool, error) {
 			if t.Phase != TurnPreparing || (t.NativeSession != "" && t.NativeSession != identity.SessionID) {
 				return false, nil
 			}
 			t.NativeSession, t.Phase, t.ObserveAt = identity.SessionID, TurnUnsent, t.UpdatedAt
+			session := u.Execution.session(t.SessionKey)
+			session.ObservedModel, session.ObservedThinkingLevel = identity.Model, identity.ThinkingLevel
+			if callErr == nil && matchesConfiguration(t.Model, t.ThinkingLevel, identity.Model, identity.ThinkingLevel) {
+				t.Model, t.ThinkingLevel = identity.Model, identity.ThinkingLevel
+				step.Model, step.ThinkingLevel = identity.Model, identity.ThinkingLevel
+			}
 			t.Reason = "已核对创建回执，输入尚未发送"
 			return true, nil
 		})
@@ -196,12 +218,40 @@ func (s *Store) sendTurn(ctx context.Context, op operation, driver AgentDriver) 
 	}
 	callCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
+	started := time.Now()
 	receipt, callErr := driver.Send(callCtx, req)
+	slog.Debug("[AgentFlow-Send] 原生输入入队耗时", "client", t.Client, "turn", t.ID,
+		"elapsed_ms", time.Since(started).Milliseconds(), "success", callErr == nil)
 	recordCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), observeLease)
 	defer finish()
-	_, err = s.mutateTurn(recordCtx, op.runID, op.turnID, func(u *update, current *turnRecord, _ *Step) (bool, error) {
+	model, level := req.Model, req.ThinkingLevel
+	if req.KeepModel {
+		model, level = "", "default"
+	}
+	confirmed := callErr == nil && receipt.Queued && receipt.MessageID == req.MessageID
+	configMismatch := confirmed && !matchesConfiguration(model, level, receipt.Model, receipt.ThinkingLevel)
+	_, err = s.mutateTurn(recordCtx, op.runID, op.turnID, func(u *update, current *turnRecord, step *Step) (bool, error) {
+		if configMismatch {
+			// 即使投递或结束反馈先到，配置不符也不能放行为成功。
+			current.Failed, current.FailReason = true, "实际入队配置未能核实或与请求不符"
+			if !current.Delivered && !current.Ended {
+				current.Phase, current.Reason, current.ObserveAt = TurnUnknown, "入队配置与请求不符，正在核对原消息", 0
+			}
+			return true, nil
+		}
+		if confirmed {
+			// 回连可能先于入队回执；补记实际起始配置，但不重置已确认的投递和结束边界。
+			current.Model, current.ThinkingLevel = receipt.Model, receipt.ThinkingLevel
+			if current.Delivered {
+				step.Model, step.ThinkingLevel = current.Model, current.ThinkingLevel
+				session := u.Execution.session(current.SessionKey)
+				if session.MessageID == current.MessageID {
+					session.Model, session.ThinkingLevel = current.Model, current.ThinkingLevel
+				}
+			}
+		}
 		if current.Phase != TurnSending || current.Delivered || current.Ended {
-			return false, nil
+			return confirmed, nil
 		}
 		current.ObserveAt = 0
 		switch {
@@ -217,13 +267,6 @@ func (s *Store) sendTurn(ctx context.Context, op operation, driver AgentDriver) 
 		case !receipt.Queued || receipt.MessageID != req.MessageID:
 			current.Phase, current.Reason = TurnUnknown, "入队回执与预留消息不符，正在核对原消息"
 		default:
-			if receipt.Model != "" {
-				if validateModelID(receipt.Model) != nil || validateThinkingSpec(receipt.ThinkingLevel) != nil {
-					current.Phase, current.Reason = TurnUnknown, "入队回执中的模型配置无效，正在核对原消息"
-					break
-				}
-				current.Model, current.ThinkingLevel = receipt.Model, receipt.ThinkingLevel
-			}
 			current.Phase, current.Reason = TurnQueued, ""
 		}
 		return true, nil

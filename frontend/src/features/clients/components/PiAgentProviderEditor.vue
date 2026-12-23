@@ -145,10 +145,11 @@
           </div>
         </div>
 
-        <!-- 思考等级映射：常驻展示（不放进折叠面板），仅思考能力启用时显示，与 writer 的 reasoning === true 分支一致 -->
         <div v-if="model.reasoning === true" class="mt-3 mb-1">
           <div class="text-sm font-medium">思考等级</div>
-          <!-- 勾选 = 模型支持该等级；右侧可填上游实际取值，留空即等级名；未勾选 = 不支持（pi 中隐藏） -->
+          <p class="text-xs text-muted-foreground">
+            勾选模型支持的等级，可填写上游取值。普通等级留空使用 Pi 默认映射；极高和最高留空使用等级名。
+          </p>
         </div>
         <div v-if="model.reasoning === true" class="grid grid-cols-12 gap-4">
           <div v-for="tl in thinkingLevelsList" :key="tl.key" class="min-w-0 col-span-6 sm:col-span-4 md:col-span-3">

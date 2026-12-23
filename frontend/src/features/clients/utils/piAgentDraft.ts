@@ -28,6 +28,7 @@ export interface EditableProvider extends Required<
 }
 
 export const thinkingLevelsList = [
+  { key: 'off', label: '关闭' },
   { key: 'minimal', label: '最低' },
   { key: 'low', label: '低' },
   { key: 'medium', label: '中' },
@@ -58,7 +59,14 @@ export const toEditableModel = (m: PiAgentModel): EditableModel => {
     thinkingLevels: Object.fromEntries(
       thinkingLevelsList.map(({ key }) => {
         const value = m.thinkingLevelMap?.[key]
-        return [key, { enabled: value !== null, value: typeof value === 'string' ? value : '' }]
+        const extended = key === 'xhigh' || key === 'max'
+        return [
+          key,
+          {
+            enabled: value !== null && (!extended || typeof value === 'string'),
+            value: typeof value === 'string' ? value : ''
+          }
+        ]
       })
     ),
     input: ['text', 'image'].filter(kind => m.input?.includes(kind)),
@@ -99,12 +107,15 @@ const toModelObj = (m: EditableModel): Record<string, unknown> => {
   if (m.contextWindow !== null) obj.contextWindow = m.contextWindow
   if (m.maxTokens !== null) obj.maxTokens = m.maxTokens
   if (Object.values(m.cost).some(v => v !== null && v !== 0)) obj.cost = m.cost
-  // 仅 reasoning=true 时写映射：勾选 = 支持（留空取等级名），未勾选 = null（pi 中隐藏该等级）
   if (m.reasoning === true) {
     obj.thinkingLevelMap = Object.fromEntries(
-      thinkingLevelsList.map(({ key }) => {
+      thinkingLevelsList.flatMap<[string, string | null]>(({ key }) => {
         const { enabled, value } = m.thinkingLevels[key]
-        return [key, enabled ? value.trim() || key : null]
+        if (!enabled) return [[key, null]]
+        const mapped = value.trim()
+        if (mapped) return [[key, mapped]]
+        // 普通等级留空保留 Pi 默认映射；扩展等级必须显式启用。
+        return key === 'xhigh' || key === 'max' ? [[key, key]] : []
       })
     )
   }
@@ -137,13 +148,8 @@ export const toProviderObj = (p: EditableProvider): Record<string, unknown> => {
   return obj
 }
 
-// 手动新增和上游发现的模型只启用文本输入，思考等级由用户选择。
-export const newModelDraft = (id: string) =>
-  toEditableModel({
-    id,
-    input: ['text'],
-    thinkingLevelMap: Object.fromEntries(thinkingLevelsList.map(({ key }) => [key, null]))
-  })
+// 新模型默认仅启用文本输入；开启推理后沿用 Pi 的普通等级规则。
+export const newModelDraft = (id: string) => toEditableModel({ id, input: ['text'] })
 
 export function newProviderDraft(): EditableProvider {
   return {

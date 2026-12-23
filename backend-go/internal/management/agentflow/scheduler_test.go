@@ -36,7 +36,7 @@ func (d *recordingDriver) Create(_ context.Context, r CreateSessionRequest) (Ses
 	if d.onCreate != nil {
 		return d.onCreate(r)
 	}
-	return SessionIdentity{SessionID: "ses_" + r.TurnID, Model: r.Model, ThinkingLevel: r.ThinkingLevel}, nil
+	return SessionIdentity{SessionID: "ses_" + r.TurnID, Model: firstValue(r.Model, "provider/first"), ThinkingLevel: r.ThinkingLevel}, nil
 }
 
 func (d *recordingDriver) Send(_ context.Context, r SendRequest) (SendReceipt, error) {
@@ -46,7 +46,7 @@ func (d *recordingDriver) Send(_ context.Context, r SendRequest) (SendReceipt, e
 	if d.onSend != nil {
 		return d.onSend(r)
 	}
-	return SendReceipt{MessageID: r.MessageID, Queued: true}, nil
+	return SendReceipt{MessageID: r.MessageID, Queued: true, Model: r.Model, ThinkingLevel: r.ThinkingLevel}, nil
 }
 
 func (d *recordingDriver) Observe(_ context.Context, r ObserveRequest) (ObserveResult, error) {

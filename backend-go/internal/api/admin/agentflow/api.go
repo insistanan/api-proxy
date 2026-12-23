@@ -184,10 +184,7 @@ func prepareSSE(c *common.Context) (http.Flusher, bool) {
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": "当前连接不支持流式推送"})
 		return nil, false
 	}
-	c.Header("Content-Type", "text/event-stream; charset=utf-8")
-	c.Header("Cache-Control", "no-cache, no-store")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
+	common.SetSSEHeaders(c)
 	c.Status(http.StatusOK)
 	return c.Writer, true
 }

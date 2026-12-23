@@ -183,6 +183,11 @@ func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req conn
 			source.SelectedSkill = true
 		}
 	}
+	if req.Plan != nil && len(req.Plan.Tasks) > 1 {
+		if err := source.loadTaskCapabilities(ctx, req.Plan.Tasks[1:]); err != nil {
+			return connectReceipt{}, err
+		}
+	}
 	id, turnID := "skill-"+req.ID, rand.Text()
 	plan, err := compileNativePlan(source, req.Title, turnID, req.Plan)
 	if err != nil {
@@ -322,7 +327,7 @@ func insertPlan(ctx context.Context, tx *sql.Tx, run Run, reg *registration) err
 	}
 	return insertTurnTx(ctx, tx, &turnRecord{
 		ID: step.Turn, RunID: run.ID, NodeID: step.NodeID, SessionKey: session.ID, Client: step.Client, Scope: session.Scope,
-		NativeSession: session.NativeID, MessageID: step.MessageID, Phase: TurnDelivered, Delivered: true,
+		NativeSession: session.NativeID, MessageID: step.MessageID, Phase: TurnDelivered, Delivered: true, Delivery: step.Delivery,
 		InputKind: "origin", Input: run.Prompt, Model: step.Model, ThinkingLevel: step.ThinkingLevel, CreatedAt: run.CreatedAt, UpdatedAt: run.CreatedAt,
 	}, reg.previousIdle)
 }

@@ -205,6 +205,9 @@ def submit(source, request):
     elif request['action'] == 'connect':
         if receipt.get('status') != 'registered' or receipt.get('requestId') != body['id'] or not receipt.get('turn'):
             raise ValueError('登记回执与请求不符')
+        plan = body.get('plan')
+        if receipt.get('registrationOnly', False) != (isinstance(plan, dict) and plan.get('registrationOnly', False)):
+            raise ValueError('登记模式与请求不符')
     elif receipt.get('status') != 'accepted' or any(receipt.get(k) != body[k] for k in ('runId', 'turn', 'eventId')):
         raise ValueError('反馈回执与请求不符')
     return receipt
@@ -251,12 +254,33 @@ def stage(source, request):
     return {'status': 'pending', 'eventId': body['eventId'], 'message': '已暂存，网关未确认'}
 
 
+def save_request(path, body):
+    # 在发出请求之前持久化编号；写入失败时保留原文件，不提交请求。
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.flow-', delete=False) as temp:
+        staged = Path(temp.name)
+        try:
+            temp.write(encode(body))
+            temp.flush()
+            os.fsync(temp.fileno())
+        except BaseException:
+            temp.close()
+            staged.unlink()
+            raise
+    try:
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description='智能体编排')
     parser.add_argument('action', choices=('connect', 'context', 'append', *FEEDBACK))
     parser.add_argument('--lookup', action='store_true', help='只核对原请求回执')
     parser.add_argument('--input-file', type=Path, help='直接读取 UTF-8 JSON 请求文件，避免 shell 管道转码')
+    parser.add_argument('--remove-input', action='store_true', help='收到确认后删除临时请求文件；未知结果和离线暂存时保留')
     args = parser.parse_args()
+    if args.remove_input and args.input_file is None:
+        raise ValueError('--remove-input 需要 --input-file')
     if args.input_file is not None:
         with args.input_file.open('rb') as stream:
             raw = stream.read(LIMIT + 1)
@@ -272,6 +296,8 @@ def main():
     if args.action != 'context':
         if key not in body and not args.lookup:
             body[key] = secrets.token_hex(16)
+            if args.remove_input:
+                save_request(args.input_file, body)
         if not re.fullmatch(r'[A-Za-z0-9_-]{16,64}', body.get(key, '')):
             raise ValueError('需要原请求编号')
     if args.action in FEEDBACK:
@@ -290,6 +316,11 @@ def main():
             raise RuntimeError(f'未能读取编排上下文。{exc}') from exc
         raise RuntimeError(f'结果未确认。保留 {key}={body[key]}，使用 --lookup 核对原请求。{exc}') from exc
     print(encode(result).decode('utf-8'))
+    if args.remove_input and result['status'] != 'pending':
+        try:
+            args.input_file.unlink()
+        except OSError as exc:
+            raise RuntimeError(f'操作已确认，但清理临时请求文件失败：{args.input_file}。{exc}') from exc
     return 2 if result['status'] == 'pending' else 0
 
 

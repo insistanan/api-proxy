@@ -106,38 +106,42 @@ func (a *app) listInstalledAgents(ctx context.Context, force bool) []agentflow.I
 	raw := clients.ListInstalledAgentCatalog(ctx, a.clients.piAgentAPI, force)
 	result := make([]agentflow.InstalledAgent, 0, len(raw))
 	for _, item := range raw {
-		models := make([]agentflow.AgentModelOption, 0, len(item.Models))
-		for _, m := range item.Models {
-			models = append(models, agentflow.AgentModelOption{
-				ID:             m.ID,
-				Name:           m.Name,
-				ThinkingLevels: m.ThinkingLevels,
-			})
-		}
-		var skillError string
-		if item.Installed {
-			if _, err := a.resolveAgentDriver(ctx, item.ID); err != nil {
-				skillError = err.Error()
-			} else if err := a.checkAgentSkill(ctx, item.ID); err != nil {
-				skillError = err.Error()
-			}
-		}
-		result = append(result, agentflow.InstalledAgent{
-			Managed:              item.Installed && skillError == "",
-			SkillError:           skillError,
-			ID:                   item.ID,
-			DisplayName:          item.DisplayName,
-			Installed:            item.Installed,
-			Version:              item.Version,
-			VersionError:         item.VersionError,
-			ConfigError:          item.ConfigError,
-			DefaultModel:         item.DefaultModel,
-			DefaultThinkingLevel: item.DefaultThinkingLevel,
-			ThinkingLevels:       item.ThinkingLevels,
-			Models:               models,
-		})
+		result = append(result, a.installedAgent(ctx, item))
 	}
 	return result
+}
+
+func (a *app) installedAgent(ctx context.Context, item clients.AgentCatalogEntry) agentflow.InstalledAgent {
+	models := make([]agentflow.AgentModelOption, 0, len(item.Models))
+	for _, m := range item.Models {
+		models = append(models, agentflow.AgentModelOption{
+			ID:             m.ID,
+			Name:           m.Name,
+			ThinkingLevels: m.ThinkingLevels,
+		})
+	}
+	var skillError string
+	if item.Installed {
+		if _, err := a.resolveAgentDriver(ctx, item.ID); err != nil {
+			skillError = err.Error()
+		} else if err := a.checkAgentSkill(ctx, item.ID); err != nil {
+			skillError = err.Error()
+		}
+	}
+	return agentflow.InstalledAgent{
+		Managed:              item.Installed && skillError == "",
+		SkillError:           skillError,
+		ID:                   item.ID,
+		DisplayName:          item.DisplayName,
+		Installed:            item.Installed,
+		Version:              item.Version,
+		VersionError:         item.VersionError,
+		ConfigError:          item.ConfigError,
+		DefaultModel:         item.DefaultModel,
+		DefaultThinkingLevel: item.DefaultThinkingLevel,
+		ThinkingLevels:       item.ThinkingLevels,
+		Models:               models,
+	}
 }
 
 func (a *app) initMemo() {

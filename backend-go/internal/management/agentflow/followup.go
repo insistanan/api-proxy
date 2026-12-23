@@ -11,9 +11,10 @@ import (
 
 // nativeProposal 只允许逻辑会话和任务。来源身份、工作区和首轮配置由原生读取方提供。
 type nativeProposal struct {
-	Version  int          `json:"version"`
-	Sessions []string     `json:"sessions"`
-	Tasks    []nativeTask `json:"tasks"`
+	RegistrationOnly bool         `json:"registrationOnly,omitempty"`
+	Version          int          `json:"version"`
+	Sessions         []string     `json:"sessions"`
+	Tasks            []nativeTask `json:"tasks"`
 }
 
 type nativeTask struct {
@@ -121,6 +122,7 @@ func verifyProposal(source nativeInput, proposal *nativeProposal) error {
 		return fmt.Errorf("%w: 未能核对本条输入中的完整计划，请先确认会话、任务全文、依赖、模型和思考等级", ErrInvalid)
 	}
 	if proposal == nil || authorized.Version != PlanVersion || proposal.Version != authorized.Version ||
+		proposal.RegistrationOnly != authorized.RegistrationOnly ||
 		!slices.Equal(proposal.Sessions, authorized.Sessions) || len(authorized.Tasks) == 0 || len(proposal.Tasks) != len(authorized.Tasks) {
 		return fmt.Errorf("%w: 计划版本、会话或任务数量与本条输入不符", ErrInvalid)
 	}
@@ -171,6 +173,13 @@ func compileNativePlan(source nativeInput, title, turnID string, proposal *nativ
 	session.bind(step)
 	step.Sent, step.InFlight, step.MessageID, step.Turn, step.Status = true, true, source.MessageID, turnID, RunStatusRunning
 	step.Phase = TurnDelivered
+	if proposal != nil && proposal.RegistrationOnly {
+		if len(proposal.Tasks) < 2 || proposal.Tasks[1].Session == origin.ID {
+			return nil, fmt.Errorf("%w: 仅登记模式须从新会话开始执行后续任务", ErrInvalid)
+		}
+		// 首项交付与登记同事务写入；不能提前标记原生轮次结束。
+		step.Delivery = "接力计划已登记。"
+	}
 	return exec, nil
 }
 
@@ -220,23 +229,16 @@ func addNativeTasks(plan *Plan, source nativeInput, proposal *nativeProposal) er
 				return fmt.Errorf("%w: 首项必须匹配当前会话的原生输入和实际模型配置", ErrInvalid)
 			}
 		} else {
-			if task.Session == plan.Origin {
-				if model == "" {
-					model = source.Model
-				}
-				if level == "" {
-					level = source.ThinkingLevel
-				}
-			} else if level == "" {
-				level = "default"
-			}
 			caps := source.Capabilities
 			if capByClient, ok := source.ClientCapabilities[client]; ok {
 				caps = capByClient
 			} else if client != source.Client {
 				return fmt.Errorf("任务 %s：%w: 客户端 %s 不可用或未检测模型", task.ID, ErrInvalid, client)
 			}
-			if err := checkModelCapability(model, level, caps); err != nil {
+			if !caps.Installed || !caps.Managed || caps.SkillError != "" || caps.ConfigError != "" {
+				return fmt.Errorf("任务 %s：%w: %s", task.ID, ErrInvalid, firstValue(caps.SkillError, caps.ConfigError, "客户端未安装或不可调度"))
+			}
+			if err := checkModelCapability(model, firstValue(level, "default"), caps); err != nil {
 				return fmt.Errorf("任务 %s：%w", task.ID, err)
 			}
 		}

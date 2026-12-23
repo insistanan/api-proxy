@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"insistanan/api-proxy/internal/clients/piagent"
 )
 
 // AgentModelCatalogEntry 描述某个客户端配置里提取出的可选模型。
@@ -45,24 +47,28 @@ func ListInstalledAgentCatalog(ctx context.Context, piAgentAPI *PiAgentAPI, forc
 		wg.Add(1)
 		go func(idx int, toolID string) {
 			defer wg.Done()
-			spec := toolSpecs[toolID]
-			entry := AgentCatalogEntry{
-				ID:                   toolID,
-				DisplayName:          spec.displayName,
-				DefaultThinkingLevel: "high",
-				ThinkingLevels:       append([]string(nil), defaultThinkingLevels...),
-				Models:               []AgentModelCatalogEntry{},
-			}
-			version, versionErr := probeCachedLocalToolVersion(toolID, spec, force)
-			entry.Version = strings.TrimSpace(version)
-			entry.VersionError = strings.TrimSpace(versionErr)
-			entry.Installed = entry.Version != ""
-			populateAgentModels(ctx, toolID, piAgentAPI, &entry)
-			entries[idx] = entry
+			entries[idx] = InstalledAgentCatalog(ctx, toolID, piAgentAPI, force)
 		}(i, id)
 	}
 	wg.Wait()
 	return entries
+}
+
+// InstalledAgentCatalog 只读取指定客户端，供原生接入按需加载能力。
+func InstalledAgentCatalog(ctx context.Context, id string, piAgentAPI *PiAgentAPI, force bool) AgentCatalogEntry {
+	if !slices.Contains(orchestrationAgentOrder, id) {
+		return AgentCatalogEntry{ID: id, ConfigError: "不支持的智能体客户端"}
+	}
+	spec := toolSpecs[id]
+	entry := AgentCatalogEntry{ID: id, DisplayName: spec.displayName, DefaultThinkingLevel: "default",
+		ThinkingLevels: append([]string(nil), defaultThinkingLevels...), Models: []AgentModelCatalogEntry{}}
+	version, reason := probeCachedLocalToolVersion(id, spec, force)
+	entry.Version, entry.VersionError = strings.TrimSpace(version), strings.TrimSpace(reason)
+	entry.Installed = entry.Version != ""
+	if entry.Installed {
+		populateAgentModels(ctx, id, piAgentAPI, &entry)
+	}
+	return entry
 }
 
 // probeCachedLocalToolVersion 复用 toolVersionState 缓存仅探测本机版本，避免触发外部 npm 请求。
@@ -234,7 +240,7 @@ func populateClaudeCodeModels(entry *AgentCatalogEntry) {
 }
 
 func populatePiAgentModels(piAgentAPI *PiAgentAPI, entry *AgentCatalogEntry) {
-	entry.ThinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh"}
+	entry.ThinkingLevels = slices.Clone(piagent.ThinkingLevels)
 	if piAgentAPI == nil {
 		return
 	}
@@ -281,7 +287,20 @@ func populatePiAgentModels(piAgentAPI *PiAgentAPI, entry *AgentCatalogEntry) {
 			if name == "" {
 				name = fullID
 			}
-			entry.Models = append(entry.Models, AgentModelCatalogEntry{ID: fullID, Name: name})
+			levels, err := piagent.ConfiguredThinkingLevels(model, provider.ModelOverrides[modelID])
+			if err != nil {
+				entry.ConfigError = err.Error()
+				return
+			}
+			entry.Models = append(entry.Models, AgentModelCatalogEntry{ID: fullID, Name: name, ThinkingLevels: levels})
+		}
+		// 仅覆盖内置模型时没有基础能力声明，交给驱动读取 Pi 的最终模型。
+		for _, modelID := range slices.Sorted(maps.Keys(provider.ModelOverrides)) {
+			id := providerID + "/" + modelID
+			if !seen[id] {
+				seen[id] = true
+				entry.Models = append(entry.Models, AgentModelCatalogEntry{ID: id, Name: id})
+			}
 		}
 	}
 	for _, enabled := range settings.EnabledModels {

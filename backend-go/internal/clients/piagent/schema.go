@@ -127,7 +127,7 @@ func IsValidAPIProtocol(api string) bool {
 // IsValidThinkingLevel 校验 pi-agent 支持的思考等级。
 // 完整档位：off / minimal / low / medium / high / xhigh / max。
 func IsValidThinkingLevel(level string) bool {
-	return slices.Contains([]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, level)
+	return slices.Contains(ThinkingLevels, level)
 }
 
 // NormalizeID 规范 provider ID：去空格、去首尾斜杠。

@@ -14,7 +14,10 @@ import (
 func TestLaunch_RejectsUnavailableAgentAndCycles(t *testing.T) {
 	for name, change := range map[string]func(*flowFixture){
 		"不可调度": func(f *flowFixture) { f.agents[0].Managed = false },
-		"能力缺失": func(f *flowFixture) { f.agents[0].Models[0].ThinkingLevels = nil },
+		"明确不支持": func(f *flowFixture) {
+			f.input.Graph.Nodes[1].Model = "provider/first"
+			f.agents[0].Models[0].ThinkingLevels = []string{}
+		},
 		"循环依赖": func(f *flowFixture) {
 			f.input.Graph.Edges = append(f.input.Graph.Edges, FlowEdge{Source: "task-1", Target: "agent-1", Kind: EdgeKindFlow})
 		},

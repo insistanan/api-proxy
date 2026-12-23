@@ -141,7 +141,7 @@ export type AgentEventType =
 export interface AgentModelOption {
   id: string
   name?: string
-  thinkingLevels?: string[]
+  thinkingLevels?: string[] | null
 }
 
 export interface InstalledAgent {

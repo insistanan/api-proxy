@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"insistanan/api-proxy/internal/clients"
+	"insistanan/api-proxy/internal/clients/piagent"
 	"insistanan/api-proxy/internal/management/agentflow"
 	"insistanan/api-proxy/internal/management/agentflow/localipc"
 	"insistanan/api-proxy/internal/management/agentflow/opencodev2"
@@ -17,7 +19,11 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 	resolveOpenCode := func(ctx context.Context) (*opencodev2.Driver, error) {
 		return discovery.Resolve(ctx, a.openCodeSkillPath, a.management.agentFlowStore.Image)
 	}
-	piDriver, piInitErr := pirpc.New(a.piSkillDirs, a.management.agentFlowStore.Image)
+	var piDriver *pirpc.Driver
+	piDir, piInitErr := piagent.ResolveConfigDir()
+	if piInitErr == nil {
+		piDriver, piInitErr = pirpc.New(piDir, a.piSkillDirs, a.management.agentFlowStore.Image)
+	}
 	if piDriver != nil {
 		a.registerCleanup("Pi 受管会话", piDriver.Close)
 	}
@@ -36,9 +42,22 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 	}
 	gateway, err := localipc.NewGateway(a.management.agentFlowStore, func(ctx context.Context, binding localipc.Binding) (agentflow.LocalSource, error) {
 		var empty agentflow.LocalSource
-		caps := make(map[string]agentflow.InstalledAgent)
-		for _, item := range a.listInstalledAgents(ctx, false) {
-			caps[item.ID] = item
+		load := func(ctx context.Context, client string, models bool) (agentflow.InstalledAgent, error) {
+			if !models {
+				if _, err := a.resolveAgentDriver(ctx, client); err != nil {
+					return agentflow.InstalledAgent{}, err
+				}
+				return agentflow.InstalledAgent{ID: client, Installed: true, Managed: true}, nil
+			}
+			if client == "opencode" {
+				driver, err := resolveOpenCode(ctx)
+				if err != nil {
+					return agentflow.InstalledAgent{}, err
+				}
+				models, err := driver.ModelOptions(ctx, binding.Workspace)
+				return agentflow.InstalledAgent{ID: client, Installed: true, Managed: true, Models: models}, err
+			}
+			return a.installedAgent(ctx, clients.InstalledAgentCatalog(ctx, client, a.clients.piAgentAPI, false)), nil
 		}
 		switch binding.Client {
 		case "opencode":
@@ -50,13 +69,12 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 			if err != nil {
 				return empty, fmt.Errorf("%w: 无法确认本轮原生输入，请核对当前会话、工作区和编排技能", agentflow.ErrInvalid)
 			}
-			ocCap := agentflow.InstalledAgent{ID: driver.ID(), Installed: true, Managed: true, Models: input.Models}
-			caps[driver.ID()] = ocCap
+			ocCap := agentflow.InstalledAgent{ID: driver.ID(), Installed: true, Managed: true}
 			return agentflow.LocalSource{
 				Client: driver.ID(), Scope: driver.Scope(), Workspace: filepath.Clean(input.Workspace),
 				SessionID: input.SessionID, MessageID: input.MessageID, PreviousIdle: input.PreviousIdle,
 				Model: input.Model, ThinkingLevel: input.ThinkingLevel, Prompt: input.Prompt, SelectedSkill: input.SelectedSkill,
-				Capabilities: ocCap, ClientCapabilities: caps,
+				Capabilities: ocCap, LoadCapabilities: load,
 				Images: input.Images, MissingImages: input.MissingImages,
 			}, nil
 		case "pi":
@@ -68,8 +86,8 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 			if err != nil {
 				return empty, fmt.Errorf("%w: 无法确认 Pi 受管轮次：%v", agentflow.ErrInvalid, err)
 			}
-			src.Capabilities = caps["pi"]
-			src.ClientCapabilities = caps
+			src.Capabilities = agentflow.InstalledAgent{ID: "pi", Installed: true, Managed: true}
+			src.LoadCapabilities = load
 			return src, nil
 		default:
 			return empty, fmt.Errorf("%w: 当前客户端尚未支持原生接入", agentflow.ErrInvalid)

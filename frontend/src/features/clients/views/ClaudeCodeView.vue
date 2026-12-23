@@ -59,6 +59,13 @@
               @update:model-value="updateCredential()"
               @clear="clearCredential"
             />
+            <div class="mt-4 border-t border-border pt-4">
+              <UiSwitch
+                v-model="skipLogin"
+                label="跳过登录"
+                hint="写入 .claude.json 的 hasCompletedOnboarding，跳过官方登录与首次初始化引导；关闭后恢复登录流程"
+              />
+            </div>
           </div>
         </UiCard>
       </div>
@@ -184,6 +191,7 @@ const {
 } = useCredentialDraft()
 const fastMode = ref(false)
 const skipFastModeOrgCheck = ref(false)
+const skipLogin = ref(false)
 const modelDefaults = ref<ClaudeCodeModelDefault[]>([])
 
 const importing = ref(false)
@@ -205,6 +213,7 @@ const editor = useClientConfig({
     credentialAction.value,
     fastMode.value,
     skipFastModeOrgCheck.value,
+    skipLogin.value,
     modelDefaults.value
   ],
   otherBusy: () => connecting.value || importing.value,
@@ -215,6 +224,7 @@ const editor = useClientConfig({
     loadCredential(loaded.credentialPresent, loaded.credentialMasked)
     fastMode.value = loaded.fastMode
     skipFastModeOrgCheck.value = loaded.skipFastModeOrgCheck
+    skipLogin.value = loaded.skipLogin
     modelDefaults.value = loaded.modelDefaults.map(item => ({ ...item }))
     preview()
   }
@@ -273,6 +283,7 @@ const saveSettings = () =>
       credential: credential.value,
       fastMode: fastMode.value,
       skipFastModeOrgCheck: skipFastModeOrgCheck.value,
+      skipLogin: skipLogin.value,
       modelDefaults: modelDefaults.value
     })
     return `Claude Code 配置已保存到 ${response.path}`

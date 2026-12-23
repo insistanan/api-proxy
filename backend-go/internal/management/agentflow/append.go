@@ -173,7 +173,12 @@ func extendExecution(e *Execution, input AppendInput, agents []InstalledAgent) (
 		if !agent.Installed || !agent.Managed || agent.SkillError != "" || agent.ConfigError != "" {
 			return nil, fmt.Errorf("%w: %s", ErrInvalid, firstValue(agent.SkillError, agent.ConfigError, "客户端未安装或不可调度"))
 		}
-		if err := checkModelCapability(model, level, agent); err != nil {
+		requested := model
+		if e.session(task.Session) != nil {
+			// 已有会话的执行中配置可变，历史观察值不是此次指定的模型。
+			requested = task.Model
+		}
+		if err := checkModelCapability(requested, level, agent); err != nil {
 			return nil, fmt.Errorf("任务 %s：%w", task.ID, err)
 		}
 		next.Steps[i].Model, next.Steps[i].ThinkingLevel = model, level

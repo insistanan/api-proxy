@@ -44,9 +44,7 @@ func ForwardUpstreamResponseBody(c *common.Context, resp *http.Response, default
 	}
 
 	if IsEventStreamResponse(resp) {
-		c.Header("Cache-Control", "no-cache")
-		c.Header("Connection", "keep-alive")
-		c.Header("X-Accel-Buffering", "no")
+		common.SetSSEHeaders(c)
 		flush = true
 	}
 

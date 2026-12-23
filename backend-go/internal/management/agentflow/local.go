@@ -38,6 +38,7 @@ type LocalSource struct {
 	SelectedSkill            bool
 	Capabilities             InstalledAgent
 	ClientCapabilities       map[string]InstalledAgent
+	LoadCapabilities         func(ctx context.Context, client string, models bool) (InstalledAgent, error)
 	Images                   [][]byte
 	MissingImages            int
 }
@@ -54,14 +55,15 @@ type localEnvelope struct {
 
 // LocalReceipt 返回登记、反馈及追加回执；上下文仅包含结构，不分发任务正文或凭据。
 type LocalReceipt struct {
-	Version       int         `json:"version"`
-	Status        string      `json:"status"`
-	RunID         string      `json:"runId"`
-	Turn          string      `json:"turn"`
-	RequestID     string      `json:"requestId,omitempty"`
-	EventID       string      `json:"eventId,omitempty"`
-	MissingImages int         `json:"missingImages"`
-	Context       *RunContext `json:"context,omitempty"`
+	Version          int         `json:"version"`
+	Status           string      `json:"status"`
+	RunID            string      `json:"runId"`
+	Turn             string      `json:"turn"`
+	RequestID        string      `json:"requestId,omitempty"`
+	EventID          string      `json:"eventId,omitempty"`
+	MissingImages    int         `json:"missingImages"`
+	Context          *RunContext `json:"context,omitempty"`
+	RegistrationOnly bool        `json:"registrationOnly,omitempty"`
 }
 
 type feedbackBody struct {
@@ -126,7 +128,7 @@ func (s *Store) HandleLocal(ctx context.Context, source LocalSource, raw []byte)
 			return empty, err
 		}
 		return LocalReceipt{Version: LocalProtocol, Status: "registered", RunID: receipt.RunID, Turn: receipt.Turn,
-			RequestID: body.ID, MissingImages: receipt.MissingImages}, nil
+			RequestID: body.ID, MissingImages: receipt.MissingImages, RegistrationOnly: body.Plan != nil && body.Plan.RegistrationOnly}, nil
 	}
 	f, err := req.feedback()
 	if err != nil {
@@ -199,7 +201,7 @@ func (s *Store) LookupRegistration(ctx context.Context, client, session, workspa
 		return empty, LocalSource{}, err
 	}
 	return LocalReceipt{Version: LocalProtocol, Status: "registered", RunID: receipt.RunID, Turn: receipt.Turn,
-		RequestID: body.ID, MissingImages: receipt.MissingImages}, LocalSource{Client: client, SessionID: session,
+		RequestID: body.ID, MissingImages: receipt.MissingImages, RegistrationOnly: body.Plan != nil && body.Plan.RegistrationOnly}, LocalSource{Client: client, SessionID: session,
 		Workspace: workspace, Scope: source.Scope, MessageID: source.MessageID}, nil
 }
 

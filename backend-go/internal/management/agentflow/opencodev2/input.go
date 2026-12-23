@@ -18,7 +18,6 @@ type CurrentInput struct {
 	SessionID, MessageID, PreviousIdle      string
 	Workspace, Prompt, Model, ThinkingLevel string
 	SelectedSkill                           bool
-	Models                                  []agentflow.AgentModelOption
 	Images                                  [][]byte
 	MissingImages                           int
 }
@@ -164,20 +163,6 @@ func (d *Driver) Current(ctx context.Context, id, workspace string) (CurrentInpu
 			}
 			input.SelectedSkill = true
 		}
-	}
-	options, err := d.models(ctx, workspace)
-	if err != nil {
-		return empty, err
-	}
-	for _, option := range options {
-		if !option.Enabled || !option.Capabilities.Tools {
-			continue
-		}
-		model := agentflow.AgentModelOption{ID: option.ProviderID + "/" + option.ID}
-		for _, variant := range option.Variants {
-			model.ThinkingLevels = append(model.ThinkingLevels, variant.ID)
-		}
-		input.Models = append(input.Models, model)
 	}
 	d.previews(ctx, m.Files, &input)
 	b, err := d.locate(ctx, id, m.ID)

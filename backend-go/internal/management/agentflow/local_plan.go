@@ -77,6 +77,15 @@ func (s *Store) localPlan(ctx context.Context, source LocalSource, req localEnve
 	if req.Lookup {
 		return s.lookupAppend(ctx, source, run.Execution, body)
 	}
+	tasks := slices.Clone(body.Tasks)
+	for i := range tasks {
+		if session := run.Execution.session(tasks[i].Session); session != nil {
+			tasks[i].Client = session.Client
+		}
+	}
+	if err := source.loadTaskCapabilities(ctx, tasks); err != nil {
+		return LocalReceipt{}, err
+	}
 	input, agents, err := nativeAppendInput(source, run.Execution, body)
 	if err != nil {
 		return LocalReceipt{}, err

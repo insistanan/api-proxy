@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -26,6 +27,7 @@ type ImageReader func(string) ([]byte, error)
 // Driver 实现面向 Pi CLI (--mode rpc) 的受管执行驱动。
 type Driver struct {
 	binary    string
+	configDir string
 	scope     string
 	skillDirs SkillDirsFunc
 	readImage ImageReader
@@ -35,36 +37,24 @@ type Driver struct {
 }
 
 // New 创建 Pi RPC 驱动；若本机未找到 pi 命令则返回错误。
-func New(skillDirs SkillDirsFunc, readImage ImageReader) (*Driver, error) {
+func New(configDir string, skillDirs SkillDirsFunc, readImage ImageReader) (*Driver, error) {
 	binary, err := exec.LookPath("pi")
 	if err != nil {
 		return nil, fmt.Errorf("未检测到本机 pi 命令，请先安装 Pi CLI")
 	}
-	scope, err := resolveScope()
-	if err != nil {
-		return nil, err
+	if !filepath.IsAbs(configDir) {
+		return nil, fmt.Errorf("Pi 配置目录须为绝对路径")
 	}
+	configDir = filepath.Clean(configDir)
+	sum := sha256.Sum256([]byte(configDir))
 	return &Driver{
 		binary:    binary,
-		scope:     scope,
+		configDir: configDir,
+		scope:     "pi-rpc:" + hex.EncodeToString(sum[:12]),
 		skillDirs: skillDirs,
 		readImage: readImage,
 		sessions:  make(map[string]*rpcSession),
 	}, nil
-}
-
-func resolveScope() (string, error) {
-	dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR"))
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".pi", "agent")
-	}
-	cleaned := filepath.Clean(dir)
-	sum := sha256.Sum256([]byte(cleaned))
-	return "pi-rpc:" + hex.EncodeToString(sum[:12]), nil
 }
 
 func (d *Driver) ID() string    { return "pi" }
@@ -87,14 +77,11 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	if err != nil || !info.IsDir() {
 		return agentflow.SessionIdentity{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "create", Reason: "工作区目录不存在或不可访问"}
 	}
-	provider, modelID, ok := splitModel(req.Model)
-	if !ok {
-		return agentflow.SessionIdentity{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "create", Reason: "Pi 模型须使用 provider/model 格式"}
-	}
 	var dirs []string
 	if d.skillDirs != nil {
-		if list, err := d.skillDirs(ctx); err == nil {
-			dirs = list
+		dirs, err = d.skillDirs(ctx)
+		if err != nil {
+			return agentflow.SessionIdentity{}, err
 		}
 	}
 	sessionID := "pi_" + strings.ToLower(rand.Text())
@@ -102,30 +89,30 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	if level == "" {
 		level = "default"
 	}
-	s, err := startRPCSession(ctx, d.binary, sessionID, workspace, provider+"/"+modelID, level, false, dirs)
+	s, err := d.startRPCSession(ctx, sessionID, workspace, req.Model, false, dirs)
 	if err != nil {
 		return agentflow.SessionIdentity{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "create", Reason: "启动 Pi 会话失败：" + err.Error()}
+	}
+	identity, err := s.configure(ctx, req.Model, level, false)
+	if err != nil && identity.SessionID == "" {
+		s.close()
+		return identity, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "configure", Reason: err.Error()}
 	}
 	d.mu.Lock()
 	d.sessions[sessionID] = s
 	d.mu.Unlock()
-	return agentflow.SessionIdentity{
-		SessionID:     sessionID,
-		Model:         provider + "/" + modelID,
-		ThinkingLevel: level,
-	}, nil
+	if err != nil {
+		return identity, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "configure", Reason: err.Error()}
+	}
+	return identity, nil
 }
 
 func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow.SendReceipt, error) {
-	provider, modelID, ok := splitModel(req.Model)
-	if !ok {
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "Pi 模型须使用 provider/model 格式"}
-	}
 	level := strings.TrimSpace(req.ThinkingLevel)
 	if level == "" {
 		level = "default"
 	}
-	s, err := d.ensureSession(ctx, req.SessionID, req.Workspace, provider+"/"+modelID, level)
+	s, err := d.ensureSession(ctx, req.SessionID, req.Workspace)
 	if err != nil {
 		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: err.Error()}
 	}
@@ -138,40 +125,21 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		s.mu.Unlock()
 		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "Pi 会话边界已变化，请先核对原生会话"}
 	}
-	if req.KeepModel {
-		provider, modelID, ok = splitModel(s.model)
-		if !ok {
-			s.mu.Unlock()
-			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "无法读取 Pi 当前模型"}
-		}
-		level = s.thinkingLevel
-	}
-	needModel := s.model != provider+"/"+modelID
-	needLevel := level != "default" && s.thinkingLevel != level
 	s.mu.Unlock()
-
-	if needModel {
-		if _, err := s.call(ctx, map[string]any{"type": "set_model", "provider": provider, "modelId": modelID}); err != nil {
-			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "切换 Pi 模型失败：" + err.Error()}
-		}
-		s.mu.Lock()
-		s.model = provider + "/" + modelID
-		s.mu.Unlock()
+	actual, err := s.configure(ctx, req.Model, level, req.KeepModel)
+	if err != nil {
+		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: err.Error()}
 	}
-	if needLevel {
-		if _, err := s.call(ctx, map[string]any{"type": "set_thinking_level", "level": level}); err != nil {
-			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "设置 Pi 思考等级失败：" + err.Error()}
-		}
-		s.mu.Lock()
-		s.thinkingLevel = level
-		s.mu.Unlock()
-	}
+	level = actual.ThinkingLevel
 
 	payload := map[string]any{
 		"type":    "prompt",
 		"message": req.Prompt,
 	}
-	if len(req.Images) > 0 && d.readImage != nil {
+	if len(req.Images) > 0 {
+		if d.readImage == nil {
+			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "图片存储不可用"}
+		}
 		images := make([]map[string]string, 0, len(req.Images))
 		for _, id := range req.Images {
 			raw, err := d.readImage(id)
@@ -190,7 +158,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	turn := &turnRecord{
 		MessageID:     req.MessageID,
 		PreviousIdle:  req.PreviousIdle,
-		Model:         provider + "/" + modelID,
+		Model:         actual.Model,
 		ThinkingLevel: level,
 		Prompt:        req.Prompt,
 	}
@@ -200,24 +168,46 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	s.aborted = false
 	s.mu.Unlock()
 
-	if _, err := s.call(ctx, payload); err != nil {
-		s.mu.Lock()
-		if s.activeMsgID == req.MessageID {
-			s.activeMsgID = ""
+	resp, err := s.call(ctx, payload)
+	if err != nil {
+		// 断线或超时不代表未执行。保留原轮次，后续事件仍可用于对账。
+		if resp.Type != "response" {
+			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "send", Reason: "Pi 入队结果未确认：" + err.Error()}
 		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if turn.Delivered {
+			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "send", Reason: "Pi 已开始执行但入队响应异常，请核对原轮次"}
+		}
+		s.activeMsgID = ""
 		delete(s.turns, req.MessageID)
-		s.mu.Unlock()
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverFailed, Stage: "send", Reason: "向 Pi 发送任务失败：" + err.Error()}
+		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "Pi 拒绝任务：" + err.Error()}
 	}
-	return agentflow.SendReceipt{Queued: true, MessageID: req.MessageID, Model: provider + "/" + modelID, ThinkingLevel: level}, nil
+	var result struct {
+		Disposition string `json:"disposition"`
+	}
+	if err := json.Unmarshal(resp.Data, &result); err != nil || (result.Disposition != "started" && result.Disposition != "queued") {
+		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "send", Reason: "Pi 未确认任务进入模型轮次，请核对原生会话"}
+	}
+	s.mu.Lock()
+	turn.Queued = true
+	s.mu.Unlock()
+	return agentflow.SendReceipt{Queued: true, MessageID: req.MessageID, Model: actual.Model, ThinkingLevel: level}, nil
 }
 
-func (d *Driver) Observe(_ context.Context, req agentflow.ObserveRequest) (agentflow.ObserveResult, error) {
+func (d *Driver) Observe(ctx context.Context, req agentflow.ObserveRequest) (agentflow.ObserveResult, error) {
 	d.mu.Lock()
 	s := d.sessions[req.SessionID]
 	d.mu.Unlock()
 	if s == nil {
 		return agentflow.ObserveResult{State: agentflow.ObserveUnknown, Reason: "网关未持有该 Pi 会话进程，请核对原生会话"}, nil
+	}
+	if req.ConfigOnly {
+		actual, err := s.state(ctx)
+		if err != nil {
+			return agentflow.ObserveResult{}, err
+		}
+		return agentflow.ObserveResult{State: agentflow.ObserveConfig, Model: actual.Model, ThinkingLevel: actual.ThinkingLevel}, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,8 +236,10 @@ func (d *Driver) Observe(_ context.Context, req agentflow.ObserveRequest) (agent
 	}
 	if turn.Delivered {
 		res.State = agentflow.ObserveRunning
-	} else {
+	} else if turn.Queued {
 		res.State = agentflow.ObserveQueued
+	} else {
+		res.State, res.Reason = agentflow.ObserveUnknown, "Pi 尚未确认原消息入队或投递"
 	}
 	return res, nil
 }
@@ -313,7 +305,7 @@ func (d *Driver) Current(_ context.Context, sessionID, workspace string) (agentf
 	}, nil
 }
 
-func (d *Driver) ensureSession(ctx context.Context, sessionID, workspace, model, level string) (*rpcSession, error) {
+func (d *Driver) ensureSession(ctx context.Context, sessionID, workspace string) (*rpcSession, error) {
 	d.mu.Lock()
 	s := d.sessions[sessionID]
 	if s != nil {
@@ -322,6 +314,9 @@ func (d *Driver) ensureSession(ctx context.Context, sessionID, workspace, model,
 		s.mu.Unlock()
 		if !closed {
 			d.mu.Unlock()
+			if !agentflow.SameWorkspace(s.workspace, workspace) {
+				return nil, fmt.Errorf("Pi 会话工作区不匹配")
+			}
 			return s, nil
 		}
 	}
@@ -329,11 +324,13 @@ func (d *Driver) ensureSession(ctx context.Context, sessionID, workspace, model,
 
 	var dirs []string
 	if d.skillDirs != nil {
-		if list, err := d.skillDirs(ctx); err == nil {
-			dirs = list
+		var err error
+		dirs, err = d.skillDirs(ctx)
+		if err != nil {
+			return nil, err
 		}
 	}
-	resumed, err := startRPCSession(ctx, d.binary, sessionID, filepath.Clean(workspace), model, level, true, dirs)
+	resumed, err := d.startRPCSession(ctx, sessionID, filepath.Clean(workspace), "", true, dirs)
 	if err != nil {
 		return nil, fmt.Errorf("恢复 Pi 会话失败：%w", err)
 	}

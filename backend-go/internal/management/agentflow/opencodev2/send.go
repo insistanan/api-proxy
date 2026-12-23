@@ -88,10 +88,48 @@ func (d *Driver) models(ctx context.Context, workspace string) ([]modelOption, e
 	return response.Data, nil
 }
 
-func (d *Driver) model(ctx context.Context, workspace, name, level string, images bool) (modelRef, error) {
+// ModelOptions 按目标工作区读取原生能力，不用全局配置代替项目与内置模型。
+func (d *Driver) ModelOptions(ctx context.Context, workspace string) ([]agentflow.AgentModelOption, error) {
 	options, err := d.models(ctx, workspace)
 	if err != nil {
-		return modelRef{}, err
+		return nil, err
+	}
+	models := make([]agentflow.AgentModelOption, 0, len(options))
+	for _, option := range options {
+		if !option.Enabled || !option.Capabilities.Tools {
+			continue
+		}
+		model := agentflow.AgentModelOption{ID: option.ProviderID + "/" + option.ID, ThinkingLevels: []string{}}
+		for _, variant := range option.Variants {
+			model.ThinkingLevels = append(model.ThinkingLevels, variant.ID)
+		}
+		models = append(models, model)
+	}
+	return models, nil
+}
+
+func (d *Driver) model(ctx context.Context, workspace, name, level string, images bool) (modelRef, error) {
+	var options []modelOption
+	if name == "" {
+		var response struct {
+			Location location     `json:"location"`
+			Data     *modelOption `json:"data"`
+		}
+		query := url.Values{"location[directory]": {workspace}}
+		if err := d.request(ctx, http.MethodGet, "/api/model/default?"+query.Encode(), nil, &response, 1<<20); err != nil {
+			return modelRef{}, err
+		}
+		if !sameDirectory(workspace, response.Location.Directory) || response.Data == nil || response.Data.ProviderID == "" || response.Data.ID == "" {
+			return modelRef{}, errors.New("OpenCode 当前工作区没有可用的默认模型")
+		}
+		name = response.Data.ProviderID + "/" + response.Data.ID
+		options = []modelOption{*response.Data}
+	} else {
+		var err error
+		options, err = d.models(ctx, workspace)
+		if err != nil {
+			return modelRef{}, err
+		}
 	}
 	for _, option := range options {
 		m := modelRef{ID: option.ID, ProviderID: option.ProviderID}
@@ -139,7 +177,11 @@ func (d *Driver) Create(ctx context.Context, r agentflow.CreateSessionRequest) (
 		return empty, uncertain("create")
 	}
 	// 即使模型不符也交还新会话身份，内核保留创建事实并停止派发。
-	return agentflow.SessionIdentity{SessionID: s.ID, Model: s.Model.name(), ThinkingLevel: s.Model.level()}, nil
+	identity := agentflow.SessionIdentity{SessionID: s.ID, Model: s.Model.name(), ThinkingLevel: s.Model.level()}
+	if s.Model.name() != m.name() || (m.Variant != "" && s.Model.level() != m.Variant) {
+		return identity, rejected("model", "OpenCode 新会话配置与解析结果不符，输入未发送")
+	}
+	return identity, nil
 }
 
 func (d *Driver) ready(ctx context.Context, r agentflow.SendRequest) (sessionInfo, error) {
@@ -191,6 +233,8 @@ func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.S
 	name, level := r.Model, r.ThinkingLevel
 	if r.KeepModel {
 		name, level = s.Model.name(), s.Model.level()
+	} else if name == "" {
+		name = s.Model.name()
 	}
 	model, err := d.model(ctx, r.Workspace, name, level, len(files) > 0)
 	if err != nil {

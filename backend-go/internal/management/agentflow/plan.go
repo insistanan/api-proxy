@@ -22,8 +22,8 @@ const (
 )
 
 var (
-	modelIDPattern      = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*/[a-zA-Z0-9][a-zA-Z0-9_.:/-]*$`)
-	knownThinkingLevels = []string{"minimal", "low", "medium", "high", "xhigh", "default"}
+	modelIDPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*/[a-zA-Z0-9][a-zA-Z0-9_.:/-]*$`)
+	thinkingIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 )
 
 // SessionSpec 固定首项配置。后续任务未指定模型时沿用客户端当前配置。
@@ -238,17 +238,21 @@ func validateModelID(model string) error {
 }
 
 func validateThinkingSpec(level string) error {
-	if !slices.Contains(knownThinkingLevels, level) {
+	if !thinkingIDPattern.MatchString(level) {
 		return fmt.Errorf("%w: 思考等级无效：%s", ErrInvalid, level)
 	}
 	return nil
 }
 
 func checkModelCapability(model, level string, agent InstalledAgent) error {
-	if err := validateModelID(model); err != nil {
+	if err := validateThinkingSpec(level); err != nil {
 		return err
 	}
-	if err := validateThinkingSpec(level); err != nil {
+	// 默认模型由驱动在创建时解析，发送前仍须校验实际模型与档位。
+	if model == "" {
+		return nil
+	}
+	if err := validateModelID(model); err != nil {
 		return err
 	}
 	i := slices.IndexFunc(agent.Models, func(m AgentModelOption) bool { return m.ID == model })
@@ -256,8 +260,8 @@ func checkModelCapability(model, level string, agent InstalledAgent) error {
 		return fmt.Errorf("%w: 无法确认客户端提供模型 %s", ErrInvalid, model)
 	}
 	levels := agent.Models[i].ThinkingLevels
-	if level != "default" && !slices.Contains(levels, level) {
-		return fmt.Errorf("%w: 无法确认所选模型支持思考等级 %s", ErrInvalid, level)
+	if level != "default" && levels != nil && !slices.Contains(levels, level) {
+		return fmt.Errorf("%w: 模型 %s 不支持思考等级 %s", ErrInvalid, model, level)
 	}
 	return nil
 }
@@ -412,8 +416,8 @@ func validatePlan(plan *Plan, native bool) error {
 		}
 		if !used[spec.ID] {
 			spec.Model = firstValue(task.Model, spec.Model)
-			spec.ThinkingLevel = firstValue(task.ThinkingLevel, spec.ThinkingLevel)
-			if validateModelID(spec.Model) != nil || validateThinkingSpec(spec.ThinkingLevel) != nil {
+			spec.ThinkingLevel = firstValue(task.ThinkingLevel, spec.ThinkingLevel, "default")
+			if (spec.Model != "" && validateModelID(spec.Model) != nil) || validateThinkingSpec(spec.ThinkingLevel) != nil {
 				return fmt.Errorf("%w: 任务 %s 缺少有效的起始模型或思考等级", ErrInvalid, task.ID)
 			}
 			used[spec.ID] = true
@@ -523,7 +527,7 @@ func compileCanvasPlan(g FlowInput, agents []InstalledAgent) (*Execution, error)
 			id = fmt.Sprintf("session-%d", len(plan.Sessions)+1)
 			byKey[key] = id
 			plan.Sessions = append(plan.Sessions, SessionSpec{ID: id, Kind: SessionKindNew, Agent: a.ID, Client: a.AgentID,
-				Workspace: path, Model: firstValue(a.Model, agent.DefaultModel), ThinkingLevel: a.ThinkingLevel})
+				Workspace: path, Model: strings.TrimSpace(a.Model), ThinkingLevel: a.ThinkingLevel})
 		}
 		spec := TaskSpec{ID: task.ID, Session: id, Input: task.Content, Model: strings.TrimSpace(task.Model),
 			ThinkingLevel: strings.TrimSpace(task.ThinkingLevel), Paths: slices.Clone(task.Paths), Images: slices.Clone(task.Images),
@@ -541,11 +545,15 @@ func compileCanvasPlan(g FlowInput, agents []InstalledAgent) (*Execution, error)
 	}
 	for _, session := range exec.Sessions {
 		model := exec.sessionSpec(session.ID).Model
-		for _, i := range session.queue {
+		for position, i := range session.queue {
 			step := &exec.Steps[i]
 			model = firstValue(plan.Tasks[i].Model, model)
 			step.Model = model
-			if err := checkModelCapability(model, step.ThinkingLevel, catalog[step.Client]); err != nil {
+			requested := plan.Tasks[i].Model
+			if position == 0 {
+				requested = model
+			}
+			if err := checkModelCapability(requested, step.ThinkingLevel, catalog[step.Client]); err != nil {
 				return nil, fmt.Errorf("任务 %s：%w", step.NodeID, err)
 			}
 		}

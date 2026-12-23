@@ -138,6 +138,21 @@ class OpenCodeTest(unittest.TestCase):
                         self.assertEqual(sent['request']['lookup'], lookup)
                     self.assertEqual(path.read_bytes(), bom + flow.encode(body))
 
+    def test_remove_input_only_after_matching_registration_receipt(self):
+        path = self.root / 'plan.json'
+        path.write_bytes(flow.encode({'title': '登记接力', 'plan': {'registrationOnly': True}}))
+        args = ['connect', '--input-file', str(path), '--remove-input']
+        request_id = 'abcd' * 8
+        receipt = {'version': 1, 'status': 'registered', 'requestId': request_id,
+                   'runId': 'skill-' + request_id, 'turn': 'turn_sample'}
+        self.endpoint.return_value = {'receipt': receipt}
+        with self.assertRaisesRegex(RuntimeError, '--lookup'):
+            self.invoke(args, b'')
+        self.assertEqual(json.loads(path.read_bytes())['id'], request_id)
+        receipt['registrationOnly'] = True
+        self.assertEqual(self.invoke([*args, '--lookup'], b''), (0, receipt))
+        self.assertFalse(path.exists())
+
     def test_context_and_append_keep_run_revision_and_request_id(self):
         request_id = 'abcd' * 8
         context = {'version': 1, 'status': 'context', 'runId': 'run_sample',

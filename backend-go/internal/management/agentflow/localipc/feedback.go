@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -142,6 +143,14 @@ func (g *Gateway) registered(binding Binding, runID, turn string) (agentflow.Loc
 		Scope: reg.Scope, MessageID: reg.MessageID}, nil
 }
 
+func (g *Gateway) readSource(ctx context.Context, binding Binding) (agentflow.LocalSource, error) {
+	started := time.Now()
+	source, err := g.source(ctx, binding)
+	slog.Debug("[AgentFlow-Source] 原生来源核验耗时", "client", binding.Client,
+		"elapsed_ms", time.Since(started).Milliseconds(), "success", err == nil)
+	return source, err
+}
+
 func (g *Gateway) Handle(ctx context.Context, binding Binding, raw []byte) (agentflow.LocalReceipt, error) {
 	return g.handle(ctx, binding, raw, "")
 }
@@ -152,6 +161,11 @@ func (g *Gateway) handle(ctx context.Context, binding Binding, raw []byte, pendi
 	if len(raw) > agentflow.MaxLocalRequest || agentflow.DecodeRequest(raw, &req) != nil || req.Version != agentflow.LocalProtocol {
 		return empty, agentflow.ErrInvalid
 	}
+	started := time.Now()
+	defer func() {
+		slog.Debug("[AgentFlow-IPC] 本机请求耗时", "client", binding.Client, "action", req.Action,
+			"lookup", req.Lookup, "elapsed_ms", time.Since(started).Milliseconds())
+	}()
 	if req.Action == "context" || req.Action == "append" {
 		if pendingName != "" {
 			return empty, agentflow.ErrInvalid
@@ -159,7 +173,7 @@ func (g *Gateway) handle(ctx context.Context, binding Binding, raw []byte, pendi
 		if req.Action == "append" && req.Lookup {
 			return g.store.LookupAppend(ctx, binding.Client, binding.SessionID, binding.Workspace, raw)
 		}
-		source, err := g.source(ctx, binding)
+		source, err := g.readSource(ctx, binding)
 		if err != nil {
 			return empty, err
 		}
@@ -178,7 +192,7 @@ func (g *Gateway) handle(ctx context.Context, binding Binding, raw []byte, pendi
 		if req.Lookup {
 			receipt, source, err = g.store.LookupRegistration(ctx, binding.Client, binding.SessionID, binding.Workspace, raw)
 		} else {
-			source, err = g.source(ctx, binding)
+			source, err = g.readSource(ctx, binding)
 			if err != nil {
 				return empty, err
 			}

@@ -193,10 +193,7 @@ function markConfigDirCreated() {
   if (status.value) status.value.exists = true
 }
 
-const thinkingLevelsSettings = [
-  { title: '关闭', value: 'off' },
-  ...thinkingLevelsList.map(({ key, label }) => ({ title: label, value: key }))
-]
+const thinkingLevelsSettings = thinkingLevelsList.map(({ key, label }) => ({ title: label, value: key }))
 
 const {
   providers,

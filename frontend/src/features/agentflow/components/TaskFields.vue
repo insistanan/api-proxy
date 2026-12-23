@@ -46,7 +46,7 @@
           v-model.trim="thinking"
           label="思考等级"
           :list="`${listId}-levels`"
-          placeholder="留空沿用智能体设置"
+          placeholder="留空沿用会话配置，首次使用起始设置"
           :readonly="readonly"
         />
         <datalist :id="`${listId}-levels`">
@@ -86,7 +86,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import TaskImages from '@/features/agentflow/components/TaskImages.vue'
-import type { FlowCardData } from '@/features/agentflow/utils/graph'
+import { modelThinkingLevelOptions, type FlowCardData } from '@/features/agentflow/utils/graph'
 import type { InstalledAgent } from '@/types/agent-flow'
 
 const props = defineProps<{ data: FlowCardData; agent?: InstalledAgent; readonly?: boolean }>()
@@ -100,11 +100,12 @@ const model = ref('')
 const thinking = ref('')
 const limit = ref(0)
 const seconds = ref(30)
-const levels = computed(() => {
-  const options =
-    props.agent?.models.find(item => item.id === model.value)?.thinkingLevels ?? props.agent?.thinkingLevels ?? []
-  return [...new Set([...options, 'default'])]
-})
+const levels = computed(() =>
+  modelThinkingLevelOptions(
+    props.agent?.models.find(item => item.id === model.value),
+    props.agent
+  ).map(item => item.value)
+)
 const valid = computed(
   () =>
     Number.isInteger(limit.value) &&

@@ -71,9 +71,10 @@ func WriteUpstreamJSON(c *Context, resp *http.Response, status int, body []byte)
 	return WriteJSONResponse(c, status, body)
 }
 
+// SetSSEHeaders 统一禁止缓存流式响应，并声明 UTF-8 字符集避免管理台与代理入口出现差异。
 func SetSSEHeaders(c *Context) {
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
+	c.Header("Content-Type", "text/event-stream; charset=utf-8")
+	c.Header("Cache-Control", "no-cache, no-store")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 }

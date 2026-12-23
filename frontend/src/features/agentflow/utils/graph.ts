@@ -12,8 +12,8 @@ import type {
   InstalledAgent
 } from '@/types/agent-flow'
 
-export function modelThinkingLevelOptions(model?: AgentModelOption) {
-  return [...new Set([...(model?.thinkingLevels ?? []), 'default'])].map(value => ({
+export function modelThinkingLevelOptions(model?: AgentModelOption, agent?: InstalledAgent) {
+  return [...new Set([...(model?.thinkingLevels ?? agent?.thinkingLevels ?? []), 'default'])].map(value => ({
     title: value === 'default' ? '客户端默认' : value,
     value
   }))
@@ -25,7 +25,7 @@ export function agentAvailability(agent: InstalledAgent) {
   return agent.skillError || agent.versionError || '请查看检测详情'
 }
 
-export const DEFAULT_THINKING_LEVEL = 'high'
+export const DEFAULT_THINKING_LEVEL = 'default'
 
 // 在替换本地草稿或切换到运行监控前，先确认响应确实包含画布。
 export function hasFlowGraph(graph: AgentFlowInput | undefined): graph is AgentFlowInput {

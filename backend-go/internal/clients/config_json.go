@@ -43,12 +43,19 @@ func decodeClientJSONC(raw []byte, invalidRoot string) (map[string]any, error) {
 	return root, nil
 }
 
-func writeClientJSON(path, client string, previous []byte, value any) ([]byte, error) {
+func marshalClientJSON(client string, value any) ([]byte, error) {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("序列化 %s 配置失败: %w", client, err)
 	}
-	data = append(data, '\n')
+	return append(data, '\n'), nil
+}
+
+func writeClientJSON(path, client string, previous []byte, value any) ([]byte, error) {
+	data, err := marshalClientJSON(client, value)
+	if err != nil {
+		return nil, err
+	}
 	return data, filetxn.Replace(path, previous, data, filepath.Dir(path), 0600)
 }
 

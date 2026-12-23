@@ -288,13 +288,20 @@ func (u *update) reserveTurn(ctx context.Context, tx *sql.Tx, step *Step) error 
 	task := u.Execution.taskSpec(step.NodeID)
 	model, level := step.Model, step.ThinkingLevel
 	if !step.Sent {
-		model = firstValue(task.Model, session.Model, u.Execution.sessionSpec(session.ID).Model)
+		model = firstValue(task.Model, session.Model, step.Model, u.Execution.sessionSpec(session.ID).Model)
+		if session.MessageID != "" && task.Model == "" && task.ThinkingLevel != "" {
+			// 后续任务只指定等级时也不恢复旧模型，由驱动读取当前会话。
+			model = ""
+		}
 	}
 	model, level = firstValue(step.RequestedModel, model), firstValue(step.RequestedLevel, level)
+	if session.MessageID != "" && step.RequestedModel == "" && step.RequestedLevel != "" {
+		model = ""
+	}
 	if session.MessageID != "" && session.EndIdle == "" {
 		return fmt.Errorf("%w: 上一轮次缺少已确认的结束边界", ErrConflict)
 	}
-	if step.Sent && step.RequestedModel == "" {
+	if step.Sent && step.RequestedModel == "" && step.RequestedLevel == "" {
 		model = firstValue(session.ObservedModel, session.Model, model)
 	}
 	if step.Sent && step.RequestedLevel == "" {

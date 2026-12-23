@@ -121,15 +121,12 @@ func defaultEntries() []Entry {
 		protocols []string
 		names     []string
 	}{
-		{[]string{"messages"}, []string{"opus", "sonnet", "haiku"}},
+		{[]string{"messages"}, []string{"fable", "opus", "sonnet", "haiku"}},
 		{[]string{"responses"}, []string{"codex", "codex-auto-review"}},
-		{[]string{"chat"}, []string{"gpt-4o", "gpt-4.1"}},
-		{[]string{"responses", "chat"}, []string{"gpt-5"}},
-		{[]string{"responses"}, []string{"gpt-5.2", "gpt-5.3", "gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra"}},
-		{[]string{"chat"}, []string{"o3", "o4-mini"}},
-		{[]string{"gemini"}, []string{"gemini-flash", "gemini-pro"}},
-		{[]string{"images"}, []string{"gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5", "gpt-image-2", "gpt-image-1.5", "gpt-image-1-mini", "chatgpt-image-latest"}},
-		{[]string{"embeddings"}, []string{"text-embedding-3-small", "text-embedding-3-large", "text-embedding-ada-002"}},
+		{[]string{"responses", "chat"}, []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"}},
+		{[]string{"gemini"}, []string{"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"}},
+		{[]string{"images"}, []string{"gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5", "gpt-image-2"}},
+		{[]string{"embeddings"}, []string{"text-embedding-3-small", "text-embedding-3-large"}},
 		{[]string{"decisions"}, []string{"cloudflare/clef"}},
 	}
 	var entries []Entry

@@ -22,7 +22,6 @@
           label="起始模型"
           :items="models"
           :disabled="busy || !!pending"
-          required
           searchable
           @update:model-value="onModelChange"
         />
@@ -108,9 +107,18 @@ const clients = computed(() =>
     .filter(a => a.managed && a.installed && !a.skillError && !a.configError)
     .map(a => ({ title: a.displayName, value: a.id }))
 )
-const choices = computed(() => props.agents.find(a => a.id === client.value)?.models ?? [])
-const models = computed(() => choices.value.map(m => ({ title: m.id, value: m.id })))
-const levels = computed(() => modelThinkingLevelOptions(choices.value.find(m => m.id === model.value)))
+const selectedAgent = computed(() => props.agents.find(a => a.id === client.value))
+const choices = computed(() => selectedAgent.value?.models ?? [])
+const models = computed(() => [
+  { title: '客户端默认模型', value: '' },
+  ...choices.value.map(m => ({ title: m.id, value: m.id }))
+])
+const levels = computed(() =>
+  modelThinkingLevelOptions(
+    choices.value.find(m => m.id === model.value),
+    selectedAgent.value
+  )
+)
 const tasks = computed(() =>
   props.plan.steps.map((s, index) => ({ id: s.nodeId, title: `${index + 1}. ${s.nodeId}`, step: s }))
 )
@@ -125,7 +133,8 @@ const canSubmit = computed(
       (!stale.value &&
         !!input.value.trim() &&
         !!session.value &&
-        (session.value !== NEW_SESSION || (!!model.value && levels.value.some(l => l.value === level.value)))))
+        (session.value !== NEW_SESSION ||
+          (clients.value.some(c => c.value === client.value) && levels.value.some(l => l.value === level.value)))))
 )
 
 function onClientChange(value?: string) {

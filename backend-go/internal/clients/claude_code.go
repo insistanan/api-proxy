@@ -3,6 +3,7 @@ package clients
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ type ClaudeCodeSettingsResponse struct {
 	CredentialPresent    bool                         `json:"credentialPresent"`
 	FastMode             bool                         `json:"fastMode"`
 	SkipFastModeOrgCheck bool                         `json:"skipFastModeOrgCheck"`
+	SkipLogin            bool                         `json:"skipLogin"`
 	ModelDefaults        []ClaudeCodeModelDefaultView `json:"modelDefaults"`
 }
 
@@ -47,6 +49,7 @@ type SaveClaudeCodeSettingsRequest struct {
 	Credential           string                       `json:"credential"`
 	FastMode             bool                         `json:"fastMode"`
 	SkipFastModeOrgCheck bool                         `json:"skipFastModeOrgCheck"`
+	SkipLogin            bool                         `json:"skipLogin"`
 	ModelDefaults        []SaveClaudeCodeModelDefault `json:"modelDefaults"`
 }
 
@@ -59,6 +62,8 @@ const (
 
 	claudeCodeFastModeKey             = "fastMode"
 	claudeCodeSkipFastModeOrgCheckEnv = "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK"
+	// claudeCodeSkipLoginKey 位于 ~/.claude.json，置为 true 可跳过官方登录与首次引导。
+	claudeCodeSkipLoginKey = "hasCompletedOnboarding"
 )
 
 // parseClaudeCode1MSuffix 从模型名中识别 [1m] 后缀，返回去后缀的模型名与是否支持 1M。
@@ -70,7 +75,7 @@ func parseClaudeCode1MSuffix(model string) (string, bool) {
 	return trimmed, false
 }
 
-// GetClaudeCodeSettings 返回全局 settings.json 中的代理与模型配置。
+// GetClaudeCodeSettings 返回 settings.json 中的代理与模型配置，以及 .claude.json 的跳过登录状态。
 func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 	claudeCodeSettingsMu.Lock()
 	defer claudeCodeSettingsMu.Unlock()
@@ -80,10 +85,18 @@ func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 	if err != nil {
 		return ClaudeCodeSettingsResponse{}, fmt.Errorf("读取 Claude Code 配置失败: %w", err)
 	}
+	userPath, err := resolveClaudeCodeUserConfigPath()
+	if err != nil {
+		return ClaudeCodeSettingsResponse{}, fmt.Errorf("解析 Claude Code 用户配置路径失败: %w", err)
+	}
+	userRoot, userRaw, err := readClaudeCodeUserConfig(userPath)
+	if err != nil {
+		return ClaudeCodeSettingsResponse{}, fmt.Errorf("读取 Claude Code 用户配置失败: %w", err)
+	}
 	env := objectValue(root["env"])
 	credentialKind, credential := claudeCodeCredential(env)
 	return ClaudeCodeSettingsResponse{
-		Revision:             filetxn.Revision(raw),
+		Revision:             filetxn.RevisionSet(raw, userRaw),
 		Path:                 path,
 		Exists:               raw != nil,
 		JSONC:                isJSONC(raw),
@@ -93,11 +106,12 @@ func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 		CredentialPresent:    credential != "",
 		FastMode:             claudeCodeFastMode(root),
 		SkipFastModeOrgCheck: claudeCodeEnvTruthy(env[claudeCodeSkipFastModeOrgCheckEnv]),
+		SkipLogin:            claudeCodeSkipLogin(userRoot),
 		ModelDefaults:        claudeCodeModelDefaults(env),
 	}, nil
 }
 
-// SaveClaudeCodeSettings 校验后只更新代理和模型 env 键。
+// SaveClaudeCodeSettings 校验后更新代理、模型 env 键，并按需维护 .claude.json 的跳过登录标记。
 func SaveClaudeCodeSettings(req SaveClaudeCodeSettingsRequest) (string, error) {
 	if err := validateClaudeCodeRequest(req); err != nil {
 		return "", invalidClientInput(err)
@@ -110,6 +124,35 @@ func resolveClaudeCodeSettingsPath() string {
 		return filepath.Join(dir, "settings.json")
 	}
 	return absolutePath(filepath.Join(".claude", "settings.json"))
+}
+
+// resolveClaudeCodeUserConfigPath 返回用户级 .claude.json 的路径。
+// 该文件不固定在 ~/.claude 目录：未设置 CLAUDE_CONFIG_DIR 时位于用户主目录，设置后位于该目录内。
+func resolveClaudeCodeUserConfigPath() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
+		return absolutePath(filepath.Join(dir, ".claude.json")), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("解析用户目录失败: %w", err)
+	}
+	return filepath.Join(home, ".claude.json"), nil
+}
+
+func readClaudeCodeUserConfig(path string) (map[string]any, []byte, error) {
+	return readClientJSONC(path, "Claude Code 用户配置根节点必须是 JSON 对象", func(root map[string]any) error {
+		if value, exists := root[claudeCodeSkipLoginKey]; exists {
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("%s 必须是布尔值", claudeCodeSkipLoginKey)
+			}
+		}
+		return nil
+	})
+}
+
+func claudeCodeSkipLogin(root map[string]any) bool {
+	enabled, _ := root[claudeCodeSkipLoginKey].(bool)
+	return enabled
 }
 
 func readClaudeCodeSettings(path string) (map[string]any, []byte, error) {

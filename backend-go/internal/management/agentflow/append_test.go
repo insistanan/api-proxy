@@ -50,7 +50,7 @@ func TestAppend_InsertsPrerequisiteWithoutRestartingRun(t *testing.T) {
 }
 
 func TestAppend_RejectsInvalidChangesAtomically(t *testing.T) {
-	for _, mode := range []string{"循环", "重复任务", "在途依赖", "旧修订", "新会话无模型"} {
+	for _, mode := range []string{"循环", "重复任务", "在途依赖", "旧修订", "新会话模型无效"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFlowFixture(t)
 			f.addTask("accept", "agent-1", "task-1")
@@ -66,8 +66,8 @@ func TestAppend_RejectsInvalidChangesAtomically(t *testing.T) {
 				input.Dependencies = []TaskDependency{{Task: "task-1", Needs: []string{"extra"}}}
 			case "旧修订":
 				input.PlanRevision = 99
-			case "新会话无模型":
-				input.Sessions = []SessionSpec{{ID: "new", Client: f.driver.ID(), Workspace: run.Workspace}}
+			case "新会话模型无效":
+				input.Sessions = []SessionSpec{{ID: "new", Client: f.driver.ID(), Workspace: run.Workspace, Model: "unknown"}}
 				input.Tasks[0].Session = "new"
 			}
 			if _, err := f.Append(t.Context(), run.ID, input, f.agents); err == nil {

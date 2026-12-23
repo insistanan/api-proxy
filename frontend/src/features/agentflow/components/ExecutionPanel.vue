@@ -281,7 +281,8 @@ const choices = computed(() => props.agents.find(a => a.id === editor.value?.ste
 const models = computed(() => choices.value.map(m => ({ title: m.id, value: m.id })))
 const levels = computed(() => {
   const model = choices.value.find(m => m.id === editor.value?.model)
-  return model ? modelThinkingLevelOptions(model) : []
+  const agent = props.agents.find(a => a.id === editor.value?.step.client)
+  return model ? modelThinkingLevelOptions(model, agent) : []
 })
 const canSubmit = computed(() => {
   const e = editor.value

@@ -11,7 +11,7 @@ import (
 
 const (
 	// DefaultThinkingLevel 智能体卡片未显式选择思考等级时的默认值。
-	DefaultThinkingLevel = "high"
+	DefaultThinkingLevel = "default"
 
 	// MaxFlowNodes 单张编排画布最大节点数。
 	MaxFlowNodes = 200
@@ -238,10 +238,11 @@ type InterruptResult struct {
 }
 
 // AgentModelOption 表示客户端配置中可选的一个模型条目。
+// ThinkingLevels 为 nil 表示静态能力未知，须由驱动在发送前核实；空列表表示不支持任何显式等级。
 type AgentModelOption struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name,omitempty"`
-	ThinkingLevels []string `json:"thinkingLevels,omitempty"`
+	ThinkingLevels []string `json:"thinkingLevels"`
 }
 
 // InstalledAgent 表示本机探测到的一个受支持智能体客户端及其可选模型信息。

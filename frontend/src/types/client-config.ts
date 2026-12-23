@@ -144,12 +144,13 @@ export interface ClaudeCodeSettings {
   credentialPresent: boolean
   fastMode: boolean
   skipFastModeOrgCheck: boolean
+  skipLogin: boolean
   modelDefaults: ClaudeCodeModelDefault[]
 }
 
 export interface SaveClaudeCodeSettings extends Pick<
   ClaudeCodeSettings,
-  'baseUrl' | 'credentialKind' | 'fastMode' | 'skipFastModeOrgCheck' | 'modelDefaults' | 'revision'
+  'baseUrl' | 'credentialKind' | 'fastMode' | 'skipFastModeOrgCheck' | 'skipLogin' | 'modelDefaults' | 'revision'
 > {
   credentialAction: 'keep' | 'replace' | 'remove'
   credential?: string
