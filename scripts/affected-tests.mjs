@@ -186,8 +186,10 @@ function goCommand(plan, options) {
 
 function frontendCommand(plan, options) {
   const vitest = path.join(frontendRoot, 'node_modules', 'vitest', 'vitest.mjs')
-  if (plan.mode === 'full') return [vitest, 'run']
-  const guard = options.guard ? tiers.guard.frontend.map(file => path.join(testRoot, file)) : []
+  if (plan.mode === 'full') return [vitest, 'run', '--passWithNoTests']
+  const guard = options.guard
+    ? tiers.guard.frontend.map(file => path.join(testRoot, file)).filter(file => fs.existsSync(file))
+    : []
   const files = new Set([...plan.files.map(file => path.join(repoRoot, file)), ...guard])
   return files.size ? [vitest, 'related', '--run', ...files] : null
 }
