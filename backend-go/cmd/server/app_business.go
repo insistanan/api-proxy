@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"path/filepath"
+	"time"
+
 	apiclients "insistanan/api-proxy/internal/api/clients"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/history"
@@ -15,31 +19,28 @@ import (
 	"insistanan/api-proxy/internal/management/promptlibrary"
 	"insistanan/api-proxy/internal/safety/llmgate"
 	"insistanan/api-proxy/internal/storage/usageledger"
-	"log"
-	"path/filepath"
-	"time"
 )
 
 func (a *app) initUsageJournal() {
 	const ledgerPath = ".config/usage-ledger.db"
 	ledger, ledgerErr := usageledger.Open(ledgerPath)
 	if ledgerErr != nil {
-		log.Printf("[UsageLedger-Open] 用量账本不可用: %v", ledgerErr)
+		slog.Error("[UsageLedger-Open] 用量账本不可用", "error", ledgerErr)
 		if err := usageledger.MarkUnavailable(ledgerPath, time.Now()); err != nil {
-			log.Printf("[UsageLedger-Open] 保存用量停写标记失败: %v", err)
+			slog.Error("[UsageLedger-Open] 保存用量停写标记失败", "error", err)
 		}
 	} else {
-		a.usageLedger = ledger
+		a.storage.usageLedger = ledger
 		a.registerCleanup("用量账本", ledger.Close)
 		forestStore, forestErr := forest.Open(".config/forest.db", ledger,
 			func() time.Duration {
-				return time.Duration(a.cfgManager.GetScheduleSettings().ForestSyncSeconds) * time.Second
+				return time.Duration(a.infra.cfgManager.GetScheduleSettings().ForestSyncSeconds) * time.Second
 			},
 		)
 		if forestErr != nil {
-			log.Printf("[Forest-Open] 个人森林不可用: %v", forestErr)
+			slog.Error("[Forest-Open] 个人森林不可用", "error", forestErr)
 		} else {
-			a.forest = forestStore
+			a.management.forest = forestStore
 			a.registerWorker("个人森林", forestStore.Close)
 		}
 	}
@@ -48,30 +49,30 @@ func (a *app) initUsageJournal() {
 func (a *app) initModelSuggestions() {
 	modelSuggestions, err := modelsuggestions.Open(context.Background(), ".config/model-suggestions.db")
 	if err != nil {
-		log.Printf("[ModelSuggestions-Open] 模型建议不可用: %v", err)
+		slog.Error("[ModelSuggestions-Open] 模型建议不可用", "error", err)
 		return
 	}
-	a.modelSuggestions = modelSuggestions
+	a.management.modelSuggestions = modelSuggestions
 	a.registerCleanup("模型建议存储", modelSuggestions.Close)
 }
 
 func (a *app) initPromptLibrary(path string) {
 	store, err := promptlibrary.Open(context.Background(), path)
 	if err != nil {
-		log.Printf("[PromptLibrary-Open] 提示词库不可用: %v", err)
+		slog.Error("[PromptLibrary-Open] 提示词库不可用", "error", err)
 		return
 	}
-	a.promptLibrary = store
+	a.management.promptLibrary = store
 	a.registerCleanup("提示词库", store.Close)
 }
 
 func (a *app) initAgentFlow() {
 	store, err := agentflow.OpenLocal(context.Background())
 	if err != nil {
-		log.Printf("[AgentFlow-Open] 智能体编排不可用: %v", err)
+		slog.Error("[AgentFlow-Open] 智能体编排不可用", "error", err)
 		return
 	}
-	a.agentFlowStore = store
+	a.management.agentFlowStore = store
 	a.registerCleanup("智能体编排", store.Close)
 }
 
@@ -79,7 +80,7 @@ func (a *app) resolveAgentDriver(ctx context.Context, client string) (agentflow.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	resolve := a.agentDrivers[client]
+	resolve := a.management.agentDrivers[client]
 	if resolve == nil {
 		return nil, fmt.Errorf("%s 暂无可用的受管执行驱动", client)
 	}
@@ -97,12 +98,12 @@ func (a *app) checkAgentSkill(ctx context.Context, client string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := a.skillsAPI.AgentSkillScripts(client)
+	_, err := a.clients.skillsAPI.AgentSkillScripts(client)
 	return err
 }
 
 func (a *app) listInstalledAgents(ctx context.Context, force bool) []agentflow.InstalledAgent {
-	raw := clients.ListInstalledAgentCatalog(ctx, a.piAgentAPI, force)
+	raw := clients.ListInstalledAgentCatalog(ctx, a.clients.piAgentAPI, force)
 	result := make([]agentflow.InstalledAgent, 0, len(raw))
 	for _, item := range raw {
 		models := make([]agentflow.AgentModelOption, 0, len(item.Models))
@@ -142,50 +143,50 @@ func (a *app) listInstalledAgents(ctx context.Context, force bool) []agentflow.I
 func (a *app) initMemo() {
 	root, err := config.WorkspaceRoot()
 	if err != nil {
-		log.Printf("[Memo-Open] 解析备忘录附件目录失败: %v", err)
+		slog.Error("[Memo-Open] 解析备忘录附件目录失败", "error", err)
 		return
 	}
 	store, err := memo.Open(context.Background(), ".config/memo.db", filepath.Join(root, "Memo"))
 	if err != nil {
-		log.Printf("[Memo-Open] 备忘录不可用: %v", err)
+		slog.Error("[Memo-Open] 备忘录不可用", "error", err)
 		return
 	}
-	a.memoStore = store
+	a.management.memoStore = store
 	a.registerCleanup("备忘录", store.Close)
 }
 
 func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	var err error
-	a.localHistory = history.New()
-	a.mcpService = clients.NewMCPService(".config/mcp.json")
-	a.pluginManager = clients.NewPluginManager(plugins.New(a.cfgManager))
-	a.registerWorker("插件管理任务", a.pluginManager.Close)
+	a.clients.localHistory = history.New()
+	a.clients.mcpService = clients.NewMCPService(".config/mcp.json")
+	a.clients.pluginManager = clients.NewPluginManager(plugins.New(a.infra.cfgManager))
+	a.registerWorker("插件管理任务", a.clients.pluginManager.Close)
 	// pi-agent 与 skills 管理 API（实例持有各自的互斥锁与存储）
-	a.piAgentAPI, err = clients.NewPiAgentAPI()
+	a.clients.piAgentAPI, err = clients.NewPiAgentAPI()
 	if err != nil {
 		return fmt.Errorf("初始化 pi-agent 管理 API 失败: %w", err)
 	}
 	skillsDirFn := func() (string, error) {
-		return config.ResolveSkillsDir(a.cfgManager.GetSettings().Extensions.SkillsDir)
+		return config.ResolveSkillsDir(a.infra.cfgManager.GetSettings().Extensions.SkillsDir)
 	}
-	a.skillsAPI = clients.NewSkillsAPI(skillsDirFn)
-	apiclients.RefreshBuiltin(a.envCfg, a.cfgManager)
-	a.registerWorker("技能翻译任务", a.skillsAPI.CloseSkillTranslations)
-	a.skillTranslator = newSkillTranslator(gateCaller)
+	a.clients.skillsAPI = clients.NewSkillsAPI(skillsDirFn)
+	apiclients.RefreshBuiltin(a.infra.envCfg, a.infra.cfgManager)
+	a.registerWorker("技能翻译任务", a.clients.skillsAPI.CloseSkillTranslations)
+	a.clients.skillTranslator = newSkillTranslator(gateCaller)
 
-	if report, syncErr := a.skillsAPI.SyncOnStartup(); syncErr != nil {
-		log.Printf("[Skills-Sync] 启动同步项目 Skills 到 Agent 失败: %v", syncErr)
+	if report, syncErr := a.clients.skillsAPI.SyncOnStartup(); syncErr != nil {
+		slog.Error("[Skills-Sync] 启动同步项目 Skills 到 Agent 失败", "error", syncErr)
 	} else if report.Synced > 0 || report.Removed > 0 || len(report.Errors) > 0 {
-		logInitf(a.envCfg, "[Skills-Sync] 启动同步完成: synced=%d removed=%d skipped=%d errors=%d", report.Synced, report.Removed, report.Skipped, len(report.Errors))
+		logInitf(a.infra.envCfg, "[Skills-Sync] 启动同步完成: synced=%d removed=%d skipped=%d errors=%d", report.Synced, report.Removed, report.Skipped, len(report.Errors))
 	}
 
 	return nil
 }
 
 func (a *app) initDisguiseSync() {
-	a.disguiseSyncer = clients.StartDisguiseAutoSync(a.cfgManager)
+	a.clients.disguiseSyncer = clients.StartDisguiseAutoSync(a.infra.cfgManager)
 	a.registerWorker("伪装版本自动同步", func() error {
-		a.disguiseSyncer.Stop()
+		a.clients.disguiseSyncer.Stop()
 		return nil
 	})
 }

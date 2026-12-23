@@ -12,7 +12,7 @@
     <UiAlert v-if="editor.notice.value" :type="editor.notice.value.type" class="mb-4">{{
       editor.notice.value.message
     }}</UiAlert>
-    <UiButton v-if="!editor.loaded.value && !editor.loading.value" variant="tonal" @click="editor.load"
+    <UiButton v-if="!editor.loaded.value && !editor.loading.value" variant="tonal" @click="editor.load()"
       >加载定时配置</UiButton
     >
     <p v-else-if="editor.loading.value" class="text-sm text-muted-foreground">正在加载定时配置…</p>
@@ -143,14 +143,12 @@
       <section class="space-y-4 border-b border-border pb-5" aria-labelledby="maintenance-schedule-title">
         <div>
           <h3 id="maintenance-schedule-title" class="font-semibold">素材与客户端维护</h3>
-          <p class="mt-1 text-sm text-muted-foreground">这些任务按其功能开关或数据来源运行。</p>
+          <p class="mt-1 text-sm text-muted-foreground">
+            可在<RouterLink :to="{ query: { ...$route.query, section: 'disguise' } }" class="text-primary underline"
+              >客户端伪装</RouterLink
+            >中开启或关闭版本自动同步。
+          </p>
         </div>
-        <SettingRow
-          v-model="form.disguiseAutoUpdate"
-          title="伪装版本自动同步"
-          description="启用后定时查询上游注册表版本。"
-          switch-label="自动同步伪装版本"
-        />
         <div class="grid gap-4 sm:grid-cols-2">
           <UiInput
             v-model.number="form.extractionMinutes"
@@ -342,7 +340,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
-import { API_TAB_LABELS } from '@/features/channels'
+import { API_TAB_LABELS, CONVERSATION_PROTOCOLS } from '@/types'
 import type { useScheduleSettings } from '@/features/settings/composables/useScheduleSettings'
 import type { CacheKeepaliveSchedule } from '@/types/settings'
 import SettingRow from '@/features/settings/components/SettingRow.vue'
@@ -359,7 +357,7 @@ const form = computed(() => editor.value.value)
 const keepaliveRows = computed(
   () => form.value?.cacheKeepalives.filter(item => !item.deleted && (item.enabled || item.paused)) ?? []
 )
-const protocolOptions = (['messages', 'responses', 'gemini', 'chat'] as const).map(value => ({
+const protocolOptions = CONVERSATION_PROTOCOLS.map(value => ({
   value,
   title: API_TAB_LABELS[value]
 }))
@@ -372,12 +370,7 @@ function removeKeepalive(item: CacheKeepaliveSchedule): void {
 }
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
-  if (!editor.loaded.value) void editor.load()
-  timer = setInterval(() => {
-    void editor.refreshStatus().catch(cause => {
-      editor.error.value = cause instanceof Error ? cause.message : '刷新检测状态失败'
-    })
-  }, 30_000)
+  timer = setInterval(() => void editor.refreshStatus(), 30_000)
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)

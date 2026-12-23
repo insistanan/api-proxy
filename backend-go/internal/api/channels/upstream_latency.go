@@ -1,23 +1,23 @@
 package channels
 
 import (
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/channelcrud"
 )
 
-func ProbeUpstreamURL(cfg *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func ProbeUpstreamURL(cfg *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var req struct {
-			BaseURL            string `json:"baseUrl" binding:"required"`
+			BaseURL            string `json:"baseUrl"`
 			ProxyMode          string `json:"proxyMode"`
 			ProxyURL           string `json:"proxyUrl"`
 			InsecureSkipVerify bool   `json:"insecureSkipVerify"`
 		}
-		if !common.BindJSON(c, &req, "请提供有效的测速地址") {
+		if common.BindJSON(c, &req) != nil || req.BaseURL == "" {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "请提供有效的测速地址"})
 			return
 		}
 		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
@@ -30,9 +30,9 @@ func ProbeUpstreamURL(cfg *config.ConfigManager) gin.HandlerFunc {
 			if config.IsConfigError(err) {
 				status = http.StatusBadRequest
 			}
-			c.JSON(status, gin.H{"error": err.Error()})
+			c.JSON(status, map[string]any{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusOK, result)
-	}
+	})
 }

@@ -64,7 +64,7 @@ dev-with-env:
 # 构建生产版本
 build:
 	@echo "$(GREEN)📦 构建生产版本...$(NC)"
-	@CGO_ENABLED=0 go build -tags=nomsgpack -ldflags="$(LDFLAGS) -s -w" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
+	@CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS) -s -w" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
 	@echo "$(GREEN)✅ 构建完成: $(BUILD_DIR)/$(BINARY_NAME)$(NC)"
 
 # 构建当前平台版本

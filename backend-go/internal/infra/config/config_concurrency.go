@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
@@ -21,38 +20,6 @@ type EffectiveConcurrencyLimit struct {
 	Protocol       string `json:"protocol"`
 	KeyIndex       int    `json:"keyIndex"`
 	MaxConcurrency int    `json:"maxConcurrency"`
-}
-
-func upstreamLists(candidate *Config) [][]UpstreamConfig {
-	sets := candidate.channelSets()
-	lists := make([][]UpstreamConfig, 0, len(sets))
-	for _, set := range sets {
-		lists = append(lists, *set.upstreams)
-	}
-	return lists
-}
-
-func validateConcurrency(candidate *Config) error {
-	for _, list := range upstreamLists(candidate) {
-		for _, upstream := range list {
-			if GetChannelStatus(&upstream) == ChannelStatusDeleted {
-				continue
-			}
-			if err := validateMaxConcurrency(upstream.MaxConcurrency); err != nil {
-				return fmt.Errorf("渠道 %q 的最大并发必须是正整数", upstream.Name)
-			}
-			if err := validateBranchConcurrency(upstream.BranchConcurrencyLimit()); err != nil {
-				return fmt.Errorf("渠道 %q: %w", upstream.Name, err)
-			}
-			switch upstream.ClientIdentityMode {
-			case "", ClientIdentityInherit, ClientIdentityAPI, ClientIdentityLegacy,
-				ClientIdentityClaudeCode, ClientIdentityCodex, ClientIdentityAntigravity, ClientIdentityOpenCode:
-			default:
-				return fmt.Errorf("渠道 %q 的客户端身份模式无效", upstream.Name)
-			}
-		}
-	}
-	return nil
 }
 
 // validateMaxConcurrency 是 maxConcurrency 正整数规则的唯一出处；
@@ -70,11 +37,14 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 		cm.admission = upstreamcontrol.NewController()
 	}
 	rules := make(map[upstreamcontrol.Identity]int)
-	for _, set := range candidate.channelSets() {
+	sets := candidate.channelSets()
+	for _, set := range sets {
 		list := *set.upstreams
 		for i := range list {
 			upstream := &list[i]
-			upstream.MaxBranchConcurrency = upstream.BranchConcurrencyLimit()
+			if upstream.Status == ChannelStatusDeleted {
+				continue
+			}
 			upstream.upstreamProtocol = upstream.ServiceType
 			if upstream.ServiceType == "openai" {
 				switch set.kind {
@@ -83,14 +53,10 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 				}
 			}
 			upstream.channelKind = set.kind
-			upstream.clientIdentitySupported = supportsClientIdentityKind(set.kind)
-			upstream.inheritedClientIdentity = candidate.ClientDisguiseIdentity(set.kind)
-			upstream.parsedExtraParams = conversion.PreparseExtraParams(upstream.ExtraParams)
-			if GetChannelStatus(upstream) == ChannelStatusDeleted {
-				continue
-			}
+			upstream.inheritedClientIdentity = candidate.ClientDisguiseByProtocol[set.kind]
+			keys := upstream.GetEnabledAPIKeys()
 			for _, baseURL := range upstream.GetAllBaseURLs() {
-				for _, key := range upstream.GetEnabledAPIKeys() {
+				for _, key := range keys {
 					id := upstreamIdentity(upstream, baseURL, key)
 					if old, exists := rules[id]; !exists || upstream.MaxConcurrency < old {
 						rules[id] = upstream.MaxConcurrency
@@ -99,7 +65,8 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 			}
 		}
 	}
-	for _, list := range upstreamLists(&candidate) {
+	for _, set := range sets {
+		list := *set.upstreams
 		for i := range list {
 			upstream := &list[i]
 			upstream.EffectiveConcurrency = nil
@@ -138,9 +105,9 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 	keepaliveEnabled := false
 	keepaliveSince := make(map[string]time.Time)
 	now := time.Now()
-	for _, set := range candidate.channelSets() {
+	for _, set := range sets {
 		for _, upstream := range *set.upstreams {
-			status := GetChannelStatus(&upstream)
+			status := upstream.Status
 			if !upstream.CacheKeepalive.Enabled || upstream.CacheKeepalivePaused || status == ChannelStatusDeleted || !SupportsCacheKeepalive(set.kind, upstream.ServiceType) {
 				continue
 			}
@@ -242,73 +209,36 @@ func (cm *ConfigManager) UpstreamCooldowns() map[string]int64 {
 	return result
 }
 
-// ClientIdentityModeFor 返回上游当前生效的具体身份模式，供固化点写入请求副本，
-// 避免全局热更新导致正文与发送头不一致。不支持伪装的渠道返回 "api"。
-func (cm *ConfigManager) ClientIdentityModeFor(upstream *UpstreamConfig) string {
-	compatibility, identity := upstream.ResolveClientIdentity()
-	if !compatibility {
-		return ClientIdentityAPI
-	}
-	switch identity {
-	case upstreamreq.IdentityKindClaude:
-		return ClientIdentityClaudeCode
-	case upstreamreq.IdentityKindAntigravity:
-		return ClientIdentityAntigravity
-	case upstreamreq.IdentityKindOpenCode:
-		return ClientIdentityOpenCode
-	default:
-		return ClientIdentityCodex
-	}
-}
-
-// BindClientIdentity 为临时构造的渠道副本补齐入口协议与继承的全局伪装身份，
-// 供模型目录探测等管理请求复用与主链路一致的身份解析规则。
-func (cm *ConfigManager) BindClientIdentity(upstream *UpstreamConfig, channelKind string) {
-	if upstream == nil {
-		return
-	}
-	kind := strings.ToLower(strings.TrimSpace(channelKind))
-	if kind == "" {
-		kind = upstream.channelKind
-	}
-	if kind == "" {
-		kind = defaultDisguiseProtocolForServiceType(upstream.ServiceType)
-	}
-	if kind == "" {
-		return
+// BindClientIdentity 按指定入口为临时探测渠道绑定身份。已发布渠道直接使用其快照。
+func (cm *ConfigManager) BindClientIdentity(upstream *UpstreamConfig, kind string) error {
+	cfg := &cm.readSnapshot().config
+	if _, err := cfg.channelSetFor(kind); err != nil {
+		return err
 	}
 	upstream.channelKind = kind
-	upstream.clientIdentitySupported = supportsClientIdentityKind(kind)
-	if cm != nil && upstream.clientIdentitySupported {
-		upstream.inheritedClientIdentity = cm.readSnapshot().config.ClientDisguiseIdentity(kind)
-	}
+	upstream.inheritedClientIdentity = cfg.ClientDisguiseByProtocol[kind]
+	return nil
 }
 
-func defaultDisguiseProtocolForServiceType(serviceType string) string {
-	switch strings.ToLower(strings.TrimSpace(serviceType)) {
-	case "claude", "anthropic":
-		return "messages"
-	case "responses":
-		return "responses"
-	case "gemini":
-		return "gemini"
-	case "openai", "chat":
-		return "chat"
-	default:
-		return ""
-	}
-}
-
-// 客户端身份模式取值。compatibility 为遗留值，等价「按入口协议选择默认身份」。
+// 客户端身份模式取值。
 const (
 	ClientIdentityInherit     = "inherit"
 	ClientIdentityAPI         = "api"
-	ClientIdentityLegacy      = "compatibility"
 	ClientIdentityClaudeCode  = "claude-code"
 	ClientIdentityCodex       = "codex"
 	ClientIdentityAntigravity = "antigravity"
 	ClientIdentityOpenCode    = "opencode"
 )
+
+// IsClientIdentityMode 校验渠道配置与临时模型发现请求使用的身份模式。
+func IsClientIdentityMode(mode string) bool {
+	switch mode {
+	case "", ClientIdentityInherit, ClientIdentityAPI, ClientIdentityClaudeCode, ClientIdentityCodex, ClientIdentityAntigravity, ClientIdentityOpenCode:
+		return true
+	default:
+		return false
+	}
+}
 
 // 全局伪装身份取值（ClientDisguiseByProtocol 的 value）。
 const (
@@ -319,17 +249,13 @@ const (
 	ClientDisguiseOpenCode    = ClientIdentityOpenCode
 )
 
-// ClientDisguiseProtocols 是按协议配置全局伪装的入口协议。
-var ClientDisguiseProtocols = []string{"messages", "responses", "chat", "gemini"}
-
-// supportsClientIdentityKind 判断入口协议是否允许客户端伪装。
-func supportsClientIdentityKind(kind string) bool {
-	return slices.Contains(ClientDisguiseProtocols, kind)
-}
-
-// IsClientDisguiseProtocol 校验伪装协议名。
-func IsClientDisguiseProtocol(protocol string) bool {
-	return slices.Contains(ClientDisguiseProtocols, protocol)
+func defaultClientDisguises() map[string]string {
+	return map[string]string{
+		"messages":  ClientDisguiseOff,
+		"responses": ClientDisguiseOff,
+		"chat":      ClientDisguiseOff,
+		"gemini":    ClientDisguiseAntigravity,
+	}
 }
 
 // IsClientDisguiseIdentity 校验全局身份取值。
@@ -342,22 +268,9 @@ func IsClientDisguiseIdentity(identity string) bool {
 	}
 }
 
-// ClientDisguiseIdentity 返回指定协议的全局伪装身份；未配置时使用关闭状态。
-// Gemini 入口固定伪装为 Antigravity CLI。
-func (c Config) ClientDisguiseIdentity(protocol string) string {
-	if protocol == "gemini" {
-		return ClientDisguiseAntigravity
-	}
-	identity := strings.TrimSpace(c.ClientDisguiseByProtocol[protocol])
-	if IsClientDisguiseIdentity(identity) {
-		return identity
-	}
-	return ClientDisguiseOff
-}
-
 // identityKindForSetting 把全局身份配置映射为内部身份类型。
 func identityKindForSetting(setting string) string {
-	switch strings.TrimSpace(setting) {
+	switch setting {
 	case ClientDisguiseClaudeCode:
 		return upstreamreq.IdentityKindClaude
 	case ClientDisguiseCodex:
@@ -371,53 +284,23 @@ func identityKindForSetting(setting string) string {
 	}
 }
 
-// ResolveClientIdentity 把渠道身份模式解析为「是否伪装 + 身份类型」。
-// 继承模式读取发布快照时写入的 inheritedClientIdentity，因此与入口协议解耦。
-func (u *UpstreamConfig) ResolveClientIdentity() (compatibility bool, identity string) {
-	if u.noClientIdentity {
-		return false, ""
+// EffectiveClientIdentityMode 直接固定快照中的身份，请求正文和发送头使用同一模式。
+func (u *UpstreamConfig) EffectiveClientIdentityMode() string {
+	if u.channelKind != "" && !IsConversationChannelKind(u.channelKind) {
+		return ClientIdentityAPI
 	}
-	if u.channelKind != "" && !u.clientIdentitySupported {
-		return false, ""
+	mode := u.ClientIdentityMode
+	if mode == "" || mode == ClientIdentityInherit {
+		mode = u.inheritedClientIdentity
 	}
-	switch strings.TrimSpace(u.ClientIdentityMode) {
-	case ClientIdentityAPI:
-		return false, ""
-	case ClientIdentityClaudeCode:
-		return true, upstreamreq.IdentityKindClaude
-	case ClientIdentityCodex:
-		return true, upstreamreq.IdentityKindCodex
-	case ClientIdentityAntigravity:
-		return true, upstreamreq.IdentityKindAntigravity
-	case ClientIdentityOpenCode:
-		return true, upstreamreq.IdentityKindOpenCode
-	case ClientIdentityLegacy:
-		return true, defaultIdentityKindForChannel(u.channelKind, u.ServiceType)
-	default: // "" / inherit
-		identity := identityKindForSetting(u.inheritedClientIdentity)
-		if identity == "" {
-			return false, ""
-		}
-		return true, identity
+	if mode == "" || mode == ClientDisguiseOff {
+		return ClientIdentityAPI
 	}
+	return mode
 }
 
-// defaultIdentityKindForChannel 按入口协议选择默认身份；入口未知时回退上游协议。
-func defaultIdentityKindForChannel(channelKind, serviceType string) string {
-	switch channelKind {
-	case "messages", "gemini":
-		return upstreamreq.IdentityKindClaude
-	case "responses", "chat":
-		return upstreamreq.IdentityKindCodex
-	default:
-		return defaultIdentityKindForProtocol(serviceType)
-	}
-}
-
-// defaultIdentityKindForProtocol 是旧版按上游协议选择默认身份的逻辑，仅兼容旧调用。
-func defaultIdentityKindForProtocol(serviceType string) string {
-	if serviceType == "claude" {
-		return upstreamreq.IdentityKindClaude
-	}
-	return upstreamreq.IdentityKindCodex
+// ResolveClientIdentity 将生效模式映射为请求使用的身份类型。
+func (u *UpstreamConfig) ResolveClientIdentity() (bool, string) {
+	identity := identityKindForSetting(u.EffectiveClientIdentityMode())
+	return identity != "", identity
 }

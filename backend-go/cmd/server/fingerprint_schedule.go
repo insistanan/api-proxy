@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/modelcatalog"
@@ -38,12 +38,12 @@ type fingerprintScheduleWorker struct {
 }
 
 func (a *app) initFingerprintJobs() {
-	if a.fingerprintJobs != nil {
+	if a.management.fingerprintJobs != nil {
 		return
 	}
-	a.fingerprintService = modelfingerprint.New(a.cfgManager)
-	a.fingerprintJobs = modelfingerprint.NewJobs(a.fingerprintService, ".config/model-fingerprint/tasks", a.saveFingerprintTestRecord)
-	a.registerWorker("指纹检测任务", a.fingerprintJobs.Close)
+	a.management.fingerprintService = modelfingerprint.New(a.infra.cfgManager)
+	a.management.fingerprintJobs = modelfingerprint.NewJobs(a.management.fingerprintService, ".config/model-fingerprint/tasks", a.saveFingerprintTestRecord)
+	a.registerWorker("指纹检测任务", a.management.fingerprintJobs.Close)
 }
 
 func (a *app) saveFingerprintTestRecord(task modelfingerprint.Task) error {
@@ -53,7 +53,7 @@ func (a *app) saveFingerprintTestRecord(task modelfingerprint.Task) error {
 	}
 	protocol := target.EntryProtocol
 	if protocol == "" {
-		located, ok := a.cfgManager.FindChannelByID(target.ChannelID)
+		located, ok := a.infra.cfgManager.FindChannelByID(target.ChannelID)
 		if !ok {
 			return fmt.Errorf("指纹检测结果对应的渠道已不存在")
 		}
@@ -81,7 +81,7 @@ func (a *app) saveFingerprintTestRecord(task modelfingerprint.Task) error {
 		}
 		analysis = encoded
 	}
-	_, err := a.modelTests.Save(context.Background(), modelcatalog.TestRecord{
+	_, err := a.management.modelTests.Save(context.Background(), modelcatalog.TestRecord{
 		Protocol: protocol, ChannelID: target.ChannelID, Model: target.Model, Effort: target.Effort,
 		Kind: "fingerprint", Status: status, Analysis: analysis, Detail: task.Error, TaskID: task.ID, Source: source,
 	})
@@ -91,21 +91,21 @@ func (a *app) saveFingerprintTestRecord(task modelfingerprint.Task) error {
 func (a *app) startFingerprintSchedule() {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &fingerprintScheduleWorker{app: a, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}), lastRun: time.Now()}
-	a.fingerprintSchedule = w
+	a.management.fingerprintSchedule = w
 	a.registerWorker("自动模型指纹检测", func() error { cancel(); <-w.done; return nil })
 	go w.run()
 }
 
 func (a *app) wakeSchedules() {
-	if a.insightsService != nil {
-		a.insightsService.Wake()
+	if a.insights.insightsService != nil {
+		a.insights.insightsService.Wake()
 	}
-	if a.insightsExtractor != nil {
-		a.insightsExtractor.Wake()
+	if a.insights.insightsExtractor != nil {
+		a.insights.insightsExtractor.Wake()
 	}
-	if a.fingerprintSchedule != nil {
+	if a.management.fingerprintSchedule != nil {
 		select {
-		case a.fingerprintSchedule.wake <- struct{}{}:
+		case a.management.fingerprintSchedule.wake <- struct{}{}:
 		default:
 		}
 	}
@@ -115,26 +115,26 @@ func (w *fingerprintScheduleWorker) snapshot() fingerprintScheduleStatus {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	status := w.status
-	settings := w.app.cfgManager.GetScheduleSettings().Fingerprint
+	settings := w.app.infra.cfgManager.GetScheduleSettings().Fingerprint
 	if settings.Enabled && len(settings.Protocols) > 0 {
 		status.NextRunAt = w.lastRun.Add(time.Duration(settings.IntervalMinutes) * time.Minute).UnixMilli()
 	}
 	return status
 }
 
-func (a *app) getFingerprintScheduleStatus(c *gin.Context) {
-	if a.fingerprintSchedule == nil {
-		c.JSON(503, gin.H{"error": "自动指纹检测尚未启动"})
+func (a *app) getFingerprintScheduleStatus(c *common.Context) {
+	if a.management.fingerprintSchedule == nil {
+		c.JSON(503, map[string]any{"error": "自动指纹检测尚未启动"})
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, a.fingerprintSchedule.snapshot())
+	c.JSON(200, a.management.fingerprintSchedule.snapshot())
 }
 
 func (w *fingerprintScheduleWorker) run() {
 	defer close(w.done)
 	for {
-		settings := w.app.cfgManager.GetScheduleSettings().Fingerprint
+		settings := w.app.infra.cfgManager.GetScheduleSettings().Fingerprint
 		w.mu.RLock()
 		lastRun := w.lastRun
 		w.mu.RUnlock()
@@ -189,19 +189,19 @@ func (w *fingerprintScheduleWorker) runOnce(settings config.FingerprintSchedule)
 			if err := w.ctx.Err(); err != nil {
 				return checked, err
 			}
-			current := w.app.cfgManager.GetScheduleSettings().Fingerprint
+			current := w.app.infra.cfgManager.GetScheduleSettings().Fingerprint
 			if !current.Enabled {
 				return checked, errors.Join(failures...)
 			}
 			if !slices.Contains(current.Protocols, protocol) {
 				break
 			}
-			located, ok, err := w.app.cfgManager.FindChannelByIDForKind(protocol, row.ChannelID)
+			located, ok, err := w.app.infra.cfgManager.FindChannelByIDForKind(protocol, row.ChannelID)
 			if err != nil {
 				failures = append(failures, err)
 				continue
 			}
-			if !ok || config.GetChannelStatus(&located.Upstream) != config.ChannelStatusActive || located.Upstream.BuiltinProvider != "" {
+			if !ok || located.Upstream.Status != config.ChannelStatusActive || located.Upstream.BuiltinProvider != "" {
 				continue
 			}
 			urls := located.Upstream.GetConfiguredBaseURLs()
@@ -223,14 +223,14 @@ func (w *fingerprintScheduleWorker) runOnce(settings config.FingerprintSchedule)
 				failures = append(failures, fmt.Errorf("%s/%s 没有可用的上游地址或密钥", protocol, row.ChannelID))
 				continue
 			}
-			target, err := w.app.fingerprintService.Prepare(row.ChannelID, modelfingerprint.Request{Model: row.Model, URLIndex: urlIndex, KeyIndex: keyIndex})
+			target, err := w.app.management.fingerprintService.Prepare(row.ChannelID, modelfingerprint.Request{Model: row.Model, URLIndex: urlIndex, KeyIndex: keyIndex})
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s/%s/%s 检测准备失败: %w", protocol, row.ChannelID, row.Model, err))
 				continue
 			}
 			target.EntryProtocol = protocol
 			target.Source = "scheduled"
-			task, err := w.app.fingerprintJobs.Start(target)
+			task, err := w.app.management.fingerprintJobs.Start(target)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s/%s/%s 启动指纹检测失败: %w", protocol, row.ChannelID, row.Model, err))
 				continue
@@ -248,7 +248,7 @@ func (w *fingerprintScheduleWorker) waitTask(channelID, taskID string) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		task, err := w.app.fingerprintJobs.Latest(channelID)
+		task, err := w.app.management.fingerprintJobs.Latest(channelID)
 		if err != nil {
 			return err
 		}
@@ -275,23 +275,23 @@ func (w *fingerprintScheduleWorker) waitTask(channelID, taskID string) error {
 func (w *fingerprintScheduleWorker) rankedModels(protocol string) ([]availability.Row, error) {
 	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
 	defer cancel()
-	upstreams, _, err := w.app.cfgManager.GetChannelConfig(protocol)
+	upstreams, _, err := w.app.infra.cfgManager.GetChannelConfig(protocol)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now()
-	aggregates, err := w.app.logStore.QueryAvailability(ctx, protocol, now)
+	aggregates, err := w.app.storage.logStore.QueryAvailability(ctx, protocol, now)
 	if err != nil {
 		return nil, err
 	}
-	records, err := w.app.modelTests.List(ctx, protocol)
+	records, err := w.app.management.modelTests.List(ctx, protocol)
 	if err != nil {
 		return nil, err
 	}
 	for _, record := range records {
 		aggregates = append(aggregates, availability.Aggregate{ChannelID: record.ChannelID, Model: record.Model})
 	}
-	rows := availability.BuildRows(upstreams, aggregates, w.app.cfgManager.UpstreamCooldowns(), now)
+	rows := availability.BuildRows(upstreams, aggregates, w.app.infra.cfgManager.UpstreamCooldowns(), now)
 	period := func(row availability.Row) int {
 		if row.Recent.Eligible() > 0 {
 			return 0

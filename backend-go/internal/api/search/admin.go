@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
 	"insistanan/api-proxy/internal/api/common"
@@ -24,7 +23,7 @@ type settingsForm struct {
 	Revision string `json:"revision"`
 }
 
-func bind(c *gin.Context, v any) error {
+func bind(c *common.Context, v any) error {
 	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
@@ -36,53 +35,49 @@ func bind(c *gin.Context, v any) error {
 	return nil
 }
 
-func RegisterAdmin(group *gin.RouterGroup, cm *config.ConfigManager, logs *metrics.RequestLogStore) {
-	g := group.Group("/search", common.NoStore)
-	g.GET("/config", func(c *gin.Context) {
+func RegisterAdmin(group common.Router, cm *config.ConfigManager, logs *metrics.RequestLogStore) {
+	g := group.With(common.NoStoreMiddleware)
+	respondConfig := func(c *common.Context) {
 		s := cm.GetSearchSettings()
 		c.JSON(200, settingsForm{s, s.Revision()})
-	})
-	g.PUT("/config", func(c *gin.Context) {
+	}
+	g.Get("/search/config", common.Handle(respondConfig))
+	g.Put("/search/config", common.Handle(func(c *common.Context) {
 		var f settingsForm
 		if err := bind(c, &f); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+			c.JSON(400, map[string]any{"error": err.Error()})
 			return
-		}
-		for i := range f.Channels {
-			if f.Channels[i].Tags == nil {
-				f.Channels[i].Tags = []string{}
-			}
 		}
 		if err := cm.UpdateSearchSettings(f.SearchSettings, f.Revision); err != nil {
-			status := 500
-			if errors.Is(err, config.ErrSearchConflict) {
-				status = 409
-			} else if config.IsConfigError(err) {
-				status = 400
+			status := http.StatusInternalServerError
+			committed := config.IsCommittedError(err)
+			if !committed && errors.Is(err, config.ErrConfigConflict) {
+				status = http.StatusConflict
+			} else if !committed && config.IsConfigError(err) {
+				status = http.StatusBadRequest
 			}
-			c.JSON(status, gin.H{"error": err.Error(), "committed": config.IsCommittedError(err)})
+			c.JSON(status, map[string]any{"error": err.Error(), "committed": committed})
 			return
 		}
-		f.Revision = f.SearchSettings.Revision()
-		c.JSON(200, f)
-	})
-	g.GET("/activity", activity(cm, logs))
-	g.POST("/preview", preview)
-	g.POST("/test", test(cm, logs))
+		respondConfig(c)
+	}))
+	g.Get("/search/activity", activity(cm, logs))
+	g.Post("/search/preview", common.Handle(preview))
+	g.Post("/search/test", test(cm, logs))
 }
 
-func activity(cm *config.ConfigManager, logs *metrics.RequestLogStore) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func activity(cm *config.ConfigManager, logs *metrics.RequestLogStore) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		stats, err := logs.SearchChannelActivity(c.Request.Context(), time.Now())
 		if err != nil {
-			c.JSON(500, gin.H{"error": "读取搜索渠道活跃度失败"})
+			c.JSON(500, map[string]any{"error": "读取搜索渠道活跃度失败"})
 			return
 		}
 		settings := cm.GetSearchSettings()
-		channels := make(map[string]gin.H, len(settings.Channels))
+		channels := make(map[string]map[string]any, len(settings.Channels))
 		for _, ch := range settings.Channels {
 			admission := cm.SearchAdmission(ch)
-			item := gin.H{
+			item := map[string]any{
 				"channelId":     ch.ID,
 				"running":       admission.Running,
 				"limit":         admission.Limit,
@@ -98,52 +93,52 @@ func activity(cm *config.ConfigManager, logs *metrics.RequestLogStore) gin.Handl
 			}
 			channels[ch.ID] = item
 		}
-		c.JSON(200, gin.H{"channels": channels})
-	}
+		c.JSON(200, map[string]any{"channels": channels})
+	})
 }
 
 // test 对已保存的指定渠道发起一次真实调用，与代理入口共用选渠、准入和日志。
-func test(cm *config.ConfigManager, logs *metrics.RequestLogStore) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func test(cm *config.ConfigManager, logs *metrics.RequestLogStore) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var q search.Query
 		if err := bind(c, &q); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+			c.JSON(400, map[string]any{"error": err.Error()})
 			return
 		}
 		if q.ChannelID == "" || q.Operation != "search" && q.Operation != "read" {
-			c.JSON(400, gin.H{"error": "请指定渠道和测试操作"})
+			c.JSON(400, map[string]any{"error": "请指定渠道和测试操作"})
 			return
 		}
 		id := uuid.NewString()
 		start := time.Now()
 		out, failure := proxycore.SearchWeb(c.Request.Context(), cm, logs, cm.GetSearchSettings(), q, id)
 		if failure != nil {
-			c.JSON(failure.Status, gin.H{"requestId": id, "code": failure.Code, "error": failure.Message})
+			c.JSON(failure.Status, map[string]any{"requestId": id, "code": failure.Code, "error": failure.Message})
 			return
 		}
 		out["durationMs"] = time.Since(start).Milliseconds()
 		c.JSON(200, out)
-	}
+	})
 }
 
-func preview(c *gin.Context) {
+func preview(c *common.Context) {
 	var f struct {
 		Template  string `json:"template"`
 		Operation string `json:"operation"`
 		Sample    any    `json:"sample"`
 	}
 	if err := bind(c, &f); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.JSON(400, map[string]any{"error": err.Error()})
 		return
 	}
 	op, err := conversion.ParseSearchTemplate(f.Template, f.Operation)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.JSON(400, map[string]any{"error": err.Error()})
 		return
 	}
 	result, err := search.Convert("custom", search.Query{Operation: f.Operation, Limit: 20, MaxChars: 50000}, op.Response, f.Sample)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.JSON(400, map[string]any{"error": err.Error()})
 		return
 	}
 	c.JSON(200, result)

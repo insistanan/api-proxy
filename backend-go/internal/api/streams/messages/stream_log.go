@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -18,7 +18,7 @@ import (
 )
 
 // logStreamCompletion 记录流完成日志
-func logStreamCompletion(c *gin.Context, ctx *Context, envCfg *config.EnvConfig, startTime time.Time) *types.Usage {
+func logStreamCompletion(c *common.Context, ctx *Context, envCfg *config.EnvConfig, startTime time.Time) *types.Usage {
 	if envCfg.Current().EnableResponseLogs {
 		log.Printf("[Messages-Stream] 流式响应完成: %dms", time.Since(startTime).Milliseconds())
 	}
@@ -68,14 +68,14 @@ func (ctx *Context) upstreamUsageSnapshot() *types.Usage {
 }
 
 // logPartialResponse 记录部分响应日志
-func logPartialResponse(c *gin.Context, ctx *Context, envCfg *config.EnvConfig) {
+func logPartialResponse(c *common.Context, ctx *Context, envCfg *config.EnvConfig) {
 	if envCfg.Current().EnableResponseLogs {
 		logSynthesizedContent(c, ctx, envCfg.ShouldLog("debug"))
 	}
 }
 
 // logSynthesizedContent 记录合成内容
-func logSynthesizedContent(c *gin.Context, ctx *Context, debug bool) {
+func logSynthesizedContent(c *common.Context, ctx *Context, debug bool) {
 	requestCtx := context.Background()
 	if c != nil && c.Request != nil {
 		requestCtx = c.Request.Context()

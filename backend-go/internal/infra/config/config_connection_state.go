@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -67,22 +68,26 @@ func (u *UpstreamConfig) GetEnabledAPIKeys() []string {
 }
 
 // normalizeConnectionState 清理已经删除的条目的状态；排序不影响状态归属。
-func (u *UpstreamConfig) normalizeConnectionState() {
+func (u *UpstreamConfig) normalizeConnectionState() bool {
+	if len(u.DisabledBaseURLs) == 0 && len(u.DisabledAPIKeys) == 0 && len(u.APIKeyNames) == 0 {
+		return false
+	}
 	var disabledURLs []string
 	for _, configured := range u.GetConfiguredBaseURLs() {
 		if u.isBaseURLDisabled(configured) {
 			disabledURLs = append(disabledURLs, configured)
 		}
 	}
-	u.DisabledBaseURLs = disabledURLs
-	u.DisabledAPIKeys = connectionSubset(u.DisabledAPIKeys, u.APIKeys)
-	names := make(map[string]string)
+	disabledKeys := connectionSubset(u.DisabledAPIKeys, u.APIKeys)
+	names := make(map[string]string, len(u.APIKeyNames))
 	for _, key := range u.APIKeys {
 		if name := strings.TrimSpace(u.APIKeyNames[key]); name != "" {
 			names[key] = name
 		}
 	}
-	u.APIKeyNames = names
+	changed := !slices.Equal(u.DisabledBaseURLs, disabledURLs) || !slices.Equal(u.DisabledAPIKeys, disabledKeys) || !maps.Equal(u.APIKeyNames, names)
+	u.DisabledBaseURLs, u.DisabledAPIKeys, u.APIKeyNames = disabledURLs, disabledKeys, names
+	return changed
 }
 
 func connectionSubset(values, configured []string) []string {

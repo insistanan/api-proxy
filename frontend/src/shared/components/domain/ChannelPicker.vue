@@ -135,7 +135,6 @@ function closeMenus() {
 }
 defineExpose({ closeMenus })
 watch([poolMenu, channelMenu], values => emit('menu', values.some(Boolean)))
-const poolId = (item: ChannelSelectionOption) => item.poolId || 'default'
 const protocolTitles: Record<string, string> = {
   messages: 'Messages',
   responses: 'Responses',
@@ -145,7 +144,7 @@ const protocolTitles: Record<string, string> = {
   embeddings: 'Embeddings',
   decisions: 'Decisions'
 }
-const eligible = computed(() => props.options.filter(item => !item.status || item.status === 'active'))
+const eligible = computed(() => props.options.filter(item => item.status === 'active'))
 const protocols = computed(() =>
   [...new Set(eligible.value.map(item => item.kind))].map(value => ({ value, title: protocolTitles[value] ?? value }))
 )
@@ -153,17 +152,14 @@ const pools = computed(() => [
   ...new Map(
     eligible.value
       .filter(item => item.kind === protocol.value)
-      .map(item => [
-        poolId(item),
-        { value: poolId(item), title: item.poolName || (poolId(item) === 'default' ? '兜底分组' : poolId(item)) }
-      ])
+      .map(item => [item.poolId, { value: item.poolId, title: item.poolName }])
   ).values()
 ])
 const poolItems = computed(() =>
   props.allowScope ? [{ value: '', title: '自动匹配分组' }, ...pools.value] : pools.value
 )
 const channels = computed(() =>
-  eligible.value.filter(item => item.kind === protocol.value && !!pool.value && poolId(item) === pool.value)
+  eligible.value.filter(item => item.kind === protocol.value && !!pool.value && item.poolId === pool.value)
 )
 const selected = computed(() =>
   eligible.value.find(item => item.id === channel.value && (!props.allowScope || item.kind === protocol.value))
@@ -173,15 +169,14 @@ const modelChannels = computed(() =>
     ? [selected.value]
     : props.allowScope
       ? eligible.value.filter(
-          item => automatic.value || (item.kind === protocol.value && (!pool.value || poolId(item) === pool.value))
+          item => automatic.value || (item.kind === protocol.value && (!pool.value || item.poolId === pool.value))
         )
       : []
 )
 const modelOptions = computed(() =>
   modelChannels.value.flatMap(item => {
-    const group = item.poolName || (poolId(item) === 'default' ? '兜底分组' : poolId(item))
-    const source = `${protocolTitles[item.kind] ?? item.kind} · ${group} · ${item.name}`
-    return [...new Set(item.models ?? [])].map(name => ({
+    const source = `${protocolTitles[item.kind] ?? item.kind} · ${item.poolName} · ${item.name}`
+    return item.models.map(name => ({
       title: name,
       value: props.allowScope ? JSON.stringify([item.kind, item.id, name]) : name,
       subtitle: source,
@@ -207,7 +202,7 @@ const routeSummary = computed(() =>
 )
 const selectionError = computed(() => {
   if (props.loading) return ''
-  if (channel.value && (!selected.value || (props.allowScope && pool.value && poolId(selected.value) !== pool.value)))
+  if (channel.value && (!selected.value || (props.allowScope && pool.value && selected.value.poolId !== pool.value)))
     return '已选渠道当前不可用，请重新选择'
   if (props.allowScope && !automatic.value) {
     if (!protocol.value || !protocols.value.some(item => item.value === protocol.value))
@@ -225,7 +220,7 @@ watch(
       props.allowScope
         ? !props.loading && !selectionError.value
         : automatic.value ||
-            (!!selected.value && selected.value.kind === protocol.value && poolId(selected.value) === pool.value)
+            (!!selected.value && selected.value.kind === protocol.value && selected.value.poolId === pool.value)
     ),
   { immediate: true }
 )
@@ -250,7 +245,7 @@ function selectChannel(value: string | null) {
   channel.value = id
   if (props.allowScope && option) {
     protocol.value = option.kind
-    pool.value = poolId(option)
+    pool.value = option.poolId
   }
   if (!id && props.allowAuto && !props.allowScope) automatic.value = true
   model.value = selectedModel
@@ -262,7 +257,7 @@ function selectModel(value: string | null) {
   if (props.allowScope && option) {
     automatic.value = false
     protocol.value = option.channel.kind
-    pool.value = poolId(option.channel)
+    pool.value = option.channel.poolId
     channel.value = option.channel.id
     emit('select', channel.value)
   }
@@ -287,7 +282,7 @@ watch(
     if (selected.value) {
       automatic.value = false
       protocol.value = selected.value.kind
-      pool.value = poolId(selected.value)
+      pool.value = selected.value.poolId
     } else if (!props.allowScope && !protocol.value && protocols.value.length === 1) {
       protocol.value = protocols.value[0]!.value
       if (pools.value.length === 1) pool.value = pools.value[0]!.value

@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-func validateChannelReferences(cfg *Config, updated *channelSet) error {
+func validateLifecycleReferences(cfg *Config, updated *channelSet) error {
+	if err := validateSafetyChannelReferences(cfg); err != nil {
+		return err
+	}
 	if err := validateAllVisionLayerConfigs(cfg); err != nil {
 		return err
 	}
@@ -21,7 +24,7 @@ func validateAllVisionLayerConfigs(cfg *Config) error {
 		upstreams := *set.upstreams
 		for index := range upstreams {
 			owner := &upstreams[index]
-			if GetChannelStatus(owner) == ChannelStatusDeleted {
+			if owner.Status == ChannelStatusDeleted {
 				continue
 			}
 			if err := validateVisionLayerConfig(cfg, set.kind, index, owner); err != nil {
@@ -43,14 +46,14 @@ func validateVisionLayerConfig(cfg *Config, ownerKind string, ownerIndex int, ow
 	if targetID == "" {
 		return fmt.Errorf("启用图片理解层后必须选择图片理解渠道")
 	}
-	target, ok := cfg.locateVisionChannel(targetID)
+	target, ok := cfg.locateChannel(targetID)
 	if !ok {
 		return fmt.Errorf("图片理解渠道 %q 不存在", targetID)
 	}
 	if target.Kind == ownerKind && target.Index == ownerIndex {
 		return fmt.Errorf("图片理解渠道不能选择当前渠道自身")
 	}
-	if GetChannelStatus(&target.Upstream) == ChannelStatusDeleted {
+	if target.Upstream.Status == ChannelStatusDeleted {
 		return fmt.Errorf("所选渠道 %q 已删除", target.Upstream.Name)
 	}
 	if !target.Upstream.VisionCapable {
@@ -67,7 +70,7 @@ func validateVisionLayerConfig(cfg *Config, ownerKind string, ownerIndex int, ow
 	if target.Upstream.ExcludeFromConversation {
 		return nil
 	}
-	if effectivePoolID(target.Upstream.PoolID) != effectivePoolID(owner.PoolID) {
+	if target.Upstream.PoolID != owner.PoolID {
 		return fmt.Errorf("图片理解渠道必须位于当前分组或公用纯图片理解池")
 	}
 	return nil
@@ -171,7 +174,7 @@ func normalizeModelMappingChannels(channels map[string]map[string]string, mappin
 // validateAllModelMappingChannels 校验所有渠道的映射目标渠道引用。
 func validateAllModelMappingChannels(upstreams []UpstreamConfig) error {
 	for index := range upstreams {
-		if GetChannelStatus(&upstreams[index]) == ChannelStatusDeleted {
+		if upstreams[index].Status == ChannelStatusDeleted {
 			continue
 		}
 		if err := validateModelMappingChannels(upstreams, index); err != nil {
@@ -195,7 +198,7 @@ func validateModelMappingChannels(upstreams []UpstreamConfig, ownerIndex int) er
 			if targetIndex == ownerIndex {
 				return fmt.Errorf("映射 %q -> %q 不能指定当前渠道自身", source, target)
 			}
-			if GetChannelStatus(&upstreams[targetIndex]) == ChannelStatusDeleted {
+			if upstreams[targetIndex].Status == ChannelStatusDeleted {
 				return fmt.Errorf("映射 %q -> %q 指定的目标渠道 %q 已删除", source, target, upstreams[targetIndex].Name)
 			}
 		}

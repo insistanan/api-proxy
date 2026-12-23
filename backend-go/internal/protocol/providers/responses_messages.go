@@ -49,7 +49,7 @@ type claudeResponsesRequest struct {
 	PreviousResponseID   string        `json:"previous_response_id,omitempty"`
 }
 
-// BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
+// BuildRequest 以显式输入构造 Responses 上游请求（不依赖 HTTP 框架）。
 func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "responses"); err != nil {

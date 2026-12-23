@@ -17,7 +17,7 @@ func (s *ChannelScheduler) InitializeProfiles() error {
 	}
 	pm.SetIdentityValidator(func(identity metrics.ProfileIdentity, baseURL, credentials string) bool {
 		located, ok := s.configManager.FindChannelByID(identity.ID)
-		return ok && located.Kind == identity.Kind && config.GetChannelStatus(&located.Upstream) != config.ChannelStatusDeleted &&
+		return ok && located.Kind == identity.Kind && located.Upstream.Status != config.ChannelStatusDeleted &&
 			slices.Contains(located.Upstream.GetAllBaseURLs(), baseURL) && metrics.ProfileCredentials(located.Upstream.APIKeys) == credentials
 	})
 	for _, kind := range ChannelKinds() {

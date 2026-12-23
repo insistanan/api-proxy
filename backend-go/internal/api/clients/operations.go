@@ -3,8 +3,7 @@ package clients
 import (
 	"context"
 	"errors"
-
-	"github.com/gin-gonic/gin"
+	"net/http"
 
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
@@ -13,11 +12,11 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-func respondClientOperationError(c *gin.Context, err error) {
+func respondClientOperationError(c *common.Context, err error) {
 	var operation *clients.ClientOperationError
 	var fileError *clients.ClientFileError
 	var inputError *clients.ClientInputError
-	if errors.As(err, &fileError) || filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
+	if errors.As(err, &fileError) || filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) || errors.Is(err, filetxn.ErrRevisionRequired) {
 		respondClientFileError(c, err)
 		return
 	}
@@ -26,7 +25,7 @@ func respondClientOperationError(c *gin.Context, err error) {
 		return
 	}
 	if errors.As(err, &inputError) {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.JSON(400, map[string]any{"error": err.Error()})
 		return
 	}
 	if errors.As(err, &operation) {
@@ -43,7 +42,7 @@ func respondClientOperationError(c *gin.Context, err error) {
 		case "remote":
 			status = 502
 		}
-		body := gin.H{"error": err.Error()}
+		body := map[string]any{"error": err.Error()}
 		if operation.Code != "" {
 			body["code"] = operation.Code
 		}
@@ -52,40 +51,40 @@ func respondClientOperationError(c *gin.Context, err error) {
 	}
 	switch {
 	case errors.Is(err, piagent.ErrLocked):
-		c.JSON(423, gin.H{"error": err.Error()})
+		c.JSON(423, map[string]any{"error": err.Error()})
 	case errors.Is(err, piagent.ErrRevisionRequired):
-		c.JSON(428, gin.H{"error": err.Error(), "code": "revision_required"})
+		c.JSON(428, map[string]any{"error": err.Error(), "code": "revision_required"})
 	case errors.Is(err, piagent.ErrRevisionMismatch):
-		c.JSON(409, gin.H{"error": "配置文件已被外部修改，请刷新后重试", "code": "revision_conflict"})
+		c.JSON(409, map[string]any{"error": "配置文件已被外部修改，请刷新后重试", "code": "revision_conflict"})
 	default:
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, map[string]any{"error": err.Error()})
 	}
 }
 
-func readOperation(run func(*gin.Context) (any, error)) gin.HandlerFunc {
+func readOperation(run func(*common.Context) (any, error)) http.HandlerFunc {
 	return common.JSONHandler(200, run, respondClientOperationError)
 }
 
-func bodyOperation[T any](invalid gin.H, run func(*gin.Context, T) (any, error)) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func bodyOperation[T any](invalid map[string]any, run func(*common.Context, T) (any, error)) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var req T
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := common.BindJSON(c, &req); err != nil {
 			c.JSON(400, invalid)
 			return
 		}
 		result, err := run(c, req)
 		common.WriteJSON(c, 200, result, err, respondClientOperationError)
-	}
+	})
 }
 
-func requestOperation[T any](invalid string, run func(T) (any, error)) gin.HandlerFunc {
-	return bodyOperation(gin.H{"error": invalid}, func(_ *gin.Context, req T) (any, error) {
+func requestOperation[T any](invalid string, run func(T) (any, error)) http.HandlerFunc {
+	return bodyOperation(map[string]any{"error": invalid}, func(_ *common.Context, req T) (any, error) {
 		return run(req)
 	})
 }
 
-func contextOperation[T any](invalid string, run func(context.Context, T) (any, error)) gin.HandlerFunc {
-	return bodyOperation(gin.H{"error": invalid}, func(c *gin.Context, req T) (any, error) {
+func contextOperation[T any](invalid string, run func(context.Context, T) (any, error)) http.HandlerFunc {
+	return bodyOperation(map[string]any{"error": invalid}, func(c *common.Context, req T) (any, error) {
 		return run(c.Request.Context(), req)
 	})
 }

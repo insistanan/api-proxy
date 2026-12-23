@@ -5,7 +5,7 @@
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { ApiError } from '@/shared/services/http'
-import type { ApiTab, Channel } from '@/types'
+import type { ApiTab, ChannelPayload } from '@/types'
 import type { ToastType } from '@/shared/composables/useToast'
 import { useAuthStore } from '@/shared/stores/auth'
 
@@ -93,7 +93,7 @@ export function useChannelActions(notify: ToastFn) {
   }
 
   const saveChannel = async (
-    channel: Omit<Channel, 'id' | 'index' | 'latency'>,
+    channel: ChannelPayload,
     options?: { isQuickAdd?: boolean },
     onAuthError?: (error: unknown) => void
   ): Promise<void> => {

@@ -5,6 +5,21 @@ import type { ChannelRecentActivity } from '@/types/metrics'
 /** 渠道入口协议，与后端 scheduler.ChannelKind 及管理路由前缀对齐。 */
 export const API_TABS = ['messages', 'responses', 'gemini', 'chat', 'images', 'embeddings', 'decisions'] as const
 export type ApiTab = (typeof API_TABS)[number]
+export const API_TAB_LABELS: Record<ApiTab, string> = {
+  messages: 'Messages',
+  responses: 'Responses',
+  gemini: 'Gemini',
+  chat: 'Chat',
+  images: 'Images',
+  embeddings: 'Embeddings',
+  decisions: 'Decisions'
+}
+
+/** 支持对话身份、图片理解及缓存保活的入口。 */
+export const CONVERSATION_PROTOCOLS = ['messages', 'responses', 'gemini', 'chat'] as const
+export type ConversationProtocol = (typeof CONVERSATION_PROTOCOLS)[number]
+export const isConversationProtocol = (value: string): value is ConversationProtocol =>
+  (CONVERSATION_PROTOCOLS as readonly string[]).includes(value)
 
 /** 实际上游协议；Chat 入口使用 openai 上游。 */
 export type UpstreamProtocol = 'openai' | 'gemini' | 'claude' | 'responses'
@@ -84,15 +99,14 @@ export interface Channel {
   cacheKeepalive?: CacheKeepaliveConfig
   cacheKeepalivePaused?: boolean
   builtinProvider?: 'kilo'
-  maxConcurrency?: number // 每个 URL、实际协议、Key 组合的配置并发，默认 5
-  maxBranchConcurrency?: number // 渠道分支并发上限，默认 3，同分支重复请求不额外占用
+  maxConcurrency: number // 每个 URL、实际协议、Key 组合的配置并发，默认 5
+  maxBranchConcurrency: number // 渠道分支并发上限，默认 3，同分支重复请求不额外占用
   effectiveConcurrency?: { baseUrl: string; protocol: string; keyIndex: number; maxConcurrency: number }[]
-  // compatibility 为旧版遗留值（按上游协议强制伪装），仅编辑回显时映射，保存不再产生。
-  clientIdentityMode?: 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode' | 'compatibility'
-  id?: string
+  clientIdentityMode?: 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode'
+  id: string
   // 共享图片理解池返回的渠道自身协议；普通渠道接口不返回此字段。
   kind?: ApiTab
-  poolId?: string
+  poolId: string
   name: string
   serviceType: UpstreamProtocol
   baseUrl: string
@@ -114,8 +128,8 @@ export interface Channel {
   modelMappingChannels?: Record<string, Record<string, string>>
   defaultModel?: string
   responsesModel?: string // Images 转 Responses 时的主模型，与图片模型映射分开配置
-  extraParams?: Record<string, string> // Messages / Responses / Gemini / Chat 通用自定义上游参数，键为上游请求体点号路径，值为发送前再解析类型的文本
-  imagesExtraParams?: Record<string, string> // Images 自定义上游参数，值为发送前再解析的文本
+  extraParams?: Record<string, string> // 对话参数使用点号路径，网关校验配置时解析文本值
+  imagesExtraParams?: Record<string, string> // Images 参数使用上游原生字段名
   streamMode?: 'inherit' | 'stream' | 'non_stream' // 对话上游响应方式；客户端交付方式保持原请求
   gptFastMode?: 'inherit' | 'on' | 'off'
   claudeFastMode?: 'inherit' | 'on' | 'off'
@@ -126,11 +140,11 @@ export interface Channel {
   imagesFrameDurationMs?: number // GIF 每帧时长（毫秒），零表示不覆盖
   embeddingsDimensions?: number // Embeddings 输出维度：大于零时覆盖请求中的 dimensions，零表示不覆盖
   latency?: number
-  status?: ChannelStatus | 'healthy' | 'error' | 'unknown' | ''
+  status: ChannelStatus
   index: number
   pinned?: boolean
   // 多渠道调度相关字段
-  priority?: number // 渠道优先级（数字越小优先级越高）
+  priority: number // 渠道优先级（数字越小优先级越高）
   metrics?: ChannelMetrics // 实时指标
   suspendReason?: string // 熔断原因
   promotionUntil?: string // 促销期截止时间（ISO 格式）
@@ -153,6 +167,23 @@ export interface Channel {
   injectDummyThoughtSignature?: boolean // Gemini 特定：为 functionCall 注入 dummy thought_signature（兼容第三方 API）
   stripThoughtSignature?: boolean // Gemini 特定：移除 thought_signature 字段
 }
+
+// 渠道 ID、索引和优先级由服务端分配；新建时不提交状态。
+export type ChannelPayload = Omit<
+  Channel,
+  | 'id'
+  | 'index'
+  | 'latency'
+  | 'priority'
+  | 'status'
+  | 'metrics'
+  | 'effectiveConcurrency'
+  | 'kind'
+  | 'builtinProvider'
+  | 'latencyTestTime'
+  | 'suspendReason'
+  | 'pinned'
+> & { status?: ChannelStatus }
 
 export interface CacheKeepaliveConfig {
   enabled: boolean
@@ -207,7 +238,6 @@ export interface CreatedChannelResponse {
 
 export interface ChannelsResponse {
   channels: Channel[]
-  current: number
   loadBalance: string
 }
 

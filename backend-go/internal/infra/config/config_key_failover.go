@@ -81,7 +81,7 @@ func (cm *ConfigManager) pruneFailedKeysLocked() {
 	active := make(map[string]bool)
 	for _, set := range cm.config.channelSets() {
 		for _, upstream := range *set.upstreams {
-			if GetChannelStatus(&upstream) == ChannelStatusDeleted {
+			if upstream.Status == ChannelStatusDeleted {
 				continue
 			}
 			for _, baseURL := range upstream.GetAllBaseURLs() {

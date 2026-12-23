@@ -1,166 +1,165 @@
 package system
 
 import (
-	"embed"
+	"bytes"
+	"errors"
+	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 
-	"github.com/gin-gonic/gin"
+	"github.com/andybalholm/brotli"
+
+	"insistanan/api-proxy/internal/api/common"
 )
 
-// ServeFrontend 提供前端静态文件服务
-func ServeFrontend(r *gin.Engine, frontendFS embed.FS) {
-	// 从嵌入的文件系统中提取 frontend/dist 子目录
-	distFS, err := fs.Sub(frontendFS, "frontend/dist")
+const frontendDir = "frontend/dist/"
+
+// ServeFrontend 只给页面导航返回 SPA 入口，不用 HTML 掩盖资源或 API 错误。
+func ServeFrontend(r common.Router, files fs.FS) {
+	assets := serveAssets(files)
+	for _, pattern := range []string{"/assets/*", "/fonts/*", "/favicon.svg"} {
+		r.Get(pattern, assets)
+		r.Head(pattern, assets)
+	}
+
+	index, err := fs.ReadFile(files, frontendDir+"index.html")
 	if err != nil {
-		// 如果提取失败，返回错误页面
-		r.GET("/", func(c *gin.Context) {
-			c.Data(503, "text/html; charset=utf-8", []byte(getErrorPage()))
-		})
-		return
+		slog.Error("[Web-资源] 读取管理台入口失败", "error", err)
 	}
-
-	// index.html 和 SPA 路由必须每次重新校验，避免升级 exe 后浏览器继续使用旧前端。
-	// 带内容哈希的 assets 文件可长期缓存。
-	r.Use(func(c *gin.Context) {
-		if strings.HasPrefix(c.Request.URL.Path, "/assets/") {
-			c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		}
-		c.Next()
-	})
-
-	// 使用 Gin 的静态文件服务 - /assets 路由
-	r.StaticFS("/assets", http.FS(distFS))
-
-	// 根路径返回 index.html
-	serveIndex := func(c *gin.Context) {
-		setFrontendEntryNoCache(c)
-		indexContent, err := fs.ReadFile(distFS, "index.html")
+	serveIndex := func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		if err != nil {
-			c.Data(503, "text/html; charset=utf-8", []byte(getErrorPage()))
+			http.Error(w, "管理台资源不可用", http.StatusServiceUnavailable)
 			return
 		}
-		c.Data(200, "text/html; charset=utf-8", indexContent)
+		http.ServeContent(w, req, "index.html", time.Time{}, bytes.NewReader(index))
 	}
-	r.GET("/", serveIndex)
-
-	// NoRoute 处理器 - 智能SPA支持
-	r.NoRoute(func(c *gin.Context) {
-		path := c.Request.URL.Path
-
-		// API 路由优先处理 - 返回 JSON 格式的 404
-		if isAPIPath(path) {
-			c.JSON(http.StatusNotFound, gin.H{
-				"error":   "API endpoint not found",
-				"path":    path,
-				"message": "请求的API端点不存在",
-			})
+	r.Get("/", serveIndex)
+	r.Head("/", serveIndex)
+	r.Get("/index.html", serveIndex)
+	r.Head("/index.html", serveIndex)
+	r.NotFound(common.Handle(func(c *common.Context) {
+		urlPath := c.Request.URL.Path
+		prefix, _, _ := strings.Cut(strings.TrimPrefix(urlPath, "/"), "/")
+		switch prefix {
+		case "api", "admin", "v1", "v1beta":
+			c.JSON(http.StatusNotFound, map[string]string{"error": "API endpoint not found", "path": urlPath, "message": "请求的API端点不存在"})
 			return
 		}
-
-		// 去掉开头的 /
-		if len(path) > 0 && path[0] == '/' {
-			path = path[1:]
+		if (c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead) || path.Ext(urlPath) != "" {
+			http.NotFound(c.Writer, c.Request)
+			return
 		}
+		serveIndex(c.Writer, c.Request)
+	}))
+}
 
-		// 尝试从嵌入的文件系统读取文件
-		fileContent, err := fs.ReadFile(distFS, path)
-		if err == nil {
-			// 文件存在，根据扩展名设置正确的 Content-Type
-			if strings.HasSuffix(strings.ToLower(path), ".html") {
-				setFrontendEntryNoCache(c)
+func acceptsBrotli(header string) bool {
+	wildcard := false
+	for part := range strings.SplitSeq(header, ",") {
+		name, params, _ := strings.Cut(part, ";")
+		enabled := true
+		for param := range strings.SplitSeq(params, ";") {
+			key, val, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(key), "q") {
+				quality, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
+				enabled = err == nil && quality > 0 && quality <= 1
 			}
-			contentType := getContentType(path)
-			c.Data(200, contentType, fileContent)
+		}
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "br":
+			return enabled
+		case "*":
+			wildcard = enabled
+		}
+	}
+	return wildcard
+}
+
+var compressedTypes = map[string]string{
+	".js":   "application/javascript; charset=utf-8",
+	".css":  "text/css; charset=utf-8",
+	".json": "application/json; charset=utf-8",
+	".svg":  "image/svg+xml",
+}
+
+func serveAssets(files fs.FS) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if !fs.ValidPath(name) || strings.HasSuffix(name, ".br") {
+			http.NotFound(w, r)
 			return
 		}
-
-		// 文件不存在，返回 index.html (SPA 路由支持)
-		serveIndex(c)
-	})
-}
-
-func setFrontendEntryNoCache(c *gin.Context) {
-	c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
-	c.Header("Pragma", "no-cache")
-	c.Header("Expires", "0")
-}
-
-// isAPIPath 检查路径是否为 API 端点
-func isAPIPath(path string) bool {
-	// API 路由前缀列表
-	apiPrefixes := []string{
-		"/v1/",    // 代理 API 端点
-		"/api/",   // Web 管理界面 API
-		"/admin/", // 管理端点
-	}
-
-	for _, prefix := range apiPrefixes {
-		if strings.HasPrefix(path, prefix) {
-			return true
+		hashed := strings.HasPrefix(name, "assets/")
+		contentType := compressedTypes[path.Ext(name)]
+		fileName := frontendDir + name
+		var file fs.File
+		var err error
+		if hashed && contentType != "" {
+			file, err = files.Open(fileName + ".br")
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+		}
+		compressed := file != nil
+		if !compressed {
+			file, err = files.Open(fileName)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		defer func() {
+			if err := file.Close(); err != nil {
+				slog.Warn("[Web-资源] 关闭资源失败", "error", err)
+			}
+		}()
+		info, err := file.Stat()
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		if hashed {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		var source io.Reader = file
+		if compressed {
+			w.Header().Add("Vary", "Accept-Encoding")
+			if acceptsBrotli(strings.Join(r.Header.Values("Accept-Encoding"), ",")) {
+				w.Header().Set("Content-Encoding", "br")
+				w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+			} else {
+				source = brotli.NewReader(file)
+			}
+		}
+		// 直接发送的文件由标准库处理 Range 和 HEAD；流式解压不支持按字节定位。
+		if seeker, ok := source.(io.ReadSeeker); ok {
+			http.ServeContent(w, r, name, info.ModTime(), seeker)
+			return
+		}
+		if r.Method == http.MethodHead {
+			return
+		}
+		if _, err := io.Copy(w, source); err != nil {
+			slog.Error("[Web-资源] 静态资源交付失败", "error", err)
+			panic(http.ErrAbortHandler)
 		}
 	}
-
-	return false
-}
-
-// getContentType 根据文件扩展名返回 Content-Type
-func getContentType(filePath string) string {
-	if filePath == "" {
-		return "text/html; charset=utf-8"
-	}
-	if contentType := frontendContentTypes[path.Ext(filePath)]; contentType != "" {
-		return contentType
-	}
-	return "application/octet-stream"
-}
-
-var frontendContentTypes = map[string]string{
-	".html":  "text/html; charset=utf-8",
-	".css":   "text/css; charset=utf-8",
-	".js":    "application/javascript; charset=utf-8",
-	".json":  "application/json; charset=utf-8",
-	".png":   "image/png",
-	".jpg":   "image/jpeg",
-	".jpeg":  "image/jpeg",
-	".gif":   "image/gif",
-	".webp":  "image/webp",
-	".svg":   "image/svg+xml",
-	".ico":   "image/x-icon",
-	".woff":  "font/woff",
-	".woff2": "font/woff2",
-	".ttf":   "font/ttf",
-	".eot":   "application/vnd.ms-fontobject",
-}
-
-// getErrorPage 获取错误页面
-func getErrorPage() string {
-	return `<!DOCTYPE html>
-<html>
-<head>
-  <title>API Proxy - 配置错误</title>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>
-    body { font-family: system-ui; padding: 40px; background: #f5f5f5; }
-    .error { max-width: 600px; margin: 0 auto; background: white; padding: 40px; border-radius: 8px; }
-    h1 { color: #dc3545; }
-    code { background: #f8f9fa; padding: 2px 6px; border-radius: 3px; }
-    pre { background: #f8f9fa; padding: 16px; border-radius: 4px; overflow-x: auto; }
-  </style>
-</head>
-<body>
-  <div class="error">
-    <h1>前端资源未找到</h1>
-    <p>无法找到前端构建文件。请执行以下步骤之一：</p>
-    <h3>方案1: 重新构建(推荐)</h3>
-    <pre>./build.sh</pre>
-    <h3>方案2: 禁用Web界面</h3>
-    <p>在 <code>.env</code> 文件中设置: <code>ENABLE_WEB_UI=false</code></p>
-    <p>然后只使用API端点: <code>/v1/messages</code></p>
-  </div>
-</body>
-</html>`
 }

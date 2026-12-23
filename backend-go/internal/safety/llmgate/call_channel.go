@@ -51,7 +51,7 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 	}
 	// 模型已解析：清空映射，防止 Provider 再次重定向（与 visionlayer 同约定）。
 	gateUpstream := upstream.Clone()
-	gateUpstream.ClientIdentityMode = c.CfgManager.ClientIdentityModeFor(upstream)
+	gateUpstream.ClientIdentityMode = upstream.EffectiveClientIdentityMode()
 	gateUpstream.DefaultModel = model
 	gateUpstream.ModelMapping = nil
 	if prompt.ReasoningEffort != "" {
@@ -62,16 +62,14 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 	var body []byte
 	var buildRequest func(context.Context, *config.UpstreamConfig, string, []byte) (*http.Request, error)
 	var convertResponse func(*types.ProviderResponse) (*types.ClaudeResponse, error)
-	if prompt.Protocol == "decisions" || prompt.Protocol == "systemone" {
+	if prompt.Protocol == "decisions" {
 		if selection.Kind != scheduler.ChannelKindDecisions {
 			return nil, fmt.Errorf("决策调用必须使用 Decisions 渠道")
 		}
 		body, err = buildDecisionRequestBody(model, prompt)
-		buildRequest = func(ctx context.Context, up *config.UpstreamConfig, key string, body []byte) (*http.Request, error) {
-			return buildDecisionRequest(ctx, up, key, body, prompt.Protocol)
-		}
+		buildRequest = buildDecisionRequest
 		convertResponse = func(response *types.ProviderResponse) (*types.ClaudeResponse, error) {
-			return decodeDecisionResponse(response.Body, prompt)
+			return decodeDecisionResponse(response.Body, prompt.Decision)
 		}
 	} else {
 		provider := providers.GetProvider(upstream.ServiceType)
@@ -381,7 +379,7 @@ func readBoundedResponse(response *http.Response) ([]byte, error) {
 // buildProviderRequest 以显式输入构造上游请求：
 // providers 统一以 Claude Messages 请求体为输入（visionlayer 同此约定），
 // 经 RequestInput 显式传入 context / method / header / body，
-// 不再伪造 gin 测试上下文；也绝不携带管理端 cookie / x-proxy-key。
+// 不再伪造 HTTP 测试上下文；也绝不携带管理端 cookie / x-proxy-key。
 func buildProviderRequest(ctx context.Context, provider providers.Provider, upstream *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 	outcome, err := providers.BuildUpstreamRequest(provider, providers.RequestInput{
 		Ctx:    ctx,

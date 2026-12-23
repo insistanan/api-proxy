@@ -67,7 +67,7 @@ import { formatDateTime } from '@/shared/utils/datetime'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
-import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
+import { isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
 
 const props = defineProps<{
   channel: Channel
@@ -79,7 +79,7 @@ const props = defineProps<{
 const emit = defineEmits<{ refresh: []; success: [message: string]; error: [message: string] }>()
 const free = useFreeChannelsStore()
 const root = ref<HTMLElement>()
-const limit = ref(props.channel.maxBranchConcurrency ?? DEFAULT_BRANCH_CONCURRENCY)
+const limit = ref(props.channel.maxBranchConcurrency)
 const draft = ref<string | number | null>(limit.value)
 const editing = ref(false)
 const saving = ref(false)
@@ -148,7 +148,7 @@ const sharedBadges = computed(() =>
       ...state,
       cooling,
       remainingSeconds,
-      title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；本地共享并发，包含同上游其他渠道及辅助调用，不代表服务商剩余容量。配置上限 ${props.channel.maxConcurrency ?? 5}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 上游返回 HTTP 429，当前共享冷却至 ${formatDateTime(state.cooldownUntil)}。` : ''}`
+      title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；本地共享并发，包含同上游其他渠道及辅助调用，不代表服务商剩余容量。配置上限 ${props.channel.maxConcurrency}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 上游返回 HTTP 429，当前共享冷却至 ${formatDateTime(state.cooldownUntil)}。` : ''}`
     }
   })
 )
@@ -156,7 +156,7 @@ const sharedBadges = computed(() =>
 watch(
   () => props.channel.maxBranchConcurrency,
   value => {
-    limit.value = value ?? DEFAULT_BRANCH_CONCURRENCY
+    limit.value = value
   }
 )
 

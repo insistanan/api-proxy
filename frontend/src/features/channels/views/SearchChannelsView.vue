@@ -107,10 +107,10 @@
                 </span>
                 <span class="text-xs text-muted-foreground">优先级 {{ channel.priority }}</span>
                 <span v-if="channel.maxConcurrent > 0" class="text-xs tabular-nums text-muted-foreground">
-                  并发 {{ activityOf(channel.id)?.running ?? 0 }} / {{ channel.maxConcurrent }}
+                  并发 {{ activityOf(channel.id)?.running ?? '—' }} / {{ channel.maxConcurrent }}
                 </span>
               </div>
-              <p v-if="channel.tags?.length" class="break-words text-xs text-muted-foreground">
+              <p v-if="channel.tags.length" class="break-words text-xs text-muted-foreground">
                 {{ channel.tags.join(' · ') }}
               </p>
             </div>
@@ -150,7 +150,7 @@
             </div>
           </div>
 
-          <div class="search-channel-telemetry">
+          <div v-if="activityOf(channel.id)" class="search-channel-telemetry">
             <ChannelMetricsCell :show-cache="false" :metrics="metricsOf(channel.id)" />
             <div class="search-channel-summary">
               <span>15 分钟 · {{ recentCount(channel.id) > 0 ? `${recentCount(channel.id)} 次请求` : '无请求' }}</span>
@@ -183,17 +183,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, shallowRef } from 'vue'
-import { searchApi } from '@/api/search'
+import { ref, computed, onMounted } from 'vue'
 import type { ChannelMetrics } from '@/types/channel'
 import type { ChannelRecentActivity } from '@/types/metrics'
-import type { SearchChannel, SearchChannelActivity, SearchConfig, SearchOperation } from '@/types/search'
-import { ApiError, apiErrorText } from '@/shared/services/http'
-import { useAuthStore } from '@/shared/stores/auth'
-import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { useConfirm } from '@/shared/composables/useConfirm'
+import type { SearchOperation } from '@/types/search'
 import { useClipboard } from '@/shared/composables/useClipboard'
-import { useToast } from '@/shared/composables/useToast'
 import { formatDateTimeOr, formatRelativeTime } from '@/shared/utils/datetime'
 import { formatDuration } from '@/shared/utils/format'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
@@ -211,16 +205,32 @@ import ChannelMetricsCell from '@/features/channels/components/dashboard/Channel
 import SearchChannelForm from '@/features/channels/components/SearchChannelForm.vue'
 import SearchTestDialog from '@/features/channels/components/SearchTestDialog.vue'
 import { useChannelActivity } from '@/features/channels/composables/useChannelActivity'
-import { newSearchChannel, operationTitles, searchProviders } from '@/features/channels/utils/searchProviders'
+import { useSearchChannels } from '@/features/channels/composables/useSearchChannels'
+import { operationTitles, searchProviders } from '@/features/channels/utils/searchProviders'
 
-const ACTIVE_POLL_MS = 2000
-const IDLE_POLL_MS = 6000
-
-const authStore = useAuthStore()
-const config = shallowRef<SearchConfig>()
-const activityMap = shallowRef<Record<string, SearchChannelActivity>>({})
-const activityError = ref('')
-const now = ref(Date.now())
+const {
+  config,
+  draft,
+  testing,
+  dirty,
+  dialog,
+  saving,
+  loading,
+  reloadRequired,
+  error,
+  load,
+  requestReload,
+  edit,
+  cancel,
+  replace,
+  saveDraft,
+  remove,
+  activityMap,
+  activityError,
+  now,
+  refreshAfterTest
+} = useSearchChannels()
+const { copyText } = useClipboard()
 const channels = computed(() =>
   [...(config.value?.channels ?? [])].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
 )
@@ -235,17 +245,7 @@ const filtered = computed(() => {
         [item.name, item.id, searchProviders[item.provider].title, ...item.tags].join(' ').toLowerCase().includes(term))
   )
 })
-const draft = ref<SearchChannel>()
-const testing = ref<SearchChannel | null>(null)
 const editing = computed(() => channels.value.some(item => item.id === draft.value?.id))
-const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
-const { askConfirm, dialog } = useConfirm()
-const { copyText } = useClipboard()
-const { showToast } = useToast()
-const saving = ref(false)
-const loading = ref(false)
-const reloadRequired = ref(false)
-const error = ref('')
 
 const channelIndexById = computed(() => new Map(channels.value.map((item, index) => [item.id, index])))
 
@@ -308,201 +308,11 @@ const barsOf = (id: string) => {
   return index === undefined ? [] : getActivityBars(index)
 }
 
-let pollTimer: ReturnType<typeof setTimeout> | null = null
-let testFollowupTimer: ReturnType<typeof setTimeout> | null = null
-let activityController: AbortController | null = null
-let disposed = false
-
-function stopPolling() {
-  if (pollTimer) {
-    clearTimeout(pollTimer)
-    pollTimer = null
-  }
-  if (testFollowupTimer) {
-    clearTimeout(testFollowupTimer)
-    testFollowupTimer = null
-  }
-  activityController?.abort()
-  activityController = null
-}
-
-function hasLiveActivity() {
-  return Object.values(activityMap.value).some(
-    item => item.running > 0 || (item.segments?.[item.segments.length - 1]?.requestCount ?? 0) > 0
-  )
-}
-
-function scheduleNextPoll() {
-  if (disposed || draft.value || !config.value || document.hidden) return
-  if (pollTimer) clearTimeout(pollTimer)
-  pollTimer = setTimeout(
-    () => {
-      pollTimer = null
-      void loadActivity()
-    },
-    hasLiveActivity() ? ACTIVE_POLL_MS : IDLE_POLL_MS
-  )
-}
-
-async function loadActivity() {
-  if (disposed || draft.value || !config.value) return
-  activityController?.abort()
-  const controller = new AbortController()
-  activityController = controller
-  try {
-    const response = await searchApi.getActivity(controller.signal)
-    if (controller.signal.aborted || disposed) return
-    activityMap.value = response.channels ?? {}
-    activityError.value = ''
-    now.value = Date.now()
-  } catch (cause) {
-    if (controller.signal.aborted || disposed) return
-    activityError.value = apiErrorText(cause)
-  } finally {
-    if (activityController === controller) {
-      activityController = null
-      scheduleNextPoll()
-    }
-  }
-}
-
-function refreshAfterTest() {
-  if (disposed || draft.value || !config.value) return
-  void loadActivity()
-  if (testFollowupTimer) clearTimeout(testFollowupTimer)
-  testFollowupTimer = setTimeout(() => {
-    testFollowupTimer = null
-    void loadActivity()
-  }, 400)
-}
-
-function handleVisibilityChange() {
-  if (document.hidden) {
-    stopPolling()
-    return
-  }
-  if (!draft.value && config.value) void loadActivity()
-}
-
-function requestReload() {
-  if (!dirty.value) return load()
-  askConfirm({
-    title: '重新加载搜索渠道',
-    confirmText: '放弃并重载',
-    message: '重新加载成功后将清除当前渠道草稿，使用服务器上的搜索配置。',
-    action: load
-  })
-}
-
-async function load() {
-  if (loading.value) return
-  loading.value = true
-  try {
-    config.value = await searchApi.getConfig()
-    reloadRequired.value = false
-    reset()
-    void loadActivity()
-  } catch (cause) {
-    error.value = apiErrorText(cause)
-  } finally {
-    loading.value = false
-  }
-}
-
-function reset() {
-  draft.value = undefined
-  error.value = ''
-  markSaved()
-}
-
-function edit(channel?: SearchChannel) {
-  error.value = ''
-  stopPolling()
-  draft.value = channel
-    ? { ...channel, tags: [...channel.tags], capabilities: [...channel.capabilities] }
-    : newSearchChannel()
-  markSaved()
-}
-
-function cancel() {
-  if (!dirty.value) return reset()
-  askConfirm({ message: '确定放弃当前渠道的修改？', confirmText: '放弃修改', action: reset })
-}
-
 function isDefault(id: string, operation: SearchOperation) {
   return id === (operation === 'search' ? config.value?.defaultSearchId : config.value?.defaultReadId)
 }
 
-async function save(next: SearchChannel[]) {
-  if (!config.value || saving.value || reloadRequired.value) return
-  saving.value = true
-  error.value = ''
-  try {
-    config.value = await searchApi.saveConfig({ ...config.value, channels: next })
-    reset()
-    showToast('搜索渠道已更新', 'success')
-    void loadActivity()
-  } catch (cause) {
-    const conflict = cause instanceof ApiError && cause.status === 409 && !cause.committed
-    reloadRequired.value = conflict || (cause instanceof ApiError && !!cause.committed)
-    if (cause instanceof ApiError && cause.committed) markSaved()
-    error.value = conflict ? '搜索配置已在别处修改。请核对草稿后重新加载。' : apiErrorText(cause)
-    showToast(error.value, 'error')
-  } finally {
-    saving.value = false
-  }
-}
-
-function replace(channel: SearchChannel) {
-  if (!config.value) return
-  const next = [...config.value.channels]
-  const index = next.findIndex(item => item.id === channel.id)
-  if (index < 0) next.push(channel)
-  else next[index] = channel
-  return save(next)
-}
-
-function saveDraft() {
-  if (draft.value) void replace(draft.value)
-}
-
-function remove(channel: SearchChannel) {
-  askConfirm({
-    message: '删除搜索渠道“' + channel.name + '”及其连接配置？此操作不可撤销。',
-    confirmText: '删除',
-    action: () => save(config.value!.channels.filter(item => item.id !== channel.id))
-  })
-}
-
-watch(draft, next => {
-  if (next) {
-    stopPolling()
-  } else if (config.value && !document.hidden) {
-    void loadActivity()
-  }
-})
-
-watch(
-  () => authStore.apiKey,
-  key => {
-    if (!key) {
-      stopPolling()
-      activityMap.value = {}
-      activityError.value = ''
-    }
-  }
-)
-
-onMounted(() => {
-  document.addEventListener('visibilitychange', handleVisibilityChange)
-  void load()
-})
-
-onUnmounted(() => {
-  disposed = true
-  stopPolling()
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
-})
+onMounted(load)
 </script>
 
 <style scoped>

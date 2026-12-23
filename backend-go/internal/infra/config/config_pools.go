@@ -2,7 +2,6 @@ package config
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"sort"
@@ -62,6 +61,9 @@ func normalizeChannelPools(pools []ChannelPool) ([]ChannelPool, error) {
 		} else if pool.ModelMatcher == "*" {
 			return nil, proxyConfigErrorf("捕获规则 * 只能由兜底分组使用")
 		}
+		if strings.ContainsRune(pool.ID, '\x00') {
+			return nil, proxyConfigErrorf("分组 ID 不能包含空字符")
+		}
 		if pool.ID == "" || pool.Name == "" || pool.ModelMatcher == "" {
 			return nil, proxyConfigErrorf("分组的名称和捕获规则不能为空")
 		}
@@ -85,6 +87,9 @@ func normalizeChannelPools(pools []ChannelPool) ([]ChannelPool, error) {
 	}
 
 	if !hasDefault {
+		if _, exists := seenNames[FallbackChannelPoolName]; exists {
+			return nil, proxyConfigErrorf("分组名称重复: %s", FallbackChannelPoolName)
+		}
 		result = append(result, defaultChannelPool())
 	}
 	sort.SliceStable(result, func(i, j int) bool {
@@ -116,15 +121,11 @@ func SelectChannelPoolRoute(pools []ChannelPool, model string) ([]ChannelPool, e
 		}
 		return nil, proxyConfigErrorf("未配置免费分组")
 	}
-	normalized, err := normalizeChannelPools(pools)
-	if err != nil {
-		return nil, err
-	}
 	model = strings.ToLower(strings.TrimSpace(model))
 	var selected *ChannelPool
 	var fallback *ChannelPool
-	for index := range normalized {
-		pool := &normalized[index]
+	for index := range pools {
+		pool := &pools[index]
 		if pool.ID == FreeChannelPoolID {
 			continue
 		}
@@ -151,22 +152,8 @@ func SelectChannelPoolRoute(pools []ChannelPool, model string) ([]ChannelPool, e
 	return route, nil
 }
 
-// SelectChannelPool 返回本次请求首先进入的分组。
-func SelectChannelPool(pools []ChannelPool, model string) (*ChannelPool, error) {
-	route, err := SelectChannelPoolRoute(pools, model)
-	if err != nil {
-		return nil, err
-	}
-	selected := route[0]
-	return &selected, nil
-}
-
 func newChannelPoolID() string {
-	buf := make([]byte, 12)
-	if _, err := rand.Read(buf); err == nil {
-		return "pool_" + hex.EncodeToString(buf)
-	}
-	return "pool_fallback"
+	return "pool_" + rand.Text()
 }
 
 func (cm *ConfigManager) GetChannelPools(kind string) []ChannelPool {
@@ -248,93 +235,60 @@ func normalizePoolEdit(cs *channelSet, pools []ChannelPool) error {
 
 // SaveChannelPoolLayout 原子更新渠道归属与各分组内部的故障转移顺序。
 func (cm *ConfigManager) SaveChannelPoolLayout(kind string, layout []ChannelPoolLayout) error {
-	return cm.mutateChannelSet(kind, func(candidate *Config, cs *channelSet) error {
+	return cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		pools := *cs.pools
 		upstreams := *cs.upstreams
 
-		poolLayouts := make(map[string][]string, len(layout))
-		seenChannels := make(map[string]struct{})
+		if len(layout) != len(pools) {
+			return proxyConfigErrorf("分组布局不完整: 收到 %d 个分组，实际需要 %d 个", len(layout), len(pools))
+		}
+		seenPools := make(map[string]bool, len(pools))
+		for _, pool := range pools {
+			seenPools[pool.ID] = false
+		}
+		indexes := make(map[string]int, len(upstreams))
+		for i := range upstreams {
+			if upstreams[i].Status != ChannelStatusDeleted {
+				indexes[upstreams[i].ID] = i
+			}
+		}
+		order := make([]int, 0, len(upstreams))
+		seen := make([]bool, len(upstreams))
 		for _, item := range layout {
 			poolID := strings.TrimSpace(item.PoolID)
-			if !poolExists(pools, poolID) {
+			if used, ok := seenPools[poolID]; !ok {
 				return proxyConfigErrorf("指定的分组不存在: %s", poolID)
-			}
-			if _, exists := poolLayouts[poolID]; exists {
+			} else if used {
 				return proxyConfigErrorf("分组布局重复: %s", poolID)
 			}
-			poolLayouts[poolID] = append([]string(nil), item.ChannelIDs...)
+			seenPools[poolID] = true
 			for _, rawID := range item.ChannelIDs {
-				channelID := strings.TrimSpace(rawID)
-				if channelID == "" {
-					return proxyConfigErrorf("渠道 ID 不能为空")
+				id := strings.TrimSpace(rawID)
+				index, ok := indexes[id]
+				if !ok {
+					return proxyConfigErrorf("渠道不存在: %s", id)
 				}
-				if _, exists := seenChannels[channelID]; exists {
-					return proxyConfigErrorf("渠道在布局中重复: %s", channelID)
+				if seen[index] {
+					return proxyConfigErrorf("渠道在布局中重复: %s", id)
 				}
-				seenChannels[channelID] = struct{}{}
-			}
-		}
-		if len(poolLayouts) != len(pools) {
-			return proxyConfigErrorf("分组布局不完整: 收到 %d 个分组，实际需要 %d 个", len(poolLayouts), len(pools))
-		}
-		for _, pool := range pools {
-			if _, exists := poolLayouts[pool.ID]; !exists {
-				return proxyConfigErrorf("分组布局缺少: %s", pool.Name)
-			}
-		}
-
-		channelIndexes := make(map[string]int, len(upstreams))
-		for index := range upstreams {
-			channelIndexes[upstreams[index].ID] = index
-			status := GetChannelStatus(&upstreams[index])
-			if !upstreams[index].ExcludeFromConversation && (status == ChannelStatusActive || status == ChannelStatusSuspended) {
-				if _, exists := seenChannels[upstreams[index].ID]; !exists {
-					return proxyConfigErrorf("分组布局缺少渠道: %s", upstreams[index].Name)
+				upstream := &upstreams[index]
+				if upstream.ExcludeFromConversation {
+					return proxyConfigErrorf("公用图片理解渠道不能加入模型路由分组: %s", upstream.Name)
 				}
-			}
-		}
-		for poolID, channelIDs := range poolLayouts {
-			for _, channelID := range channelIDs {
-				index, exists := channelIndexes[strings.TrimSpace(channelID)]
-				if !exists {
-					return proxyConfigErrorf("渠道不存在: %s", channelID)
-				}
-				if upstreams[index].ExcludeFromConversation {
-					return proxyConfigErrorf("公用图片理解渠道不能加入模型路由分组: %s", upstreams[index].Name)
-				}
-				if (poolID == FreeChannelPoolID) != (upstreams[index].BuiltinProvider != "") {
+				if (poolID == FreeChannelPoolID) != (upstream.BuiltinProvider != "") {
 					return proxyConfigErrorf("免费渠道不能移出免费分组，普通渠道也不能移入")
 				}
-				upstreams[index].PoolID = poolID
+				upstream.PoolID = poolID
+				seen[index] = true
+				order = append(order, index)
 			}
 		}
-
-		for poolID, channelIDs := range poolLayouts {
-			priority := 1
-			for _, channelID := range channelIDs {
-				index := channelIndexes[strings.TrimSpace(channelID)]
-				upstreams[index].Priority = priority
-				priority++
-			}
-			remaining := make([]int, 0)
-			for index := range upstreams {
-				if upstreams[index].PoolID != poolID || upstreams[index].ExcludeFromConversation {
-					continue
-				}
-				if _, explicitlyOrdered := seenChannels[upstreams[index].ID]; !explicitlyOrdered {
-					remaining = append(remaining, index)
-				}
-			}
-			sortChannelIndexes(upstreams, remaining)
-			for _, index := range remaining {
-				upstreams[index].Priority = priority
-				priority++
+		for i := range upstreams {
+			if !seen[i] && !upstreams[i].ExcludeFromConversation && IsChannelSchedulable(&upstreams[i]) {
+				return proxyConfigErrorf("分组布局缺少渠道: %s", upstreams[i].Name)
 			}
 		}
-
-		if err := validateAllVisionLayerConfigs(candidate); err != nil {
-			return err
-		}
+		applyChannelOrder(upstreams, order, seen)
 		return nil
 	})
 }
@@ -368,26 +322,21 @@ func (cm *ConfigManager) DeleteChannelPoolWithChannels(kind string, id string) (
 		if err := normalizePoolEdit(cs, filtered); err != nil {
 			return err
 		}
-		remaining := make([]UpstreamConfig, 0, len(*cs.upstreams))
-		for index, upstream := range *cs.upstreams {
-			if effectivePoolID(upstream.PoolID) == id {
-				if err := rejectBuiltinChannel(*cs.upstreams, index); err != nil {
-					return err
-				}
-				removed = append(removed, RemovedPoolChannel{Upstream: upstream, Index: index})
-				// 与单渠道删除一致保留墓碑，避免其他渠道索引变化导致指标串位。
-				remaining = append(remaining, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: upstream.ID, Name: upstream.Name, PoolID: DefaultChannelPoolID}, UpstreamScheduling: UpstreamScheduling{Priority: upstream.Priority, Status: ChannelStatusDeleted}})
-			} else {
-				remaining = append(remaining, upstream)
+		upstreams := *cs.upstreams
+		targetIDs := make(map[string]struct{})
+		for index := range upstreams {
+			upstream := &upstreams[index]
+			if upstream.PoolID != id || upstream.Status == ChannelStatusDeleted {
+				continue
 			}
-		}
-		*cs.upstreams = remaining
-		targetIDs := make(map[string]struct{}, len(removed))
-		for _, channel := range removed {
-			if channel.Upstream.ID != "" {
-				targetIDs[channel.Upstream.ID] = struct{}{}
+			if err := rejectBuiltinChannel(upstreams, index); err != nil {
+				return err
 			}
+			removed = append(removed, RemovedPoolChannel{Upstream: *upstream, Index: index})
+			targetIDs[upstream.ID] = struct{}{}
+			*upstream = deletedChannel(upstream)
 		}
+		normalizeUpstreamPriorities(upstreams)
 		candidate.detachVisionLayers(targetIDs)
 		return nil
 	}, cm.pruneFailedKeysLocked)
@@ -398,109 +347,61 @@ func (cm *ConfigManager) DeleteChannelPoolWithChannels(kind string, id string) (
 }
 
 func ensurePoolsAndAssignments(pools []ChannelPool, upstreams []UpstreamConfig) ([]ChannelPool, bool, error) {
-	workingPools, assignmentSwap, migrated := migrateLegacyFallbackGroup(pools)
-	normalized, err := normalizeChannelPools(workingPools)
+	swapID := migrateLegacyFallbackGroup(pools)
+	normalized, err := normalizeChannelPools(pools)
 	if err != nil {
 		return nil, false, err
 	}
-	changed := migrated || !slices.Equal(normalized, pools)
-	if assignmentSwap != nil {
-		for index := range upstreams {
-			switch upstreams[index].PoolID {
-			case "", assignmentSwap.legacyDefaultID:
-				upstreams[index].PoolID = assignmentSwap.legacyWildcardID
-			case assignmentSwap.legacyWildcardID:
-				upstreams[index].PoolID = assignmentSwap.legacyDefaultID
-			}
-		}
-	}
+	changed := swapID != "" || !slices.Equal(normalized, pools)
 	validIDs := make(map[string]struct{}, len(normalized))
 	for _, pool := range normalized {
 		validIDs[pool.ID] = struct{}{}
 	}
 	for index := range upstreams {
-		if GetChannelStatus(&upstreams[index]) == ChannelStatusDeleted {
+		// 内置引用只持久化 ID 与提供方，分组由 materializeFreeChannels 绑定。
+		if upstreams[index].Status == ChannelStatusDeleted || upstreams[index].BuiltinProvider != "" {
 			continue
 		}
-		if _, exists := validIDs[upstreams[index].PoolID]; !exists {
-			if upstreams[index].PoolID != "" {
-				return nil, false, proxyConfigErrorf("渠道 %q 指定了不存在的分组 %q", upstreams[index].Name, upstreams[index].PoolID)
-			}
-			upstreams[index].PoolID = DefaultChannelPoolID
+		channel := &upstreams[index]
+		if channel.PoolID == "" {
+			channel.PoolID = DefaultChannelPoolID
 			changed = true
+		}
+		if swapID != "" {
+			switch channel.PoolID {
+			case DefaultChannelPoolID:
+				channel.PoolID = swapID
+			case swapID:
+				channel.PoolID = DefaultChannelPoolID
+			}
+		}
+		if channel.PoolID == FreeChannelPoolID {
+			return nil, false, proxyConfigErrorf("免费分组仅供内置免费渠道使用")
+		}
+		if _, exists := validIDs[channel.PoolID]; !exists {
+			return nil, false, proxyConfigErrorf("渠道 %q 指定了不存在的分组 %q", channel.Name, channel.PoolID)
 		}
 	}
 	return normalized, changed, nil
 }
 
-type legacyFallbackAssignmentSwap struct {
-	legacyDefaultID  string
-	legacyWildcardID string
-}
-
-// migrateLegacyFallbackGroup 兼容旧版允许“default 使用具体规则、其他分组使用 *”的配置。
-// 通过交换两组的名称、规则和渠道归属，将稳定 ID default 恢复为兜底分组，
-// 同时保持迁移前各模型实际命中的渠道集合不变。
-func migrateLegacyFallbackGroup(pools []ChannelPool) ([]ChannelPool, *legacyFallbackAssignmentSwap, bool) {
-	working := append([]ChannelPool(nil), pools...)
-	defaultIndex := -1
-	wildcardIndex := -1
-	for index := range working {
-		if strings.TrimSpace(working[index].ID) == DefaultChannelPoolID {
-			defaultIndex = index
-		}
-		if strings.TrimSpace(working[index].ID) != DefaultChannelPoolID && normalizePoolMatcher(working[index].ModelMatcher) == "*" {
-			wildcardIndex = index
+// 仅在读取候选时交换旧版 default 与通配分组的规则，返回需要同时交换渠道归属的分组 ID。
+func migrateLegacyFallbackGroup(pools []ChannelPool) string {
+	var original, wildcard *ChannelPool
+	for i := range pools {
+		pool := &pools[i]
+		if strings.TrimSpace(pool.ID) == DefaultChannelPoolID {
+			original = pool
+		} else if normalizePoolMatcher(pool.ModelMatcher) == "*" {
+			wildcard = pool
 		}
 	}
-	if defaultIndex < 0 || wildcardIndex < 0 || normalizePoolMatcher(working[defaultIndex].ModelMatcher) == "*" {
-		return working, nil, false
+	if original == nil || wildcard == nil || normalizePoolMatcher(original.ModelMatcher) == "*" {
+		return ""
 	}
-
-	legacyDefaultName := working[defaultIndex].Name
-	legacyDefaultMatcher := working[defaultIndex].ModelMatcher
-	working[defaultIndex].Name = FallbackChannelPoolName
-	working[defaultIndex].ModelMatcher = "*"
-	working[wildcardIndex].Name = legacyDefaultName
-	working[wildcardIndex].ModelMatcher = legacyDefaultMatcher
-
-	return working, &legacyFallbackAssignmentSwap{
-		legacyDefaultID:  DefaultChannelPoolID,
-		legacyWildcardID: strings.TrimSpace(working[wildcardIndex].ID),
-	}, true
-}
-
-func getFirstActiveWithIndexForModel(upstreams []UpstreamConfig, pools []ChannelPool, label string, model string) (*UpstreamConfig, int, error) {
-	route, err := SelectChannelPoolRoute(pools, model)
-	if err != nil {
-		return nil, -1, err
-	}
-	for _, pool := range route {
-		bestIndex := -1
-		bestPriority := 0
-		for index := range upstreams {
-			upstream := &upstreams[index]
-			poolID := strings.TrimSpace(upstream.PoolID)
-			if poolID == "" {
-				poolID = DefaultChannelPoolID
-			}
-			if poolID != pool.ID || !IsChannelSchedulable(upstream) || upstream.ExcludeFromConversation {
-				continue
-			}
-			if GetChannelStatus(upstream) != ChannelStatusActive {
-				continue
-			}
-			priority := GetChannelPriority(upstream, index)
-			if bestIndex < 0 || priority < bestPriority || (priority == bestPriority && index < bestIndex) {
-				bestIndex = index
-				bestPriority = priority
-			}
-		}
-		if bestIndex >= 0 {
-			return &upstreams[bestIndex], bestIndex, nil
-		}
-	}
-	return nil, -1, fmt.Errorf("命中分组及兜底分组均没有可用的%s渠道", label)
+	wildcard.Name, wildcard.ModelMatcher = original.Name, original.ModelMatcher
+	original.Name, original.ModelMatcher = FallbackChannelPoolName, "*"
+	return strings.TrimSpace(wildcard.ID)
 }
 
 func poolExists(pools []ChannelPool, id string) bool {

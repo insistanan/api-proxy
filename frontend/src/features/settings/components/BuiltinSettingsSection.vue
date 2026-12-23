@@ -5,15 +5,16 @@
         {{ title }}<span v-if="dirty" class="ml-2 text-xs text-warning">未保存</span>
       </h3>
       <UiButton
-        v-if="image"
-        size="small"
+        v-if="draft && (dirty || notice?.type === 'warning' || notice?.type === 'error')"
         variant="outlined"
-        :disabled="!draft || checking"
-        @click="legacyInput?.click()"
-        >导入旧版 config.json</UiButton
+        size="small"
+        :disabled="saving || loading || checking"
+        @click="reload"
       >
-      <input ref="legacyInput" class="hidden" type="file" accept=".json" @change="importLegacy" />
+        重新读取
+      </UiButton>
     </div>
+    <ConfirmDialog v-bind="confirmDialog" />
     <UiAlert v-if="notice" class="mb-4" :type="notice.type">{{ title }} · {{ notice.message }}</UiAlert>
     <p v-if="loading" role="status">正在读取技能设置…</p>
     <UiForm v-else-if="draft" :disabled="checking || saving" @submit.prevent="save">
@@ -77,12 +78,13 @@
         >保存{{ title }}设置</SettingsSaveAction
       >
     </UiForm>
-    <UiButton v-else variant="outlined" @click="load">重新加载</UiButton>
+    <UiButton v-else variant="outlined" @click="load()">重新加载</UiButton>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import UiForm from '@/shared/ui/form/Form.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -98,7 +100,17 @@ const { id, loading, draft, local, sources, notice, checking, check, load, chang
   props.editor
 const { models, suggestionsLoading, suggestionsError } = props.editor
 const image = id === 'generate-image'
-const legacyInput = ref<HTMLInputElement>()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
+function reload() {
+  askConfirm({
+    title: `重新读取${props.title}设置？`,
+    message: '将放弃此项未保存的修改，其他技能草稿会保留。',
+    confirmText: '重新读取',
+    action: async () => {
+      await load(true)
+    }
+  })
+}
 const qualities = [
   { title: '自动', value: '' },
   { title: '低', value: 'low' },
@@ -109,24 +121,4 @@ const formats = [
   { title: '跟随渠道', value: '' },
   ...['png', 'jpeg', 'webp', 'gif', 'svg'].map(value => ({ title: value.toUpperCase(), value }))
 ]
-
-async function importLegacy() {
-  const file = legacyInput.value?.files?.[0]
-  if (!file || !draft.value) return
-  legacyInput.value!.value = ''
-  try {
-    const data = JSON.parse(await file.text())
-    if (![data.url, data.key, data.model].every(field => typeof field === 'string' && field.trim()))
-      throw new Error('旧版配置缺少网关地址、密钥或图片模型')
-    if (data.download_proxy != null && typeof data.download_proxy !== 'string') throw new Error('下载代理须为字符串')
-    const url = new URL(data.url)
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
-      throw new Error('网关地址格式不正确')
-    changeConnection(false, data.url)
-    Object.assign(draft.value, { key: data.key, model: data.model, download_proxy: data.download_proxy ?? '' })
-    notice.value = { type: 'success', message: '已导入旧版配置，保存后生效' }
-  } catch (cause) {
-    notice.value = { type: 'error', message: cause instanceof SyntaxError ? '旧版配置不是有效的 JSON' : String(cause) }
-  }
-}
 </script>

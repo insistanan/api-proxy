@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 )
 
 const (
@@ -32,7 +32,7 @@ func queryValue(query url.Values, name string) (string, bool, error) {
 	return strings.TrimSpace(values[0]), true, nil
 }
 
-func requestKind(c *gin.Context, query url.Values) (string, error) {
+func requestKind(c *common.Context, query url.Values) (string, error) {
 	kind, _, err := queryValue(query, "type")
 	if err != nil {
 		return "", err
@@ -41,7 +41,7 @@ func requestKind(c *gin.Context, query url.Values) (string, error) {
 	if len(headers) > 1 || (len(headers) == 1 && strings.TrimSpace(headers[0]) == "") {
 		return "", fmt.Errorf("%s 必须提供一个非空值", KindHeader)
 	}
-	headerKind := strings.ToLower(strings.TrimSpace(c.GetHeader(KindHeader)))
+	headerKind := strings.ToLower(strings.TrimSpace(c.Request.Header.Get(KindHeader)))
 	kind = strings.ToLower(kind)
 	if kind != "" && headerKind != "" && kind != headerKind {
 		return "", fmt.Errorf("type 与 %s 指定的入口协议不一致", KindHeader)
@@ -52,11 +52,11 @@ func requestKind(c *gin.Context, query url.Values) (string, error) {
 	return kind, nil
 }
 
-func requestOptions(c *gin.Context, query url.Values, nativeGemini bool) (options, error) {
+func requestOptions(c *common.Context, query url.Values, nativeGemini bool) (options, error) {
 	result := options{format: formatOpenAI}
 	if nativeGemini {
 		result.format = formatGemini
-	} else if c.GetHeader("anthropic-version") != "" {
+	} else if c.Request.Header.Get("anthropic-version") != "" {
 		result.format = formatAnthropic
 	}
 	format, hasFormat, err := queryValue(query, "format")
@@ -82,7 +82,7 @@ func requestOptions(c *gin.Context, query url.Values, nativeGemini bool) (option
 			return result, fmt.Errorf("/v1beta/models 仅查询 Gemini 入口分组")
 		}
 		result.kind = "gemini"
-	} else if result.kind == "" && (c.GetHeader("anthropic-version") != "" || result.format == formatAnthropic) {
+	} else if result.kind == "" && (c.Request.Header.Get("anthropic-version") != "" || result.format == formatAnthropic) {
 		// 入口筛选与输出格式独立，切换格式不应扩大 Anthropic 客户端的目录范围。
 		result.kind = "messages"
 	}

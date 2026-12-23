@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -23,7 +21,7 @@ var passthroughReaderPool = sync.Pool{
 // ForwardEventStream 统一透传流的读取、取消、写回和失败通知。
 // observe 由入口提供协议完成判据；只有终止事件实际交付后才能返回成功。
 // 每次只暂存一个完整事件，避免把畸形或错误事件当作成功正文写出。
-func ForwardEventStream(c *gin.Context, resp *http.Response, protocol string, observe func(codec.SSEEvent) (bool, error)) (resultErr error) {
+func ForwardEventStream(c *common.Context, resp *http.Response, protocol string, observe func(codec.SSEEvent) (bool, error)) (resultErr error) {
 	defer func() { resultErr = common.ReportStreamFailure(c, protocol, resultErr) }()
 	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
 	reader, _, err := codec.WrapStreamReaderIfNeeded(resp)

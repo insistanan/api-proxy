@@ -2,9 +2,8 @@ package clients
 
 import (
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
 )
 
@@ -18,25 +17,25 @@ func NewSkillTranslationAPI(service *clients.SkillsAPI, translate clients.SkillT
 	return &SkillTranslationAPI{service: service, translate: translate, redactError: redactError}
 }
 
-func (api *SkillTranslationAPI) Status(c *gin.Context) {
-	c.JSON(200, gin.H{"task": api.service.SkillTranslationStatus()})
+func (api *SkillTranslationAPI) Status(c *common.Context) {
+	c.JSON(200, map[string]any{"task": api.service.SkillTranslationStatus()})
 }
 
-func (api *SkillTranslationAPI) Cancel(c *gin.Context) {
+func (api *SkillTranslationAPI) Cancel(c *common.Context) {
 	task, err := api.service.CancelSkillTranslation(c.Param("taskId"))
-	common.WriteJSON(c, 202, gin.H{"task": task}, err, respondSkillTranslationError)
+	common.WriteJSON(c, 202, map[string]any{"task": task}, err, respondSkillTranslationError)
 }
 
-func (api *SkillTranslationAPI) Start(c *gin.Context) {
+func (api *SkillTranslationAPI) Start(c *common.Context) {
 	var req clients.SkillTranslationRequest
-	if !common.BindJSON(c, &req, "翻译请求无效") {
+	if !common.BindJSONOrError(c, &req, "翻译请求无效") {
 		return
 	}
 	task, err := api.service.StartSkillTranslation(req, api.translate, api.redactError)
-	common.WriteJSON(c, 202, gin.H{"task": task}, err, respondSkillTranslationError)
+	common.WriteJSON(c, 202, map[string]any{"task": task}, err, respondSkillTranslationError)
 }
 
-func respondSkillTranslationError(c *gin.Context, err error) {
+func respondSkillTranslationError(c *common.Context, err error) {
 	status := 500
 	var inputErr *clients.ClientInputError
 	switch {
@@ -48,5 +47,5 @@ func respondSkillTranslationError(c *gin.Context, err error) {
 		errors.Is(err, clients.ErrSkillTranslationEmpty), errors.Is(err, clients.ErrSelectedSkillsComplete):
 		status = 409
 	}
-	c.JSON(status, gin.H{"error": err.Error()})
+	c.JSON(status, map[string]any{"error": err.Error()})
 }

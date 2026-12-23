@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"unsafe"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -37,24 +35,6 @@ func flushStreamWriter(w io.Writer, flusher http.Flusher) error {
 		flusher.Flush()
 		return nil
 	}
-	// Gin 的 Flush 不返回错误，使用其底层 writer 获取传输错误。
-	if ginWriter, ok := responseWriter.(gin.ResponseWriter); ok {
-		if unwrapper, ok := ginWriter.(interface{ Unwrap() http.ResponseWriter }); ok {
-			responseWriter = unwrapper.Unwrap()
-		}
-	}
-	if fe, ok := responseWriter.(interface{ FlushError() error }); ok {
-		if err := fe.FlushError(); err != nil {
-			return &types.DownstreamWriteError{Err: err}
-		}
-		return nil
-	}
-	if _, hasUnwrap := responseWriter.(interface{ Unwrap() http.ResponseWriter }); !hasUnwrap {
-		if f, ok := responseWriter.(http.Flusher); ok {
-			f.Flush()
-			return nil
-		}
-	}
 	if err := http.NewResponseController(responseWriter).Flush(); err != nil {
 		return &types.DownstreamWriteError{Err: err}
 	}
@@ -79,19 +59,19 @@ func WriteStreamString(w io.Writer, flusher http.Flusher, body string) error {
 }
 
 // WriteJSONResponse 保留普通响应交付失败，供编排层记录下游故障。
-func WriteJSONResponse(c *gin.Context, status int, body []byte) error {
+func WriteJSONResponse(c *Context, status int, body []byte) error {
 	MarkRequestLogFirstToken(c)
 	c.Header("Content-Type", "application/json; charset=utf-8")
 	c.Status(status)
 	return WriteStream(c.Writer, nil, body)
 }
 
-func WriteUpstreamJSON(c *gin.Context, resp *http.Response, status int, body []byte) error {
+func WriteUpstreamJSON(c *Context, resp *http.Response, status int, body []byte) error {
 	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
 	return WriteJSONResponse(c, status, body)
 }
 
-func SetSSEHeaders(c *gin.Context) {
+func SetSSEHeaders(c *Context) {
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
@@ -99,7 +79,7 @@ func SetSSEHeaders(c *gin.Context) {
 }
 
 // OpenUpstreamStream manages the original body and any decoded reader as one lifecycle.
-func OpenUpstreamStream(c *gin.Context, resp *http.Response, protocol string) (func(), error) {
+func OpenUpstreamStream(c *Context, resp *http.Response, protocol string) (func(), error) {
 	body := resp.Body
 	stopVeto := pipeline.BindAttachedStreamVeto(ProxyContext(c), body)
 	stopBody := codec.BindStreamBody(c.Request.Context(), body)
@@ -119,7 +99,7 @@ func OpenUpstreamStream(c *gin.Context, resp *http.Response, protocol string) (f
 }
 
 // DecodeUpstreamStream 兼容无视 Accept-Encoding: identity 的上游。调用方负责关闭返回的解压 reader。
-func DecodeUpstreamStream(c *gin.Context, resp *http.Response, protocol string) (io.ReadCloser, error) {
+func DecodeUpstreamStream(c *Context, resp *http.Response, protocol string) (io.ReadCloser, error) {
 	encoding := codec.GetContentEncoding(resp.Header)
 	if encoding == "" {
 		return nil, nil
@@ -147,14 +127,14 @@ func CloseUpstreamStream(body io.Closer, protocol string) {
 }
 
 // VerifyUpstreamSSE 优先报告内容否决，再检查读取错误与协议终态。
-func VerifyUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
+func VerifyUpstreamSSE(c *Context, completed bool, readErr error) error {
 	if err := pipeline.AttachedStreamVetoError(ProxyContext(c)); err != nil {
 		return err
 	}
 	return codec.CheckStreamCompletion(c.Request.Context(), completed, readErr)
 }
 
-func DeliverRestoredSSE(c *gin.Context, wire, suffix string, markFirstToken bool) error {
+func DeliverRestoredSSE(c *Context, wire, suffix string, markFirstToken bool) error {
 	event, err := pipeline.RestoreAttachedSSEEvent(ProxyContext(c), wire)
 	if err != nil {
 		return err
@@ -162,7 +142,7 @@ func DeliverRestoredSSE(c *gin.Context, wire, suffix string, markFirstToken bool
 	return WriteRestoredSSE(c, event, suffix, markFirstToken)
 }
 
-func WriteRestoredSSE(c *gin.Context, event, suffix string, markFirstToken bool) error {
+func WriteRestoredSSE(c *Context, event, suffix string, markFirstToken bool) error {
 	if event == "" {
 		return nil
 	}
@@ -178,14 +158,14 @@ func WriteRestoredSSE(c *gin.Context, event, suffix string, markFirstToken bool)
 	return WriteStreamString(c.Writer, c.Writer, suffix)
 }
 
-func FinishUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
+func FinishUpstreamSSE(c *Context, completed bool, readErr error) error {
 	if err := VerifyUpstreamSSE(c, completed, readErr); err != nil {
 		return err
 	}
 	return FlushStreamRestoration(c)
 }
 
-func FlushStreamRestoration(c *gin.Context) error {
+func FlushStreamRestoration(c *Context) error {
 	safety := ProxyContext(c)
 	events, err := pipeline.DrainAttachedStreamRestoration(safety)
 	if err != nil {
@@ -201,7 +181,7 @@ func FlushStreamRestoration(c *gin.Context) error {
 
 // ReportStreamFailure 只为已经开始交付的流发送一次失败事件。
 // 安全错误由编排层按绑定的协议处理；未提交的响应仍可由上层决定重试。
-func ReportStreamFailure(c *gin.Context, protocol string, err error) error {
+func ReportStreamFailure(c *Context, protocol string, err error) error {
 	if err == nil || !c.Writer.Written() || c.Request.Context().Err() != nil ||
 		types.IsDownstreamWriteError(err) || pipeline.ContentSafetyErrorFrom(err) != nil ||
 		pipeline.ContentSafetyHookErrorFrom(err) != nil {

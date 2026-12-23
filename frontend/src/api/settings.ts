@@ -1,5 +1,6 @@
 // 网关设置 API：复用统一 HTTP 基础层，保留端点与返回契约。
-import { apiRequest, apiReadResponse, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
+import { ApiError, apiRequest, apiReadResponse, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
+import { API_TABS, CONVERSATION_PROTOCOLS, CLIENT_IDENTITY_OPTIONS } from '@/types'
 import type {
   AgentPromptApplyAllResult,
   ApiTab,
@@ -15,6 +16,24 @@ import type {
   FingerprintScheduleStatus
 } from '@/types'
 
+// 连接中断或成功响应缺失时，不能假定写入失败后重发。
+export function requiresSettingsReload(error: unknown) {
+  if (error instanceof TypeError || error instanceof DOMException) return true
+  return (
+    error instanceof ApiError &&
+    (error.committed || (error.code === 'INVALID_RESPONSE' && error.status >= 200 && error.status < 300))
+  )
+}
+
+type ProtocolFlags = Record<ApiTab, boolean>
+
+function readProtocolFlags(flags: ProtocolFlags) {
+  if (API_TABS.some(protocol => typeof flags?.[protocol] !== 'boolean')) {
+    throw new ApiError('服务端未返回完整的协议开关状态', 200, undefined, 'INVALID_RESPONSE')
+  }
+  return flags
+}
+
 function readModelSuggestions(entries: ModelSuggestion[]): ModelSuggestion[] {
   if (
     !Array.isArray(entries) ||
@@ -23,10 +42,10 @@ function readModelSuggestions(entries: ModelSuggestion[]): ModelSuggestion[] {
         !entry ||
         typeof entry.name !== 'string' ||
         !Array.isArray(entry.protocols) ||
-        entry.protocols.some(protocol => typeof protocol !== 'string')
+        entry.protocols.some(protocol => !API_TABS.includes(protocol))
     )
   ) {
-    throw new Error('服务端未返回有效的模型建议列表')
+    throw new ApiError('服务端未返回有效的模型建议列表', 200, undefined, 'INVALID_RESPONSE')
   }
   return entries
 }
@@ -62,9 +81,13 @@ export const settingsApi = {
 
   updateSettings: apiJSONEndpoint<SettingsPatchPayload, AppSettings>('/settings', 'PUT'),
 
-  getSchedules: apiEndpoint<ScheduleConfig>('/settings/schedules'),
+  getSchedules: (signal?: AbortSignal) => apiRequest<ScheduleConfig>('/settings/schedules', { signal }),
   updateSchedules: apiJSONEndpoint<ScheduleConfig, ScheduleConfig>('/settings/schedules', 'PUT'),
-  getFingerprintScheduleStatus: apiEndpoint<FingerprintScheduleStatus>('/settings/schedules/fingerprint-status'),
+  async getFingerprintScheduleStatus(signal?: AbortSignal) {
+    const status = await apiRequest<FingerprintScheduleStatus>('/settings/schedules/fingerprint-status', { signal })
+    if (typeof status?.running !== 'boolean') throw new Error('未收到指纹检测状态')
+    return status
+  },
 
   /** 把一份提示词内容写入全部智能体的全局提示词文件，逐项返回结果 */
   applyPromptToAllAgents: apiJSONEndpoint<{ content: string }, AgentPromptApplyAllResult>(
@@ -81,33 +104,67 @@ export const settingsApi = {
     return readModelSuggestions(saved)
   },
 
-  // 获取 Fuzzy 模式状态
-  getFuzzyMode: apiEndpoint<{ fuzzyModeEnabled: boolean; fuzzyModeByProtocol: Record<ApiTab, boolean> }>(
-    '/settings/fuzzy-mode'
-  ),
-
-  // 设置 Fuzzy 模式状态
-  async setFuzzyMode(protocol: ApiTab, enabled: boolean): Promise<void> {
-    await apiJSON('/settings/fuzzy-mode', 'PUT', { protocol, enabled })
+  async getFuzzyMode(signal: AbortSignal) {
+    const result = await apiRequest<{ fuzzyModeByProtocol: ProtocolFlags }>('/settings/fuzzy-mode', { signal })
+    return readProtocolFlags(result?.fuzzyModeByProtocol)
   },
 
-  // 获取各入口协议的熔断机制开关状态
-  getCircuitBreaker: apiEndpoint<{ circuitBreakerEnabled: boolean; circuitBreakerByProtocol: Record<ApiTab, boolean> }>(
-    '/settings/circuit-breaker'
-  ),
-
-  // 设置指定入口协议的熔断机制开关
-  async setCircuitBreaker(protocol: ApiTab, enabled: boolean): Promise<void> {
-    await apiJSON('/settings/circuit-breaker', 'PUT', { protocol, enabled })
+  async setFuzzyMode(protocol: ApiTab, enabled: boolean) {
+    const saved = await apiJSON<{ success: boolean; protocol: ApiTab; fuzzyModeEnabled: boolean }>(
+      '/settings/fuzzy-mode',
+      'PUT',
+      { protocol, enabled }
+    )
+    if (saved?.success !== true || saved.protocol !== protocol || saved.fuzzyModeEnabled !== enabled) {
+      throw new ApiError('未能确认故障转移状态', 200, undefined, 'INVALID_RESPONSE')
+    }
   },
 
-  // 获取各入口协议的客户端伪装状态
-  getClientDisguise: apiEndpoint<ClientDisguiseStatus>('/settings/client-disguise'),
+  async getCircuitBreaker(signal: AbortSignal) {
+    const result = await apiRequest<{ circuitBreakerByProtocol: ProtocolFlags }>('/settings/circuit-breaker', {
+      signal
+    })
+    return readProtocolFlags(result?.circuitBreakerByProtocol)
+  },
+
+  async setCircuitBreaker(protocol: ApiTab, enabled: boolean) {
+    const saved = await apiJSON<{ success: boolean; protocol: ApiTab; circuitBreakerEnabled: boolean }>(
+      '/settings/circuit-breaker',
+      'PUT',
+      { protocol, enabled }
+    )
+    if (saved?.success !== true || saved.protocol !== protocol || saved.circuitBreakerEnabled !== enabled) {
+      throw new ApiError('未能确认熔断状态', 200, undefined, 'INVALID_RESPONSE')
+    }
+  },
+
+  async getClientDisguise(signal: AbortSignal) {
+    const status = await apiRequest<ClientDisguiseStatus>('/settings/client-disguise', { signal })
+    const identities = status?.identitiesByProtocol
+    if (
+      typeof status?.sync?.syncing !== 'boolean' ||
+      typeof status.antigravityPrompt?.source !== 'string' ||
+      identities?.gemini !== 'antigravity' ||
+      CONVERSATION_PROTOCOLS.some(
+        protocol => !CLIENT_IDENTITY_OPTIONS.some(item => item.value === identities[protocol])
+      )
+    ) {
+      throw new ApiError('服务端未返回完整的客户端身份状态', 200, undefined, 'INVALID_RESPONSE')
+    }
+    return status
+  },
 
   refreshClientDisguise: apiEndpoint<{ queued: boolean }>('/settings/client-disguise/sync', 'POST'),
 
   // 设置指定入口协议的客户端伪装身份
   async setClientDisguise(protocol: ClientDisguiseProtocol, identity: ClientDisguiseIdentity): Promise<void> {
-    await apiJSON('/settings/client-disguise', 'PUT', { protocol, identity })
+    const saved = await apiJSON<{ protocol: ClientDisguiseProtocol; identity: ClientDisguiseIdentity }>(
+      '/settings/client-disguise',
+      'PUT',
+      { protocol, identity }
+    )
+    if (saved?.protocol !== protocol || saved.identity !== identity) {
+      throw new ApiError('未能确认生效的客户端身份，请重新读取。', 200, undefined, 'INVALID_RESPONSE')
+    }
   }
 }

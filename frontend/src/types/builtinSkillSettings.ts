@@ -32,7 +32,7 @@ export interface LocalConnection {
   hasKey: boolean
   models: string[]
   defaultImageModel: string
-  researchDir?: string
+  researchDir: string
 }
 
 export interface AvailableSource {

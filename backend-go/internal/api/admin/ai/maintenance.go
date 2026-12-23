@@ -2,11 +2,13 @@ package ai
 
 import (
 	"context"
-	"github.com/gin-gonic/gin"
+	"log"
+	"net/http"
+	"time"
+
+	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/management/aisearch"
 	"insistanan/api-proxy/internal/safety/sensitive"
-	"log"
-	"time"
 )
 
 // 每次只提交这轮新写入的文档。取消或失败后未完成的记录由用户手动补齐。
@@ -72,16 +74,23 @@ func (s *Service) Changed(scope string) {
 		}
 	})
 }
-func (s *Service) AfterWrite(scope string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Next()
-		if s == nil || c.Request.Method == "GET" || c.Writer.Status() >= 400 {
-			return
+
+func (s *Service) AfterWrite(scope string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if s == nil {
+			return next
 		}
-		switch c.FullPath() {
-		case "/api/skills/content", "/api/skills/backup/latest", "/api/skills/remote/inspect", "/api/skills/updates/check", "/api/extensions/export", "/api/memos/:id/attachments/:attachment/open":
-			return
-		}
-		s.Changed(scope)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			response := middleware.Track(w)
+			next.ServeHTTP(response, r)
+			if r.Method == http.MethodGet || response.Status() >= 400 {
+				return
+			}
+			switch middleware.RoutePattern(r) {
+			case "/api/skills/content", "/api/skills/backup/latest", "/api/skills/remote/inspect", "/api/skills/updates/check", "/api/extensions/export", "/api/memos/{id}/attachments/{attachment}/open":
+				return
+			}
+			s.Changed(scope)
+		})
 	}
 }

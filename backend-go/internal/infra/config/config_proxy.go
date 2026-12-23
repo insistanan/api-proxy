@@ -73,9 +73,6 @@ func validateUpstreamProxyConfig(upstream *UpstreamConfig) error {
 	if upstream == nil {
 		return proxyConfigErrorf("渠道配置不能为空")
 	}
-	if err := ValidateReasoningOptions(upstream); err != nil {
-		return err
-	}
 	switch normalizeProxyMode(upstream.ProxyMode) {
 	case ProxyModeInherit, ProxyModeDirect:
 		return nil

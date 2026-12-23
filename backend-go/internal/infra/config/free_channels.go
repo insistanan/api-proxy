@@ -29,14 +29,21 @@ type KiloFreeConfig struct {
 
 func (k *KiloFreeConfig) UnmarshalJSON(data []byte) error {
 	type plain KiloFreeConfig
-	decoded := plain{MaxBranchConcurrency: DefaultBranchConcurrency}
-	if err := decodeStrictConfigJSON(data, &decoded); err != nil {
+	input := struct {
+		plain
+		Limit *int `json:"maxBranchConcurrency"`
+	}{Limit: new(DefaultBranchConcurrency)}
+	if err := decodeStrictConfigJSON(data, &input); err != nil {
 		return err
 	}
-	if err := validateExplicitBranchConcurrency(data); err != nil {
+	if input.Limit == nil {
+		return fmt.Errorf("maxBranchConcurrency 不能为 null")
+	}
+	if err := validateBranchConcurrency(*input.Limit); err != nil {
 		return err
 	}
-	*k = KiloFreeConfig(decoded)
+	*k = KiloFreeConfig(input.plain)
+	k.MaxBranchConcurrency = *input.Limit
 	return nil
 }
 
@@ -57,7 +64,7 @@ func (u UpstreamConfig) MarshalJSON() ([]byte, error) {
 	// 删除占位只保留定位渠道所需的身份字段。
 	// 条目本身不能删（索引被路由、日志与运行时缓存引用），但 baseUrl、apiKeys、
 	// modelMapping 等运行配置对已删除渠道没有意义，还会把密钥长期留在配置里。
-	if GetChannelStatus(&u) == ChannelStatusDeleted {
+	if u.Status == ChannelStatusDeleted {
 		return json.Marshal(struct {
 			ID       string `json:"id"`
 			Name     string `json:"name"`
@@ -66,11 +73,7 @@ func (u UpstreamConfig) MarshalJSON() ([]byte, error) {
 		}{u.ID, u.Name, u.Priority, ChannelStatusDeleted})
 	}
 	type plain UpstreamConfig
-	u.MaxBranchConcurrency = u.BranchConcurrencyLimit()
-	return json.Marshal(struct {
-		plain
-		Retired json.RawMessage `json:"compaction,omitempty"`
-	}{plain(u), json.RawMessage(u.retiredOptions)})
+	return json.Marshal(plain(u))
 }
 
 func (cm *ConfigManager) EnsureFreeChannels() error {
@@ -80,7 +83,9 @@ func (cm *ConfigManager) EnsureFreeChannels() error {
 		return nil
 	}
 	candidate := cloneConfig(cm.config)
-	candidate.FreeChannels = &FreeChannelsConfig{Kilo: KiloFreeConfig{Enabled: true, Models: []string{"kilo-auto/free"}}}
+	candidate.FreeChannels = &FreeChannelsConfig{Kilo: KiloFreeConfig{
+		Enabled: true, Models: []string{KiloAutoModelID}, MaxBranchConcurrency: DefaultBranchConcurrency,
+	}}
 	return cm.saveConfigLocked(candidate)
 }
 
@@ -166,70 +171,64 @@ func (cm *ConfigManager) updateKilo(update func(*KiloFreeConfig) error) error {
 	})
 }
 
-func materializeFreeChannels(candidate *Config) error {
-	for _, kind := range []string{"messages", "responses", "chat", "gemini", "images", "embeddings", "decisions"} {
-		cs, err := candidate.channelSetFor(kind)
-		if err != nil {
-			return err
+// materializeFreeChannels 只把新增的分组和引用计为落盘变更，展开的运行字段不写回。
+func materializeFreeChannels(candidate *Config) (bool, error) {
+	for _, cs := range candidate.channelSets() {
+		if candidate.FreeChannels != nil && SupportsFreeChannels(cs.kind) {
+			continue
 		}
 		for _, up := range *cs.upstreams {
-			if up.BuiltinProvider != "" && (candidate.FreeChannels == nil || !SupportsFreeChannels(kind)) {
-				return fmt.Errorf("%s 免费渠道缺少共享配置或协议不支持", kind)
+			if up.BuiltinProvider != "" {
+				return false, proxyConfigErrorf("%s 免费渠道缺少共享配置或协议不支持", cs.kind)
 			}
 		}
 	}
 	if candidate.FreeChannels == nil {
-		return nil
-	}
-	if candidate.FreeChannels.Kilo.MaxBranchConcurrency == 0 {
-		candidate.FreeChannels.Kilo.MaxBranchConcurrency = DefaultBranchConcurrency
+		return false, nil
 	}
 	kilo := candidate.FreeChannels.Kilo
 	if err := validateBranchConcurrency(kilo.MaxBranchConcurrency); err != nil {
-		return fmt.Errorf("免费渠道: %w", err)
+		return false, fmt.Errorf("免费渠道: %w", err)
 	}
 	if len(kilo.Models) == 0 {
-		return fmt.Errorf("Kilo 免费模型清单不能为空")
+		return false, proxyConfigErrorf("Kilo 免费模型清单不能为空")
 	}
-	seen := make(map[string]bool)
-	mapping := make(map[string][]string, len(kilo.Models))
+	mapping := make(map[string][]string, len(kilo.Models)+1)
 	for _, model := range kilo.Models {
-		if strings.TrimSpace(model) != model || model == "" || strings.ContainsAny(model, "\r\n\t") || seen[model] {
-			return fmt.Errorf("Kilo 模型 ID 为空、重复或格式无效")
+		key := "free/" + model
+		if strings.TrimSpace(model) != model || model == "" || strings.ContainsAny(model, "\r\n\t") || mapping[key] != nil {
+			return false, proxyConfigErrorf("Kilo 模型 ID 为空、重复或格式无效")
 		}
-		seen[model] = true
-		mapping["free/"+model] = []string{model}
+		mapping[key] = []string{model}
 	}
-	// free 是统一入口，模型候选与显式调用映射来自同一份配置快照。
 	mapping[FreeModelID] = slices.Clone(kilo.Models)
-	for _, kind := range conversationChannelKinds {
-		cs, err := candidate.channelSetFor(kind)
-		if err != nil {
-			return err
+	changed := false
+	for _, cs := range candidate.channelSets() {
+		if !SupportsFreeChannels(cs.kind) {
+			continue
 		}
-		if !poolExists(*cs.pools, FreeChannelPoolID) {
-			*cs.pools = append(*cs.pools, ChannelPool{ID: FreeChannelPoolID, Name: "免费分组", ModelMatcher: "free/", Priority: len(*cs.pools) + 1})
-		}
-		for _, pool := range *cs.pools {
-			if pool.ID == FreeChannelPoolID && (pool.Name != "免费分组" || pool.ModelMatcher != "free/") {
-				return fmt.Errorf("免费分组的名称和规则不能修改")
+		kind := cs.kind
+		pools := *cs.pools
+		freeIndex := slices.IndexFunc(pools, func(p ChannelPool) bool { return p.ID == FreeChannelPoolID })
+		if freeIndex < 0 {
+			pool := ChannelPool{ID: FreeChannelPoolID, Name: "免费分组", ModelMatcher: "free/", Priority: len(pools) + 1}
+			if err := normalizePoolEdit(&cs, append(pools, pool)); err != nil {
+				return false, fmt.Errorf("%s 免费分组初始化失败: %w", kind, err)
 			}
+			changed = true
+		} else if pools[freeIndex].Name != "免费分组" || pools[freeIndex].ModelMatcher != "free/" {
+			return false, proxyConfigErrorf("免费分组的名称和规则不能修改")
 		}
-		normalized, err := normalizeChannelPools(*cs.pools)
-		if err != nil {
-			return fmt.Errorf("%s 免费分组初始化失败: %w", kind, err)
-		}
-		*cs.pools = normalized
 		index := -1
 		id := "builtin-kilo-" + kind
 		for i, up := range *cs.upstreams {
 			if up.BuiltinProvider != "" {
 				if up.BuiltinProvider != "kilo" || up.ID != id || index >= 0 {
-					return fmt.Errorf("%s 免费渠道引用无效或重复", kind)
+					return false, proxyConfigErrorf("%s 免费渠道引用无效或重复", kind)
 				}
 				index = i
 			} else if up.ID == id || up.PoolID == FreeChannelPoolID {
-				return fmt.Errorf("普通渠道不能占用内置免费渠道或免费分组")
+				return false, proxyConfigErrorf("普通渠道不能占用内置免费渠道或免费分组")
 			}
 		}
 		status := ChannelStatusDisabled
@@ -251,15 +250,16 @@ func materializeFreeChannels(candidate *Config) error {
 		}
 		if index < 0 {
 			*cs.upstreams = append(*cs.upstreams, upstream)
+			changed = true
 		} else {
 			(*cs.upstreams)[index] = upstream
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 func rejectBuiltinChannel(upstreams []UpstreamConfig, index int, expectedID ...string) error {
-	if index < 0 || index >= len(upstreams) || GetChannelStatus(&upstreams[index]) == ChannelStatusDeleted {
+	if index < 0 || index >= len(upstreams) || upstreams[index].Status == ChannelStatusDeleted {
 		return ErrChannelNotFound
 	}
 	if len(expectedID) > 0 && (expectedID[0] == "" || upstreams[index].ID != expectedID[0]) {

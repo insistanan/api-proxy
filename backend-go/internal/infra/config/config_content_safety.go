@@ -54,6 +54,11 @@ func ContentSafetyFingerprint(cfg ContentSafetyConfig) (string, error) {
 
 // ValidateContentSafetyConfig 校验内容安全规则选择，拒绝未知、空白或重复配置。
 func ValidateContentSafetyConfig(settings ContentSafetyConfig) error {
+	switch protocol := settings.DangerousCmd.AIGate.Protocol; protocol {
+	case "", "chat", "decisions":
+	default:
+		return proxyConfigErrorf("危险命令审批协议无效: %q", protocol)
+	}
 	if !settings.Enabled {
 		// 关闭时只保存规则草稿；再次启用前完整校验。
 		return nil
@@ -124,11 +129,6 @@ func validateSensitiveDataMode(mode string) error {
 // validateDangerousCmdAIGate 校验危险命令 AI 闸门设置。
 // 闸门依赖危险命令检测本体：本体关闭时闸门一并拒绝，避免"闸门开了却永远不触发"的假配置。
 func validateDangerousCmdAIGate(cmd DangerousCmdConfig) error {
-	switch cmd.AIGate.Protocol {
-	case "", "chat", "decisions", "systemone":
-	default:
-		return proxyConfigErrorf("危险命令审批协议无效: %q", cmd.AIGate.Protocol)
-	}
 	if len(cmd.AIGate.Model) > 256 || strings.ContainsAny(cmd.AIGate.Model, "\r\n\x00") {
 		return proxyConfigErrorf("危险命令审批模型不能超过 256 字节或包含换行、空字符")
 	}

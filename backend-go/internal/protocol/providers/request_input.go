@@ -11,7 +11,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// RequestInput 供 HTTP 入口、命令审核和图片理解共享请求构建，不依赖 Gin。
+// RequestInput 供 HTTP 入口、命令审核和图片理解共享请求构建，不依赖 HTTP 框架。
 type RequestInput struct {
 	// Ctx 取消与截止时间（对应入站请求的 context）。
 	Ctx           context.Context
@@ -36,7 +36,7 @@ type RequestInput struct {
 }
 
 // RequestOutcome 返回构造后的上游请求及协议转换元数据。
-// 调用方从返回值读取结果，无需从 Gin context 获取转换状态。
+// 调用方从返回值读取结果，无需从 HTTP 请求状态 获取转换状态。
 type RequestOutcome struct {
 	// Request 构造后的上游 http.Request（Header / Body / URL 已就绪）。
 	Request *http.Request

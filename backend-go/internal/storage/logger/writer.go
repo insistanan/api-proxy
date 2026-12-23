@@ -1,97 +1,31 @@
 package logger
 
 import (
-	"bytes"
-	"fmt"
 	"strings"
-	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const maxAppLineBytes = 64 << 10
 
-type lineWriter struct {
-	store     *Store
-	mu        sync.Mutex
-	buf       []byte
-	continued bool
-}
-
-func newLineWriter(store *Store) *lineWriter {
-	return &lineWriter{store: store}
-}
-
-func (w *lineWriter) Write(p []byte) (int, error) {
-	if w == nil || w.store == nil {
-		return 0, fmt.Errorf("日志写入器不可用")
+// RecordRuntimeLog 保留事件时间与标签，仅在超长消息分段时复制，避免队列持有整段原文。
+func (s *Store) RecordRuntimeLog(at time.Time, tag, message string) error {
+	entry := AppLog{UnixMilli: at.UnixMilli(), Timestamp: at.UTC().Format(time.RFC3339Nano), Tag: tag}
+	if len(message) <= maxAppLineBytes {
+		entry.Message = message
+		return s.record(queuedWrite{kind: writeApp, app: entry})
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	written := 0
-	for len(p) > 0 {
-		take := min(len(p), maxAppLineBytes-len(w.buf))
-		index := bytes.IndexByte(p[:take], '\n')
-		if index >= 0 {
-			take = index
+	entry.Tag = strings.Clone(tag)
+	for len(message) > 0 {
+		end := min(len(message), maxAppLineBytes)
+		for end < len(message) && end > maxAppLineBytes-utf8.UTFMax && !utf8.RuneStart(message[end]) {
+			end--
 		}
-		w.buf = append(w.buf, p[:take]...)
-		p = p[take:]
-		written += take
-		complete := index >= 0 && take == index
-		if complete {
-			p = p[1:]
-			written++
-			if w.continued && len(w.buf) == 0 {
-				w.continued = false
-				continue
-			}
+		entry.Message = strings.Clone(message[:end])
+		if err := s.record(queuedWrite{kind: writeApp, app: entry}); err != nil {
+			return err
 		}
-		if complete || len(w.buf) == maxAppLineBytes {
-			// 超长单行分段落库，保留全部文本，同时避免无换行输入无限占用内存。
-			var entry AppLog
-			if w.continued || !complete {
-				entry = AppLog{Tag: "Logger-LongLine", Message: string(w.buf)}
-			} else {
-				entry = parseStdLogLine(string(w.buf))
-			}
-			w.continued = !complete
-			w.buf = nil
-			if err := w.store.RecordAppLog(entry); err != nil {
-				return written, err
-			}
-		}
+		message = message[end:]
 	}
-	return written, nil
-}
-
-func parseStdLogLine(line string) AppLog {
-	line = strings.TrimRight(line, "\r")
-	entry := AppLog{Message: line}
-	const prefixLayout = "2006/01/02 15:04:05.000000"
-	if len(line) >= len(prefixLayout) {
-		if parsed, err := time.ParseInLocation(prefixLayout, line[:len(prefixLayout)], time.Local); err == nil {
-			entry.UnixMilli = parsed.UnixMilli()
-			entry.Timestamp = parsed.UTC().Format(time.RFC3339Nano)
-			entry.Message = strings.TrimSpace(line[len(prefixLayout):])
-		}
-	}
-	if entry.UnixMilli == 0 {
-		now := time.Now()
-		entry.UnixMilli = now.UnixMilli()
-		entry.Timestamp = now.UTC().Format(time.RFC3339Nano)
-	}
-	entry.Tag, entry.Message = splitLogTag(entry.Message)
-	return entry
-}
-
-func splitLogTag(message string) (string, string) {
-	message = strings.TrimSpace(message)
-	if !strings.HasPrefix(message, "[") {
-		return "", message
-	}
-	end := strings.IndexByte(message, ']')
-	if end <= 1 {
-		return "", message
-	}
-	return message[1:end], strings.TrimSpace(message[end+1:])
+	return nil
 }

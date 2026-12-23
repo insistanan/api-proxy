@@ -162,7 +162,7 @@ func ResolveRequestedUpstream(
 	if len(expectedID) > 0 && expectedID[0] != "" && upstream.ID != expectedID[0] {
 		return nil, -1, fmt.Errorf("渠道配置已变化，指定索引不再对应原渠道，请重新测试")
 	}
-	if config.GetChannelStatus(upstream) == config.ChannelStatusDeleted {
+	if upstream.Status == config.ChannelStatusDeleted {
 		return nil, -1, fmt.Errorf("%s 渠道 [%d] 已删除", kind, channelIndex)
 	}
 	if kind != scheduler.ChannelKindImages && kind != scheduler.ChannelKindEmbeddings && kind != scheduler.ChannelKindDecisions && upstream.ExcludeFromConversation {

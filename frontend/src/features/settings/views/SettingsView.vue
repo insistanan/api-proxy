@@ -1,10 +1,12 @@
 <template>
   <div class="settings-page">
-    <DraftGuard :dirty="!loading && Object.values(dirtySections).some(Boolean)" :busy="saving" />
+    <DraftGuard :dirty="dirtyNames.length > 0" :busy="saving || configTransferEditor.importing.value" />
     <ConfirmDialog v-bind="confirmDialog" />
     <UiAlert v-if="reloadRequired" type="warning" class="mb-4">
-      {{ reloadScope }}已有变更写入，请重新读取核对。{{ loadError }}
-      <UiButton :disabled="saving || loading" @click="requestReload">重新加载</UiButton>
+      请重新读取{{ reloadScope }}，核对当前生效的配置。{{ loadError }}
+      <UiButton :disabled="saving || loading || configTransferEditor.importing.value" @click="requestReload"
+        >重新加载</UiButton
+      >
     </UiAlert>
     <PageHeader title="设置">
       <span v-if="!loading && dirtyNames.length" class="text-sm text-warning" role="status"
@@ -17,8 +19,8 @@
 
     <div
       class="settings-layout"
-      :inert="saving || configTransferEditor.importing.value || reloadRequired"
-      :aria-busy="saving || configTransferEditor.importing.value || undefined"
+      :inert="loading || saving || configTransferEditor.importing.value || reloadRequired"
+      :aria-busy="loading || saving || configTransferEditor.importing.value || undefined"
     >
       <nav class="settings-nav" aria-label="设置分类">
         <label class="settings-mobile-nav">
@@ -252,16 +254,16 @@ const builtinSkillEditors: Array<
 for (const skill of builtinSkills) {
   builtinSkillEditors.push({
     ...skill,
-    editor: useBuiltinSkillSettings(skill.id, saving, reloadRequired, saved => {
+    editor: useBuiltinSkillSettings(skill.id, saving, reloadRequired, (saved, unchangedConnectionRevision) => {
       for (const other of builtinSkillEditors) {
-        if (other.id !== skill.id) other.editor.syncSharedConnection(saved)
+        if (other.id !== skill.id) other.editor.syncSharedConnection(saved, unchangedConnectionRevision)
       }
     })
   })
 }
 const disguiseEditor = useDisguiseSettings(saving, reloadRequired, activeSection)
 const promptsEditor = usePromptSettings(saving, reloadRequired)
-const modelSuggestionsEditor = useModelSuggestions(saving)
+const modelSuggestionsEditor = useModelSuggestions(saving, reloadRequired)
 const scheduleEditor = useScheduleSettings(saving, reloadRequired)
 const extensionsEditor = useExtensionsSettings(saving, reloadRequired)
 const contentSafetyEditor = useContentSafetySettings(saving, reloadRequired, () => loading.value)
@@ -310,24 +312,40 @@ const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
 const dirtyNames = computed(() =>
   settingsSections.filter(({ key }) => dirtySections.value[key]).map(({ label }) => label)
 )
+const importDrafts = computed(() =>
+  settingsSections
+    .filter(({ key }) => key !== 'model-suggestions' && dirtySections.value[key])
+    .map(({ label }) => label)
+)
+const independentSections: SettingsSection[] = ['model-suggestions', 'search', 'builtin-skills', 'schedules']
 const reloadSection = ref<SettingsSection>()
 const reloadScope = computed(() => settingsSections.find(item => item.key === reloadSection.value)?.label)
+const configTransferEditor = useConfigTransfer(saving, reloadRequired, importDrafts, askConfirm, applyImported)
+// 写入结果不明时，按发起操作的分类重读，不能根据响应到达时打开的页面推断。
 watch(
-  reloadRequired,
-  required => {
-    if (required) reloadSection.value = activeSection.value
+  [saving, configTransferEditor.importing],
+  ([submitting, importing]) => {
+    if (importing) reloadSection.value = 'export'
+    else if (submitting) reloadSection.value = activeSection.value
   },
   { flush: 'sync' }
 )
 
-const configTransferEditor = useConfigTransfer(saving, reloadRequired, dirtyNames, askConfirm, applyImported)
-
 function requestReload() {
-  if (!dirtyNames.value.length) return loadSettings()
+  const scope = reloadRequired.value ? reloadSection.value : undefined
+  const drafts =
+    scope === 'export'
+      ? importDrafts.value
+      : settingsSections
+          .filter(({ key }) => {
+            const affected = scope ? key === scope : !independentSections.includes(key)
+            return affected && dirtySections.value[key]
+          })
+          .map(({ label }) => label)
+  if (!drafts.length) return loadSettings()
   askConfirm({
     title: '重新加载设置？',
-    message: `以下分类有未保存的修改，请先核对。重新加载会覆盖这些未保存修改：
-${dirtyNames.value.join('、')}`,
+    message: `重新加载会覆盖以下分类未保存的修改：${drafts.join('、')}`,
     confirmText: '重新加载',
     action: loadSettings
   })
@@ -340,37 +358,64 @@ function applyNetwork(url: string, enabled: boolean) {
   proxyEnabled.value = enabled
 }
 
-async function applyAppSettings(settings: AppSettings) {
+async function applyAppSettings(settings: AppSettings, scope?: SettingsSection) {
+  if (
+    !settings?.gateway ||
+    typeof settings.network?.upstreamProxyUrl !== 'string' ||
+    typeof settings.network.upstreamProxyEnabled !== 'boolean' ||
+    !settings.ai ||
+    !settings.disguise ||
+    !Array.isArray(settings.prompts?.entries) ||
+    typeof settings.prompts.activeVersion !== 'string' ||
+    typeof settings.extensions?.skillsDir !== 'string'
+  ) {
+    throw new Error('未收到完整的网关设置，请重新加载。')
+  }
+  if (!settings.contentSafety || !settings.contentSafetyRevision) {
+    throw new Error('内容安全设置或版本缺失，请重新加载设置')
+  }
   configReloadError.value = settings.configReload?.error ?? ''
-  if (!settings.gateway) throw new Error('服务端未返回请求与日志设置，请确认后端版本')
-  gatewayEditor.applySaved(settings.gateway)
-  applyNetwork(settings.network?.upstreamProxyUrl?.trim() || '', settings.network?.upstreamProxyEnabled ?? false)
-  globalAIEditor.applySaved(settings.ai)
-  contentSafetyEditor.applySaved(settings.contentSafety, settings.contentSafetyRevision)
-  if (!settings.disguise) throw new Error('服务端未返回伪装设置，请确认后端版本')
-  disguiseEditor.applySaved(settings.disguise)
-  await disguiseEditor.loadDisguiseStatus()
-  promptsEditor.applySaved(settings.prompts?.entries ?? [], settings.prompts?.activeVersion ?? '')
-  extensionsEditor.applySaved(settings.extensions?.skillsDir ?? '')
-  notice.value = null
-  contentSafetyEditor.notice.value = null
+  const all = !scope || scope === 'export'
+  if (scope === 'disguise' || scope === 'export') {
+    if (!(await disguiseEditor.loadDisguiseStatus())) {
+      throw new Error(disguiseEditor.disguiseStatusError.value || '客户端伪装状态未能重新读取。')
+    }
+  }
+  if (all || scope === 'gateway') gatewayEditor.applySaved(settings.gateway)
+  if (all || scope === 'network') {
+    applyNetwork(settings.network.upstreamProxyUrl.trim(), settings.network.upstreamProxyEnabled)
+    notice.value = null
+  }
+  if (all || scope === 'ai') globalAIEditor.applySaved(settings.ai)
+  if (all || scope === 'content-safety') {
+    contentSafetyEditor.applySaved(settings.contentSafety, settings.contentSafetyRevision)
+    contentSafetyEditor.notice.value = null
+  }
+  if (all || scope === 'disguise') {
+    disguiseEditor.applySaved(settings.disguise)
+    disguiseEditor.disguiseNotice.value = null
+  }
+  if (all || scope === 'prompts') promptsEditor.applySaved(settings.prompts.entries, settings.prompts.activeVersion)
+  if (all || scope === 'extensions') extensionsEditor.applySaved(settings.extensions.skillsDir)
 }
 
-async function reloadIndependentEditors(scope?: SettingsSection) {
-  const reloadAll = scope === 'export' || !scope
-  if (reloadAll || scope === 'search') {
-    await searchEditor.load()
-    if (!searchEditor.draft.value) throw new Error('联网搜索设置重新读取失败，请重新加载。')
+async function reloadIndependentEditors(scope: SettingsSection) {
+  const reloadAll = scope === 'export'
+  // 模型建议是独立目录，不在配置导入包内。
+  if (scope === 'model-suggestions' && !(await modelSuggestionsEditor.load(true))) {
+    throw new Error(modelSuggestionsEditor.notice.value?.message ?? '模型建议重新读取失败')
+  }
+  if ((reloadAll || scope === 'search') && !(await searchEditor.load(true))) {
+    throw new Error(`联网搜索设置重新读取失败：${searchEditor.notice.value?.message ?? '请重新加载'}`)
   }
   if (reloadAll || scope === 'builtin-skills') {
     for (const { editor, title } of builtinSkillEditors) {
-      await editor.load()
-      if (!editor.draft.value) throw new Error(`${title}设置重新读取失败，请重新加载。`)
+      if (!(await editor.load(true)))
+        throw new Error(`${title}设置重新读取失败：${editor.notice.value?.message ?? '请重新加载'}`)
     }
   }
-  if (reloadAll || scope === 'schedules') {
-    await scheduleEditor.load()
-    if (scheduleEditor.error.value) throw new Error(scheduleEditor.error.value)
+  if ((reloadAll || scope === 'schedules') && !(await scheduleEditor.load(true))) {
+    throw new Error(scheduleEditor.error.value || '定时设置重新读取失败，请重新加载。')
   }
 }
 
@@ -380,14 +425,14 @@ async function applyImported(result: ConfigImportResult): Promise<{ refreshed: b
   reloadSection.value = 'export'
   loadError.value = ''
   try {
-    const settings: AppSettings = result.settings
-      ? {
-          ...result.settings,
-          configReload: result.configReload,
-          contentSafetyRevision: result.contentSafetyRevision
-        }
-      : await settingsApi.getSettings()
-    await applyAppSettings(settings)
+    await applyAppSettings(
+      {
+        ...result.settings,
+        configReload: result.configReload,
+        contentSafetyRevision: result.contentSafetyRevision
+      },
+      'export'
+    )
     await reloadIndependentEditors('export')
     reloadRequired.value = false
     return { refreshed: true }
@@ -398,15 +443,15 @@ async function applyImported(result: ConfigImportResult): Promise<{ refreshed: b
 }
 
 const loadSettings = async () => {
-  if (saving.value || loading.value) return
+  if (saving.value || loading.value || configTransferEditor.importing.value) return
   loading.value = true
   loadError.value = ''
   try {
-    const settings = await settingsApi.getSettings()
-    await applyAppSettings(settings)
-    if (reloadRequired.value) {
-      await reloadIndependentEditors(reloadSection.value)
+    const scope = reloadRequired.value ? reloadSection.value : undefined
+    if (!scope || !independentSections.includes(scope)) {
+      await applyAppSettings(await settingsApi.getSettings(), scope)
     }
+    if (scope) await reloadIndependentEditors(scope)
     reloadRequired.value = false
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '加载设置失败'

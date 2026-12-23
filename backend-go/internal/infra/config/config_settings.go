@@ -12,21 +12,15 @@ func (cm *ConfigManager) GetSettings() SettingsConfig {
 	return cloneSettingsConfig(snapshot.config.Settings)
 }
 
-func (cm *ConfigManager) GetGlobalAISettings() GlobalAISettings {
-	return NormalizeGlobalAISettings(cm.readSnapshot().config.Settings.AI)
+// GetDisguiseSettings 版本轮询只需伪装设置，不复制提示词和安全规则。
+func (cm *ConfigManager) GetDisguiseSettings() DisguiseSettings {
+	settings := cm.readSnapshot().config.Settings.Disguise
+	settings.IdentityPatterns = slices.Clone(settings.IdentityPatterns)
+	return settings
 }
 
-// UpdateSettings 原子更新可由管理界面维护的全部全局设置。
-func (cm *ConfigManager) UpdateSettings(settings SettingsConfig) error {
-	settings.Disguise = normalizeDisguiseSettings(settings.Disguise)
-	settings.Network.UpstreamProxyURL = strings.TrimSpace(settings.Network.UpstreamProxyURL)
-	settings.Extensions = NormalizeExtensionsSettings(settings.Extensions)
-	settings = cloneSettingsConfig(settings)
-
-	return cm.mutateConfig(func(candidate *Config) error {
-		candidate.Settings = settings
-		return nil
-	})
+func (cm *ConfigManager) GetGlobalAISettings() GlobalAISettings {
+	return cm.readSnapshot().config.Settings.AI
 }
 
 // normalizeDisguiseSettings 规整伪装设置：trim 版本号、清洗指纹正则列表（去空行）。
@@ -91,16 +85,16 @@ func (cm *ConfigManager) PatchSettings(patch SettingsPatch) error {
 			settings.Network.UpstreamProxyURL = strings.TrimSpace(settings.Network.UpstreamProxyURL)
 		}
 		if patch.AI != nil {
-			settings.AI = NormalizeGlobalAISettings(*patch.AI)
+			settings.AI = *patch.AI
 		}
 		if patch.ContentSafety != nil {
-			settings.ContentSafety = *patch.ContentSafety
+			settings.ContentSafety = cloneContentSafetyConfig(*patch.ContentSafety)
 		}
 		if patch.Disguise != nil {
 			settings.Disguise = normalizeDisguiseSettings(*patch.Disguise)
 		}
 		if patch.Gateway != nil {
-			if err := decodeStrictConfigJSON(*patch.Gateway, &settings.Gateway); err != nil {
+			if err := decodeValueSettings(*patch.Gateway, &settings.Gateway); err != nil {
 				return proxyConfigErrorf("无效的请求与日志设置: %v", err)
 			}
 		}
@@ -122,7 +116,7 @@ func cloneSettingsConfig(settings SettingsConfig) SettingsConfig {
 	settings.Schedules.Fingerprint.Protocols = slices.Clone(settings.Schedules.Fingerprint.Protocols)
 	settings.ContentSafety = cloneContentSafetyConfig(settings.ContentSafety)
 	// 提示词条目含大段文本，按值拷贝 slice 会被共享修改污染，必须逐条复制。
-	settings.Prompts.Entries = slices.Clone(settings.Prompts.Entries)
+	settings.Prompts.Entries = append([]PromptEntry{}, settings.Prompts.Entries...)
 	settings.Disguise.IdentityPatterns = slices.Clone(settings.Disguise.IdentityPatterns)
 	return settings
 }

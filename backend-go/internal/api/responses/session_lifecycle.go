@@ -3,12 +3,12 @@ package responses
 import (
 	"context"
 	"fmt"
-	"insistanan/api-proxy/internal/api/common"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	respitems "insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -24,7 +24,7 @@ func responseSessions(manager *session.SessionManager) providers.ResponseSession
 	return manager
 }
 
-func beginResponsesTurn(c *gin.Context, manager *session.SessionManager, body []byte, conversationID string) error {
+func beginResponsesTurn(c *common.Context, manager *session.SessionManager, body []byte, conversationID string) error {
 	if manager == nil {
 		return nil
 	}
@@ -53,7 +53,7 @@ func beginResponsesTurn(c *gin.Context, manager *session.SessionManager, body []
 	return nil
 }
 
-func closeResponsesTurn(c *gin.Context) {
+func closeResponsesTurn(c *common.Context) {
 	if turn := common.RequestState(c).ResponsesTurn; turn != nil {
 		turn.Close()
 	}
@@ -66,7 +66,7 @@ func (e *sessionCommitError) Unwrap() error            { return e.Err }
 func (e *sessionCommitError) LocalResponseError() bool { return true }
 
 // commitResponsesTurn 共用普通、流式和 compact 的提交责任；已交付工具后的收尾有独立上限。
-func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, request *types.ResponsesRequest, output []types.ResponsesItem, tokens int, responseID, owner string, compact, delivered bool) error {
+func commitResponsesTurn(c *common.Context, manager *session.SessionManager, request *types.ResponsesRequest, output []types.ResponsesItem, tokens int, responseID, owner string, compact, delivered bool) error {
 	validateCompaction := compact || respitems.ResponsesItemsContainCompaction(output)
 	var input []types.ResponsesItem
 	if !compact {

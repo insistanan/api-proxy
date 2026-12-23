@@ -17,29 +17,20 @@
       "./internal/storage/sqlitedb",
       "./internal/storage/usageledger"
     ],
-    "frontend": [
-      "api/api.test.ts",
-      "shared/services/http.test.ts",
-      "shared/utils/sse.test.ts"
-    ]
+    "frontend": ["api/api.test.ts", "shared/services/http.test.ts", "shared/utils/sse.test.ts"]
   },
   "fullTriggers": {
     "all": [
-      ".bun-version",
       ".github/workflows/ci.yml",
       ".node-version",
       "scripts/affected-tests.mjs",
       "scripts/check.mjs",
       "testExample/tiers.json"
     ],
-    "go": [
-      "backend-go/go.mod",
-      "backend-go/go.sum"
-    ],
+    "go": ["backend-go/go.mod", "backend-go/go.sum"],
     "frontend": [
       "frontend/package.json",
       "frontend/package-lock.json",
-      "frontend/bun.lock",
       "frontend/tsconfig.json",
       "frontend/vite.config.ts",
       "frontend/vitest.config.ts",

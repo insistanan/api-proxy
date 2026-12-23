@@ -3,10 +3,10 @@ package decisions
 
 import (
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -24,7 +24,7 @@ var nativeJSON = streams.NativeJSONSpec{
 // Handler Decisions API 代理处理器。
 // Decisions 是独立一等公民：只走 Decisions 渠道池，请求原样透传到 {baseUrl}/v1/decisions。
 // 不接入内容安全管道（不做敏感数据检测与脱敏），仅负责鉴权、模型映射、调度与故障转移。
-func Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
+func Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) http.HandlerFunc {
 	return nativeJSON.Handler(env, cfg, sch)
 }
 

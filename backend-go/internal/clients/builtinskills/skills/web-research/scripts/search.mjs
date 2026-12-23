@@ -13,9 +13,8 @@ const HELP = `Usage: node search.mjs providers|search|read [options]
   --run <id>                    同一研究复用同一编号（支持并发调用）；省略时创建新编号
   --channel <id>                指定支持当前操作的允许渠道
   --dir <directory>             覆盖保存资料的根目录（默认使用设置中的 saveDir）
-  --project <directory>         兼容项：保存到 <directory>/temp/research/<run>/
-连接配置：~/.api-proxy/official/connection.json（兼容旧版 web-research.json）；
-业务设置实时拉取自网关 /v1/official-skills/web-research/config；预算计数存于 runs/。
+连接配置：~/.api-proxy/official/connection.json；
+业务设置实时拉取自网关 /v1/builtin-skills/web-research/config；预算计数存于 runs/。
 请求前扣除调用次数；请求失败也消耗次数。达到时间或次数预算时停止。
 保存失败会返回 request_completed 和已取得的 data；不要把保存失败当作没有资料。
 `
@@ -26,24 +25,11 @@ if (process.argv.length === 3 && process.argv[2] === '--help') {
 
 const folder = join(homedir(), '.api-proxy', 'official')
 const connectionFile = join(folder, 'connection.json')
-const legacyConfigFile = join(folder, 'web-research.json')
 const capsCacheFile = join(folder, 'runs', '_caps-cache.json')
 const CAPS_TTL_MS = 60_000
 const LOCK_RETRY_MS = 30
 const LOCK_TIMEOUT_MS = 8_000
 const LOCK_STALE_MS = 30_000
-const DEFAULT_BUSINESS = {
-  mode: 'standard',
-  language: '',
-  searchId: '',
-  readId: '',
-  channels: [],
-  limit: 5,
-  searches: 8,
-  reads: 8,
-  seconds: 180,
-  saveSources: false,
-}
 
 const options = {
   query: { type: 'string' },
@@ -60,11 +46,10 @@ const options = {
   timeRange: { type: 'string' },
   original: { type: 'string' },
   dir: { type: 'string' },
-  project: { type: 'string' },
   run: { type: 'string' },
   format: { type: 'string' },
   maxChars: { type: 'string' },
-  readDepth: { type: 'string' },
+  readDepth: { type: 'string' }
 }
 
 const positive = (value, name) => {
@@ -87,60 +72,45 @@ function formatLocalTime(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
-async function readJsonOptional(filePath) {
+async function loadConfig() {
+  let local
   try {
-    return { found: true, data: JSON.parse(await readFile(filePath, 'utf8')) }
+    local = JSON.parse(await readFile(connectionFile, 'utf8'))
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { found: false, data: null }
-    throw new Error(`读取 ${filePath} 失败: ${err.message}`)
+    if (err.code === 'ENOENT') throw new Error(`请先在 API Proxy 中保存内置 Skill 连接设置（${connectionFile}）`)
+    throw new Error(`读取 ${connectionFile} 失败：${err instanceof SyntaxError ? 'JSON 格式无效' : err.message}`)
   }
-}
+  if (typeof local?.url !== 'string' || typeof local.key !== 'string')
+    throw new Error('内置技能连接配置中的 url 和 key 必须是字符串')
+  const url = local.url.trim().replace(/\/+$/, '').replace(/\/v1$/, '')
+  const key = local.key.trim()
+  if (!url || !key) throw new Error('请配置联网研究的网关连接（缺少 url 或 key）')
 
-async function fetchGatewayConfig(url, key, allowLegacyFallback) {
-  let response
+  let settings
   try {
-    response = await fetch(url + '/v1/official-skills/web-research/config', {
-      method: 'GET',
+    const response = await fetch(url + '/v1/builtin-skills/web-research/config', {
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
-      headers: { Authorization: 'Bearer ' + key },
+      headers: { Authorization: 'Bearer ' + key }
     })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    settings = await response.json()
   } catch (err) {
     throw new Error(`拉取联网研究配置失败：${err.message}`)
   }
-  if (response.status === 404 && allowLegacyFallback) return null
-  let data = null
-  try {
-    data = await response.json()
-  } catch {}
-  if (!response.ok) {
-    const detail = data?.error?.message ?? data?.error ?? data?.message ?? `HTTP ${response.status}`
-    throw new Error(`拉取联网研究配置失败（HTTP ${response.status}）：${detail}`)
-  }
-  if (!data || typeof data !== 'object') {
+  if (
+    !Array.isArray(settings?.channels) ||
+    !settings.channels.every(id => typeof id === 'string') ||
+    !['quick', 'standard', 'deep', 'explore'].includes(settings.mode) ||
+    typeof settings.saveSources !== 'boolean' ||
+    ![settings.language, settings.searchId, settings.readId].every(value => typeof value === 'string') ||
+    ![settings.limit, settings.searches, settings.reads, settings.seconds].every(n => Number.isSafeInteger(n) && n > 0)
+  ) {
     throw new Error('网关返回的联网研究配置格式无效')
   }
-  return data
-}
-
-async function loadConfig() {
-  const connRes = await readJsonOptional(connectionFile)
-  const legacyRes = connRes.found ? { found: false, data: null } : await readJsonOptional(legacyConfigFile)
-  if (!connRes.found && !legacyRes.found) {
-    throw new Error(`未找到内置技能连接文件，请先在 API Proxy 设置页保存内置 Skill 设置（${connectionFile}）`)
-  }
-  const local = connRes.found ? connRes.data : legacyRes.data
-  const url = String(local?.url ?? '').trim().replace(/\/+$/, '').replace(/\/v1$/, '')
-  const key = String(local?.key ?? '').trim()
-  if (!url || !key) throw new Error('请配置联网研究的网关连接（缺少 url 或 key）')
-  const remote = await fetchGatewayConfig(url, key, !connRes.found)
-  const merged = { ...DEFAULT_BUSINESS, ...(local || {}), ...(remote || {}) }
-  return {
-    ...merged,
-    url,
-    key,
-    saveDir: String(local?.saveDir ?? '').trim(),
-  }
+  if (local.saveDir !== undefined && typeof local.saveDir !== 'string')
+    throw new Error('内置技能资料保存目录必须是字符串')
+  return { ...settings, url, key, saveDir: local.saveDir?.trim() ?? '' }
 }
 
 function formatMarkdown(op, run, selected, body, data) {
@@ -164,7 +134,14 @@ function formatMarkdown(op, run, selected, body, data) {
     lines.push(`# ${doc.title?.trim() || doc.url || body.url}`, '', ...meta, `- 来源：${doc.url || body.url}`)
     if (doc.publishedAt) lines.push(`- 发布日期：${doc.publishedAt}`)
     if (body.readDepth) lines.push(`- 提取深度：${body.readDepth}`)
-    lines.push(`- 格式：${doc.format || 'markdown'}${doc.truncated ? '（已按长度上限截断）' : ''}`, '', '---', '', doc.content || '', '')
+    lines.push(
+      `- 格式：${doc.format || 'markdown'}${doc.truncated ? '（已按长度上限截断）' : ''}`,
+      '',
+      '---',
+      '',
+      doc.content || '',
+      ''
+    )
     return lines.join('\n')
   }
 
@@ -177,7 +154,15 @@ function formatMarkdown(op, run, selected, body, data) {
   if (body.domains?.length) filters.push(`限定域名 ${body.domains.join(', ')}`)
   if (body.excludeDomains?.length) filters.push(`排除域名 ${body.excludeDomains.join(', ')}`)
   if (body.from || body.to) filters.push(`日期 ${body.from || '不限'} ~ ${body.to || '不限'}`)
-  lines.push(`# 搜索：${body.query}`, '', ...meta, `- 条件：${filters.join(' · ')}`, '', `## 结果（共 ${results.length} 条）`, '')
+  lines.push(
+    `# 搜索：${body.query}`,
+    '',
+    ...meta,
+    `- 条件：${filters.join(' · ')}`,
+    '',
+    `## 结果（共 ${results.length} 条）`,
+    ''
+  )
   if (!results.length) {
     lines.push('暂无匹配结果。', '')
     return lines.join('\n')
@@ -195,7 +180,9 @@ function formatMarkdown(op, run, selected, body, data) {
 
 async function request(config, path, body, timeout) {
   const response = await fetch(config.url + '/v1/search' + path, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeout),
     headers: { Authorization: 'Bearer ' + config.key, 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   })
@@ -211,7 +198,9 @@ async function getCapabilities(cfg, forceRefresh) {
       if (cached && cached.url === cfg.url && Date.now() - cached.fetchedAt < CAPS_TTL_MS && cached.caps) {
         return cached.caps
       }
-    } catch {}
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.warn(`无法读取渠道能力缓存，将重新获取：${err.message}`)
+    }
   }
   const caps = await request(cfg, '', { operation: 'capabilities' }, 15_000)
   try {
@@ -219,7 +208,9 @@ async function getCapabilities(cfg, forceRefresh) {
     const tmp = capsCacheFile + '.' + randomBytes(4).toString('hex') + '.tmp'
     await writeFile(tmp, JSON.stringify({ url: cfg.url, fetchedAt: Date.now(), caps }), { mode: 0o600 })
     await rename(tmp, capsCacheFile)
-  } catch {}
+  } catch (err) {
+    console.warn(`无法保存渠道能力缓存：${err.message}`)
+  }
   return caps
 }
 
@@ -234,11 +225,12 @@ async function acquireLock(lockPath) {
       try {
         const info = await stat(lockPath)
         if (Date.now() - info.mtimeMs > LOCK_STALE_MS) {
-          await unlink(lockPath).catch(() => {})
+          await unlink(lockPath)
           continue
         }
       } catch (statErr) {
         if (statErr.code === 'ENOENT') continue
+        throw statErr
       }
       if (Date.now() >= deadline) {
         throw new Error('等待并发研究锁超时，请稍后重试')
@@ -257,13 +249,20 @@ async function consume(config, op, run, count = 1) {
   await acquireLock(lockPath)
   try {
     let usage
-    try { usage = JSON.parse(await readFile(file, 'utf8')) }
-    catch (err) {
+    try {
+      usage = JSON.parse(await readFile(file, 'utf8'))
+    } catch (err) {
       if (err.code !== 'ENOENT') throw err
       usage = { started: Date.now(), search: 0, read: 0 }
     }
-    const maxBudget = positive(op === 'search' ? config.searches : config.reads, '调用预算')
-    const remaining = positive(config.seconds, '时间预算') * 1000 - (Date.now() - usage.started)
+    if (
+      !Number.isSafeInteger(usage?.started) ||
+      ![usage.search, usage.read].every(n => Number.isSafeInteger(n) && n >= 0)
+    ) {
+      throw new Error('研究预算记录格式无效，请核对本轮研究记录')
+    }
+    const maxBudget = op === 'search' ? config.searches : config.reads
+    const remaining = config.seconds * 1000 - (Date.now() - usage.started)
     if (remaining <= 0) {
       throw new Error('本轮研究时间预算已用完，请根据已有资料整理结论和缺口')
     }
@@ -282,20 +281,20 @@ async function consume(config, op, run, count = 1) {
     await rename(tmp, file)
     return { usage, startIndex, remaining }
   } finally {
-    await unlink(lockPath).catch(() => {})
+    try {
+      await unlink(lockPath)
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.warn(`无法释放研究锁：${err.message}`)
+    }
   }
-}
-
-function resolveSaveDir(args, cfg, run) {
-  if (args.dir?.trim()) return resolve(args.dir.trim(), run)
-  if (args.project?.trim()) return resolve(args.project.trim(), 'temp', 'research', run)
-  if (cfg.saveDir?.trim()) return resolve(cfg.saveDir.trim(), run)
-  return ''
 }
 
 function splitCsv(raw) {
   if (!raw) return []
-  return raw.split(',').map(s => s.trim()).filter(Boolean)
+  return raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
 }
 
 function parseUrls(rawList) {
@@ -323,7 +322,7 @@ async function main() {
   }
   const cfg = await loadConfig()
   const caps = await getCapabilities(cfg, op === 'providers')
-  const channels = caps.channels.filter(c => !cfg.channels?.length || cfg.channels.includes(c.id))
+  const channels = caps.channels.filter(c => !cfg.channels.length || cfg.channels.includes(c.id))
   const run = args.run ?? newRunId()
   if (op === 'providers') {
     return {
@@ -332,20 +331,25 @@ async function main() {
       run,
       mode: cfg.mode,
       saveSources: cfg.saveSources,
-      saveDir: cfg.saveDir || '',
+      saveDir: cfg.saveDir,
       preferred: { search: cfg.searchId, read: cfg.readId },
-      budget: { searches: cfg.searches, reads: cfg.reads, seconds: cfg.seconds },
+      budget: { searches: cfg.searches, reads: cfg.reads, seconds: cfg.seconds }
     }
   }
 
-  const usable = channels.filter(c => c.capabilities.includes(op)).sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+  const usable = channels
+    .filter(c => c.capabilities.includes(op))
+    .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
   const preferred = args.channel || (op === 'search' ? cfg.searchId : cfg.readId)
   const defaultId = op === 'search' ? caps.defaultSearchId : caps.defaultReadId
-  const selected = preferred ? usable.find(c => c.id === preferred) : usable.find(c => c.id === defaultId) ?? usable[0]
+  const selected = preferred
+    ? usable.find(c => c.id === preferred)
+    : (usable.find(c => c.id === defaultId) ?? usable[0])
   if (!selected) throw new Error('没有可用于此操作的渠道，请查看 providers')
 
-  const saveDir = cfg.saveSources ? resolveSaveDir(args, cfg, run) : ''
-  if (cfg.saveSources && !saveDir) throw new Error('保存资料需在联网研究设置中配置保存目录，或指定 --dir / --project')
+  const root = args.dir?.trim() || cfg.saveDir
+  if (cfg.saveSources && !root) throw new Error('保存资料需在联网研究设置中配置保存目录，或指定 --dir')
+  const saveDir = cfg.saveSources ? resolve(root, run) : ''
 
   if (op === 'search') {
     if (!args.query?.trim()) throw new Error('缺少 --query')
@@ -356,7 +360,11 @@ async function main() {
     const body = {
       channelId: selected.id,
       query: args.query,
-      limit: Math.min(positive(args.limit ?? cfg.limit, '结果数'), caps.maxResults, selected.maxResults || caps.maxResults),
+      limit: Math.min(
+        positive(args.limit ?? cfg.limit, '结果数'),
+        caps.maxResults,
+        selected.maxResults || caps.maxResults
+      ),
       language,
       domains: domains.length ? domains : undefined,
       excludeDomains: excludeDomains.length ? excludeDomains : undefined,
@@ -365,7 +373,7 @@ async function main() {
       depth: args.depth?.trim() || undefined,
       topic: args.topic?.trim() || undefined,
       timeRange: args.timeRange?.trim() || undefined,
-      originalQuestion: args.original?.trim() || undefined,
+      originalQuestion: args.original?.trim() || undefined
     }
     const { usage, startIndex, remaining } = await consume(cfg, 'search', run, 1)
     const data = await request(cfg, '', body, remaining)
@@ -376,7 +384,7 @@ async function main() {
         result.path = await saveSourceFile(saveDir, filename, formatMarkdown('search', run, selected, body, data))
       } catch (err) {
         throw Object.assign(new Error('研究结果已返回，但保存资料失败: ' + err.message), {
-          result: { ...result, save_failed: true, save_path: join(saveDir, filename) },
+          result: { ...result, save_failed: true, save_path: join(saveDir, filename) }
         })
       }
     }
@@ -401,7 +409,7 @@ async function main() {
         result.path = await saveSourceFile(saveDir, filename, formatMarkdown('read', run, selected, body, data))
       } catch (err) {
         throw Object.assign(new Error('研究结果已返回，但保存资料失败: ' + err.message), {
-          result: { ...result, save_failed: true, save_path: join(saveDir, filename) },
+          result: { ...result, save_failed: true, save_path: join(saveDir, filename) }
         })
       }
     }
@@ -435,7 +443,11 @@ async function main() {
   return { run, usage, items }
 }
 
-main().then(data => console.log(JSON.stringify(data))).catch(err => {
-  console.error(JSON.stringify({ error: err.message, ...(err.result ? { request_completed: true, ...err.result } : {}) }))
-  process.exitCode = 1
-})
+main()
+  .then(data => console.log(JSON.stringify(data)))
+  .catch(err => {
+    console.error(
+      JSON.stringify({ error: err.message, ...(err.result ? { request_completed: true, ...err.result } : {}) })
+    )
+    process.exitCode = 1
+  })

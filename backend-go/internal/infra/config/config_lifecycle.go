@@ -70,6 +70,7 @@ func (cm *ConfigManager) runChannelLifecycle(now time.Time, cleanupDeprecated bo
 	changed := false
 	var blocked []error
 	for _, set := range candidate.channelSets() {
+		deleted := false
 		for index := range *set.upstreams {
 			before := (*set.upstreams)[index]
 			next, itemChanged := applyChannelLifecycle(before, now, cleanupDeprecated)
@@ -77,15 +78,23 @@ func (cm *ConfigManager) runChannelLifecycle(now time.Time, cleanupDeprecated bo
 				continue
 			}
 			(*set.upstreams)[index] = next
-			if err := validateConfig(&candidate); err != nil {
-				(*set.upstreams)[index] = before
-				blocked = append(blocked, fmt.Errorf("保留受引用约束的渠道 %s/%s: %w", set.kind, before.ID, err))
-				continue
+			// 只有状态变更可能破坏渠道引用；过期时间等元数据由保存入口统一校验。
+			if before.Status != next.Status {
+				if err := validateLifecycleReferences(&candidate, &set); err != nil {
+					(*set.upstreams)[index] = before
+					blocked = append(blocked, fmt.Errorf("保留受引用约束的渠道 %s/%s: %w", set.kind, before.ID, err))
+					continue
+				}
 			}
-			if channelStatusPool(&before) != channelStatusPool(&next) {
+			if next.Status == ChannelStatusDeleted {
+				deleted = true
+			} else if channelStatusPool(&before) != channelStatusPool(&next) {
 				moveChannelToStatusPoolTail(*set.upstreams, index)
 			}
 			changed = true
+		}
+		if deleted {
+			normalizeUpstreamPriorities(*set.upstreams)
 		}
 	}
 

@@ -50,7 +50,7 @@
 
     <!-- Chart -->
     <div v-else-if="hasData" class="chart-area">
-      <apexchart type="area" height="280" :options="chartOptions" :series="chartSeries" />
+      <TrendChart type="area" :height="280" :options="chartOptions" :series="chartSeries" />
       <details class="mt-2 text-sm" @toggle="showData = ($event.target as HTMLDetailsElement).open">
         <summary>查看密钥趋势明细</summary>
         <div v-if="showData" class="max-h-64 overflow-auto" tabindex="0">
@@ -83,7 +83,7 @@ import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
-import type { ApexOptions, ApexTooltipCustomOpts } from 'apexcharts'
+import type { TrendOptions, TrendBand } from '@/shared/utils/trendChart'
 import { channelApiByType } from '@/features/channels/services/channels'
 import type { ChannelKeyMetricsHistoryResponse, KeyHistoryDataPoint } from '@/types'
 import { isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'
@@ -94,10 +94,8 @@ import { apiErrorText } from '@/shared/services/http'
 import { useChartColors } from '@/shared/theme'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 import { formatNumber, formatTokenCount } from '@/shared/utils/format'
-import { defineLazyChart } from '@/shared/utils/lazyChart'
+import { TrendChart } from '@/shared/utils/lazyChart'
 import { resolveInputTotalTokens } from '@/shared/utils/tokens'
-
-const apexchart = defineLazyChart(() => import('vue3-apexcharts'))
 
 const props = defineProps<{
   channelId: number
@@ -201,7 +199,7 @@ const failureAnnotations = computed(() => {
   if (rates.length === 0) return []
   const DEFAULT_INTERVAL = AGGREGATION_INTERVALS[selectedDuration.value]
   const MAX_INTERVAL = DEFAULT_INTERVAL * 2
-  const annotations: NonNullable<NonNullable<ApexOptions['annotations']>['xaxis']> = []
+  const annotations: TrendBand[] = []
   rates.forEach((point, index) => {
     if (point.failureRate >= FAILURE_RATE_THRESHOLD) {
       let interval = DEFAULT_INTERVAL
@@ -214,8 +212,7 @@ const failureAnnotations = computed(() => {
         x: point.timestamp - interval / 2,
         x2: point.timestamp + interval / 2,
         fillColor: chartColors.value.danger,
-        opacity: getFailureOpacity(point.failureRate),
-        label: { text: '' }
+        opacity: getFailureOpacity(point.failureRate)
       })
     }
   })
@@ -228,12 +225,6 @@ const getChartColors = (): string[] => {
   return historyData.value!.keys.flatMap((_, i) =>
     trendMetrics[selectedView.value].map(() => keyColors.value[i % keyColors.value.length])
   )
-}
-
-const getDashArray = (): number | number[] => {
-  const keyCount = historyData.value?.keys?.length || 0
-  if (selectedView.value === 'traffic' || keyCount === 0) return 0
-  return Array.from({ length: keyCount * 2 }, (_, i) => (i % 2) * 5)
 }
 
 const formatChartValue = (val: number, mode: ViewMode, tooltip = false): string => {
@@ -286,9 +277,8 @@ const tooltipKeyStats = (timestamp: number) => {
   })
 }
 
-const buildTrafficTooltip = ({ seriesIndex, dataPointIndex, w }: ApexTooltipCustomOpts): string => {
+const buildTrafficTooltip = (timestamp: number): string => {
   if (!historyData.value?.keys) return ''
-  const timestamp = w.globals.seriesX[seriesIndex][dataPointIndex]
   const timeStr = formatShortDateTime(timestamp)
   const keyStats = tooltipKeyStats(timestamp).filter(stat => stat.total > 0)
   if (keyStats.length === 0) return ''
@@ -323,9 +313,8 @@ const buildTrafficTooltip = ({ seriesIndex, dataPointIndex, w }: ApexTooltipCust
   return html
 }
 
-const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: ApexTooltipCustomOpts): string => {
+const buildDualTooltip = (timestamp: number): string => {
   if (!historyData.value?.keys) return ''
-  const timestamp = w.globals.seriesX[seriesIndex][dataPointIndex]
   const timeStr = formatShortDateTime(timestamp)
   const mode = selectedView.value
   const [first, second] = mode === 'tokens' ? trendMetrics.tokens : trendMetrics.cache
@@ -364,106 +353,19 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: ApexTooltipCustomO
   return html
 }
 
-const chartOptions = computed<ApexOptions>(() => {
+const chartOptions = computed<TrendOptions>(() => {
   const mode = selectedView.value
-  const tc = chartColors.value
-  const valueAxis = () => ({
-    labels: { formatter: (val: number) => formatChartValue(val, mode), style: { fontSize: '11px', colors: tc.text } },
-    min: 0,
-    axisBorder: { show: false },
-    axisTicks: { show: false }
-  })
-
-  let yaxisConfig: ApexOptions['yaxis']
-  if (mode === 'tokens' || mode === 'cache') {
-    const keys = historyData.value?.keys
-    yaxisConfig = []
-    // 没有数据时也保留第一对坐标轴。
-    for (let i = 0; i < (keys?.length || 1); i++) {
-      const mask = keys?.[i]?.keyMask
-      for (const [side, metric] of trendMetrics[mode].entries()) {
-        yaxisConfig.push({
-          ...valueAxis(),
-          seriesName: mask ? `${mask} ${metric.label}` : undefined,
-          show: i === 0,
-          ...(side === 1 ? { opposite: true } : {})
-        })
-      }
-    }
-  } else {
-    yaxisConfig = valueAxis()
-  }
-
   return {
-    chart: {
-      toolbar: { show: false },
-      zoom: { enabled: false },
-      background: 'transparent',
-      fontFamily: 'inherit',
-      sparkline: { enabled: false },
-      animations: {
-        enabled: false
-      },
-      dropShadow: {
-        enabled: true,
-        top: 0,
-        left: 0,
-        blur: 3,
-        opacity: 0.08
-      }
-    },
-    theme: { mode: chartColors.value.isDark ? 'dark' : 'light' },
+    theme: chartColors.value,
     colors: getChartColors(),
-    fill: {
-      type: 'gradient',
-      gradient: {
-        shadeIntensity: 1,
-        opacityFrom: 0.35,
-        opacityTo: 0.04,
-        stops: [0, 85, 100]
-      }
-    },
-    dataLabels: { enabled: false },
-    stroke: {
-      curve: 'smooth',
-      width: 2,
-      dashArray: getDashArray(),
-      lineCap: 'round'
-    },
-    grid: {
-      borderColor: tc.grid,
-      strokeDashArray: 4,
-      padding: { left: 8, right: 8 },
-      xaxis: { lines: { show: true } },
-      yaxis: { lines: { show: true } }
-    },
-    xaxis: {
-      type: 'datetime',
-      labels: {
-        datetimeUTC: false,
-        format: 'HH:mm',
-        style: { fontSize: '11px', colors: tc.text, fontFamily: 'inherit' }
-      },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-      crosshairs: {
-        show: true,
-        width: 1,
-        position: 'back',
-        stroke: { color: tc.grid, width: 1, dashArray: 3 }
-      }
-    },
-    yaxis: yaxisConfig,
-    annotations: { xaxis: failureAnnotations.value },
-    tooltip: {
-      theme: chartColors.value.isDark ? 'dark' : 'light',
-      x: { format: 'MM-dd HH:mm' },
-      y: { formatter: (val: number) => formatChartValue(val, mode, true) },
-      custom: mode === 'traffic' ? buildTrafficTooltip : buildDualTooltip,
-      style: { fontSize: '12px', fontFamily: 'inherit' }
-    },
-    legend: { show: false },
-    markers: { size: 0, hover: { size: 4 } }
+    smooth: true,
+    interval: AGGREGATION_INTERVALS[selectedDuration.value],
+    dual: mode !== 'traffic',
+    bands: failureAnnotations.value,
+    axisLabel: value => formatChartValue(value, mode),
+    valueLabel: value => formatChartValue(value, mode, true),
+    tooltip: mode === 'traffic' ? buildTrafficTooltip : buildDualTooltip,
+    empty: '选定时间范围内没有 Key 使用记录'
   }
 })
 

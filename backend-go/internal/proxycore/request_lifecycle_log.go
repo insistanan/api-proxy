@@ -75,7 +75,7 @@ func finishRequestLifecycle(c *ProxyContext, env *config.EnvConfig, apiType stri
 			state.ErrorMessage = fmt.Sprintf("网关返回 HTTP %d，未记录更具体的终止原因", c.Writer.Status())
 		}
 	} else if state.Status == "" {
-		// 未写回任何响应且没有尝试结果，不能用 gin 的默认 200 冒充完成。
+		// 未写回任何响应且没有尝试结果，不能用 HTTP 的默认 200 冒充完成。
 		if c.Writer.Written() {
 			state.Status = "completed"
 		} else {

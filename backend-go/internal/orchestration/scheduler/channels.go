@@ -100,7 +100,7 @@ func (s *ChannelScheduler) getActiveChannels(kind ChannelKind, poolIDs ...string
 
 // getUpstreamByIndex 仅深拷贝命中的单个渠道，避免克隆完整配置列表。
 func (s *ChannelScheduler) getUpstreamByIndex(index int, kind ChannelKind) *config.UpstreamConfig {
-	upstream, err := s.configManager.GetChannelCopyByIndex(string(kind), index)
+	upstream, err := s.configManager.GetChannelAtIndex(string(kind), index)
 	if err != nil {
 		log.Printf("[Scheduler-Config] 读取渠道配置失败: %v", err)
 		return nil

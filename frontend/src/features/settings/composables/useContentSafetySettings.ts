@@ -1,10 +1,10 @@
-import { ref, type Ref } from 'vue'
+import { ref, toRaw, type Ref } from 'vue'
 import { settingsApi } from '@/api/settings'
 import { settingsSaver } from '@/features/settings/composables/reportSettingsSaveError'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import {
   defaultContentSafety,
-  normalizeContentSafety,
+  contentSafetyDraft,
   validateContentSafetyForSave
 } from '@/features/settings/utils/contentSafetyForm'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
@@ -79,11 +79,11 @@ export function useContentSafetySettings(saving: Ref<boolean>, reloadRequired: R
   const conflict = ref<ContentSafetyConflictState | null>(null)
   const { dirty, markSaved } = useDraftSnapshot(() => contentSafety.value)
 
-  function applySaved(saved: ContentSafetySettings, revision?: string) {
-    const normalized = normalizeContentSafety(saved)
-    contentSafety.value = normalized
-    baseline.value = normalizeContentSafety(saved)
-    savedRevision.value = revision ?? ''
+  function applySaved(saved: ContentSafetySettings, revision: string) {
+    const draft = contentSafetyDraft(saved)
+    contentSafety.value = draft
+    baseline.value = structuredClone(draft)
+    savedRevision.value = revision
     conflict.value = null
     markSaved()
   }
@@ -106,7 +106,7 @@ export function useContentSafetySettings(saving: Ref<boolean>, reloadRequired: R
         throw new Error('服务端未返回内容安全设置')
       }
       if (!latest.contentSafetyRevision) throw new Error('缺少内容安全设置版本，请重新加载设置')
-      const normalized = normalizeContentSafety(latest.contentSafety)
+      const normalized = contentSafetyDraft(latest.contentSafety)
       conflict.value = {
         changes: describeContentSafetyChanges(baseline.value, normalized),
         serverSettings: normalized,
@@ -144,7 +144,7 @@ export function useContentSafetySettings(saving: Ref<boolean>, reloadRequired: R
       notice.value = { type: 'error', message: '缺少内容安全设置版本，请重新加载设置后再保存。' }
       return
     }
-    const settingsToSave = normalizeContentSafety(contentSafety.value)
+    const settingsToSave = structuredClone(toRaw(contentSafety.value))
     settingsToSave.dangerousCmd.aiGate.model = settingsToSave.dangerousCmd.aiGate.model?.trim() ?? ''
     if (settingsToSave.enabled) settingsToSave.sensitiveWord.enabled = false
     const validationError = validateContentSafetyForSave(settingsToSave)
@@ -157,7 +157,7 @@ export function useContentSafetySettings(saving: Ref<boolean>, reloadRequired: R
         contentSafety: settingsToSave,
         expectedContentSafetyRevision: savedRevision.value
       })
-      const saved = response.contentSafety
+      const saved = response?.contentSafety
       if (!saved) {
         throw new ApiError('服务端未返回内容安全设置', 200, undefined, 'INVALID_RESPONSE', true)
       }

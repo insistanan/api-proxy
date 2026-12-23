@@ -1,8 +1,6 @@
 package config
 
-import (
-	"strings"
-)
+import "strings"
 
 // ValidateImagesUpstream 保证图片渠道的协议选择与实际适配能力一致。
 // openai 沿用旧配置值，在 Images 分组中表示 Images API。
@@ -10,12 +8,6 @@ func ValidateImagesUpstream(upstream *UpstreamConfig) error {
 	if upstream == nil {
 		return &ConfigError{Message: "Images 渠道配置不能为空"}
 	}
-	normalized, err := normalizeImagesExtraParams(upstream.ImagesExtraParams)
-	if err != nil {
-		return err
-	}
-	upstream.ImagesExtraParams = normalized
-	upstream.ImagesOutputFormat = strings.TrimSpace(upstream.ImagesOutputFormat)
 	if err := validateImagesOutputConfig(upstream); err != nil {
 		return err
 	}

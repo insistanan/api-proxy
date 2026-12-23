@@ -28,7 +28,7 @@ func (h *Service) PingChannel(ctx context.Context, index int) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	if channel == nil || config.GetChannelStatus(channel) == config.ChannelStatusDeleted {
+	if channel == nil || channel.Status == config.ChannelStatusDeleted {
 		return nil, config.ErrChannelNotFound
 	}
 	return h.pingChannel(ctx, channel), nil
@@ -57,7 +57,7 @@ func (h *Service) PingAllChannels(ctx context.Context) ([]map[string]any, error)
 	}
 schedule:
 	for i := range list {
-		if config.GetChannelStatus(&list[i]) == config.ChannelStatusDeleted {
+		if list[i].Status == config.ChannelStatusDeleted {
 			continue
 		}
 		select {

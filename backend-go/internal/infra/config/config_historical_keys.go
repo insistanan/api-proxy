@@ -4,9 +4,8 @@ package config
 
 import (
 	"fmt"
-	"reflect"
+	"maps"
 	"slices"
-	"strings"
 
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
@@ -71,15 +70,10 @@ func (cm *ConfigManager) mergeHistoricalKeysLocked(candidate *Config, dirty *boo
 		activeIDs := make(map[string]bool, len(*set.upstreams))
 		for index := range *set.upstreams {
 			channel := &(*set.upstreams)[index]
-			channelID := strings.TrimSpace(channel.ID)
-			if channelID == "" {
+			if channel.Status == ChannelStatusDeleted {
 				continue
 			}
-			if GetChannelStatus(channel) == ChannelStatusDeleted {
-				*dirty = *dirty || len(channel.HistoricalAPIKeys) > 0
-				channel.HistoricalAPIKeys = nil
-				continue
-			}
+			channelID := channel.ID
 			activeIDs[channelID] = true
 			if len(channel.HistoricalAPIKeys) > 0 {
 				*dirty = true
@@ -106,8 +100,9 @@ func (cm *ConfigManager) syncHistoricalKeysToStoreLocked(next Config) error {
 	if store == nil {
 		return nil
 	}
-	after := historicalKeysByChannelID(next)
-	for kind, afterChannels := range after {
+	for _, set := range next.channelSets() {
+		kind := set.kind
+		afterChannels := historicalKeysByChannelID(*set.upstreams)
 		before, err := store.LoadHistoricalKeys(kind)
 		if err != nil {
 			return fmt.Errorf("读取 %s 历史 Key 失败: %w", kind, err)
@@ -133,39 +128,32 @@ func (cm *ConfigManager) syncHistoricalKeysToStoreLocked(next Config) error {
 	return nil
 }
 
-// historicalKeysByChannelID 汇总各协议渠道的历史 Key。
-// 删除占位不保留历史 Key，同步时据此清理注册项。
-func historicalKeysByChannelID(cfg Config) map[string]map[string][]string {
-	result := make(map[string]map[string][]string)
-	for _, set := range cfg.channelSets() {
-		channels := make(map[string][]string)
-		for index := range *set.upstreams {
-			channel := &(*set.upstreams)[index]
-			if GetChannelStatus(channel) == ChannelStatusDeleted {
-				continue
-			}
-			channelID := strings.TrimSpace(channel.ID)
-			if channelID == "" || len(channel.HistoricalAPIKeys) == 0 {
-				continue
-			}
-			channels[channelID] = append([]string(nil), channel.HistoricalAPIKeys...)
+// 仅在存在历史 Key 时建索引。切片在当前事务中只读，删除占位不参与同步。
+func historicalKeysByChannelID(channels []UpstreamConfig) map[string][]string {
+	var result map[string][]string
+	for i := range channels {
+		channel := &channels[i]
+		if channel.Status == ChannelStatusDeleted || len(channel.HistoricalAPIKeys) == 0 {
+			continue
 		}
-		result[set.kind] = channels
+		if result == nil {
+			result = make(map[string][]string)
+		}
+		result[channel.ID] = channel.HistoricalAPIKeys
 	}
 	return result
 }
 
-// clearHistoricalKeys 清空历史 Key 后再写盘；内存快照仍保留，供统计聚合使用。
-func clearHistoricalKeys(cfg *Config) {
-	for _, set := range cfg.channelSets() {
-		for index := range *set.upstreams {
-			(*set.upstreams)[index].HistoricalAPIKeys = nil
+func historicalKeysChanged(before, after Config) bool {
+	previous := before.channelSets()
+	for i, set := range after.channelSets() {
+		oldKeys := historicalKeysByChannelID(*previous[i].upstreams)
+		newKeys := historicalKeysByChannelID(*set.upstreams)
+		if !maps.EqualFunc(oldKeys, newKeys, slices.Equal[[]string]) {
+			return true
 		}
 	}
-}
-
-func historicalKeysChanged(before, after Config) bool {
-	return !reflect.DeepEqual(historicalKeysByChannelID(before), historicalKeysByChannelID(after))
+	return false
 }
 
 // finishHistoricalKeysLocked 仅在完整快照已经落盘后执行。
@@ -175,10 +163,9 @@ func (cm *ConfigManager) finishHistoricalKeysLocked() error {
 	if err := cm.syncHistoricalKeysToStoreLocked(cm.config); err != nil {
 		return err
 	}
-	persisted := cloneConfig(cm.config)
-	clearRuntimePromotions(&persisted)
+	persisted := cm.config
 	persisted.HistoricalKeysPending = false
-	clearHistoricalKeys(&persisted)
+	stripRuntimeChannelFields(&persisted, true)
 	if cm.allowlistReady && cm.allowlistStore != nil {
 		clearAllowlistEntriesForDisk(&persisted)
 	}

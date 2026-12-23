@@ -1,27 +1,27 @@
 package clients
 
 import (
-	"github.com/gin-gonic/gin"
+	"io"
+	"net/http"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/mcpsync"
-	"io"
-	"net/http"
 )
 
-func RegisterTransfer(group *gin.RouterGroup, s *clients.SkillsAPI, m *mcpsync.Service) {
-	routes := group.Group("/extensions", common.NoStore)
-	routes.GET("/inventory", common.JSONHandler(200, func(_ *gin.Context) (clients.Selection, error) {
+func RegisterTransfer(group common.Router, s *clients.SkillsAPI, m *mcpsync.Service) {
+	routes := group.With(common.NoStoreMiddleware)
+	routes.Get("/extensions/inventory", common.JSONHandler(200, func(_ *common.Context) (clients.Selection, error) {
 		return s.ExtensionInventory(m)
 	}, respondClientInternalError))
-	routes.POST("/export", func(c *gin.Context) {
+	routes.Post("/extensions/export", common.Handle(func(c *common.Context) {
 		var sel clients.Selection
-		if !common.BindJSON(c, &sel, "无效的导出范围") {
+		if !common.BindJSONOrError(c, &sel, "无效的导出范围") {
 			return
 		}
 		data, err := s.ExportExtensions(m, sel)
 		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+			c.JSON(400, map[string]any{"error": err.Error()})
 			return
 		}
 		mime := "application/zip"
@@ -29,15 +29,15 @@ func RegisterTransfer(group *gin.RouterGroup, s *clients.SkillsAPI, m *mcpsync.S
 			mime = "application/json"
 		}
 		c.Data(200, mime, data)
-	})
-	routes.POST("/import", func(c *gin.Context) {
+	}))
+	routes.Post("/extensions/import", common.Handle(func(c *common.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, clients.ExtensionLimit+(1<<20))
 		data, err := io.ReadAll(c.Request.Body)
 		if err != nil {
-			c.JSON(400, gin.H{"error": "无法读取备份或文件过大"})
+			c.JSON(400, map[string]any{"error": "无法读取备份或文件过大"})
 			return
 		}
-		preview, err := s.ImportExtensions(m, data, c.Query("revision"), c.QueryArray("apply"))
+		preview, err := s.ImportExtensions(m, data, c.Query("revision"), c.Request.URL.Query()["apply"])
 		common.WriteJSON(c, 200, preview, err, clientBadRequest)
-	})
+	}))
 }

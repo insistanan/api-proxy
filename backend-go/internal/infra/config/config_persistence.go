@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"insistanan/api-proxy/internal/storage/atomicfile"
@@ -14,22 +15,44 @@ import (
 
 const maxBackups = 10
 
-// prepareExportSnapshot 生成用于导出的干净配置副本（不含运行期提升、退役字段及 SQLite 放行条目）。
+// 序列化视图与快照共享只读字段。只有需要剔除次数促销或历史 Key 的渠道列表才复制一次。
+func stripRuntimeChannelFields(cfg *Config, stripHistory bool) bool {
+	changed := false
+	for _, set := range cfg.channelSets() {
+		list := *set.upstreams
+		copied := false
+		for i := range list {
+			if list[i].PromotionCount <= 0 && (!stripHistory || len(list[i].HistoricalAPIKeys) == 0) {
+				continue
+			}
+			if !copied {
+				list = slices.Clone(list)
+				*set.upstreams = list
+				copied, changed = true, true
+			}
+			// 次数与时间混合限制整体结束，避免重启后变成仅按时间促销。
+			if list[i].PromotionCount > 0 {
+				list[i].PromotionCount = 0
+				list[i].PromotionUntil = nil
+			}
+			if stripHistory {
+				list[i].HistoricalAPIKeys = nil
+			}
+		}
+	}
+	return changed
+}
+
+// prepareExportSnapshot 只用于序列化，保留历史 Key，不导出 SQLite 放行条目。
 func (cm *ConfigManager) prepareExportSnapshot() Config {
-	snapshot := cm.GetConfig()
-	snapshot.AllowlistCommitID = ""
-	snapshot.CurrentUpstream, snapshot.CurrentResponsesUpstream = 0, 0
-	clearRuntimePromotions(&snapshot)
 	cm.mu.RLock()
+	snapshot := cm.readSnapshot().config
 	stripAllowlist := cm.allowlistReady && cm.allowlistStore != nil
 	cm.mu.RUnlock()
+	snapshot.AllowlistCommitID = ""
+	stripRuntimeChannelFields(&snapshot, false)
 	if stripAllowlist {
 		clearAllowlistEntriesForDisk(&snapshot)
-	}
-	for _, set := range snapshot.channelSets() {
-		for index := range *set.upstreams {
-			(*set.upstreams)[index].retiredOptions = ""
-		}
 	}
 	return snapshot
 }
@@ -57,7 +80,7 @@ func (cm *ConfigManager) mutateConfig(edit func(*Config) error, afterCommit ...f
 	return err
 }
 
-// saveConfigLocked 提交配置变更（R3 唯一提交入口，调用方必须已持锁）。
+// saveConfigLocked 接管独立候选，调用方必须持有写锁，提交后不得再修改候选。
 // 顺序：序列化候选 → 备份旧文件 → 原子替换（提交点）→ 发布新快照。
 //   - 提交点前失败：原文件保持原样，当前快照不变，返回普通错误（未提交）；
 //   - 提交点后失败（目录同步等）：文件已是新内容，快照同样发布，
@@ -148,34 +171,13 @@ func (cm *ConfigManager) saveConfigRevisionWithOptionsLocked(
 }
 
 func (cm *ConfigManager) prepareSaveCandidateLocked(config Config, stored *AllowlistEntrySnapshot) (preparedSave, error) {
-	// SaveConfig 也可能传入当前快照；所有归一化仅作用于独立候选。
-	config = cloneConfig(config)
-	if config.SchemaVersion == 0 {
-		// 兼容由旧版结构体创建的候选；磁盘配置的缺省值在加载入口处理。
-		if config.Settings.Schedules.Fingerprint.Protocols == nil && config.Settings.Schedules.Fingerprint.IntervalMinutes == 0 {
-			config.Settings.Schedules = DefaultScheduleSettings()
-		}
-		if config.Insights == (InsightsSettings{}) {
-			config.Insights = DefaultInsightsSettings()
-		}
-		if isZeroOfficialSkillsSettings(config.OfficialSkills) {
-			config.OfficialSkills = DefaultOfficialSkillsSettings()
-		}
-		for _, set := range config.channelSets() {
-			ensureUpstreamIDs(*set.upstreams)
-		}
-		config.SchemaVersion = currentConfigSchema
-	}
-	if err := materializeFreeChannels(&config); err != nil {
+	// 调用方交出独立候选，归一化和发布沿用这份配置，不再复制所有嵌套字段。
+	if _, err := materializeFreeChannels(&config); err != nil {
 		return preparedSave{}, err
 	}
-	// 保存前把旧版布尔开关迁移为按协议的单一身份配置，保证落盘内容与运行时一致。
-	normalizeClientDisguiseIn(&config)
-	if err := validateConfig(&config); err != nil {
+	if _, err := normalizeAndValidateConfig(&config); err != nil {
 		return preparedSave{}, err
 	}
-	config.CurrentUpstream = 0
-	config.CurrentResponsesUpstream = 0
 
 	// 历史 Key 先随配置提交完整待同步快照，再更新指标库。
 	stripHistoricalKeys := cm.historicalKeysReady && cm.historicalKeyStore != nil
@@ -213,11 +215,8 @@ func (cm *ConfigManager) planConfigWritesLocked(
 	hasStoredAllowlist bool,
 	forceWriteAll bool,
 ) ([]configWriteItem, error) {
-	persisted := cloneConfig(prepared.candidate)
-	clearRuntimePromotions(&persisted)
-	if prepared.stripHistoricalKeys && !prepared.candidate.HistoricalKeysPending {
-		clearHistoricalKeys(&persisted)
-	}
+	persisted := prepared.candidate
+	stripRuntimeChannelFields(&persisted, prepared.stripHistoricalKeys && !persisted.HistoricalKeysPending)
 	if prepared.stripAllowlist {
 		clearAllowlistEntriesForDisk(&persisted)
 	}
@@ -254,9 +253,7 @@ func (cm *ConfigManager) planConfigWritesLocked(
 
 	mainDirty := forceWriteAll || expectedDigest == "" || coreDigest != expectedDigest ||
 		prepared.allowlistChanged || prepared.candidate.HistoricalKeysPending || hasStoredAllowlist
-	if !mainDirty && len(dirtySplits) == 0 {
-		mainDirty = true
-	}
+	// 运行时次数促销也需要发布，但文件内容未变时不备份、不替换。
 
 	mainItem := configWriteItem{
 		path:   cm.configFile,
@@ -307,11 +304,11 @@ func (cm *ConfigManager) commitPlannedWritesLocked(
 	expectedDigest string,
 	expectedSplitDigests map[string]string,
 ) error {
-	planned := make(map[string]bool, len(items))
-	for _, item := range items {
-		planned[item.splitName] = true
-	}
+	// 存在表示计划写入，值表示文件已替换；空文件名代表主配置。
 	written := make(map[string]bool, len(items))
+	for _, item := range items {
+		written[item.splitName] = false
+	}
 	committed := false
 	wroteSplit := false
 	var commitErr error
@@ -342,17 +339,17 @@ func (cm *ConfigManager) commitPlannedWritesLocked(
 	}
 
 	// 对未在本次重写但已通过磁盘版本校验的文件，同步其基线摘要，避免启动/重载回写后丢失未改域的摘要。
-	if !planned[""] && expectedDigest != "" {
+	if _, planned := written[""]; !planned && expectedDigest != "" {
 		cm.persistedDigest = expectedDigest
 	}
 	for _, name := range splitFileNames {
-		if !planned[name] && expectedSplitDigests[name] != "" {
+		if _, planned := written[name]; !planned && expectedSplitDigests[name] != "" {
 			cm.splitPersistedDigest[name] = expectedSplitDigests[name]
 		}
 	}
 
 	// 只发布实际已提交的域，确保内存快照与磁盘文件及持久化摘要保持一致。
-	cm.publishConfigLocked(buildCommittedSnapshot(cm.config, prepared.candidate, items, written))
+	cm.publishConfigLocked(buildCommittedSnapshot(cm.config, prepared.candidate, written))
 	if wroteSplit {
 		cm.ensureSettingsDirWatched()
 	}
@@ -367,30 +364,24 @@ func (cm *ConfigManager) commitPlannedWritesLocked(
 	return commitErr
 }
 
-func buildCommittedSnapshot(prev, candidate Config, items []configWriteItem, written map[string]bool) Config {
-	mainPlanned := false
-	for _, item := range items {
-		if item.splitName == "" {
-			mainPlanned = true
-			break
-		}
-	}
-	if mainPlanned && !written[""] {
+func buildCommittedSnapshot(prev, candidate Config, written map[string]bool) Config {
+	if committed, planned := written[""]; planned && !committed {
+		// 单文件迁移时拆分文件可能先提交。主文件仍是旧版，不能发布候选中的渠道。
 		published := cloneConfig(prev)
-		for _, item := range items {
-			if item.splitName != "" && written[item.splitName] {
-				copySplitField(&published, candidate, item.splitName)
+		for name, saved := range written {
+			if saved {
+				copySplitField(&published, candidate, name)
 			}
 		}
 		return published
 	}
-	published := cloneConfig(candidate)
-	for _, item := range items {
-		if item.splitName != "" && !written[item.splitName] {
-			copySplitField(&published, prev, item.splitName)
+	// 直接发布独立候选，只还原未提交的拆分域。
+	for name, saved := range written {
+		if !saved {
+			copySplitField(&candidate, prev, name)
 		}
 	}
-	return published
+	return candidate
 }
 
 func (cm *ConfigManager) checkAllRevisionsLocked(expectedDigest string, expectedSplitDigests map[string]string) error {
@@ -430,7 +421,7 @@ func (cm *ConfigManager) checkDiskRevisionLocked(expectedDigest string) error {
 func (cm *ConfigManager) SaveConfig() error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
-	return cm.saveConfigLocked(cm.config)
+	return cm.saveConfigLocked(cloneConfig(cm.config))
 }
 
 // backupConfig 备份配置。失败显式返回（提交前失败语义），
@@ -449,9 +440,4 @@ func (cm *ConfigManager) backupConfig() error {
 	}
 	backupDir := filepath.Join(filepath.Dir(cm.configFile), "backups")
 	return writeBackupFile(backupDir, "config-", data)
-}
-
-// cleanupOldBackups 清理主配置旧备份。
-func (cm *ConfigManager) cleanupOldBackups(backupDir string) error {
-	return cleanupOldBackupsWithPrefix(backupDir, "config-")
 }

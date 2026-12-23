@@ -14,8 +14,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -63,7 +63,7 @@ func (ctx *Context) trackDeliveredBlocks(events string) {
 
 // 流失败前关闭已显示的正文和思考，避免客户端重试后遗留转圈状态。
 // 不补成功终止事件，也不把尚未完成的工具参数定稿为可执行调用。
-func (ctx *Context) closeDeliveredBlocks(w gin.ResponseWriter, flusher http.Flusher) error {
+func (ctx *Context) closeDeliveredBlocks(w http.ResponseWriter, flusher http.Flusher) error {
 	indexes := make([]int, 0, len(ctx.DeliveredBlocks))
 	for index := range ctx.DeliveredBlocks {
 		indexes = append(indexes, index)

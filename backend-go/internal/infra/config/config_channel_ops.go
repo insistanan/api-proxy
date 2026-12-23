@@ -2,10 +2,8 @@ package config
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"log"
-	"sort"
 	"strings"
 	"time"
 
@@ -77,13 +75,15 @@ func prepareNewUpstream(upstream *UpstreamConfig) {
 	if upstream.MaxConcurrency == 0 {
 		upstream.MaxConcurrency = upstreamcontrol.DefaultConcurrency
 	}
-	if strings.TrimSpace(upstream.ID) == "" {
+	upstream.ID = strings.TrimSpace(upstream.ID)
+	if upstream.ID == "" {
 		upstream.ID = newUpstreamID()
 	}
 	if upstream.Status == "" {
-		upstream.Status = "active"
+		upstream.Status = ChannelStatusActive
 	}
-	if strings.TrimSpace(upstream.PoolID) == "" {
+	upstream.PoolID = strings.TrimSpace(upstream.PoolID)
+	if upstream.PoolID == "" {
 		upstream.PoolID = DefaultChannelPoolID
 	}
 	prepareUpstreamLifecycle(upstream, time.Now())
@@ -95,24 +95,27 @@ func prepareNewUpstream(upstream *UpstreamConfig) {
 	normalizeUpstreamProxyConfig(upstream)
 }
 
-func newUpstreamID() string {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err == nil {
-		return "ch_" + hex.EncodeToString(buf)
+// deletedChannel 仅保留定位信息，单删、分组删除与到期清理共用同一占位格式。
+func deletedChannel(upstream *UpstreamConfig) UpstreamConfig {
+	return UpstreamConfig{
+		UpstreamIdentity:   UpstreamIdentity{ID: upstream.ID, Name: upstream.Name},
+		UpstreamScheduling: UpstreamScheduling{Priority: upstream.Priority, Status: ChannelStatusDeleted},
 	}
-	// crypto/rand 在受支持的平台上不应失败；这里保留一个可追踪的降级值，避免新增渠道没有身份标识。
-	return fmt.Sprintf("ch_%d", time.Now().UnixNano())
+}
+
+func newUpstreamID() string {
+	return "ch_" + rand.Text()
 }
 
 func upstreamPriorityScope(upstream *UpstreamConfig) string {
+	// 删除占位不持久化分组或视觉属性，不能参与存活渠道的排序。
+	if upstream.Status == ChannelStatusDeleted {
+		return "\x00deleted"
+	}
 	if upstream.ExcludeFromConversation {
 		return "\x00public-vision"
 	}
-	poolID := strings.TrimSpace(upstream.PoolID)
-	if poolID == "" {
-		return DefaultChannelPoolID
-	}
-	return poolID
+	return upstream.PoolID
 }
 
 // normalizeUpstreamPriorities 为每个渠道分组分别建立连续优先级。
@@ -122,26 +125,16 @@ func normalizeUpstreamPriorities(upstreams []UpstreamConfig) bool {
 	}
 
 	order := make([]int, len(upstreams))
+	changed := false
 	for i := range upstreams {
 		order[i] = i
+		if upstreams[i].Priority <= 0 {
+			upstreams[i].Priority = i + 1
+			changed = true
+		}
 	}
-	sort.SliceStable(order, func(i, j int) bool {
-		left, right := order[i], order[j]
-		leftPriority := upstreams[left].Priority
-		rightPriority := upstreams[right].Priority
-		if leftPriority <= 0 {
-			leftPriority = left + 1
-		}
-		if rightPriority <= 0 {
-			rightPriority = right + 1
-		}
-		if leftPriority != rightPriority {
-			return leftPriority < rightPriority
-		}
-		return left < right
-	})
-
-	return assignChannelPriorities(upstreams, order)
+	sortChannelIndexes(upstreams, order)
+	return assignChannelPriorities(upstreams, order) || changed
 }
 
 func ensureUpstreamIDs(upstreams []UpstreamConfig) bool {
@@ -163,7 +156,6 @@ func ensureUpstreamIDs(upstreams []UpstreamConfig) bool {
 // 位置索引仍被会话、日志和 URL 健康状态使用，新增只能通过优先级置顶。
 func addUpstreamOp(upstreams []UpstreamConfig, upstream UpstreamConfig) ([]UpstreamConfig, AddedUpstream) {
 	prepareNewUpstream(&upstream)
-	normalizeUpstreamPriorities(upstreams)
 	scope := upstreamPriorityScope(&upstream)
 	for i := range upstreams {
 		if upstreamPriorityScope(&upstreams[i]) == scope {
@@ -173,23 +165,6 @@ func addUpstreamOp(upstreams []UpstreamConfig, upstream UpstreamConfig) ([]Upstr
 	upstream.Priority = 1
 	upstreams = append(upstreams, upstream)
 	return upstreams, AddedUpstream{ID: upstream.ID, Index: len(upstreams) - 1}
-}
-
-// addValidatedUpstreamOp 只修改待提交的独立配置；有误时调用方丢弃整个候选。
-func addValidatedUpstreamOp(cfg *Config, cs *channelSet, upstream UpstreamConfig) (AddedUpstream, error) {
-	upstreams, result := addUpstreamOp(*cs.upstreams, upstream)
-	*cs.upstreams = upstreams
-	added := &upstreams[result.Index]
-	if err := ValidateChannelPoolAssignment(*cs.pools, added.PoolID); err != nil {
-		return AddedUpstream{}, err
-	}
-	if err := validateUpstreamProxyConfig(added); err != nil {
-		return AddedUpstream{}, err
-	}
-	if err := validateChannelReferences(cfg, cs); err != nil {
-		return AddedUpstream{}, err
-	}
-	return result, nil
 }
 
 func cloneUpstreamList(upstreams []UpstreamConfig) []UpstreamConfig {

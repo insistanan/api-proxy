@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
 	"insistanan/api-proxy/internal/api/common"
@@ -46,7 +45,7 @@ func nativeImagesCount(contentType string, body []byte) (int, error) {
 	return int(count), nil
 }
 
-func forwardNativeImageStream(c *gin.Context, resp *http.Response, endpoint string) (*types.Usage, error) {
+func forwardNativeImageStream(c *common.Context, resp *http.Response, endpoint string) (*types.Usage, error) {
 	prefix := "image_generation"
 	if endpoint == "/images/edits" {
 		prefix = "image_edit"

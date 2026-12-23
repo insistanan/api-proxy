@@ -2,7 +2,6 @@ package clients
 
 import (
 	"context"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"log"
 	"net/http"
 	"sync"
@@ -10,6 +9,7 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
 
 // DisguiseSyncStatus 区分设置保存和远程查询，保留各客户端最后成功时间及错误。
@@ -102,7 +102,7 @@ func (s *DisguiseSyncer) syncOnce(manual, refreshPrompt bool) {
 	if s.ctx.Err() != nil {
 		return
 	}
-	autoUpdate := s.cfgManager.GetSettings().Disguise.AutoUpdateFromRegistry
+	autoUpdate := s.cfgManager.GetDisguiseSettings().AutoUpdateFromRegistry
 	if !manual && !autoUpdate {
 		if refreshPrompt {
 			s.syncAntigravityPrompt()

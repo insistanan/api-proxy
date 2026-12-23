@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
@@ -25,7 +25,7 @@ func automaticStatsInterval(from, to time.Time) time.Duration {
 	return 7 * 24 * time.Hour
 }
 
-func parseStatsRange(c *gin.Context) (time.Time, time.Time, string, bool) {
+func parseStatsRange(c *common.Context) (time.Time, time.Time, string, bool) {
 	now := time.Now()
 	fromRaw, toRaw := strings.TrimSpace(c.Query("from")), strings.TrimSpace(c.Query("to"))
 	if fromRaw != "" || toRaw != "" {
@@ -38,11 +38,11 @@ func parseStatsRange(c *gin.Context) (time.Time, time.Time, string, bool) {
 			return time.Time{}, time.Time{}, "", false
 		}
 		if from.IsZero() || to.IsZero() || !from.Before(to) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "自定义统计需要有效的开始和结束时间"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "自定义统计需要有效的开始和结束时间"})
 			return time.Time{}, time.Time{}, "", false
 		}
 		if to.Sub(from) > 366*24*time.Hour {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "单次统计范围不能超过 366 天"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "单次统计范围不能超过 366 天"})
 			return time.Time{}, time.Time{}, "", false
 		}
 		return from, to, "custom", true
@@ -61,7 +61,7 @@ func parseStatsRange(c *gin.Context) (time.Time, time.Time, string, bool) {
 	default:
 		duration, err := time.ParseDuration(durationText)
 		if err != nil || duration < time.Minute || duration > 366*24*time.Hour {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的时间范围，支持 1h、6h、24h、7d、30d、today 或自定义时间"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的时间范围，支持 1h、6h、24h、7d、30d、today 或自定义时间"})
 			return time.Time{}, time.Time{}, "", false
 		}
 		from = now.Add(-duration)
@@ -71,8 +71,8 @@ func parseStatsRange(c *gin.Context) (time.Time, time.Time, string, bool) {
 
 // GetRequestStats 返回持久化调用日志的真实统计；统计对象是一行一次上游尝试。
 // GET /api/request-stats?duration=24h&type=responses&compare=true
-func GetRequestStats(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetRequestStats(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		compare, ok := parseOptionalBool(c, "compare")
 		if !ok || !validateLogQuery(c, true) {
 			return
@@ -85,13 +85,13 @@ func GetRequestStats(store *logger.Store) gin.HandlerFunc {
 		if raw := strings.TrimSpace(c.Query("interval")); raw != "" {
 			parsed, err := time.ParseDuration(raw)
 			if err != nil || parsed < time.Minute {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "无效的聚合粒度"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的聚合粒度"})
 				return
 			}
 			interval = parsed
 		}
 		if count := to.Sub(from)/interval + 1; count > 200 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("当前范围将生成 %d 个数据点，请增大聚合粒度", count)})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("当前范围将生成 %d 个数据点，请增大聚合粒度", count)})
 			return
 		}
 		filter := logger.RequestStatsFilter{
@@ -111,7 +111,7 @@ func GetRequestStats(store *logger.Store) gin.HandlerFunc {
 		}
 		result, err := store.QueryRequestStats(c.Request.Context(), filter, interval, previous)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取请求统计失败"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": "读取请求统计失败"})
 			return
 		}
 		result.Summary.Duration = durationText
@@ -119,5 +119,5 @@ func GetRequestStats(store *logger.Store) gin.HandlerFunc {
 			result.PreviousSummary.Duration = "previous"
 		}
 		c.JSON(http.StatusOK, result)
-	}
+	})
 }

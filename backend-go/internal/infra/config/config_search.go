@@ -3,7 +3,6 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -167,28 +166,26 @@ func (s SearchSettings) Revision() string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func (cfg Config) searchSettings() SearchSettings {
+func (cfg *Config) searchSettings() SearchSettings {
 	if cfg.Search == nil {
 		return SearchSettings{MaxResults: 20, MaxChars: 50000, TimeoutSeconds: 45, Channels: []SearchChannel{}}
 	}
-	return cfg.Search.Clone()
-}
-func (cm *ConfigManager) GetSearchSettings() SearchSettings {
-	return cm.readSnapshot().config.searchSettings()
+	return *cfg.Search
 }
 
-var ErrSearchConflict = errors.New("搜索设置已更改，请刷新重试")
+func (cm *ConfigManager) GetSearchSettings() SearchSettings {
+	return cm.readSnapshot().config.searchSettings().Clone()
+}
 
 func (cm *ConfigManager) UpdateSearchSettings(s SearchSettings, revision string) error {
-	if err := s.Validate(); err != nil {
-		return proxyConfigErrorf("搜索配置无效: %v", err)
+	if revision == "" {
+		return proxyConfigErrorf("缺少搜索设置修订号")
 	}
 	return cm.mutateConfig(func(cfg *Config) error {
 		if cfg.searchSettings().Revision() != revision {
-			return ErrSearchConflict
+			return fmt.Errorf("搜索设置已更改，请刷新重试: %w", ErrConfigConflict)
 		}
-		copy := s.Clone()
-		cfg.Search = &copy
+		cfg.Search = new(s.Clone())
 		return nil
 	})
 }

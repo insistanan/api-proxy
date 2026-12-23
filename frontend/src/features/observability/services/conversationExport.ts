@@ -60,8 +60,8 @@ function exportRound(detail: SystemLogDetail, round: number, previous?: TrafficL
           body: content(output.body)
         }
       : null,
-    attempts: attempts.map(({ request, response, error, headers }) => ({
-      attemptId: request?.attemptId ?? response?.attemptId ?? error?.attemptId ?? headers?.attemptId,
+    attempts: attempts.map(({ attemptId, response, error, headers }) => ({
+      attemptId,
       statusCode: response?.statusCode ?? headers?.statusCode,
       error: error?.body
     })),

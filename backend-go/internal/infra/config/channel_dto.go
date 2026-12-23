@@ -69,7 +69,7 @@ type ChannelDTO struct {
 // ChannelToDTO 将渠道配置转换为管理响应，并隐藏内置渠道的凭据。
 func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 	keys := up.APIKeys
-	if up.BuiltinProvider != "" {
+	if keys == nil || up.BuiltinProvider != "" {
 		keys = []string{}
 	}
 	reasoningOutputMode := up.ReasoningOutputMode
@@ -82,7 +82,7 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 	}
 	return ChannelDTO{
 		CacheKeepalive: up.CacheKeepalive, CacheKeepalivePaused: up.CacheKeepalivePaused,
-		MaxConcurrency: up.MaxConcurrency, MaxBranchConcurrency: up.BranchConcurrencyLimit(),
+		MaxConcurrency: up.MaxConcurrency, MaxBranchConcurrency: up.MaxBranchConcurrency,
 		EffectiveConcurrency: up.EffectiveConcurrency, ClientIdentityMode: up.ClientIdentityMode,
 		GPTFastMode: up.GPTFastMode, ClaudeFastMode: up.ClaudeFastMode, PersistentMode: up.PersistentMode,
 		StreamMode: up.StreamMode, ID: up.ID, PoolID: up.PoolID, Index: index, Name: up.Name,
@@ -96,8 +96,8 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 		ExtraParams: up.ExtraParams, ImagesExtraParams: up.ImagesExtraParams,
 		ImagesForceNonStream: up.ImagesForceNonStream, ImagesOutputFormat: up.ImagesOutputFormat,
 		ImagesFrameCount: up.ImagesFrameCount, ImagesFrameDurationMS: up.ImagesFrameDurationMS,
-		EmbeddingsDimensions: up.EmbeddingsDimensions, Latency: nil, Status: GetChannelStatus(up),
-		Priority: GetChannelPriority(up, index), PromotionUntil: up.PromotionUntil, PromotionCount: up.PromotionCount,
+		EmbeddingsDimensions: up.EmbeddingsDimensions, Latency: nil, Status: up.Status,
+		Priority: up.Priority, PromotionUntil: up.PromotionUntil, PromotionCount: up.PromotionCount,
 		LowQuality: up.LowQuality, VisionCapable: up.VisionCapable,
 		ExcludeFromConversation: up.ExcludeFromConversation, DisablePromptCacheInjection: up.DisablePromptCacheInjection,
 		DisablePromptCacheKey: up.DisablePromptCacheKey, ReasoningOutputMode: reasoningOutputMode,
@@ -112,7 +112,7 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 func ChannelListToDTO(list []UpstreamConfig) []ChannelDTO {
 	out := make([]ChannelDTO, 0, len(list))
 	for i := range list {
-		if GetChannelStatus(&list[i]) != ChannelStatusDeleted {
+		if list[i].Status != ChannelStatusDeleted {
 			out = append(out, ChannelToDTO(&list[i], i))
 		}
 	}

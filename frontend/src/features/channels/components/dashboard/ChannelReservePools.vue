@@ -18,7 +18,7 @@
         <div
           v-for="channel in pool.channels"
           :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined"
-          :key="channel.id ?? channel.index"
+          :key="channel.id"
           class="inactive-channel-row"
           tabindex="-1"
         >

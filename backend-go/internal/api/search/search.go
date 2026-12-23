@@ -2,9 +2,9 @@ package search
 
 import (
 	"fmt"
-	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"time"
+
+	"github.com/google/uuid"
 
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
@@ -14,13 +14,13 @@ import (
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
-func Capabilities(s config.SearchSettings) gin.H {
-	channels := []gin.H{}
+func Capabilities(s config.SearchSettings) map[string]any {
+	channels := []map[string]any{}
 	for _, c := range s.Channels {
 		if !c.Enabled {
 			continue
 		}
-		channels = append(channels, gin.H{
+		channels = append(channels, map[string]any{
 			"id": c.ID, "name": c.Name, "provider": c.Provider, "priority": c.Priority,
 			"tags": c.Tags, "instructions": c.Instructions, "capabilities": c.Capabilities,
 			"maxResults":  search.MaxResults(c.Provider, s.MaxResults),
@@ -28,10 +28,10 @@ func Capabilities(s config.SearchSettings) gin.H {
 			"readFilters": search.ReadFilters(c.Provider, c.Template),
 		})
 	}
-	return gin.H{"revision": s.Revision(), "generatedAt": time.Now().UTC().Format(time.RFC3339), "defaultSearchId": s.DefaultSearchID, "defaultReadId": s.DefaultReadID, "maxResults": s.MaxResults, "maxChars": s.MaxChars, "channels": channels}
+	return map[string]any{"revision": s.Revision(), "generatedAt": time.Now().UTC().Format(time.RFC3339), "defaultSearchId": s.DefaultSearchID, "defaultReadId": s.DefaultReadID, "maxResults": s.MaxResults, "maxChars": s.MaxChars, "channels": channels}
 }
 
-func nativeQuery(c *gin.Context, op string) (search.Query, error) {
+func nativeQuery(c *common.Context, op string) (search.Query, error) {
 	var body struct {
 		Query        string `json:"query"`
 		URL          string `json:"url"`
@@ -43,7 +43,7 @@ func nativeQuery(c *gin.Context, op string) (search.Query, error) {
 	if err := bind(c, &body); err != nil {
 		return search.Query{}, err
 	}
-	q := search.Query{Query: body.Query, URL: body.URL, ChannelID: c.GetHeader("X-Search-Channel"), Original: body.Original, Native: map[string]any{}}
+	q := search.Query{Query: body.Query, URL: body.URL, ChannelID: c.Request.Header.Get("X-Search-Channel"), Original: body.Original, Native: map[string]any{}}
 	if body.Count != nil {
 		if *body.Count < 1 {
 			return q, fmt.Errorf("count 须大于零")
@@ -64,10 +64,10 @@ func nativeQuery(c *gin.Context, op string) (search.Query, error) {
 	return q, nil
 }
 
-func decode(c *gin.Context, op string) (search.Query, error) {
+func decode(c *common.Context, op string) (search.Query, error) {
 	var q search.Query
 	var err error
-	switch c.GetHeader("X-Search-Protocol") {
+	switch c.Request.Header.Get("X-Search-Protocol") {
 	case "":
 		err = bind(c, &q)
 	case "deepseek":
@@ -93,16 +93,16 @@ func decode(c *gin.Context, op string) (search.Query, error) {
 	return q, nil
 }
 
-func Register(group *gin.RouterGroup, env *config.EnvConfig, cm *config.ConfigManager, logs *metrics.RequestLogStore) {
-	g := group.Group("/v1/search", middleware.ProxyAuthMiddleware(env))
+func Register(group common.Router, env *config.EnvConfig, cm *config.ConfigManager, logs *metrics.RequestLogStore) {
+	g := group.With(middleware.ProxyAuthMiddleware(env))
 	for path, op := range map[string]string{"": "search", "/read": "read"} {
-		g.POST(path, func(c *gin.Context) {
+		g.Post("/v1/search"+path, common.Handle(func(c *common.Context) {
 			id := uuid.NewString()
 			c.Header("X-Request-Id", id)
 			common.NoStore(c)
 			q, err := decode(c, op)
 			if err != nil {
-				c.JSON(400, gin.H{"requestId": id, "error": gin.H{"code": "invalid_request", "message": err.Error()}})
+				c.JSON(400, map[string]any{"requestId": id, "error": map[string]any{"code": "invalid_request", "message": err.Error()}})
 				return
 			}
 			settings := cm.GetSearchSettings()
@@ -112,10 +112,10 @@ func Register(group *gin.RouterGroup, env *config.EnvConfig, cm *config.ConfigMa
 			}
 			out, failure := proxycore.SearchWeb(c.Request.Context(), cm, logs, settings, q, id)
 			if failure != nil {
-				c.JSON(failure.Status, gin.H{"requestId": id, "error": failure})
+				c.JSON(failure.Status, map[string]any{"requestId": id, "error": failure})
 				return
 			}
 			c.JSON(200, out)
-		})
+		}))
 	}
 }

@@ -55,14 +55,14 @@ type OpenCodeModelView = SaveOpenCodeModel
 type OpenCodeVariantView = SaveOpenCodeVariant
 
 type SaveOpenCodeConfigRequest struct {
-	Providers []SaveOpenCodeProvider `json:"providers" binding:"required"`
+	Providers []SaveOpenCodeProvider `json:"providers"`
 	Revision  *string                `json:"revision"`
 }
 
 type SaveOpenCodeProvider struct {
-	ID           string                 `json:"id" binding:"required"`
+	ID           string                 `json:"id"`
 	Name         string                 `json:"name"`
-	Protocol     string                 `json:"protocol" binding:"required"`
+	Protocol     string                 `json:"protocol"`
 	NPM          string                 `json:"npm"`
 	BaseURL      string                 `json:"baseUrl"`
 	APIKeyAction string                 `json:"apiKeyAction"`
@@ -73,7 +73,7 @@ type SaveOpenCodeProvider struct {
 }
 
 type SaveOpenCodeModel struct {
-	Key                    string                         `json:"key" binding:"required"`
+	Key                    string                         `json:"key"`
 	APIModelID             string                         `json:"apiModelId"`
 	Name                   string                         `json:"name"`
 	ContextLimit           int                            `json:"contextLimit"`
@@ -201,6 +201,9 @@ func SaveOpenCodeConfig(req SaveOpenCodeConfigRequest) (string, string, error) {
 }
 
 func validateOpenCodeRequest(req SaveOpenCodeConfigRequest) error {
+	if req.Providers == nil {
+		return errors.New("OpenCode 配置请求无效")
+	}
 	providerIDs := make(map[string]struct{}, len(req.Providers))
 	for _, provider := range req.Providers {
 		provider.ID = strings.TrimSpace(provider.ID)

@@ -35,7 +35,7 @@ func (g *StreamVetoGuard) Done() <-chan struct{} {
 	return g.ctx.Done()
 }
 
-// BindAttachedStreamVeto 关闭原上游响应体，打断正在阻塞的 Read；回调不持有 Gin 上下文。
+// BindAttachedStreamVeto 关闭原上游响应体，打断正在阻塞的 Read；回调不持有 HTTP 请求上下文。
 func BindAttachedStreamVeto(c requestContextGetter, reader io.Closer) func() {
 	attached, err := attachedPipelineFromContext(c)
 	if err != nil || attached == nil || attached.vetoGuard == nil || reader == nil {
@@ -94,7 +94,7 @@ func gateReviewDangerousCommand(ctx context.Context, c requestContextGetter, att
 	if _, allowed := attached.allowedCommands[commandHash]; allowed {
 		return nil
 	}
-	// 只捕获本请求独立 guard；请求结束后 Gin Context 会被池复用。
+	// 只捕获本请求独立 guard，避免延长请求状态的生命周期。
 	guard := attached.vetoGuard
 	if attached.lifecycleCtx != nil {
 		ctx = attached.lifecycleCtx

@@ -6,14 +6,13 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
 // WriteSaveError 保留配置已提交但收尾失败的状态，避免调用方误按未提交重试。
-func WriteSaveError(c *gin.Context, message string, err error) {
+func WriteSaveError(c *Context, message string, err error) {
 	status := http.StatusInternalServerError
-	body := gin.H{"error": message, "detail": err.Error()}
+	body := map[string]any{"error": message, "detail": err.Error()}
 	if config.IsCommittedError(err) {
 		body["code"] = "CONFIG_COMMITTED"
 		body["committed"] = true
@@ -25,7 +24,7 @@ func WriteSaveError(c *gin.Context, message string, err error) {
 		status = http.StatusNotFound
 	} else if config.IsConfigError(err) {
 		status = http.StatusBadRequest
-		body = gin.H{"error": err.Error()}
+		body = map[string]any{"error": err.Error()}
 	}
 	c.JSON(status, body)
 }

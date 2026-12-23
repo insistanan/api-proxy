@@ -2,19 +2,18 @@ package channels
 
 import (
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strconv"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/management/modelfingerprint"
 )
 
 // RegisterModelFingerprintRoutes 注册后台检测及查询、停止接口。
-func RegisterModelFingerprintRoutes(group *gin.RouterGroup, service *modelfingerprint.Service, jobs *modelfingerprint.Jobs) {
-	group.POST("/channels/:id/fingerprint", func(c *gin.Context) {
+func RegisterModelFingerprintRoutes(group common.Router, service *modelfingerprint.Service, jobs *modelfingerprint.Jobs) {
+	group.Post("/channels/{id}/fingerprint", common.Handle(func(c *common.Context) {
 		var input modelfingerprint.Request
-		if !common.BindJSON(c, &input, "请提供有效的模型和采样目标") {
+		if !common.BindJSONOrError(c, &input, "请提供有效的模型和采样目标") {
 			return
 		}
 		target, err := service.Prepare(c.Param("id"), input)
@@ -24,32 +23,32 @@ func RegisterModelFingerprintRoutes(group *gin.RouterGroup, service *modelfinger
 		}
 		task, err := jobs.Start(target)
 		common.WriteJSON(c, http.StatusAccepted, task, err, respondFingerprintError)
-	})
-	group.GET("/channels/:id/fingerprint", func(c *gin.Context) {
+	}))
+	group.Get("/channels/{id}/fingerprint", common.Handle(func(c *common.Context) {
 		common.NoStore(c)
 		task, err := jobs.Latest(c.Param("id"))
 		common.WriteJSON(c, http.StatusOK, task, err, respondFingerprintError)
-	})
-	group.POST("/channels/:id/fingerprint/:taskId/retry", func(c *gin.Context) {
+	}))
+	group.Post("/channels/{id}/fingerprint/{taskId}/retry", common.Handle(func(c *common.Context) {
 		task, err := jobs.RetryFailed(c.Param("id"), c.Param("taskId"))
 		common.WriteJSON(c, http.StatusAccepted, task, err, respondFingerprintError)
-	})
-	group.POST("/channels/:id/fingerprint/:taskId/samples/:sampleIndex/retry", func(c *gin.Context) {
+	}))
+	group.Post("/channels/{id}/fingerprint/{taskId}/samples/{sampleIndex}/retry", common.Handle(func(c *common.Context) {
 		index, err := strconv.Atoi(c.Param("sampleIndex"))
 		if err != nil || index < 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "样本序号无效"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "样本序号无效"})
 			return
 		}
 		task, err := jobs.Retry(c.Param("id"), c.Param("taskId"), index)
 		common.WriteJSON(c, http.StatusAccepted, task, err, respondFingerprintError)
-	})
-	group.DELETE("/channels/:id/fingerprint/:taskId", func(c *gin.Context) {
+	}))
+	group.Delete("/channels/{id}/fingerprint/{taskId}", common.Handle(func(c *common.Context) {
 		task, err := jobs.Cancel(c.Param("id"), c.Param("taskId"))
 		common.WriteJSON(c, http.StatusOK, task, err, respondFingerprintError)
-	})
+	}))
 }
 
-func respondFingerprintError(c *gin.Context, err error) {
+func respondFingerprintError(c *common.Context, err error) {
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, modelfingerprint.ErrInvalidInput):
@@ -63,5 +62,5 @@ func respondFingerprintError(c *gin.Context, err error) {
 	case errors.Is(err, modelfingerprint.ErrClosed):
 		status = http.StatusServiceUnavailable
 	}
-	c.JSON(status, gin.H{"error": err.Error()})
+	c.JSON(status, map[string]any{"error": err.Error()})
 }

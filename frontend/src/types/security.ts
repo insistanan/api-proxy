@@ -1,14 +1,6 @@
 // 危险命令 AI 闸门类型（待确认列表 / 会话级白黑名单）。
 
-export interface GateChannelOption {
-  poolId?: string
-  poolName?: string
-  kind: string
-  id: string
-  name: string
-  defaultModel: string
-  models: string[]
-}
+export type { ChannelSelectionOption as GateChannelOption } from '@/types/channel-selection'
 
 /** 一条等待用户决定的危险命令命中 */
 export interface GatePending {

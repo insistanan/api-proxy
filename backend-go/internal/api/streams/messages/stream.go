@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
@@ -167,7 +167,7 @@ func seedSynthesizerFromRequest(ctx *Context, requestBody []byte) {
 
 // HandleStreamResponse 处理流式响应（Messages API）
 func HandleStreamResponse(
-	c *gin.Context,
+	c *common.Context,
 	resp *http.Response,
 	provider providers.Provider,
 	envCfg *config.EnvConfig,
@@ -262,7 +262,7 @@ type upstreamMessageEvents struct {
 }
 
 // 等收完事件和错误两个通道再报告上游错误，否则已排队的正文可能丢失。
-func (s *upstreamMessageEvents) next(c *gin.Context, terminalDelivered bool) (string, bool, error) {
+func (s *upstreamMessageEvents) next(c *common.Context, terminalDelivered bool) (string, bool, error) {
 	requestCtx := c.Request.Context()
 	cancelled := requestCtx.Done()
 	if terminalDelivered {
@@ -298,7 +298,7 @@ func (s *upstreamMessageEvents) next(c *gin.Context, terminalDelivered bool) (st
 }
 
 // 不提交响应头就读到错误时，上层仍然可以切换候选渠道。
-func (s *upstreamMessageEvents) firstContentEvent(c *gin.Context) (string, error) {
+func (s *upstreamMessageEvents) firstContentEvent(c *common.Context) (string, error) {
 	for {
 		event, ok, err := s.next(c, false)
 		if err != nil {
@@ -320,7 +320,7 @@ func (s *upstreamMessageEvents) firstContentEvent(c *gin.Context) (string, error
 }
 
 func processStreamEvents(
-	c *gin.Context, w gin.ResponseWriter, flusher http.Flusher,
+	c *common.Context, w http.ResponseWriter, flusher http.Flusher,
 	events *upstreamMessageEvents,
 	ctx *Context, envCfg *config.EnvConfig, startTime time.Time,
 	requestBody []byte,

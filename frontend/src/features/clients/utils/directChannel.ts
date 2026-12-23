@@ -75,8 +75,7 @@ export function filterDirectChannels(
   const result: DirectChannelOption[] = []
   for (const channel of dashboard.channels ?? []) {
     if (channel.builtinProvider || channel.excludeFromConversation) continue
-    const status = channel.status || 'active'
-    if (status !== 'active') continue
+    if (channel.status !== 'active') continue
     const circuitState = circuitByIndex.get(channel.index)
     if (circuitState && circuitState !== 'closed') continue
     if (channel.serviceType !== requiredUpstream) continue
@@ -86,7 +85,7 @@ export function filterDirectChannels(
     if (!baseUrls.length || !apiKeys.length) continue
 
     result.push({
-      id: channel.id || `${protocol}-${channel.index}`,
+      id: channel.id,
       name: channel.name || `渠道 #${channel.index + 1}`,
       index: channel.index,
       serviceType: channel.serviceType,

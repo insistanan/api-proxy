@@ -17,80 +17,85 @@
               : '当前沿用默认匹配优先级（* 与精确匹配优先）；拖拽调整顺序后改为按从上到下优先匹配。'
           }}
         </div>
-        <draggable
-          :list="localOrderedSources"
-          :item-key="getSourceKey"
+        <VueDraggable
+          :model-value="localOrderedSources"
           handle=".mapping-source-drag-handle"
           class="space-y-2"
           :animation="150"
           ghost-class="mapping-target-ghost"
-          @change="commitSourceOrder"
+          @update:model-value="commitSourceOrder"
         >
-          <template #item="{ element: source }">
-            <UiListItem class="mb-0" rounded="lg" color="surface-variant">
-              <template #prepend>
-                <UiIcon size="small" class="mapping-source-drag-handle" title="拖拽调整匹配优先级"
-                  >mdi-drag-vertical</UiIcon
-                >
-                <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
-              </template>
-              <span class="block">
-                <div class="flex flex-col gap-1">
-                  <div class="flex items-center gap-2">
-                    <code class="text-xs font-bold">{{ source }}</code>
-                    <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
-                    <UiBadge size="x-small" color="info" variant="tonal"
-                      >{{ (localTargetsBySource[source] || []).length }} 个备选</UiBadge
-                    >
-                  </div>
-                  <draggable
-                    :list="localTargetsBySource[source] || []"
-                    :item-key="getTargetKey"
-                    handle=".mapping-target-drag-handle"
-                    class="flex flex-wrap gap-1 mt-1"
-                    :animation="150"
-                    ghost-class="mapping-target-ghost"
-                    @change="reorderTargets(source)"
+          <UiListItem
+            v-for="source in localOrderedSources"
+            :key="source"
+            class="mb-0"
+            rounded="lg"
+            color="surface-variant"
+          >
+            <template #prepend>
+              <UiIcon size="small" class="mapping-source-drag-handle" title="拖拽调整匹配优先级"
+                >mdi-drag-vertical</UiIcon
+              >
+              <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
+            </template>
+            <span class="block">
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center gap-2">
+                  <code class="text-xs font-bold">{{ source }}</code>
+                  <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
+                  <UiBadge size="x-small" color="info" variant="tonal"
+                    >{{ (localTargetsBySource[source] || []).length }} 个备选</UiBadge
                   >
-                    <template #item="{ element: target }">
-                      <UiBadge size="x-small" :color="isChannelUnavailable(source, target) ? 'warning' : undefined">
-                        <UiIcon size="12" class="mapping-target-drag-handle mr-1" title="拖拽调整优先级">
-                          mdi-drag-vertical
-                        </UiIcon>
-                        <code class="text-xs">{{ target }}</code>
-                        <span v-if="allowTargetChannel && getTargetChannelId(source, target)" class="text-xs ml-1">
-                          @ {{ getTargetChannelLabel(source, target) }}
-                        </span>
-                        <button
-                          type="button"
-                          class="mapping-target-remove ml-1 inline-flex items-center"
-                          title="删除该目标"
-                          @mousedown.stop
-                          @touchstart.stop
-                          @click.stop="removeTarget(source, target)"
-                        >
-                          <UiIcon size="12">mdi-close</UiIcon>
-                        </button>
-                      </UiBadge>
-                    </template>
-                  </draggable>
                 </div>
-              </span>
-              <template #append>
-                <UiButton
-                  size="small"
-                  color="error"
-                  icon
-                  variant="text"
-                  title="删除所有映射"
-                  @click="removeSource(source)"
+                <VueDraggable
+                  :model-value="localTargetsBySource[source] || []"
+                  handle=".mapping-target-drag-handle"
+                  class="flex flex-wrap gap-1 mt-1"
+                  :animation="150"
+                  ghost-class="mapping-target-ghost"
+                  @update:model-value="reorderTargets(source, $event)"
                 >
-                  <UiIcon size="small" color="error">mdi-delete</UiIcon>
-                </UiButton>
-              </template>
-            </UiListItem>
-          </template>
-        </draggable>
+                  <UiBadge
+                    v-for="target in localTargetsBySource[source]"
+                    :key="target"
+                    size="x-small"
+                    :color="isChannelUnavailable(source, target) ? 'warning' : undefined"
+                  >
+                    <UiIcon size="12" class="mapping-target-drag-handle mr-1" title="拖拽调整优先级">
+                      mdi-drag-vertical
+                    </UiIcon>
+                    <code class="text-xs">{{ target }}</code>
+                    <span v-if="allowTargetChannel && getTargetChannelId(source, target)" class="text-xs ml-1">
+                      @ {{ getTargetChannelLabel(source, target) }}
+                    </span>
+                    <button
+                      type="button"
+                      class="mapping-target-remove ml-1 inline-flex items-center"
+                      title="删除该目标"
+                      @mousedown.stop
+                      @touchstart.stop
+                      @click.stop="removeTarget(source, target)"
+                    >
+                      <UiIcon size="12">mdi-close</UiIcon>
+                    </button>
+                  </UiBadge>
+                </VueDraggable>
+              </div>
+            </span>
+            <template #append>
+              <UiButton
+                size="small"
+                color="error"
+                icon
+                variant="text"
+                title="删除所有映射"
+                @click="removeSource(source)"
+              >
+                <UiIcon size="small" color="error">mdi-delete</UiIcon>
+              </UiButton>
+            </template>
+          </UiListItem>
+        </VueDraggable>
       </div>
 
       <!-- 添加新映射 -->
@@ -161,7 +166,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { ref, computed, watch } from 'vue'
-import draggable from 'vuedraggable'
+import { VueDraggable } from 'vue-draggable-plus'
 import { modelOptionValue } from '@/features/channels/composables/useChannelEditor'
 import {
   addModelMappingTarget,
@@ -234,9 +239,6 @@ watch(selectedChannelId, () => {
   localTarget.value = ''
 })
 
-const getSourceKey = (source: string): string => source
-const getTargetKey = (target: string): string => target
-
 const hasExplicitOrder = computed(() => props.orderValue.length > 0)
 const localOrderedSources = ref<string[]>([])
 const localTargetsBySource = ref<Record<string, string[]>>({})
@@ -267,8 +269,9 @@ const emitDraft = (next: ModelMappingDraft) => {
   emit('update:channelValue', next.modelMappingChannels)
 }
 
-const commitSourceOrder = () => {
-  emitDraft(reorderModelMappingSources(currentDraft(), localOrderedSources.value))
+const commitSourceOrder = (sources: string[]) => {
+  localOrderedSources.value = sources
+  emitDraft(reorderModelMappingSources(currentDraft(), sources))
 }
 
 const getTargetChannelId = (source: string, target: string): string => props.channelValue[source]?.[target] ?? ''
@@ -299,9 +302,8 @@ const removeTarget = (source: string, target: string) => {
   emitDraft(removeModelMappingTarget(currentDraft(), source, target))
 }
 
-const reorderTargets = (source: string) => {
-  const nextTargets = localTargetsBySource.value[source]
-  if (!nextTargets) return
+const reorderTargets = (source: string, nextTargets: string[]) => {
+  localTargetsBySource.value[source] = nextTargets
   emitDraft(reorderModelMappingTargets(currentDraft(), source, nextTargets))
 }
 

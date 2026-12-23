@@ -6,29 +6,29 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
-func logPageLimit(c *gin.Context, defaultLimit int) (int, bool) {
+func logPageLimit(c *common.Context, defaultLimit int) (int, bool) {
 	limit, ok := positiveLogInt(c.Query("limit"), defaultLimit, 100)
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "limit 必须在 1 到 100 之间"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "limit 必须在 1 到 100 之间"})
 	}
 	return limit, ok
 }
 
-func logSearch(c *gin.Context) (string, bool) {
+func logSearch(c *common.Context) (string, bool) {
 	search := strings.TrimSpace(c.Query("q"))
 	if utf8.RuneCountInString(search) > 200 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "搜索内容不能超过 200 个字符"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "搜索内容不能超过 200 个字符"})
 		return "", false
 	}
 	return search, true
 }
 
-func writeLogPageError(c *gin.Context, err error) {
+func writeLogPageError(c *common.Context, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, logger.ErrInvalidLogCursor) {
 		status = http.StatusBadRequest
@@ -37,10 +37,10 @@ func writeLogPageError(c *gin.Context, err error) {
 	} else if errors.Is(err, logger.ErrLogDetailTooLarge) {
 		status = http.StatusRequestEntityTooLarge
 	}
-	c.JSON(status, gin.H{"error": err.Error()})
+	c.JSON(status, map[string]any{"error": err.Error()})
 }
 
-func logListOptions(c *gin.Context) (logger.LogConversationListOptions, bool) {
+func logListOptions(c *common.Context) (logger.LogConversationListOptions, bool) {
 	var opts logger.LogConversationListOptions
 	limit, ok := logPageLimit(c, 50)
 	if !ok {
@@ -54,7 +54,7 @@ func logListOptions(c *gin.Context) (logger.LogConversationListOptions, bool) {
 	switch status {
 	case "", "completed", "failed", "processing", "retrying", "cancelled", "interrupted", "blocked":
 	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的调用状态"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的调用状态"})
 		return opts, false
 	}
 	from, to, ok := parseLogListRange(c)
@@ -74,8 +74,8 @@ func logListOptions(c *gin.Context) (logger.LogConversationListOptions, bool) {
 	}, true
 }
 
-func GetLogConversations(store *logger.Store, registry *conversation.Registry) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetLogConversations(store *logger.Store, registry *conversation.Registry) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		opts, ok := logListOptions(c)
 		if !ok {
 			return
@@ -94,7 +94,7 @@ func GetLogConversations(store *logger.Store, registry *conversation.Registry) g
 				}
 				record, err := registry.Lookup(c.Request.Context(), group.Latest.ConversationID)
 				if err != nil {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+					c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
 					return
 				}
 				if record != nil && strings.EqualFold(record.APIKind, group.Latest.APIType) {
@@ -103,34 +103,34 @@ func GetLogConversations(store *logger.Store, registry *conversation.Registry) g
 			}
 		}
 		c.JSON(http.StatusOK, page)
-	}
+	})
 }
 
-func GetLogCalls(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetLogCalls(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		opts, ok := logListOptions(c)
 		if !ok {
 			return
 		}
 		page, err := store.ListLogCalls(c.Request.Context(), opts)
 		writeLogPage(c, page, err)
-	}
+	})
 }
 
-func GetLogCallAttempts(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetLogCallAttempts(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		requestID := strings.TrimSpace(c.Query("requestId"))
 		if requestID == "" || len(requestID) > 2048 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少或无效的调用标识"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "缺少或无效的调用标识"})
 			return
 		}
 		page, err := store.GetLogCallAttempts(c.Request.Context(), requestID)
 		writeLogPage(c, page, err)
-	}
+	})
 }
 
-func GetLogConversationRequests(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetLogConversationRequests(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		limit, ok := logPageLimit(c, 20)
 		if !ok {
 			return
@@ -143,23 +143,23 @@ func GetLogConversationRequests(store *logger.Store) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, page)
-	}
+	})
 }
 
-func GetLogContextOverview(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetLogContextOverview(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		key := strings.TrimSpace(c.Query("key"))
 		if key == "" || len(key) > 2048 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少或无效的会话标识"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "缺少或无效的会话标识"})
 			return
 		}
 		overview, err := store.GetContextOverview(c.Request.Context(), key)
 		writeLogPage(c, overview, err)
-	}
+	})
 }
 
-func GetRuntimeLogs(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetRuntimeLogs(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		limit, ok := logPageLimit(c, 100)
 		if !ok {
 			return
@@ -170,21 +170,21 @@ func GetRuntimeLogs(store *logger.Store) gin.HandlerFunc {
 		}
 		page, err := store.ListRuntimeLogs(c.Request.Context(), logger.RuntimeLogOptions{Search: search, Before: c.Query("before"), Limit: limit})
 		writeLogPage(c, page, err)
-	}
+	})
 }
 
-func GetLogStorageStatus(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetLogStorageStatus(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		status, err := store.GetStorageStatus(c.Request.Context())
 		writeLogPage(c, status, err)
-	}
+	})
 }
 
-func GetSystemLogs(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetSystemLogs(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		limit, ok := positiveLogInt(c.Query("limit"), 100, 0)
 		if !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid limit"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "invalid limit"})
 			return
 		}
 		limit = min(limit, 200)
@@ -194,25 +194,25 @@ func GetSystemLogs(store *logger.Store) gin.HandlerFunc {
 			Limit:   limit,
 		})
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load system logs"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": "failed to load system logs"})
 			return
 		}
 		if logs == nil {
 			logs = []logger.SystemLogSummary{}
 		}
 
-		c.JSON(http.StatusOK, gin.H{
+		c.JSON(http.StatusOK, map[string]any{
 			"logs":  logs,
 			"limit": limit,
 		})
-	}
+	})
 }
 
-func GetSystemLog(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetSystemLog(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		requestID := strings.TrimSpace(c.Param("requestId"))
 		if requestID == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "missing requestId"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "missing requestId"})
 			return
 		}
 		detail, err := store.GetSystemLogDetail(c.Request.Context(), requestID)
@@ -221,14 +221,14 @@ func GetSystemLog(store *logger.Store) gin.HandlerFunc {
 			return
 		}
 		if detail == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "system log not found"})
+			c.JSON(http.StatusNotFound, map[string]any{"error": "system log not found"})
 			return
 		}
 		c.JSON(http.StatusOK, detail)
-	}
+	})
 }
 
-func writeLogPage(c *gin.Context, result any, err error) {
+func writeLogPage(c *common.Context, result any, err error) {
 	if err != nil {
 		writeLogPageError(c, err)
 		return

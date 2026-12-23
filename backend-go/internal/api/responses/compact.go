@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
@@ -35,13 +34,13 @@ func CompactHandler(
 	sessionManager *session.SessionManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
-) gin.HandlerFunc {
+) http.HandlerFunc {
 	return responsesHandler(envCfg, cfgManager, sessionManager, channelScheduler, true, contentSafetyPipelines...)
 }
 
 // buildCompactRequest 只修改本次目标模型和必要缓存字段，保留原生扩展字段。
 // candidate 的 BaseURL 已由编排固定，用同一地址产生 URL 与历史归属指纹。
-func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string,
+func buildCompactRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string,
 	bodyBytes []byte, cfgManager *config.ConfigManager, sessionManager *session.SessionManager,
 	conversationID string) (*http.Request, error) {
 	var payload map[string]json.RawMessage
@@ -109,7 +108,7 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 
 // finishCompactResponse 在成功回程后原子替换完整 compact output 与映射。
 // 本地提交失败必须中性终止，不能重发已经成功的压缩操作。
-func finishCompactResponse(c *gin.Context, resp *http.Response, requestBody []byte,
+func finishCompactResponse(c *common.Context, resp *http.Response, requestBody []byte,
 	sessionManager *session.SessionManager, channelScheduler *scheduler.ChannelScheduler,
 	conversationID string) (*types.Usage, error) {
 	respBody, err := io.ReadAll(resp.Body)

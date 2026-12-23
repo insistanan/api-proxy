@@ -3,7 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
-	"strings"
+	"maps"
 )
 
 // 未按入口配置时保留旧全局开关。
@@ -58,6 +58,11 @@ func (cm *ConfigManager) protocolFlagSnapshot(flag protocolFlag) (bool, map[stri
 }
 
 func validateProtocolFlags(candidate *Config) error {
+	for protocol, identity := range candidate.ClientDisguiseByProtocol {
+		if err := validateClientDisguise(protocol, identity); err != nil {
+			return err
+		}
+	}
 	for _, spec := range [...]struct {
 		overrides map[string]bool
 		message   string
@@ -129,31 +134,28 @@ func (cm *ConfigManager) setProtocolFlag(flag protocolFlag, protocol *string, en
 
 // ClientDisguiseByProtocolSnapshot 返回各入口协议当前生效的全局伪装身份副本。
 func (cm *ConfigManager) ClientDisguiseByProtocolSnapshot() map[string]string {
-	current := cm.readSnapshot()
-	snapshot := make(map[string]string, len(ClientDisguiseProtocols))
-	for _, protocol := range ClientDisguiseProtocols {
-		snapshot[protocol] = current.config.ClientDisguiseIdentity(protocol)
+	return maps.Clone(cm.readSnapshot().config.ClientDisguiseByProtocol)
+}
+
+func validateClientDisguise(protocol, identity string) error {
+	if !IsConversationChannelKind(protocol) {
+		return proxyConfigErrorf("protocol 仅支持 messages、responses、chat 或 gemini")
 	}
-	return snapshot
+	if !IsClientDisguiseIdentity(identity) {
+		return proxyConfigErrorf("identity 仅支持 off、claude-code、codex、antigravity 或 opencode")
+	}
+	if protocol == "gemini" && identity != ClientDisguiseAntigravity {
+		return proxyConfigErrorf("Gemini 入口固定伪装为 Antigravity CLI，无需设置")
+	}
+	return nil
 }
 
 // SetClientDisguiseIdentity 设置指定入口协议的全局伪装身份。
 func (cm *ConfigManager) SetClientDisguiseIdentity(protocol, identity string) error {
-	if !IsClientDisguiseProtocol(protocol) {
-		return fmt.Errorf("不支持的伪装协议: %s", protocol)
+	if err := validateClientDisguise(protocol, identity); err != nil {
+		return err
 	}
-	identity = strings.TrimSpace(identity)
-	if !IsClientDisguiseIdentity(identity) {
-		return fmt.Errorf("不支持的伪装身份: %s", identity)
-	}
-	if protocol == "gemini" && identity != ClientDisguiseAntigravity {
-		return fmt.Errorf("Gemini 入口固定伪装为 Antigravity CLI，不能设置为 %s", identity)
-	}
-
 	if err := cm.mutateConfig(func(candidate *Config) error {
-		if candidate.ClientDisguiseByProtocol == nil {
-			candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
-		}
 		candidate.ClientDisguiseByProtocol[protocol] = identity
 		return nil
 	}); err != nil {

@@ -157,7 +157,8 @@ func (s *Store) refreshBudget(policy StoragePolicy) error {
 		s.statusMu.Unlock()
 		return nil
 	}
-	event := BudgetEvent{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Paused: next, UsedBytes: used, BudgetBytes: budget}
+	at := time.Now().UTC()
+	event := BudgetEvent{Timestamp: at.Format(time.RFC3339Nano), Paused: next, UsedBytes: used, BudgetBytes: budget}
 	s.budgetEvents = append(s.budgetEvents, event)
 	if len(s.budgetEvents) > 20 {
 		s.budgetEvents = s.budgetEvents[len(s.budgetEvents)-20:]
@@ -167,7 +168,7 @@ func (s *Store) refreshBudget(policy StoragePolicy) error {
 	if next {
 		message = fmt.Sprintf("日志预算触发，正文采集降为元数据：占用 %d 字节，预算 %d 字节；在途请求沿用原快照", used, budget)
 	}
-	return s.RecordAppLog(AppLog{Tag: "Logger-Budget", Message: message})
+	return s.RecordRuntimeLog(at, "Logger-Budget", message)
 }
 
 func budgetShouldPause(used, budget int64, paused bool) bool {

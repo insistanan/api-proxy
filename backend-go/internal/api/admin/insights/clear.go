@@ -6,14 +6,12 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/insights"
 )
 
-func clearHandler(store *insights.Store, chat bool) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func clearHandler(store *insights.Store, chat bool) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		common.NoStore(c)
 		var body struct {
 			Confirm string `json:"confirm"`
@@ -22,11 +20,11 @@ func clearHandler(store *insights.Store, chat bool) gin.HandlerFunc {
 		decoder := json.NewDecoder(c.Request.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&body); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的清空确认: " + err.Error()})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的清空确认: " + err.Error()})
 			return
 		}
 		if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "清空请求只能包含一个 JSON 对象"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "清空请求只能包含一个 JSON 对象"})
 			return
 		}
 		clear := store.ClearMaterials
@@ -41,9 +39,9 @@ func clearHandler(store *insights.Store, chat bool) gin.HandlerFunc {
 			case errors.Is(err, insights.ErrBusy):
 				status = http.StatusConflict
 			}
-			c.JSON(status, gin.H{"error": err.Error()})
+			c.JSON(status, map[string]any{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-	}
+		c.JSON(http.StatusOK, map[string]any{"ok": true})
+	})
 }

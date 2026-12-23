@@ -184,7 +184,6 @@ import {
   attemptStatus,
   compactionKindLabel,
   getLogAttempts,
-  latestStreamOutput,
   logStatus,
   requestInputLog,
   upstreamStatus
@@ -219,7 +218,10 @@ const attempts = computed(() => getLogAttempts(detail.value?.trafficLogs || []))
 const attemptItems = computed(() => attempts.value.map((attempt, index) => ({ title: attempt.label, value: index })))
 const currentAttempt = computed(() => attempts.value[selectedAttempt.value])
 const callAttempts = computed(() => detail.value?.requestLogs || [])
-const trafficAttempt = computed(() => callAttempts.value.find(item => item.attemptId === currentAttempt.value?.key))
+const trafficAttempt = computed(() => {
+  const id = currentAttempt.value?.attemptId
+  return id ? callAttempts.value.find(item => item.attemptId === id) : undefined
+})
 const currentCallAttempt = computed(
   () =>
     callAttempts.value.find(attempt => attempt.attemptId === selectedCallAttemptId.value) ||
@@ -246,9 +248,7 @@ const currentContext = computed(() =>
     ? undefined
     : detail.value?.contexts?.find(snapshot => snapshot.trafficId === currentLog.value?.id)
 )
-const synth = computed(() =>
-  latestStreamOutput(detail.value?.trafficLogs || [], currentAttempt.value?.request?.attemptId)
-)
+const synth = computed(() => currentAttempt.value?.synth)
 const parentRequestId = computed(
   () => detail.value?.requestLogs?.find(log => log.parentRequestId)?.parentRequestId || ''
 )
@@ -276,19 +276,14 @@ async function copyError() {
 }
 function selectCallAttempt(attempt: RequestLogEntry) {
   selectedCallAttemptId.value = attempt.attemptId
-  const index = attempts.value.findIndex(
-    item =>
-      item.key === attempt.attemptId ||
-      item.request?.attemptId === attempt.attemptId ||
-      item.response?.attemptId === attempt.attemptId
-  )
+  const index = attempts.value.findIndex(item => item.attemptId === attempt.attemptId)
   if (index >= 0) {
     selectedAttempt.value = index
     phase.value = 'upstream'
   }
 }
 watch(selectedAttempt, index => {
-  const id = attempts.value[index]?.request?.attemptId || attempts.value[index]?.response?.attemptId
+  const id = attempts.value[index]?.attemptId
   if (id) selectedCallAttemptId.value = id
 })
 watch(

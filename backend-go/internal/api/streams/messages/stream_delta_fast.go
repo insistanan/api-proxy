@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -39,8 +39,8 @@ func firstSSEDataPayload(event string) (string, bool) {
 // tryFastProcessContentBlockDelta 为常规 content_block_delta 提供零 map 反射的 gjson 快路径。
 // 遇到包含 usage/content_block/Unicode 转义键或非标准 JSON 的事件时返回 handled=false 回退通用路径。
 func (ctx *Context) tryFastProcessContentBlockDelta(
-	c *gin.Context,
-	w gin.ResponseWriter,
+	c *common.Context,
+	w http.ResponseWriter,
 	flusher http.Flusher,
 	event string,
 ) (bool, error) {

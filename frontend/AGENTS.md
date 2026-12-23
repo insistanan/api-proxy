@@ -21,6 +21,6 @@
 
 [内容安全设置](src/features/settings/composables/useContentSafetySettings.ts)还需要读写修订指纹。改放行交互时一并检查[拦截记录的确认流程](../docs/开发/开发说明.md#修改放行列表)。
 
-更新 [package.json](package.json) 依赖时，必须同时更新 `package-lock.json` 和 `bun.lock`，且依赖范围仅使用精确版本、`^` 或 `~`（超出时同步更新 [doc-contracts.mjs](../scripts/doc-contracts.mjs)）。
+前端统一使用 npm，安装依赖执行 `npm ci`。修改 [package.json](package.json) 依赖时同步更新 [package-lock.json](package-lock.json)，依赖范围仅使用精确版本、`^` 或 `~`（超出时同步更新 [doc-contracts.mjs](../scripts/doc-contracts.mjs)）。
 
 正式回归按[测试分层](../docs/开发/规范与不变量.md#测试)放在仓库根目录的 `testExample/frontend/`，镜像 `src/`；不要把 `*.test.ts` / `*.spec.ts` 放进 `src/`（[Vitest](vitest.config.ts) 不会收集，且会触发架构检查失败）。

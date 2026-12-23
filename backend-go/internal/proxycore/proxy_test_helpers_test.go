@@ -2,14 +2,12 @@ package proxycore
 
 import (
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -85,15 +83,8 @@ func (rs *recordingServer) headerAt(i int) http.Header {
 
 func setupLifecycleLogStore(t *testing.T) *logger.Store {
 	t.Helper()
-	writer, flags := log.Writer(), log.Flags()
-	ginWriter, ginErrorWriter := gin.DefaultWriter, gin.DefaultErrorWriter
-	store, err := logger.Setup(&logger.Config{DBPath: filepath.Join(t.TempDir(), "logs.db")})
+	store, err := logger.Setup(logger.Config{DBPath: filepath.Join(t.TempDir(), "logs.db")})
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, logger.CloseDefault())
-		log.SetOutput(writer)
-		log.SetFlags(flags)
-		gin.DefaultWriter, gin.DefaultErrorWriter = ginWriter, ginErrorWriter
-	})
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	return store
 }

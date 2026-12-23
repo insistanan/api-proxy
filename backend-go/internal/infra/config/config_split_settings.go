@@ -79,17 +79,13 @@ func marshalCoreConfig(cfg Config) ([]byte, error) {
 func marshalSplitFile(cfg Config, name string) ([]byte, error) {
 	switch name {
 	case splitFilePrompts:
-		prompts := cfg.Settings.Prompts
-		if prompts.Entries == nil {
-			prompts.Entries = []PromptEntry{}
-		}
-		return json.MarshalIndent(prompts, "", "  ")
+		return json.MarshalIndent(cfg.Settings.Prompts, "", "  ")
 	case splitFileExtensions:
 		return json.MarshalIndent(cfg.Settings.Extensions, "", "  ")
 	case splitFileInsights:
 		return json.MarshalIndent(cfg.Insights, "", "  ")
 	case splitFileOfficialSkills:
-		return json.MarshalIndent(cloneOfficialSkillsSettings(cfg.OfficialSkills), "", "  ")
+		return json.MarshalIndent(cfg.OfficialSkills, "", "  ")
 	default:
 		return nil, fmt.Errorf("未知的拆分配置文件: %s", name)
 	}
@@ -131,104 +127,84 @@ func (cm *ConfigManager) readSplitFilesFromDisk(requireExisting bool) (map[strin
 	return files, digests, nil
 }
 
-// hasLegacySplitKeysInMain 检测 config.json 原文中是否仍残留已拆分的键。
-func hasLegacySplitKeysInMain(rawMain []byte) (bool, error) {
-	var root struct {
-		Insights       json.RawMessage `json:"insights"`
-		OfficialSkills json.RawMessage `json:"officialSkills"`
-		Settings       struct {
-			Prompts    json.RawMessage `json:"prompts"`
-			Extensions json.RawMessage `json:"extensions"`
-		} `json:"settings"`
-	}
-	if err := json.Unmarshal(rawMain, &root); err != nil {
-		return false, err
-	}
-	return len(root.Insights) > 0 || len(root.OfficialSkills) > 0 ||
-		len(root.Settings.Prompts) > 0 || len(root.Settings.Extensions) > 0, nil
-}
-
 // applySplitFilesToCandidate 将拆分文件解码覆盖到候选配置上；
 // 若某个拆分文件不存在，保留从旧 config.json 读入或默认的值，并标记需要落盘生成该拆分文件。
 func applySplitFilesToCandidate(
 	candidate *Config,
 	splitFiles map[string][]byte,
-	rawMain []byte,
 	allowRelativeSkillsDir bool,
-) (legacyMainPresent bool, splitNeedSave map[string]bool, err error) {
-	legacyMainPresent, err = hasLegacySplitKeysInMain(rawMain)
-	if err != nil {
-		return false, nil, fmt.Errorf("检测旧拆分配置字段失败: %w", err)
-	}
-	splitNeedSave = make(map[string]bool, len(splitFileNames))
+) (map[string]bool, error) {
+	splitNeedSave := make(map[string]bool, len(splitFileNames))
 
 	if raw, exists := splitFiles[splitFilePrompts]; exists {
 		var prompts PromptSettings
 		if err := decodeStrictConfigJSON(raw, &prompts); err != nil {
-			return false, nil, fmt.Errorf("解析 %s 失败: %w", splitFilePrompts, err)
+			return nil, fmt.Errorf("解析 %s 失败: %w", splitFilePrompts, err)
 		}
 		candidate.Settings.Prompts = prompts
 	} else {
 		splitNeedSave[splitFilePrompts] = true
 	}
+	if candidate.Settings.Prompts.Entries == nil {
+		candidate.Settings.Prompts.Entries = []PromptEntry{}
+	}
 
 	if raw, exists := splitFiles[splitFileExtensions]; exists {
 		var ext ExtensionsSettings
 		if err := decodeStrictConfigJSON(raw, &ext); err != nil {
-			return false, nil, fmt.Errorf("解析 %s 失败: %w", splitFileExtensions, err)
-		}
-		ext = NormalizeExtensionsSettings(ext)
-		if ext.SkillsDir != "" && !filepath.IsAbs(ext.SkillsDir) {
-			if !allowRelativeSkillsDir {
-				return false, nil, proxyConfigErrorf("%s 中的 skillsDir 必须是当前系统的绝对路径或留空", splitFileExtensions)
-			}
-			resolved, resolveErr := ResolveSkillsDir(ext.SkillsDir)
-			if resolveErr != nil {
-				return false, nil, resolveErr
-			}
-			ext.SkillsDir = resolved
-			splitNeedSave[splitFileExtensions] = true
+			return nil, fmt.Errorf("解析 %s 失败: %w", splitFileExtensions, err)
 		}
 		candidate.Settings.Extensions = ext
 	} else {
 		splitNeedSave[splitFileExtensions] = true
 	}
+	// 先确定生效来源。相对路径仅在本机加载时迁移，导入不能猜测原机器的工作目录。
+	ext := NormalizeExtensionsSettings(candidate.Settings.Extensions)
+	if ext.SkillsDir != "" && !filepath.IsAbs(ext.SkillsDir) {
+		if !allowRelativeSkillsDir {
+			return nil, proxyConfigErrorf("extensions.skillsDir 必须是当前系统的绝对路径或留空")
+		}
+		resolved, err := ResolveSkillsDir(ext.SkillsDir)
+		if err != nil {
+			return nil, err
+		}
+		ext.SkillsDir = resolved
+	}
+	if ext != candidate.Settings.Extensions {
+		candidate.Settings.Extensions = ext
+		splitNeedSave[splitFileExtensions] = true
+	}
 
+	// 已有文件独立覆盖默认值；可省略的字段随下次保存补齐，不为探测缺字段重复解码。
+	insights := candidate.Insights
 	if raw, exists := splitFiles[splitFileInsights]; exists {
-		var insights InsightsSettings
-		if decErr := json.Unmarshal(raw, &insights); decErr != nil {
-			return false, nil, fmt.Errorf("解析 %s 失败: %w", splitFileInsights, decErr)
-		}
-		changed, decErr := applyInsightsDefaults(&insights, raw)
-		if decErr != nil {
-			return false, nil, fmt.Errorf("解析 %s 失败: %w", splitFileInsights, decErr)
-		}
-		candidate.Insights = insights
-		if changed {
-			splitNeedSave[splitFileInsights] = true
+		insights = DefaultInsightsSettings()
+		if err := insights.UnmarshalJSON(raw); err != nil {
+			return nil, fmt.Errorf("解析 %s 失败: %w", splitFileInsights, err)
 		}
 	} else {
 		splitNeedSave[splitFileInsights] = true
 	}
+	candidate.Insights = NormalizeInsightsSettings(insights)
+	if candidate.Insights != insights {
+		splitNeedSave[splitFileInsights] = true
+	}
 
+	official := candidate.OfficialSkills
 	if raw, exists := splitFiles[splitFileOfficialSkills]; exists {
-		var official OfficialSkillsSettings
-		if decErr := json.Unmarshal(raw, &official); decErr != nil {
-			return false, nil, fmt.Errorf("解析 %s 失败: %w", splitFileOfficialSkills, decErr)
-		}
-		changed, decErr := applyOfficialSkillsDefaults(&official, raw)
-		if decErr != nil {
-			return false, nil, fmt.Errorf("解析 %s 失败: %w", splitFileOfficialSkills, decErr)
-		}
-		candidate.OfficialSkills = official
-		if changed {
-			splitNeedSave[splitFileOfficialSkills] = true
+		official = DefaultOfficialSkillsSettings()
+		if err := official.UnmarshalJSON(raw); err != nil {
+			return nil, fmt.Errorf("解析 %s 失败: %w", splitFileOfficialSkills, err)
 		}
 	} else {
 		splitNeedSave[splitFileOfficialSkills] = true
 	}
+	candidate.OfficialSkills = NormalizeOfficialSkillsSettings(official)
+	if !officialSkillsSettingsEqual(candidate.OfficialSkills, official) {
+		splitNeedSave[splitFileOfficialSkills] = true
+	}
 
-	return legacyMainPresent, splitNeedSave, nil
+	return splitNeedSave, nil
 }
 
 func copySplitField(dst *Config, src Config, name string) {

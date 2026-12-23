@@ -46,20 +46,8 @@ func ValidateAllowlistItem(entry string, mode AllowlistRuleMode) error {
 	}
 }
 
-// AddContentSafetyAllowlistEntry 按默认精确字面量模式幂等加入放行列表，并在列表关闭时启用它。
-// 新调用方需要区分确认状态或通配模式时，请使用 AddContentSafetyAllowlistEntryWithOptions。
-func (cm *ConfigManager) AddContentSafetyAllowlistEntry(entry string) (bool, error) {
-	result, err := cm.AddContentSafetyAllowlistEntryWithOptions(entry, AllowlistAddOptions{
-		Mode:            AllowlistModeExact,
-		EnableAllowlist: true,
-	})
-	return result.Added, err
-}
-
-// AddContentSafetyAllowlistEntryWithOptions 按指定模式（exact/wildcard）将单条规则幂等加入放行列表。
-// 始终返回结构化结果，区分新增、已存在、是否重新启用了放行列表（以及连带启用的旧条目数）和内容安全总开关状态。
-// 当规则已存在且无需改变开关状态时，不触发磁盘或 SQLite 写入。
-func (cm *ConfigManager) AddContentSafetyAllowlistEntryWithOptions(entry string, opts AllowlistAddOptions) (AllowlistAddResult, error) {
+// AddContentSafetyAllowlistEntry 幂等添加规则；是否同时启用列表由调用方显式指定。
+func (cm *ConfigManager) AddContentSafetyAllowlistEntry(entry string, opts AllowlistAddOptions) (AllowlistAddResult, error) {
 	mode := opts.Mode
 	if mode == "" {
 		mode = AllowlistModeExact

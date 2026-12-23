@@ -2,7 +2,6 @@
 package config
 
 import (
-	"maps"
 	"strings"
 	"time"
 )
@@ -18,55 +17,6 @@ func assignTrimmedWhenSet(destination, value *string) {
 	if value != nil {
 		*destination = strings.TrimSpace(*value)
 	}
-}
-
-// applyCommonUpdates 应用通用的 UpstreamUpdate 字段到上游配置。
-// 按阶段拆分：先集中校验，再依次应用基础字段、运维字段和推理选项，
-// 各阶段保持与原顺序一致，校验失败时由调用方整体回滚候选快照。
-// 返回 shouldResetMetrics 标识是否需要重置指标。
-func applyCommonUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpdate, label string) (bool, error) {
-	if err := validateChannelUpdates(updates); err != nil {
-		return false, err
-	}
-	resetFromKeys, err := applyChannelBasicUpdates(upstream, index, updates, label)
-	if err != nil {
-		return false, err
-	}
-	resetFromStatus, err := applyChannelOpsUpdates(upstream, updates)
-	if err != nil {
-		return false, err
-	}
-	if err := applyChannelReasoningUpdates(upstream, updates); err != nil {
-		return false, err
-	}
-	return resetFromKeys || resetFromStatus, nil
-}
-
-// validateChannelUpdates 集中校验有约束关系的更新字段。
-func validateChannelUpdates(updates UpstreamUpdate) error {
-	if updates.MaxBranchConcurrency != nil {
-		if err := validateBranchConcurrency(*updates.MaxBranchConcurrency); err != nil {
-			return err
-		}
-	}
-	if updates.MaxConcurrency != nil {
-		if err := validateMaxConcurrency(*updates.MaxConcurrency); err != nil {
-			return proxyConfigErrorf("最大并发必须是正整数")
-		}
-	}
-	if updates.ClientIdentityMode != nil {
-		switch strings.TrimSpace(*updates.ClientIdentityMode) {
-		case "", ClientIdentityInherit, ClientIdentityAPI, ClientIdentityLegacy,
-			ClientIdentityClaudeCode, ClientIdentityCodex, ClientIdentityAntigravity, ClientIdentityOpenCode:
-		default:
-			return proxyConfigErrorf("客户端身份模式无效")
-		}
-	}
-	if updates.VisionCapable != nil && *updates.VisionCapable &&
-		updates.VisionLayerEnabled != nil && *updates.VisionLayerEnabled {
-		return proxyConfigErrorf("渠道不能同时标记为支持图片理解并启用图片理解层")
-	}
-	return nil
 }
 
 // applyChannelBasicUpdates 应用身份、地址、模型映射与代理等基础字段。
@@ -112,18 +62,10 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	assignWhenSet(&upstream.ServiceType, updates.ServiceType)
 	assignTrimmedWhenSet(&upstream.ResponsesModel, updates.ResponsesModel)
 	if updates.ExtraParams != nil {
-		normalized, err := normalizeExtraParams(updates.ExtraParams)
-		if err != nil {
-			return false, err
-		}
-		upstream.ExtraParams = normalized
+		upstream.ExtraParams = updates.ExtraParams
 	}
 	if updates.ImagesExtraParams != nil {
-		normalized, err := normalizeImagesExtraParams(updates.ImagesExtraParams)
-		if err != nil {
-			return false, err
-		}
-		upstream.ImagesExtraParams = normalized
+		upstream.ImagesExtraParams = updates.ImagesExtraParams
 	}
 	assignWhenSet(&upstream.ImagesForceNonStream, updates.ImagesForceNonStream)
 	assignTrimmedWhenSet(&upstream.ImagesOutputFormat, updates.ImagesOutputFormat)
@@ -137,7 +79,7 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 		shouldResetMetrics = applyAPIKeysUpdate(upstream, index, updates.APIKeys, label)
 	}
 	if updates.APIKeyNames != nil {
-		upstream.APIKeyNames = maps.Clone(updates.APIKeyNames)
+		upstream.APIKeyNames = updates.APIKeyNames
 	}
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = normalizeModelMapping(updates.ModelMapping)
@@ -153,9 +95,6 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	assignWhenSet(&upstream.ProxyMode, updates.ProxyMode)
 	assignWhenSet(&upstream.ProxyURL, updates.ProxyURL)
 	normalizeUpstreamProxyConfig(upstream)
-	if err := validateUpstreamProxyConfig(upstream); err != nil {
-		return false, err
-	}
 	return shouldResetMetrics, nil
 }
 
@@ -209,8 +148,8 @@ func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (b
 	return shouldResetMetrics, nil
 }
 
-// applyChannelReasoningUpdates 应用推理输出相关选项并整体校验。
-func applyChannelReasoningUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) error {
+// 推理选项和协议约束在完整候选上统一校验。
+func applyChannelReasoningUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) {
 	assignWhenSet(&upstream.InjectDummyThoughtSignature, updates.InjectDummyThoughtSignature)
 	assignWhenSet(&upstream.StripThoughtSignature, updates.StripThoughtSignature)
 	assignWhenSet(&upstream.IncludeHistoryThinking, updates.IncludeHistoryThinking)
@@ -223,30 +162,42 @@ func applyChannelReasoningUpdates(upstream *UpstreamConfig, updates UpstreamUpda
 	assignTrimmedWhenSet(&upstream.ClaudeFastMode, updates.ClaudeFastMode)
 	assignTrimmedWhenSet(&upstream.PersistentMode, updates.PersistentMode)
 	assignWhenSet(&upstream.ParseEmbeddedReasoning, updates.ParseEmbeddedReasoning)
-	if err := ValidateReasoningOptions(upstream); err != nil {
-		return err
-	}
 	assignWhenSet(&upstream.EnablePreviousResponseID, updates.EnablePreviousResponseID)
-	return nil
 }
 
 // applyCommonUpdatesToList 在独立候选上更新渠道，失败时由调用方丢弃候选。
-func applyCommonUpdatesToList(cfg *Config, cs *channelSet, index int, updates UpstreamUpdate) (bool, error) {
+func applyCommonUpdatesToList(cs *channelSet, index int, updates UpstreamUpdate) (bool, error) {
 	upstreams := *cs.upstreams
 	upstream := &upstreams[index]
-	previousPool := channelStatusPool(upstream)
-	shouldResetMetrics, err := applyCommonUpdates(upstream, index, updates, cs.name)
+	// 这两种矛盾会在应用字段或重排时消失，必须在写入候选前拒绝。
+	if updates.Priority != nil && *updates.Priority < 1 {
+		return false, proxyConfigErrorf("渠道优先级必须为正整数")
+	}
+	if updates.VisionCapable != nil && *updates.VisionCapable && updates.VisionLayerEnabled != nil && *updates.VisionLayerEnabled {
+		return false, proxyConfigErrorf("渠道不能同时标记为支持图片理解并启用图片理解层")
+	}
+	previousStatus, previousScope := channelStatusPool(upstream), upstreamPriorityScope(upstream)
+	resetFromKeys, err := applyChannelBasicUpdates(upstream, index, updates, cs.name)
 	if err != nil {
 		return false, err
 	}
-	if err := ValidateChannelPoolAssignment(*cs.pools, upstream.PoolID); err != nil {
+	if updates.PoolID != nil {
+		if err := ValidateChannelPoolAssignment(*cs.pools, upstream.PoolID); err != nil {
+			return false, err
+		}
+	}
+	resetFromStatus, err := applyChannelOpsUpdates(upstream, updates)
+	if err != nil {
 		return false, err
 	}
-	if err := validateChannelReferences(cfg, cs); err != nil {
-		return false, err
-	}
-	if previousPool != channelStatusPool(upstream) {
+	applyChannelReasoningUpdates(upstream, updates)
+	if previousStatus != channelStatusPool(upstream) {
 		moveChannelToStatusPoolTail(upstreams, index)
 	}
-	return shouldResetMetrics, nil
+	if previousScope != upstreamPriorityScope(upstream) || updates.Priority != nil {
+		normalizeUpstreamPriorities(upstreams)
+	}
+	// 局部更新可能带入调用方的切片、映射和时间指针，只隔离本次编辑的渠道。
+	*upstream = *upstream.Clone()
+	return resetFromKeys || resetFromStatus, nil
 }

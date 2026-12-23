@@ -104,12 +104,7 @@ export const useAuthStore = defineStore('auth', () => {
         apiKey.value = saved.apiKey
         if (saved.authAttempts !== undefined) authAttempts.value = saved.authAttempts
         if (saved.authLockoutTime !== undefined) authLockoutTime.value = saved.authLockoutTime
-      } else {
-        apiKey.value = localStorage.getItem('proxyAccessKey')
-        persist()
       }
-      // 旧格式只迁移一次，新格式始终是唯一事实源。
-      localStorage.removeItem('proxyAccessKey')
       authKeyInput.value = apiKey.value ?? ''
     } catch (error) {
       apiKey.value = null

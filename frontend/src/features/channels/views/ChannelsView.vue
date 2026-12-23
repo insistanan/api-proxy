@@ -7,7 +7,7 @@
           <UiButton variant="tonal" prepend-icon="mdi-format-list-bulleted">模型列表</UiButton>
         </template>
       </ChannelTableDrawer>
-      <TooltipButton text="刷新" location="bottom" icon="mdi-refresh" aria-label="刷新" @click="refreshChannels" />
+      <TooltipButton text="刷新" location="bottom" icon="mdi-refresh" aria-label="刷新" @click="refreshOverview" />
       <UiButton
         color="info"
         variant="tonal"
@@ -67,7 +67,7 @@
                 :color="mode.enabled ? mode.color : undefined"
                 :loading="mode.loading"
                 :disabled="mode.unknown"
-                :aria-pressed="mode.enabled"
+                :aria-pressed="mode.unknown ? undefined : mode.enabled"
                 :title="mode.tooltip"
                 size="small"
                 class="mode-control"
@@ -96,7 +96,7 @@
                 :color="mode.enabled ? mode.color : undefined"
                 :loading="mode.loading"
                 :disabled="mode.unknown"
-                :aria-pressed="mode.enabled"
+                :aria-pressed="mode.unknown ? undefined : mode.enabled"
                 size="small"
                 class="mode-control"
                 :class="mode.enabled ? 'is-on' : 'is-off'"
@@ -195,7 +195,7 @@ import { useChannelActions } from '@/features/channels/composables/useChannelAct
 import { useRoutingModes } from '@/features/channels/composables/useRoutingModes'
 import { useToast } from '@/shared/composables/useToast'
 import { findNavigation } from '@/router/navigation'
-import { clientIdentityLabel, type ApiTab, type Channel, type ClientDisguiseIdentity } from '@/types'
+import type { ApiTab, Channel, ClientDisguiseIdentity } from '@/types'
 import { channelsApi } from '@/features/channels/services/channels'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
@@ -320,7 +320,10 @@ const handleDeleteChannel = async (channelId: number, kind?: ApiTab) => {
   )
 }
 
-const routing = useRoutingModes(showToast)
+const routing = useRoutingModes(channelType, showToast)
+function refreshOverview() {
+  return Promise.all([refreshChannels(), routing.loadModes()])
+}
 interface ModeControl {
   key: string
   label: string
@@ -342,7 +345,7 @@ const modes = computed<ModeControl[]>(() => [
           key: 'disguise',
           label: '客户端伪装',
           enabled: routing.disguiseEnabled.value,
-          stateText: routing.disguiseEnabled.value ? clientIdentityLabel(routing.disguiseIdentity.value) : '关',
+          stateText: routing.disguiseLabel.value,
           unknown: routing.disguiseUnknown.value,
           loading: routing.disguiseLoading.value,
           color: 'success',
@@ -405,8 +408,7 @@ onMounted(() => {
     },
     { flush: 'post', immediate: true }
   )
-  void refreshChannels()
-  void routing.loadModes()
+  void refreshOverview()
   channelStore.startAutoRefresh()
 })
 onUnmounted(() => {

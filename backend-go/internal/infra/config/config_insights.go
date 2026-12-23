@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -52,33 +51,19 @@ func NormalizeInsightsSettings(settings InsightsSettings) InsightsSettings {
 
 // UnmarshalJSON 拒绝未知字段与 null 分组，避免拼错开关后误以为已经保存。
 func (settings *InsightsSettings) UnmarshalJSON(data []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	input := struct {
+		FallbackProtocol string                     `json:"fallbackProtocol"`
+		Review           *InsightsReviewSettings    `json:"review"`
+		GroupChat        *InsightsGroupChatSettings `json:"groupChat"`
+	}{settings.FallbackProtocol, new(settings.Review), new(settings.GroupChat)}
+	if err := decodeStrictConfigJSON(data, &input); err != nil {
 		return err
 	}
-	if fields == nil {
-		return fmt.Errorf("对话复盘设置必须是 JSON 对象")
+	if input.Review == nil || input.GroupChat == nil {
+		return fmt.Errorf("对话复盘设置分组不能为 null")
 	}
-	for _, name := range []string{"review", "groupChat"} {
-		if raw, exists := fields[name]; exists && strings.TrimSpace(string(raw)) == "null" {
-			return fmt.Errorf("%s 设置不能为 null", name)
-		}
-	}
-	type plain InsightsSettings
-	return decodeStrictConfigJSON(data, (*plain)(settings))
-}
-
-// applyInsightsDefaults 只为磁盘配置缺失的字段补默认值；显式的 false 和 0 保留给校验器。
-func applyInsightsDefaults(settings *InsightsSettings, raw json.RawMessage) (bool, error) {
-	previous := *settings
-	next := DefaultInsightsSettings()
-	if len(raw) != 0 {
-		if err := json.Unmarshal(raw, &next); err != nil {
-			return false, fmt.Errorf("解析对话复盘配置失败: %w", err)
-		}
-	}
-	*settings = NormalizeInsightsSettings(next)
-	return len(raw) == 0 || *settings != previous, nil
+	*settings = InsightsSettings{FallbackProtocol: input.FallbackProtocol, Review: *input.Review, GroupChat: *input.GroupChat}
+	return nil
 }
 
 // ValidateInsightsSettings 拒绝越界值，避免后台 ticker 以异常间隔空转或突破调用预算。
@@ -104,12 +89,8 @@ func (cm *ConfigManager) GetInsightsSettings() InsightsSettings {
 
 // UpdateInsightsSettings 原子替换设置分组；与渠道配置共用同一次保存事务。
 func (cm *ConfigManager) UpdateInsightsSettings(settings InsightsSettings) error {
-	settings = NormalizeInsightsSettings(settings)
-	if err := ValidateInsightsSettings(settings); err != nil {
-		return proxyConfigErrorf("对话复盘配置无效: %v", err)
-	}
 	return cm.mutateConfig(func(candidate *Config) error {
-		candidate.Insights = settings
+		candidate.Insights = NormalizeInsightsSettings(settings)
 		return nil
 	})
 }

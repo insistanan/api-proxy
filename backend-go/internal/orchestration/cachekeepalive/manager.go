@@ -29,7 +29,7 @@ const (
 	expiryMargin    = 15 * time.Second
 )
 
-// Source.Open 只允许持有最终不可变正文，不能捕获请求、Gin Context 或安全管线。
+// Source.Open 只允许持有最终不可变正文，不能捕获请求、HTTP 请求状态 或安全管线。
 // 协议构建器和请求前钩子的 GetBody 都满足这一所有权约束。
 type Source struct {
 	Kind               string

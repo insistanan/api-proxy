@@ -40,7 +40,7 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
 
       const kind = channel.kind ?? props.channelType
       const sameProtocol = kind === props.channelType
-      const samePool = (channel.poolId || 'default') === form.poolId
+      const samePool = channel.poolId === form.poolId
       // 公用纯图片理解渠道可跨协议选择；其余渠道仍限本协议当前分组。
       if (!channel.excludeFromConversation && !(sameProtocol && samePool)) continue
 

@@ -1,10 +1,11 @@
 package channels
 
 import (
+	"net/http"
 	"sort"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
@@ -33,8 +34,8 @@ type channelPerformanceReport struct {
 
 // GetChannelPerformanceReport 读取不可变画像快照并投影为管理接口响应。
 // 保持既有字段、空列表语义和健康评分排序；不持有或调用选渠实现。
-func GetChannelPerformanceReport(profileManager *metrics.ProfileManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetChannelPerformanceReport(profileManager *metrics.ProfileManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var reports []channelPerformanceReport
 		if profileManager != nil {
 			profiles := profileManager.GetAllProfileSnapshots()
@@ -55,6 +56,6 @@ func GetChannelPerformanceReport(profileManager *metrics.ProfileManager) gin.Han
 				return reports[i].HealthScore > reports[j].HealthScore
 			})
 		}
-		c.JSON(200, gin.H{"success": true, "data": reports})
-	}
+		c.JSON(200, map[string]any{"success": true, "data": reports})
+	})
 }

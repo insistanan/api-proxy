@@ -29,7 +29,7 @@ func (s *ChannelScheduler) SelectMappedChannel(kind ChannelKind, channelID strin
 	}
 
 	upstream := &target.Upstream
-	if status := config.GetChannelStatus(upstream); status != config.ChannelStatusActive {
+	if status := upstream.Status; status != config.ChannelStatusActive {
 		return nil, fmt.Errorf("映射目标渠道 %q 当前状态为 %s", upstream.Name, status)
 	}
 	if !upstream.HasEnabledConnections() {

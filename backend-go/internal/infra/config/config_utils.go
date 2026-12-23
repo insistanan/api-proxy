@@ -26,7 +26,7 @@ const (
 )
 
 // deduplicateBaseURLs 去重 BaseURLs；完整请求地址按原文比较，保留末尾路径差异。
-func deduplicateBaseURLs(urls []string, useFullURL ...bool) []string {
+func deduplicateBaseURLs(urls []string, useFullURL bool) []string {
 	if len(urls) <= 1 {
 		return urls
 	}
@@ -34,7 +34,7 @@ func deduplicateBaseURLs(urls []string, useFullURL ...bool) []string {
 	result := make([]string, 0, len(urls))
 	for _, url := range urls {
 		normalized := strings.TrimRight(url, "/#")
-		if len(useFullURL) > 0 && useFullURL[0] {
+		if useFullURL {
 			normalized = url
 		}
 		if _, exists := seen[normalized]; !exists {
@@ -239,25 +239,8 @@ func ResolveUpstreamModel(model string, upstream *UpstreamConfig) string {
 
 // 渠道状态与优先级辅助函数
 
-// GetChannelStatus 获取渠道状态（带默认值处理）
-func GetChannelStatus(upstream *UpstreamConfig) string {
-	if upstream.Status == "" {
-		return "active"
-	}
-	return upstream.Status
-}
-
-// GetChannelPriority 获取渠道优先级（带默认值处理）
-func GetChannelPriority(upstream *UpstreamConfig, index int) int {
-	if upstream.Priority == 0 {
-		return index + 1
-	}
-	return upstream.Priority
-}
-
 func IsChannelSchedulable(upstream *UpstreamConfig) bool {
-	status := GetChannelStatus(upstream)
-	return status != ChannelStatusDisabled && status != ChannelStatusDeprecated && status != ChannelStatusDeleted
+	return upstream.Status == ChannelStatusActive || upstream.Status == ChannelStatusSuspended
 }
 
 // IsChannelInPromotion 检查渠道是否处于促销期
@@ -269,25 +252,7 @@ func IsChannelInPromotion(upstream *UpstreamConfig) bool {
 	return upstream.PromotionCount > 0
 }
 
-func normalizeChannelStatus(status string) (string, error) {
-	status = strings.ToLower(strings.TrimSpace(status))
-	switch status {
-	case "", ChannelStatusActive:
-		return ChannelStatusActive, nil
-	case ChannelStatusSuspended, ChannelStatusDisabled, ChannelStatusDeprecated, ChannelStatusDeleted:
-		return status, nil
-	default:
-		return "", fmt.Errorf("无效的状态: %s (允许值: active, suspended, disabled, deprecated)", status)
-	}
-}
-
 func prepareUpstreamLifecycle(upstream *UpstreamConfig, now time.Time) {
-	if upstream == nil {
-		return
-	}
-	if upstream.Status == "" {
-		upstream.Status = ChannelStatusActive
-	}
 	if upstream.Status == ChannelStatusDeprecated {
 		upstream.Temporary = false
 		upstream.TemporaryUntil = nil
@@ -312,30 +277,29 @@ func prepareUpstreamLifecycle(upstream *UpstreamConfig, now time.Time) {
 	} else {
 		upstream.TemporaryUntil = nil
 	}
-	if upstream.Status != ChannelStatusDeprecated {
-		upstream.DeprecatedAt = nil
-	}
+	upstream.DeprecatedAt = nil
 }
 
 func setUpstreamStatus(upstream *UpstreamConfig, status string, now time.Time) error {
-	if GetChannelStatus(upstream) == ChannelStatusDeleted {
+	if upstream.Status == ChannelStatusDeleted {
 		return ErrChannelNotFound
 	}
-	if strings.TrimSpace(status) == "" || strings.EqualFold(strings.TrimSpace(status), ChannelStatusDeleted) {
-		return proxyConfigErrorf("状态不能为空；删除渠道请使用删除命令")
-	}
-	normalized, err := normalizeChannelStatus(status)
-	if err != nil {
-		return err
-	}
-	if normalized == ChannelStatusActive && len(upstream.APIKeys) == 0 {
-		return proxyConfigErrorf("渠道尚未配置 API 密钥，无法启用")
-	}
-	upstream.Status = normalized
-	if normalized == ChannelStatusSuspended || normalized == ChannelStatusDeprecated || normalized == ChannelStatusDeleted {
+	status = strings.ToLower(strings.TrimSpace(status))
+	switch status {
+	case ChannelStatusActive:
+		if len(upstream.APIKeys) == 0 {
+			return proxyConfigErrorf("渠道尚未配置 API 密钥，无法启用")
+		}
+	case ChannelStatusSuspended, ChannelStatusDeprecated:
 		upstream.PromotionUntil = nil
 		upstream.PromotionCount = 0
+	case ChannelStatusDisabled:
+	case "", ChannelStatusDeleted:
+		return proxyConfigErrorf("状态不能为空；删除渠道请使用删除命令")
+	default:
+		return proxyConfigErrorf("无效的状态: %s (允许值: active, suspended, disabled, deprecated)", status)
 	}
+	upstream.Status = status
 	prepareUpstreamLifecycle(upstream, now)
 	return nil
 }
@@ -357,8 +321,8 @@ func reorderProblemChannelsStable(upstreams []UpstreamConfig) bool {
 		if leftPool != rightPool {
 			return leftPool < rightPool
 		}
-		leftPriority := GetChannelPriority(&upstreams[left], left)
-		rightPriority := GetChannelPriority(&upstreams[right], right)
+		leftPriority := upstreams[left].Priority
+		rightPriority := upstreams[right].Priority
 		if leftPriority != rightPriority {
 			return leftPriority < rightPriority
 		}
@@ -382,17 +346,14 @@ func insertClonedUpstream(upstreams []UpstreamConfig, index int, now time.Time) 
 	}
 	prepareUpstreamLifecycle(&clone, now)
 
-	normalizeUpstreamPriorities(upstreams)
-	targetPriority := GetChannelPriority(&upstreams[index], index)
-	clone.Priority = targetPriority + 1
-	next := append([]UpstreamConfig(nil), upstreams...)
-	for i := range next {
-		if upstreamPriorityScope(&next[i]) == upstreamPriorityScope(&clone) && next[i].Priority > targetPriority {
-			next[i].Priority++
+	clone.Priority++
+	scope := upstreamPriorityScope(&clone)
+	for i := range upstreams {
+		if upstreamPriorityScope(&upstreams[i]) == scope && upstreams[i].Priority >= clone.Priority {
+			upstreams[i].Priority++
 		}
 	}
-	next = append(next, clone)
-	return next, nil
+	return append(upstreams, clone), nil
 }
 
 func sameTimePtr(a *time.Time, b *time.Time) bool {
@@ -425,11 +386,7 @@ func applyChannelLifecycle(upstream UpstreamConfig, now time.Time, cleanupDeprec
 		upstream.DeprecatedAt = &now
 	}
 	if cleanupDeprecated && upstream.Status == ChannelStatusDeprecated && upstream.DeprecatedAt != nil && now.Sub(*upstream.DeprecatedAt) > deprecatedChannelTTL {
-		upstream.Status = ChannelStatusDeleted
-		upstream.Temporary = false
-		upstream.TemporaryUntil = nil
-		upstream.PromotionUntil = nil
-		upstream.PromotionCount = 0
+		return deletedChannel(&upstream), true
 	}
 	return upstream, lifecycleMetadataChanged(before, upstream)
 }
@@ -452,8 +409,7 @@ func (u *UpstreamConfig) Clone() *UpstreamConfig {
 	if u.ModelMapping != nil {
 		cloned.ModelMapping = make(map[string][]string, len(u.ModelMapping))
 		for k, v := range u.ModelMapping {
-			cloned.ModelMapping[k] = make([]string, len(v))
-			copy(cloned.ModelMapping[k], v)
+			cloned.ModelMapping[k] = slices.Clone(v)
 		}
 	}
 	cloned.ModelMappingOrder = slices.Clone(u.ModelMappingOrder)

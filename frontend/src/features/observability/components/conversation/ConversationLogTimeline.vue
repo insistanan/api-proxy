@@ -111,8 +111,12 @@
             {{ row.active ? '等待响应结束…' : '本次没有响应正文记录。' }}
           </div>
           <details v-if="row.attempts.length > 1" class="round-config">
-            <summary>{{ row.attempts.length }} 次上游尝试</summary>
-            <div v-for="attempt in row.attempts" :key="attempt.key" class="text-xs attempt-summary">
+            <summary>上游记录（{{ row.attempts.length }}）</summary>
+            <div
+              v-for="(attempt, index) in row.attempts"
+              :key="attempt.attemptId ?? index"
+              class="text-xs attempt-summary"
+            >
               {{ attempt.label }} · {{ attempt.response?.statusCode || attempt.headers?.statusCode || '未收到响应' }}
               <span v-if="attempt.error" class="text-destructive">{{ attempt.error.body }}</span>
             </div>

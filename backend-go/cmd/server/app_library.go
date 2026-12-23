@@ -17,22 +17,22 @@ func (a *app) initLibrary() error {
 	if err != nil {
 		return err
 	}
-	a.localModels = localembed.New(root)
-	a.registerWorker("本地向量模型", a.localModels.Close)
-	a.library, err = adminai.New(a.aiCaller, a.localModels, a.searchDocuments)
+	a.management.localModels = localembed.New(root)
+	a.registerWorker("本地向量模型", a.management.localModels.Close)
+	a.management.library, err = adminai.New(a.safety.aiCaller, a.management.localModels, a.searchDocuments)
 	if err != nil {
 		return err
 	}
-	a.registerWorker("检索索引", a.library.Close)
-	a.skillsAPI.OnChange = func() { a.library.Changed("Skills") }
-	a.registerWorker("Skills 定期补齐与收集", a.skillsAPI.StartMaintenance(a.cfgManager.GetScheduleSettings))
+	a.registerWorker("检索索引", a.management.library.Close)
+	a.clients.skillsAPI.OnChange = func() { a.management.library.Changed("Skills") }
+	a.registerWorker("Skills 定期补齐与收集", a.clients.skillsAPI.StartMaintenance(a.infra.cfgManager.GetScheduleSettings))
 	return nil
 }
 func (a *app) searchDocuments(ctx context.Context, scope string) ([]aisearch.Item, error) {
 	var out []aisearch.Item
 	switch scope {
 	case "Skills":
-		list, err := a.skillsAPI.Catalog()
+		list, err := a.clients.skillsAPI.Catalog()
 		if err != nil {
 			return nil, err
 		}
@@ -49,10 +49,10 @@ func (a *app) searchDocuments(ctx context.Context, scope string) ([]aisearch.Ite
 			out = append(out, skillSearchItem(v))
 		}
 	case "提示词":
-		if a.promptLibrary == nil {
+		if a.management.promptLibrary == nil {
 			return nil, fmt.Errorf("提示词库不可用")
 		}
-		entries, err := a.promptLibrary.List(ctx)
+		entries, err := a.management.promptLibrary.List(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -60,10 +60,10 @@ func (a *app) searchDocuments(ctx context.Context, scope string) ([]aisearch.Ite
 			out = append(out, aisearch.Item{ID: v.ID, Title: v.Title, Tags: v.Tags, Content: v.Content})
 		}
 	case "备忘录":
-		if a.memoStore == nil {
+		if a.management.memoStore == nil {
 			return nil, fmt.Errorf("备忘录不可用")
 		}
-		entries, err := a.memoStore.List(ctx)
+		entries, err := a.management.memoStore.List(ctx)
 		if err != nil {
 			return nil, err
 		}

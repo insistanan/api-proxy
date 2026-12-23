@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
@@ -13,7 +11,7 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-func streamConvertedToGemini(c *gin.Context, resp *http.Response, protocol string) (*types.Usage, error) {
+func streamConvertedToGemini(c *common.Context, resp *http.Response, protocol string) (*types.Usage, error) {
 	converter, err := togemini.NewStream(protocol)
 	if err != nil {
 		return nil, err

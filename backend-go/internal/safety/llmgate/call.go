@@ -371,7 +371,7 @@ type Prompt struct {
 	MaxTokens       int
 	ReasoningEffort string
 	Stream          bool
-	// Protocol 为空/chat 时使用对话 API；decisions 使用原生决策格式，systemone 仅兼容旧配置。
+	// Protocol 为空/chat 时使用对话 API；decisions 使用原生决策格式。
 	Protocol string
 	// ChannelKind 限定入口渠道池，自动选渠及换渠重试也不得跨池。
 	ChannelKind scheduler.ChannelKind

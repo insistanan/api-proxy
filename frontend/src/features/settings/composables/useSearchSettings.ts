@@ -1,7 +1,7 @@
 import { ref, shallowRef, type Ref } from 'vue'
 import { searchApi } from '@/api/search'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { runWithBusy } from '@/shared/composables/runWithBusy'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { apiErrorText } from '@/shared/services/http'
 import type { SearchConfig, SearchDefaults, SearchOperation } from '@/types/search'
 import { settingsSaver } from '@/features/settings/composables/reportSettingsSaveError'
@@ -21,21 +21,22 @@ export function useSearchSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     markSaved()
   }
 
-  async function load() {
-    if (loading.value || (dirty.value && !reloadRequired.value)) return
+  const request = useLatestLoad(loading)
+  async function load(discardDraft = false) {
+    if (!discardDraft && (loading.value || dirty.value || reloadRequired.value)) return false
     notice.value = null
-    return runWithBusy(
-      loading,
-      async () => {
-        apply(await searchApi.getConfig())
+    let loaded = false
+    await request.run(
+      searchApi.getConfig,
+      config => {
+        apply(config)
+        loaded = true
       },
       error => {
-        saved.value = undefined
-        draft.value = undefined
-        markSaved()
         notice.value = { type: 'error', message: apiErrorText(error) }
       }
     )
+    return loaded
   }
 
   function choices(operation: SearchOperation) {

@@ -50,7 +50,7 @@
               }}</UiButton>
             </UiToggleGroup>
           </div>
-          <apexchart type="bar" height="168" :options="logTrendChartOptions" :series="logTrendSeries" />
+          <TrendChart type="bar" :height="168" :options="logTrendChartOptions" :series="logTrendSeries" />
           <details class="mt-2 text-sm">
             <summary>按分钟查看明细</summary>
             <div class="max-h-64 overflow-auto" tabindex="0">
@@ -230,12 +230,11 @@ import { computed, ref, watch } from 'vue'
 import { chartColor } from '@/shared/theme'
 import { formatDateTime } from '@/shared/utils/datetime'
 import { formatDuration, formatNumber, formatTokenCount } from '@/shared/utils/format'
-import { defineLazyChart } from '@/shared/utils/lazyChart'
+import { TrendChart } from '@/shared/utils/lazyChart'
 import type { useChannelLogs } from '@/features/channels/composables/useChannelLogs'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 
-const apexchart = defineLazyChart(() => import('vue3-apexcharts'))
 const props = defineProps<{ viewer: ReturnType<typeof useChannelLogs>; channelType: string }>()
 const {
   showLogsDialog,

@@ -1,7 +1,8 @@
 package system
 
 import (
-	"github.com/gin-gonic/gin"
+	"net/http"
+
 	"insistanan/api-proxy/internal/api/modelapi"
 	"insistanan/api-proxy/internal/infra/config"
 )
@@ -10,6 +11,6 @@ import (
 // 供客户端配置页（DSH/OpenCode/ClaudeCode/PiAgent）按协议分组导入模型。
 //
 // 入口筛选与公开目录一致，响应固定为 OpenAI 格式；鉴权由 /api 管理路由组负责。
-func ProxyModelsHandler(cfgManager *config.ConfigManager) gin.HandlerFunc {
+func ProxyModelsHandler(cfgManager *config.ConfigManager) http.HandlerFunc {
 	return modelapi.AdminListHandler(cfgManager)
 }

@@ -15,7 +15,7 @@
         <UiSelect
           v-for="protocol in disguiseProtocols"
           :key="protocol"
-          :model-value="identities[protocol]"
+          :model-value="disguiseInfo?.identitiesByProtocol[protocol]"
           :items="protocol === 'gemini' ? antigravityOnlyItems : identityItems"
           item-title="title"
           item-value="value"
@@ -195,10 +195,9 @@ import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
 import {
-  CLIENT_DISGUISE_PROTOCOLS,
-  CLIENT_DISGUISE_PROTOCOL_LABELS,
+  CONVERSATION_PROTOCOLS as disguiseProtocols,
+  API_TAB_LABELS as protocolLabels,
   CLIENT_IDENTITY_OPTIONS,
-  type ClientDisguiseIdentity,
   type ClientDisguiseProtocol
 } from '@/types'
 import type { useDisguiseSettings } from '@/features/settings/composables/useDisguiseSettings'
@@ -209,7 +208,6 @@ const {
   versions,
   identityPatternsText,
   disguiseAutoUpdate,
-  identities,
   disguiseToggleLoading,
   setClientDisguiseIdentity,
   disguiseNotice,
@@ -224,16 +222,12 @@ const {
   saving
 } = props.editor
 
-const disguiseProtocols = CLIENT_DISGUISE_PROTOCOLS
-const protocolLabels = CLIENT_DISGUISE_PROTOCOL_LABELS
 const identityItems = CLIENT_IDENTITY_OPTIONS.map(option => ({ title: option.label, value: option.value }))
-// Gemini 入口固定伪装为 Antigravity CLI，只展示不可切换的单项。
-const antigravityOnlyItems = [{ title: 'Antigravity', value: 'antigravity' }]
+const antigravityOnlyItems = identityItems.filter(item => item.value === 'antigravity')
 
 function handleIdentityChange(protocol: ClientDisguiseProtocol, identity: unknown) {
-  // Gemini 入口固定伪装为 Antigravity CLI，忽略任何切换请求。
-  if (protocol === 'gemini') return
-  if (typeof identity === 'string') void setClientDisguiseIdentity(protocol, identity as ClientDisguiseIdentity)
+  const selected = identityItems.find(item => item.value === identity)
+  if (selected) void setClientDisguiseIdentity(protocol, selected.value)
 }
 
 const versionFields = [

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -19,7 +19,7 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time) (usage *types.Usage, resultErr error) {
+func handleStreamSuccess(c *common.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time) (usage *types.Usage, resultErr error) {
 	defer func() { resultErr = common.ReportStreamFailure(c, "chat", resultErr) }()
 	envCfg = common.RequestLogEnv(c, envCfg)
 	if envCfg.Current().EnableResponseLogs {

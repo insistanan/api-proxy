@@ -175,7 +175,7 @@ export function createTranslationCatalog() {
             channel.status !== 'disabled' &&
             channel.status !== 'suspended'
         )
-        .map(channel => ({ protocol, channel, key: channelKeyFor(protocol, channel.id || channel.index) }))
+        .map(channel => ({ protocol, channel, key: channelKeyFor(protocol, channel.id) }))
     })
     translationChannelError.value = protocolErrors(channelResults, '渠道加载失败')
   }

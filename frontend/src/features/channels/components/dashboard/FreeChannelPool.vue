@@ -120,12 +120,11 @@
               >恢复自动</UiButton
             >
           </div>
-          <draggable
+          <VueDraggable
             tag="ol"
             class="free-models"
             aria-label="免费模型列表"
             :model-value="visibleModels"
-            :item-key="modelKey"
             :disabled="!canReorder"
             handle=".free-model-handle"
             :force-fallback="true"
@@ -135,47 +134,45 @@
             ghost-class="opacity-40"
             @update:model-value="saveOrder"
           >
-            <template #item="{ element: model, index }">
-              <li class="free-model-row">
-                <span
-                  v-if="!filter && visibleModels.length > 1"
-                  class="free-model-handle"
-                  :class="canReorder ? 'cursor-grab active:cursor-grabbing' : 'opacity-50'"
-                  title="拖拽调整优先级"
-                  aria-hidden="true"
-                >
-                  <UiIcon size="18">mdi-drag-vertical</UiIcon>
-                  <span v-if="free.config?.kilo.manualOrder || orderDraft">{{ index + 1 }}</span>
-                </span>
-                <code>{{ `free/${model}` }}</code>
-                <template v-if="!filter && visibleModels.length > 1">
-                  <UiButton
-                    icon="mdi-chevron-up"
-                    size="x-small"
-                    variant="text"
-                    :aria-label="`上移 ${model}`"
-                    :disabled="!canReorder || index === 0"
-                    @click="moveModel(index, -1)"
-                  />
-                  <UiButton
-                    icon="mdi-chevron-down"
-                    size="x-small"
-                    variant="text"
-                    :aria-label="`下移 ${model}`"
-                    :disabled="!canReorder || index === visibleModels.length - 1"
-                    @click="moveModel(index, 1)"
-                  />
-                </template>
+            <li v-for="(model, index) in visibleModels" :key="model" class="free-model-row">
+              <span
+                v-if="!filter && visibleModels.length > 1"
+                class="free-model-handle"
+                :class="canReorder ? 'cursor-grab active:cursor-grabbing' : 'opacity-50'"
+                title="拖拽调整优先级"
+                aria-hidden="true"
+              >
+                <UiIcon size="18">mdi-drag-vertical</UiIcon>
+                <span v-if="free.config?.kilo.manualOrder || orderDraft">{{ index + 1 }}</span>
+              </span>
+              <code>{{ `free/${model}` }}</code>
+              <template v-if="!filter && visibleModels.length > 1">
                 <UiButton
-                  icon="mdi-content-copy"
+                  icon="mdi-chevron-up"
                   size="x-small"
                   variant="text"
-                  :aria-label="`复制 free/${model}`"
-                  @click="copyModel(model)"
+                  :aria-label="`上移 ${model}`"
+                  :disabled="!canReorder || index === 0"
+                  @click="moveModel(index, -1)"
                 />
-              </li>
-            </template>
-          </draggable>
+                <UiButton
+                  icon="mdi-chevron-down"
+                  size="x-small"
+                  variant="text"
+                  :aria-label="`下移 ${model}`"
+                  :disabled="!canReorder || index === visibleModels.length - 1"
+                  @click="moveModel(index, 1)"
+                />
+              </template>
+              <UiButton
+                icon="mdi-content-copy"
+                size="x-small"
+                variant="text"
+                :aria-label="`复制 free/${model}`"
+                @click="copyModel(model)"
+              />
+            </li>
+          </VueDraggable>
           <p v-if="!free.config.kilo.models.length" class="py-2 text-xs">暂无免费模型，请刷新模型列表。</p>
           <p v-else-if="!visibleModels.length" class="text-xs text-muted-foreground py-2">没有匹配的模型。</p>
         </template>
@@ -192,7 +189,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { computed, onMounted, ref, watch } from 'vue'
-import draggable from 'vuedraggable'
+import { VueDraggable } from 'vue-draggable-plus'
 import { ApiError } from '@/shared/services/http'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { useChannelStore } from '@/features/channels/stores/channel'
@@ -235,7 +232,6 @@ const orderHint = computed(() => {
     ? 'free 从上到下尝试可用模型，四个协议共用此顺序。'
     : 'free 按健康状态选模。拖拽可为四个协议设置优先级。'
 })
-const modelKey = (model: string) => model
 
 watch(
   () => free.config,

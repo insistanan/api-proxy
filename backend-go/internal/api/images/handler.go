@@ -5,13 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/api/common"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -34,7 +33,7 @@ func Handler(
 	channelScheduler *scheduler.ChannelScheduler,
 	endpoint string,
 	contentSafetyPipelines ...*pipeline.Pipeline,
-) gin.HandlerFunc {
+) http.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindImages,
@@ -42,7 +41,7 @@ func Handler(
 		HookPipeline: contentSafetyPipeline,
 		PreRoute:     nil,
 		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
-			contentType := c.GetHeader("Content-Type")
+			contentType := c.Request.Header.Get("Content-Type")
 			requestMeta := extractImagesRequestMetadata(contentType, body)
 			return requestMeta.Model, requestMeta.Stream, extractImagesPrompts(contentType, body), true
 		},
@@ -58,35 +57,34 @@ func Handler(
 			// Images 的 stream 位于 JSON 或 multipart 字段中；解析阶段已经识别，
 			// 成功出口也必须用原始请求判断回程格式。强制非流式只改写出站正文，
 			// 不能用改写后的 stream=false 去决定返回 JSON 还是 SSE。
-			requestMeta := extractImagesRequestMetadata(c.GetHeader("Content-Type"), body)
+			requestMeta := extractImagesRequestMetadata(c.Request.Header.Get("Content-Type"), body)
 			if up.ServiceType == "responses" {
 				return handleImagesResponsesSuccess(c, resp, envCfg, endpoint, requestMeta.Stream)
 			}
-			outputNonStream := imagesOutputOverrides(up).forceNonStream
-			return handleImagesSuccess(c, resp, envCfg, startTime, endpoint, requestMeta.Stream, up.ImagesForceNonStream || outputNonStream)
+			return handleImagesSuccess(c, resp, envCfg, startTime, endpoint, requestMeta.Stream, nativeImagesForceNonStream(up))
 		},
 	}
-	return func(c *gin.Context) {
+	return common.Handle(func(c *common.Context) {
 		// 总预算覆盖排队和所有候选，换 Key 或渠道不能重新获得十分钟。
 		ctx, cancel := context.WithTimeout(c.Request.Context(), imagesRequestTimeout)
 		defer cancel()
-		c.Request = c.Request.WithContext(ctx)
+		common.ReplaceHTTPRequest(c, c.Request.WithContext(ctx))
 		defer finishResponsesLifecycle(c)
 		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
-	}
+	})
 }
 
-func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string, endpoint string, originalBody []byte) (*http.Request, error) {
+func buildImagesUpstreamRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string, endpoint string, originalBody []byte) (*http.Request, error) {
 	if err := config.ValidateImagesUpstream(upstream); err != nil {
 		return nil, err
 	}
 	if upstream.ServiceType == "responses" {
 		return buildImagesResponsesRequest(c, upstream, apiKey, endpoint, originalBody)
 	}
-	if err := validateNativeImagesMultipartOutput(c.GetHeader("Content-Type"), originalBody); err != nil {
+	if err := validateNativeImagesMultipartOutput(c.Request.Header.Get("Content-Type"), originalBody); err != nil {
 		return nil, &proxycore.RequestValidationError{Err: err}
 	}
-	bodyBytes, contentType, err := applyImagesModelMapping(c.GetHeader("Content-Type"), originalBody, upstream)
+	bodyBytes, contentType, err := applyImagesModelMapping(c.Request.Header.Get("Content-Type"), originalBody, upstream)
 	if err != nil {
 		var configErr *config.ConfigError
 		if errors.As(err, &configErr) {
@@ -94,8 +92,7 @@ func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig,
 		}
 		return nil, &proxycore.RequestValidationError{Err: err}
 	}
-	outputNonStream := imagesOutputOverrides(upstream).forceNonStream
-	if (upstream.ImagesForceNonStream || outputNonStream) && extractImagesRequestMetadata(c.GetHeader("Content-Type"), originalBody).Stream {
+	if nativeImagesForceNonStream(upstream) && extractImagesRequestMetadata(c.Request.Header.Get("Content-Type"), originalBody).Stream {
 		if err := validateImagesStreamFormat(contentType, bodyBytes); err != nil {
 			return nil, err
 		}
@@ -123,7 +120,7 @@ func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig,
 	return req, nil
 }
 
-func handleImagesSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, endpoint string, requestedStream, forceNonStream bool) (*types.Usage, error) {
+func handleImagesSuccess(c *common.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, endpoint string, requestedStream, forceNonStream bool) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
 	if forceNonStream && requestedStream && !streams.IsEventStreamResponse(resp) {
 		if envCfg.Current().EnableResponseLogs {

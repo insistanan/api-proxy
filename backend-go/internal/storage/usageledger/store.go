@@ -53,7 +53,7 @@ type recording struct {
 }
 
 type Store struct {
-	db            *sql.DB
+	db, readDB    *sql.DB
 	active        atomic.Pointer[recording]
 	enableMu      sync.Mutex
 	queue         chan tokenusage.Fact
@@ -85,9 +85,10 @@ func Open(path string) (_ *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
+	var readDB *sql.DB
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, db.Close())
+			err = errors.Join(err, sqlitedb.ClosePools(db, readDB))
 		}
 	}()
 	schemaCtx, cancelSchema := context.WithTimeout(context.Background(), 5*time.Second)
@@ -103,7 +104,11 @@ func Open(path string) (_ *Store, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("升级用量账本: %w", err)
 	}
-	s := &Store{db: db, queue: make(chan tokenusage.Fact, 2048), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), losses: make(map[string]struct{})}
+	readDB, err = sqlitedb.OpenReadPool(path, db)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db, readDB: readDB, queue: make(chan tokenusage.Fact, 2048), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), losses: make(map[string]struct{})}
 	marker := path + unavailableSuffix
 	var unavailableSince int64
 	if raw, readErr := os.ReadFile(marker); readErr == nil {
@@ -224,7 +229,7 @@ func (s *Store) Close() error {
 		close(s.stop)
 		s.mu.Unlock()
 		<-s.done
-		s.closeErr = errors.Join(s.closeErr, s.db.Close())
+		s.closeErr = errors.Join(s.closeErr, sqlitedb.ClosePools(s.db, s.readDB))
 	})
 	return s.closeErr
 }

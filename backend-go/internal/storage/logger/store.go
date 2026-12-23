@@ -5,14 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	_ "modernc.org/sqlite"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -109,42 +105,6 @@ type Store struct {
 	// 只在持有 s.mu 时访问。
 	deltaBases     []cachedDeltaBase
 	deltaBaseBytes int
-}
-
-func logDatabaseURI(path string) (string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "", fmt.Errorf("日志数据库路径不能为空")
-	}
-	if path == ":memory:" {
-		return "file:app_logs_" + NewRequestID(), nil
-	}
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("解析日志数据库路径失败: %w", err)
-	}
-	absPath = filepath.ToSlash(absPath)
-	if !strings.HasPrefix(absPath, "/") {
-		absPath = "/" + absPath
-	}
-	return (&url.URL{Scheme: "file", Path: absPath}).String(), nil
-}
-
-func openSQLite(dsn string, connections int) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, fmt.Errorf("打开日志数据库失败: %w", err)
-	}
-	db.SetMaxOpenConns(connections)
-	db.SetMaxIdleConns(connections)
-	db.SetConnMaxLifetime(0)
-	ctx, cancel := context.WithTimeout(context.Background(), logWriteTimeout)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("连接日志数据库失败: %w", err)
-	}
-	return db, nil
 }
 
 func initLogSchema(db *sql.DB) error {
@@ -282,13 +242,12 @@ func migrateBodyStorage(db *sql.DB) error {
 
 // Open 打开可写日志库并启动后台写入 / 清理。
 func Open(path string) (*Store, error) {
-	return openWithPolicy(path, nil)
+	return openWithPolicy(path, nil, nil)
 }
 
-func openWithPolicy(path string, provider func() StoragePolicy, cleanupInterval ...func() time.Duration) (*Store, error) {
-	interval := func() time.Duration { return time.Minute }
-	if len(cleanupInterval) > 0 && cleanupInterval[0] != nil {
-		interval = cleanupInterval[0]
+func openWithPolicy(path string, provider func() StoragePolicy, interval func() time.Duration) (*Store, error) {
+	if interval == nil {
+		interval = func() time.Duration { return time.Minute }
 	}
 	if provider != nil {
 		if err := validateStoragePolicy(provider()); err != nil {
@@ -296,37 +255,35 @@ func openWithPolicy(path string, provider func() StoragePolicy, cleanupInterval 
 		}
 	}
 	path = strings.TrimSpace(path)
-	uri, err := logDatabaseURI(path)
+	newFile := false
+	if path != ":memory:" {
+		_, err := os.Stat(path)
+		newFile = os.IsNotExist(err)
+		if err != nil && !newFile {
+			return nil, fmt.Errorf("访问日志数据库失败: %w", err)
+		}
+	}
+	db, err := sqlitedb.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	writeMode, readMode := "rwc", "ro"
-	// 与其他业务库统一页缓存与内存临时表预算。
-	pragmas := "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)"
-	if path == ":memory:" {
-		writeMode, readMode = "memory&cache=shared", "memory&cache=shared"
-	} else {
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-			return nil, fmt.Errorf("创建日志数据库目录失败: %w", err)
-		}
-		// auto_vacuum 只对空库生效：仅在新文件上声明，旧库保持原模式。
-		// 新建日志库以后删除正文只会把空闲页留在尾部，由清理循环分批 incremental_vacuum 截断。
-		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
-			pragmas += "&_pragma=auto_vacuum(2)"
-		}
+	// 大正文写入保留 4 MiB 页缓存。仅在新文件建表前启用增量回收，不改变旧库模式。
+	ctx, cancel := context.WithTimeout(context.Background(), logWriteTimeout)
+	defer cancel()
+	if _, err := db.ExecContext(ctx, `PRAGMA cache_size = -4096`); err != nil {
+		return nil, errors.Join(fmt.Errorf("设置日志写入缓存失败: %w", err), db.Close())
 	}
-	db, err := openSQLite(uri+"?mode="+writeMode+pragmas, 1)
-	if err != nil {
-		return nil, err
+	if newFile {
+		if _, err := db.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`); err != nil {
+			return nil, errors.Join(fmt.Errorf("设置日志增量回收失败: %w", err), db.Close())
+		}
 	}
 	if err := initLogSchema(db); err != nil {
-		_ = db.Close()
-		return nil, err
+		return nil, errors.Join(err, db.Close())
 	}
-	readDB, err := openSQLite(uri+"?mode="+readMode+"&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)", 2)
+	readDB, err := sqlitedb.OpenReadPool(path, db)
 	if err != nil {
-		_ = db.Close()
-		return nil, err
+		return nil, errors.Join(err, db.Close())
 	}
 	store := &Store{
 		db:              db,
@@ -347,9 +304,7 @@ func openWithPolicy(path string, provider func() StoragePolicy, cleanupInterval 
 		flushWaiters:    make(map[chan error]struct{}),
 	}
 	if err := db.QueryRow(`PRAGMA auto_vacuum`).Scan(&store.autoVacuum); err != nil {
-		_ = readDB.Close()
-		_ = db.Close()
-		return nil, fmt.Errorf("读取日志库回收模式失败: %w", err)
+		return nil, errors.Join(fmt.Errorf("读取日志库回收模式失败: %w", err), sqlitedb.ClosePools(db, readDB))
 	}
 	store.wg.Add(3)
 	go store.writeLoop()
@@ -373,11 +328,7 @@ func OpenReadOnly(path string) (*Store, error) {
 		}
 		return nil, fmt.Errorf("访问日志数据库失败: %w", err)
 	}
-	uri, err := logDatabaseURI(path)
-	if err != nil {
-		return nil, err
-	}
-	db, err := openSQLite(uri+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)", 2)
+	db, err := sqlitedb.OpenReadPool(path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -389,8 +340,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	tables := map[string]bool{}
 	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('traffic_body_refs','log_request_index','log_tool_observations','traffic_body_state')`)
 	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("读取日志数据库结构失败: %w", err)
+		return nil, errors.Join(fmt.Errorf("读取日志数据库结构失败: %w", err), db.Close())
 	}
 	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var name string
@@ -401,8 +351,7 @@ func OpenReadOnly(path string) (*Store, error) {
 		return nil
 	})
 	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("读取日志数据库结构失败: %w", err)
+		return nil, errors.Join(fmt.Errorf("读取日志数据库结构失败: %w", err), db.Close())
 	}
 	store.bodyRefs = tables["traffic_body_refs"]
 	// 旧库可能没有 base_hash 等差分层列；只有材料齐备时才按差分读取。
@@ -411,8 +360,7 @@ func OpenReadOnly(path string) (*Store, error) {
 		var partColumns int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('traffic_bodies')
 			WHERE name IN ('base_hash', 'prefix_runes', 'suffix_runes', 'encoding')`).Scan(&partColumns); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("读取日志正文差分结构失败: %w", err)
+			return nil, errors.Join(fmt.Errorf("读取日志正文差分结构失败: %w", err), db.Close())
 		}
 		store.bodyParts = partColumns == 4
 	}
@@ -444,13 +392,6 @@ func (s *Store) record(item queuedWrite) error {
 		s.reportError(err)
 	}
 	return err
-}
-
-func (s *Store) RecordAppLog(entry AppLog) error {
-	entry = normalizeAppLog(entry)
-	entry.Tag = strings.Clone(entry.Tag)
-	entry.Message = strings.Clone(entry.Message)
-	return s.record(queuedWrite{kind: writeApp, app: entry})
 }
 
 func (s *Store) RecordTraffic(entry TrafficLog) error {
@@ -510,6 +451,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closeOnce.Do(func() {
+		defaultStore.CompareAndSwap(s, nil)
 		s.queueMu.Lock()
 		s.closed = true
 		if !s.readOnly {
@@ -523,12 +465,7 @@ func (s *Store) Close() error {
 		s.queueMu.Lock()
 		s.closeErr = s.writeErr
 		s.queueMu.Unlock()
-		if s.readDB != nil {
-			s.closeErr = errors.Join(s.closeErr, s.readDB.Close())
-		}
-		if s.db != nil {
-			s.closeErr = errors.Join(s.closeErr, s.db.Close())
-		}
+		s.closeErr = errors.Join(s.closeErr, sqlitedb.ClosePools(s.db, s.readDB))
 	})
 	return s.closeErr
 }

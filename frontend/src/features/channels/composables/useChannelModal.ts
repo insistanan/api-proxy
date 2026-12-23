@@ -1,7 +1,7 @@
 // 渠道弹窗编排入口：连接独立草稿、快速输入和模型探测，管理校验、提交与关闭。
 // 职责拆分在同目录的组合式函数中；本文件负责组装切片、协议草稿缓存与弹窗级联动。
 import { ref, reactive, computed, watch, onUnmounted, toRaw } from 'vue'
-import type { Channel } from '@/types'
+import type { Channel, ChannelPayload } from '@/types'
 import { imagesProtocolLabel, isImagesServiceType } from '@/features/channels/utils/imagesChannelProtocol'
 import { DEFAULT_CUSTOM_PROXY_URL, useChannelEditor } from '@/features/channels/composables/useChannelEditor'
 import { applyVisionChannelPreset, type ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
@@ -32,7 +32,7 @@ export interface ChannelModalProps {
 
 export interface ChannelModalEmit {
   (event: 'update:show', value: boolean): void
-  (event: 'save', channel: Omit<Channel, 'id' | 'index' | 'latency'>, options?: { isQuickAdd?: boolean }): void
+  (event: 'save', channel: ChannelPayload, options?: { isQuickAdd?: boolean }): void
 }
 
 const closedSections = { connection: false, identity: false, compatibility: false, advanced: false }

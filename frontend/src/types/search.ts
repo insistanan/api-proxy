@@ -1,8 +1,10 @@
 import type { TimeWindowStats } from '@/types/channel'
 import type { ActivitySegment } from '@/types/metrics'
 
-export type SearchOperation = 'search' | 'read'
-export type SearchProvider = 'deepseek' | 'exa' | 'tavily' | 'brave' | 'searxng' | 'custom'
+export const SEARCH_OPERATIONS = ['search', 'read'] as const
+export const SEARCH_PROVIDERS = ['deepseek', 'exa', 'tavily', 'brave', 'searxng', 'custom'] as const
+export type SearchOperation = (typeof SEARCH_OPERATIONS)[number]
+export type SearchProvider = (typeof SEARCH_PROVIDERS)[number]
 
 export interface SearchChannel {
   id: string

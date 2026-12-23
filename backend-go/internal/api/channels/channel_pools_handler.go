@@ -4,23 +4,22 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 )
 
-func GetChannelPools(cfgManager *config.ConfigManager, kind string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"pools": cfgManager.GetChannelPools(kind)})
-	}
+func GetChannelPools(cfgManager *config.ConfigManager, kind string) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
+		c.JSON(http.StatusOK, map[string]any{"pools": cfgManager.GetChannelPools(kind)})
+	})
 }
 
-func CreateChannelPool(cfgManager *config.ConfigManager, kind string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func CreateChannelPool(cfgManager *config.ConfigManager, kind string) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var pool config.ChannelPool
-		if err := c.ShouldBindJSON(&pool); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if err := common.BindJSON(c, &pool); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
 		created, err := cfgManager.CreateChannelPool(kind, pool)
@@ -28,16 +27,16 @@ func CreateChannelPool(cfgManager *config.ConfigManager, kind string) gin.Handle
 			common.WriteSaveError(c, "创建渠道分组失败", err)
 			return
 		}
-		c.JSON(http.StatusCreated, gin.H{"pool": created})
-	}
+		c.JSON(http.StatusCreated, map[string]any{"pool": created})
+	})
 }
 
-func UpdateChannelPool(cfgManager *config.ConfigManager, kind string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func UpdateChannelPool(cfgManager *config.ConfigManager, kind string) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		id := strings.TrimSpace(c.Param("id"))
 		var update config.ChannelPoolUpdate
-		if id == "" || c.ShouldBindJSON(&update) != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的分组配置"})
+		if id == "" || common.BindJSON(c, &update) != nil {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的分组配置"})
 			return
 		}
 		if err := cfgManager.UpdateChannelPool(kind, id, update); err != nil {
@@ -45,11 +44,11 @@ func UpdateChannelPool(cfgManager *config.ConfigManager, kind string) gin.Handle
 			return
 		}
 		c.Status(http.StatusNoContent)
-	}
+	})
 }
 
-func DeleteChannelPool(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler, kind string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func DeleteChannelPool(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler, kind string) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		removed, err := cfgManager.DeleteChannelPoolWithChannels(kind, strings.TrimSpace(c.Param("id")))
 		if sch != nil && (err == nil || config.IsCommittedError(err)) {
 			for _, channel := range removed {
@@ -62,15 +61,15 @@ func DeleteChannelPool(cfgManager *config.ConfigManager, sch *scheduler.ChannelS
 			return
 		}
 		c.Status(http.StatusNoContent)
-	}
+	})
 }
 
-func SaveChannelPoolLayout(cfgManager *config.ConfigManager, kind string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func SaveChannelPoolLayout(cfgManager *config.ConfigManager, kind string) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var request struct {
 			Pools []config.ChannelPoolLayout `json:"pools"`
 		}
-		if !common.BindJSON(c, &request, "无效的分组布局") {
+		if !common.BindJSONOrError(c, &request, "无效的分组布局") {
 			return
 		}
 		if err := cfgManager.SaveChannelPoolLayout(kind, request.Pools); err != nil {
@@ -78,5 +77,5 @@ func SaveChannelPoolLayout(cfgManager *config.ConfigManager, kind string) gin.Ha
 			return
 		}
 		c.Status(http.StatusNoContent)
-	}
+	})
 }

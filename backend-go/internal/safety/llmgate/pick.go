@@ -82,7 +82,7 @@ func (c *Caller) channelOptions(ctx context.Context, textOnly bool, requireAvail
 			if strings.TrimSpace(upstream.ID) == "" {
 				continue
 			}
-			if config.GetChannelStatus(upstream) != config.ChannelStatusActive || !upstream.HasEnabledConnections() {
+			if upstream.Status != config.ChannelStatusActive || !upstream.HasEnabledConnections() {
 				continue
 			}
 			if requireAvailable {
@@ -117,7 +117,7 @@ func (c *Caller) channelOptions(ctx context.Context, textOnly bool, requireAvail
 					break
 				}
 			}
-			options = append(options, ChannelOption{Kind: string(kind), Status: config.GetChannelStatus(upstream), Builtin: upstream.BuiltinProvider != "", SharedKey: sharedKey, ID: upstream.ID, Name: upstream.Name, PoolID: upstream.PoolID, PoolName: poolName, DefaultModel: defaultModel, Models: modelIDs})
+			options = append(options, ChannelOption{Kind: string(kind), Status: upstream.Status, Builtin: upstream.BuiltinProvider != "", SharedKey: sharedKey, ID: upstream.ID, Name: upstream.Name, PoolID: upstream.PoolID, PoolName: poolName, DefaultModel: defaultModel, Models: modelIDs})
 		}
 	}
 	return options, nil
@@ -179,7 +179,7 @@ func protocolKinds(protocol string) ([]scheduler.ChannelKind, error) {
 	switch protocol {
 	case "", "chat":
 		return preferredKinds, nil
-	case "decisions", "systemone":
+	case "decisions":
 		return []scheduler.ChannelKind{scheduler.ChannelKindDecisions}, nil
 	default:
 		return nil, fmt.Errorf("内部调用协议无效: %q", protocol)
@@ -428,7 +428,7 @@ func firstAvailableChannel(cfgManager *config.ConfigManager, channelScheduler *s
 // 结束/探测结束时以许可 RecordHealth + Release 释放（真实调用按结果记账，
 // 探测恒中性释放）。
 func checkChannelAvailable(channelScheduler *scheduler.ChannelScheduler, kind scheduler.ChannelKind, upstream *config.UpstreamConfig, index int) (*SelectedChannel, error) {
-	if config.GetChannelStatus(upstream) != config.ChannelStatusActive {
+	if upstream.Status != config.ChannelStatusActive {
 		return nil, fmt.Errorf("渠道 %q 未启用", upstream.Name)
 	}
 	if !upstream.HasEnabledConnections() {

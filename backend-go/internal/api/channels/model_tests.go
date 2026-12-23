@@ -2,32 +2,31 @@ package channels
 
 import (
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"slices"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 )
 
-func SaveModelTest(store *modelcatalog.TestStore, cfg *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func SaveModelTest(store *modelcatalog.TestStore, cfg *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		if store == nil || cfg == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "快捷测试存储未初始化"})
+			c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "快捷测试存储未初始化"})
 			return
 		}
 		var record modelcatalog.TestRecord
-		if !common.BindJSON(c, &record, "快捷测试记录格式无效") {
+		if !common.BindJSONOrError(c, &record, "快捷测试记录格式无效") {
 			return
 		}
 		upstreams, _, err := cfg.GetChannelConfig(record.Protocol)
 		if err != nil || !slices.ContainsFunc(upstreams, func(u config.UpstreamConfig) bool {
 			return u.ID == record.ChannelID && u.Status != config.ChannelStatusDeleted
 		}) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "测试对应的协议或渠道已不存在"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "测试对应的协议或渠道已不存在"})
 			return
 		}
 		saved, err := store.Save(c.Request.Context(), record)
@@ -36,11 +35,11 @@ func SaveModelTest(store *modelcatalog.TestStore, cfg *config.ConfigManager) gin
 			if errors.Is(err, modelcatalog.ErrInvalidTestRecord) {
 				status = http.StatusBadRequest
 			}
-			c.JSON(status, gin.H{"error": err.Error()})
+			c.JSON(status, map[string]any{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusOK, saved)
-	}
+	})
 }
 
 type testedModelRow struct {

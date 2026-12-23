@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"net/http"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -30,32 +30,22 @@ func buildDecisionRequestBody(model string, prompt Prompt) ([]byte, error) {
 	if len(prompt.Messages) != 1 || prompt.Messages[0].Role != "user" {
 		return nil, fmt.Errorf("决策调用只接受一个待审核的用户数据对象")
 	}
-	var state any
-	decoder := json.NewDecoder(strings.NewReader(prompt.Messages[0].Content))
-	decoder.UseNumber()
-	if err := decoder.Decode(&state); err != nil {
-		return nil, fmt.Errorf("解析决策输入失败: %w", err)
+	state := json.RawMessage(prompt.Messages[0].Content)
+	if !json.Valid(state) {
+		return nil, fmt.Errorf("决策输入不是有效的 JSON")
 	}
-	request := map[string]any{"model": model}
-	switch prompt.Protocol {
-	// systemone 仅兼容旧配置，复用同一份 Decisions 对象格式。
-	case "decisions", "systemone":
-		request["state"] = state
-		request["questions"] = map[string]any{question.Name: map[string]any{
+	return codec.MarshalJSONNoEscape(map[string]any{
+		"model": model,
+		"state": state,
+		"questions": map[string]any{question.Name: map[string]any{
 			"type": "choice", "instructions": question.Instructions, "criteria": question.Criteria,
-		}}
-	default:
-		return nil, fmt.Errorf("决策请求协议无效: %q", prompt.Protocol)
-	}
-	return codec.MarshalJSONNoEscape(request)
+		}},
+	})
 }
 
-func buildDecisionRequest(ctx context.Context, upstream *config.UpstreamConfig, apiKey string, body []byte, protocol string) (*http.Request, error) {
+func buildDecisionRequest(ctx context.Context, upstream *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 	if err := config.ValidateDecisionsUpstream(upstream); err != nil {
 		return nil, err
-	}
-	if protocol != "decisions" && protocol != "systemone" {
-		return nil, fmt.Errorf("决策请求协议无效: %q", protocol)
 	}
 	url := upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/decisions", upstream.UseFullURL)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -67,38 +57,22 @@ func buildDecisionRequest(ctx context.Context, upstream *config.UpstreamConfig, 
 	return request, nil
 }
 
-func decodeDecisionResponse(body []byte, prompt Prompt) (*types.ClaudeResponse, error) {
-	if prompt.Decision == nil {
-		return nil, fmt.Errorf("决策响应缺少对应问题")
-	}
+func decodeDecisionResponse(body []byte, question *DecisionQuestion) (*types.ClaudeResponse, error) {
 	var envelope struct {
-		Answers json.RawMessage `json:"answers"`
-		Usage   *types.Usage    `json:"usage"`
+		Answers map[string]struct {
+			Type   string `json:"type"`
+			Choice string `json:"choice"`
+		} `json:"answers"`
+		Usage *types.Usage `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, fmt.Errorf("解析决策响应失败: %w", err)
 	}
-	type answer struct {
-		Type   string `json:"type"`
-		Name   string `json:"name"`
-		Choice string `json:"choice"`
+	selected, found := envelope.Answers[question.Name]
+	if !found {
+		return nil, fmt.Errorf("决策响应缺少问题 %q 的答案", question.Name)
 	}
-	var selected answer
-	switch prompt.Protocol {
-	case "decisions", "systemone":
-		var answers map[string]answer
-		if err := json.Unmarshal(envelope.Answers, &answers); err != nil {
-			return nil, fmt.Errorf("Decisions answers 必须为对象: %w", err)
-		}
-		var found bool
-		selected, found = answers[prompt.Decision.Name]
-		if !found {
-			return nil, fmt.Errorf("决策响应缺少问题 %q 的答案", prompt.Decision.Name)
-		}
-	default:
-		return nil, fmt.Errorf("决策响应协议无效: %q", prompt.Protocol)
-	}
-	if _, ok := prompt.Decision.Criteria[selected.Choice]; selected.Type != "choice" || !ok {
+	if _, ok := question.Criteria[selected.Choice]; selected.Type != "choice" || !ok {
 		return nil, fmt.Errorf("决策响应的答案类型或选择值无效")
 	}
 	if envelope.Usage != nil {

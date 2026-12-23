@@ -73,7 +73,6 @@ func discoverModelsForKey(
 			return nil, "", err
 		}
 		target := upstream.ForBaseURL(baseURL)
-		cfgManager.BindClientIdentity(&target, "")
 		// 同一地址的候选路径和分页共享预算，给后续地址留出时间。
 		deadline := time.Now().Add(modelsRequestTimeout)
 		if end, ok := ctx.Deadline(); ok {

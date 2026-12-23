@@ -58,7 +58,7 @@ func (g *CmdGate) askModelWithAI(ctx context.Context, metadata HookContext, matc
 	prompt.Model = strings.TrimSpace(settings.Model)
 	prompt.ModelMode = llmgate.ModelMapped
 	prompt.Protocol = settings.Protocol
-	if settings.Protocol == "decisions" || settings.Protocol == "systemone" {
+	if settings.Protocol == "decisions" {
 		prompt.Decision = &llmgate.DecisionQuestion{
 			Name: "command_safety", Instructions: strings.TrimSuffix(prompt.System, gateVerdictInstructions),
 			Criteria: map[string]string{

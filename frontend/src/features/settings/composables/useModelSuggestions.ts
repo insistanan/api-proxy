@@ -3,9 +3,11 @@ import type { ModelSuggestion } from '@/types'
 import { settingsApi } from '@/api/settings'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { apiErrorText } from '@/shared/services/http'
+import { settingsSaver } from '@/features/settings/composables/reportSettingsSaveError'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { SettingsNotice } from '@/features/settings/composables/types'
 
-export function useModelSuggestions(saving: Ref<boolean>) {
+export function useModelSuggestions(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
   const entries = ref<ModelSuggestion[]>([])
   const newNames = ref('')
   const loaded = ref(false)
@@ -16,22 +18,28 @@ export function useModelSuggestions(saving: Ref<boolean>) {
   const dirty = computed(() => hasNewNames.value || snapshot.dirty.value)
 
   const applySaved = (saved: ModelSuggestion[]) => {
-    entries.value = saved
+    entries.value = saved.map(entry => ({ name: entry.name, protocols: [...entry.protocols] }))
     snapshot.markSaved()
   }
 
-  async function load() {
-    if (loading.value || loaded.value) return
-    loading.value = true
+  const request = useLatestLoad(loading)
+  async function load(discardDraft = false) {
+    if (!discardDraft && (loading.value || loaded.value || reloadRequired.value)) return false
     notice.value = null
-    try {
-      applySaved(await settingsApi.getModelSuggestions())
-      loaded.value = true
-    } catch (error) {
-      notice.value = { type: 'error', message: apiErrorText(error) }
-    } finally {
-      loading.value = false
-    }
+    let applied = false
+    await request.run(
+      settingsApi.getModelSuggestions,
+      saved => {
+        applySaved(saved)
+        newNames.value = ''
+        loaded.value = true
+        applied = true
+      },
+      error => {
+        notice.value = { type: 'error', message: apiErrorText(error) }
+      }
+    )
+    return applied
   }
 
   function addModels() {
@@ -62,19 +70,17 @@ export function useModelSuggestions(saving: Ref<boolean>) {
     notice.value = null
   }
 
-  async function save() {
-    if (saving.value || !loaded.value || hasNewNames.value || !snapshot.dirty.value) return
-    saving.value = true
-    notice.value = null
-    try {
+  const save = settingsSaver(
+    saving,
+    reloadRequired,
+    notice
+  )(
+    async () => {
       applySaved(await settingsApi.saveModelSuggestions(entries.value))
       notice.value = { type: 'success', message: '模型建议已保存，重新打开渠道编辑页或内置 Skill 设置时生效。' }
-    } catch (error) {
-      notice.value = { type: 'error', message: apiErrorText(error) }
-    } finally {
-      saving.value = false
-    }
-  }
+    },
+    () => loading.value || !loaded.value || hasNewNames.value || !snapshot.dirty.value
+  )
 
   return { entries, newNames, loaded, loading, saving, notice, hasNewNames, dirty, load, addModels, removeModel, save }
 }

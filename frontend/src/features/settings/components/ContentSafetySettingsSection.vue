@@ -393,24 +393,18 @@ const loadGateChannels = async () => {
     gateChannelsLoading.value = false
   }
 }
-const isDecisionGate = computed(() =>
-  ['decisions', 'systemone'].includes(contentSafety.value.dangerousCmd.aiGate.protocol ?? 'chat')
-)
+const isDecisionGate = computed(() => contentSafety.value.dangerousCmd.aiGate.protocol === 'decisions')
 const eligibleGateChannels = computed(() =>
   gateChannels.value.filter(channel =>
     isDecisionGate.value ? channel.kind === 'decisions' : channel.kind !== 'decisions'
   )
 )
 const gateSelectionValid = ref(true)
-const gateProtocolHint = computed(() => {
-  switch (contentSafety.value.dangerousCmd.aiGate.protocol) {
-    case 'systemone':
-    case 'decisions':
-      return '使用 Decisions 渠道调用 /v1/decisions，复用 state 和具名 questions 的原生决策格式；渠道启用完整 URL 时按配置地址发送。'
-    default:
-      return '使用 Messages、Responses、Chat 或 Gemini 渠道；只将命中本地规则的执行工具命令送审。'
-  }
-})
+const gateProtocolHint = computed(() =>
+  isDecisionGate.value
+    ? '使用 Decisions 渠道调用 /v1/decisions，复用 state 和具名 questions 的原生决策格式；渠道启用完整 URL 时按配置地址发送。'
+    : '使用 Messages、Responses、Chat 或 Gemini 渠道；只将命中本地规则的执行工具命令送审。'
+)
 
 const legacyWordFilterEnabled = computed(() => contentSafety.value.sensitiveWord.enabled)
 const advancedSafetyActive = computed(

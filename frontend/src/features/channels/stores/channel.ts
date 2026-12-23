@@ -8,6 +8,7 @@ import { LATENCY_VALID_DURATION } from '@/features/channels/utils/channelMetrics
 import type {
   ApiTab,
   Channel,
+  ChannelPayload,
   ChannelsResponse,
   ChannelMetrics,
   ChannelRecentActivity,
@@ -24,7 +25,7 @@ interface DashboardCache {
 }
 
 const perTab = <T>(create: () => T) => Object.fromEntries(API_TABS.map(tab => [tab, create()])) as Record<ApiTab, T>
-const emptyChannels = (): ChannelsResponse => ({ channels: [], current: -1, loadBalance: 'failover' })
+const emptyChannels = (): ChannelsResponse => ({ channels: [], loadBalance: 'failover' })
 const emptyDashboard = (): DashboardCache => ({ metrics: [], recentActivity: undefined })
 
 const ACTIVE_REFRESH_INTERVAL = 2000
@@ -35,9 +36,9 @@ function mergeChannelsWithLocalData(newChannels: Channel[], existingChannels: Ch
   if (!existingChannels) return newChannels
 
   const now = Date.now()
-  const existingByID = new Map(existingChannels.filter(channel => channel.id).map(channel => [channel.id, channel]))
+  const existingByID = new Map(existingChannels.map(channel => [channel.id, channel]))
   const mergedChannels = newChannels.map(newCh => {
-    const existingCh = newCh.id ? existingByID.get(newCh.id) : undefined
+    const existingCh = existingByID.get(newCh.id)
     let merged = newCh
     // 只有在 5 分钟有效期内才保留本地延迟测试结果
     if (existingCh?.latencyTestTime && now - existingCh.latencyTestTime < LATENCY_VALID_DURATION) {
@@ -91,7 +92,7 @@ function createRefreshQueue() {
 // 保存渠道（添加或更新）；isStale 为真表示认证会话已结束。
 async function saveChannelWith(
   ca: ReturnType<typeof channelApiByType>,
-  channel: Omit<Channel, 'id' | 'index' | 'latency'>,
+  channel: ChannelPayload,
   editingChannelIndex: number | null,
   options: { isQuickAdd?: boolean; expectedChannelId?: string } | undefined,
   isStale: () => boolean
@@ -156,10 +157,7 @@ function createChannelPing(
       const results = await channelApiByType(tab).pingAllChannels()
       if (generation !== currentLifetime()) return { success: false }
 
-      const currentByID = new Map<string, Channel>()
-      for (const channel of channelsDataMap.value[tab].channels) {
-        if (channel.id !== undefined && !currentByID.has(channel.id)) currentByID.set(channel.id, channel)
-      }
+      const currentByID = new Map(channelsDataMap.value[tab].channels.map(channel => [channel.id, channel]))
       const now = Date.now()
       for (const result of results) {
         const targetId = targets.get(result.id)
@@ -234,7 +232,7 @@ function buildPoolActivityByID(snapshot: DashboardCache, channels: Channel[]): M
   const local = new Map((snapshot.recentActivity ?? []).map(a => [a.channelIndex, a]))
   for (const channel of channels) {
     const a = local.get(channel.index)
-    if (channel.id && channel.excludeFromConversation && a && a.rpm > 0) activity.set(channel.id, a)
+    if (channel.excludeFromConversation && a && a.rpm > 0) activity.set(channel.id, a)
   }
   return activity
 }
@@ -287,7 +285,6 @@ function applyDashboardSnapshot(
   if (channels !== previous.channels || dashboard.loadBalance !== previous.loadBalance) {
     channelsDataMap.value[tab] = {
       channels,
-      current: previous.current, // 保留当前选中状态
       loadBalance: dashboard.loadBalance
     }
   }
@@ -303,9 +300,7 @@ function applyDashboardSnapshot(
 }
 
 function countActiveChannels(channels: Channel[]) {
-  return channels.filter(
-    ch => !ch.excludeFromConversation && (ch.status === 'active' || ch.status === undefined || ch.status === '')
-  ).length
+  return channels.filter(ch => !ch.excludeFromConversation && ch.status === 'active').length
 }
 
 function countFailoverChannels(channels: Channel[]) {
@@ -407,7 +402,7 @@ export const useChannelStore = defineStore('channel', () => {
    * 保存渠道（添加或更新）
    */
   async function saveChannel(
-    channel: Omit<Channel, 'id' | 'index' | 'latency'>,
+    channel: ChannelPayload,
     editingChannelIndex: number | null,
     options?: { isQuickAdd?: boolean; expectedChannelId?: string },
     tab: ApiTab = activeTab.value

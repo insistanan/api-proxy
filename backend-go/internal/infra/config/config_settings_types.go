@@ -13,13 +13,13 @@ type SettingsConfig struct {
 	ContentSafety ContentSafetyConfig `json:"contentSafety"`
 	// Disguise 客户端伪装版本与自动同步设置。
 	Disguise DisguiseSettings `json:"disguise"`
-	// Gateway 请求、日志和存储策略；路径和持久化开关在重启后生效。
+	// Gateway 请求、日志和存储策略。
 	Gateway GatewaySettings `json:"gateway"`
 	// Prompts 通用提示词版本库：集中维护一份可下发到各智能体客户端
 	// （Claude Code / Codex / OpenCode / pi / DSH）全局提示词文件的提示词，
 	// 带版本号与生效版本标记，由客户端配置页"一键配置提示词"消费。
 	Prompts PromptSettings `json:"prompts"`
-	// Extensions 保存项目 Skills 目录与 Git 同步设置。
+	// Extensions 保存项目 Skills 目录。
 	Extensions ExtensionsSettings `json:"extensions"`
 }
 
@@ -248,7 +248,7 @@ type DangerousCmdAIGateConfig struct {
 	Enabled bool `json:"enabled"`
 	// ChannelID 指定判断渠道的稳定 ID；为空时在所选协议的渠道池内自动选择。
 	ChannelID string `json:"channelId"`
-	// Protocol 为空或 chat 时使用对话渠道；decisions 使用 Decisions 池及原生格式，systemone 仅兼容旧配置。
+	// Protocol 为空或 chat 时使用对话渠道；decisions 使用 Decisions 池及原生格式。
 	Protocol string `json:"protocol,omitempty"`
 	// Model 为空时沿用渠道默认模型；非空时按渠道映射解析，覆盖渠道默认模型。
 	Model string `json:"model,omitempty"`

@@ -1,13 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { isDeepStrictEqual as equal } from 'node:util'
 
 const root = path.resolve(import.meta.dirname, '..')
 const require = createRequire(path.join(root, 'frontend/package.json'))
 const ts = require('typescript')
 const read = file => fs.readFileSync(path.join(root, file), 'utf8')
 const sorted = values => [...new Set(values)].sort()
-const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
 // 只解释元数据中的字面量，遇到新的表达式显式要求更新提取器。
 function literals(file) {
@@ -49,9 +49,10 @@ function capture(text, pattern, label) {
 }
 
 export function protocolFacts() {
-  const kinds = literals('frontend/src/types/channel.ts')('API_TABS')
+  const channel = literals('frontend/src/types/channel.ts')
+  const kinds = channel('API_TABS')
+  const labels = channel('API_TAB_LABELS')
   const options = literals('frontend/src/features/channels/composables/useChannelModalOptions.ts')('protocolOptions')
-  const labels = literals('frontend/src/features/channels/services/channel-api.ts')('API_TAB_LABELS')
   const cases = text => sorted([...text.matchAll(/case\s+"([a-z]+)"\s*:/g)].map(match => match[1]))
   const messages = cases(
     capture(
@@ -87,7 +88,7 @@ export function protocolFacts() {
   const native = read('backend-go/internal/infra/config/config_embeddings.go')
   const openai = capture(
     native,
-    /upstream.ServiceType\s*==\s*""\s*\|\|\s*upstream.ServiceType\s*==\s*"([a-z]+)"/,
+    /func validateOpenAIServiceType\([^]*?if upstream.ServiceType\s*==\s*"([a-z]+)"/,
     '原生 JSON 协议'
   )
   const chat = capture(
@@ -98,7 +99,7 @@ export function protocolFacts() {
   const supported = { messages, responses, gemini, images, chat: [chat], embeddings: [openai], decisions: [openai] }
   const routes = new Map()
   for (const match of read('backend-go/cmd/server/app_routes_proxy.go').matchAll(
-    /proxy\.POST\("([^"]+)",\s*(\w+)\./g
+    /proxy\.Post\("([^"]+)",\s*(\w+)\./g
   )) {
     if (!routes.has(match[2])) routes.set(match[2], [])
     routes.get(match[2]).push(match[1])
@@ -190,37 +191,18 @@ export function satisfies(version, range) {
   return compare(actual, lower) >= 0 && compare(actual, upper) < 0
 }
 
-function checkLocks(problems) {
+function checkPackageLock(problems) {
   const manifest = JSON.parse(read('frontend/package.json'))
-  const npm = JSON.parse(read('frontend/package-lock.json'))
-  const bun = ts.parseConfigFileTextToJson('frontend/bun.lock', read('frontend/bun.lock'))
-  if (bun.error) throw new Error(ts.flattenDiagnosticMessageText(bun.error.messageText, '\n'))
-  const normalize = value => Object.fromEntries(Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b)))
+  const { packages } = JSON.parse(read('frontend/package-lock.json'))
+  const locked = packages?.['']
+  if (!locked) throw new Error('package-lock.json 缺少根包信息')
   for (const category of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-    const wanted = normalize(manifest[category])
-    for (const [name, locked] of [
-      ['package-lock.json', npm.packages?.['']],
-      ['bun.lock', bun.config.workspaces?.['']]
-    ]) {
-      if (!locked || !equal(wanted, normalize(locked[category])))
-        problems.push(`${name} 的 ${category} 与 package.json 不一致`)
-    }
-    for (const name of Object.keys(wanted)) {
-      const npmEntry = npm.packages?.[`node_modules/${name}`]
-      const bunEntry = bun.config.packages?.[name]
-      const bunVersion =
-        typeof bunEntry?.[0] === 'string' && bunEntry[0].startsWith(`${name}@`)
-          ? bunEntry[0].slice(name.length + 1)
-          : undefined
-      if (!npmEntry?.version || !bunVersion) problems.push(`锁文件缺少 ${name} 的直接依赖解析`)
-      else {
-        for (const [lock, version] of [
-          ['package-lock.json', npmEntry.version],
-          ['bun.lock', bunVersion]
-        ]) {
-          if (!satisfies(version, wanted[name])) problems.push(`${lock} 的 ${name}@${version} 不满足 ${wanted[name]}`)
-        }
-      }
+    const wanted = manifest[category] ?? {}
+    if (!equal(wanted, locked[category] ?? {})) problems.push(`package-lock.json 的 ${category} 与 package.json 不一致`)
+    for (const [name, range] of Object.entries(wanted)) {
+      const version = packages[`node_modules/${name}`]?.version
+      if (!version) problems.push(`package-lock.json 缺少 ${name} 的直接依赖解析`)
+      else if (!satisfies(version, range)) problems.push(`package-lock.json 的 ${name}@${version} 不满足 ${range}`)
     }
   }
 }
@@ -229,6 +211,6 @@ export function checkDocumentContracts() {
   const problems = []
   checkCompatibility(problems)
   checkReadmes(problems)
-  checkLocks(problems)
+  checkPackageLock(problems)
   if (problems.length) throw new Error(problems.join('\n'))
 }

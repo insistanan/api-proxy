@@ -1,10 +1,9 @@
 import { computed, ref, type Ref } from 'vue'
 import { settingsApi } from '@/api/settings'
-import { apiErrorText } from '@/shared/services/http'
+import { builtinSkillSettingsApi as api } from '@/api/builtinSkillSettings'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { runWithBusy } from '@/shared/composables/runWithBusy'
-import { builtinSkillSettingsApi as api } from '@/api/builtinSkillSettings'
 import type {
   AvailableSource,
   BuiltinSkillId,
@@ -23,129 +22,169 @@ function validateBuiltinDraft(id: BuiltinSkillId, data: BuiltinSkillSettings) {
   if (data.format === 'svg' && data.count !== 1) throw new Error('SVG 仅支持单张输出')
 }
 
-function mergeSharedConnection(target: BuiltinSkillSettings, source: BuiltinSkillSettings, dirty: boolean): boolean {
-  if (!dirty) {
-    target.revision = source.revision
-    target.local = source.local
-    target.url = source.url
-    target.hasKey = source.hasKey
-    target.key = ''
-    return true
+function requireProfile(data: BuiltinSkillSettings, saved: boolean) {
+  if (
+    !data?.revision ||
+    !data.url ||
+    typeof data.local !== 'boolean' ||
+    typeof data.hasKey !== 'boolean' ||
+    !data.model ||
+    !data.mode ||
+    !Array.isArray(data.channels) ||
+    typeof data.saveSources !== 'boolean' ||
+    [data.count, data.limit, data.searches, data.reads, data.seconds].some(
+      value => !Number.isInteger(value) || value < 1
+    ) ||
+    [
+      data.key,
+      data.size,
+      data.quality,
+      data.format,
+      data.download_proxy,
+      data.language,
+      data.searchId,
+      data.readId,
+      data.saveDir
+    ].some(value => typeof value !== 'string')
+  ) {
+    throw new ApiError('未收到完整的技能设置，请重新读取后核对', 200, undefined, 'INVALID_RESPONSE', saved)
   }
-  // 草稿未改共享连接且与对方已保存连接一致时推进 revision，避免误报冲突；
-  // 若连接地址/模式不一致或草稿输入了新密钥，保留旧 revision 由服务端拦截覆盖。
-  if (target.local === source.local && target.url === source.url && target.key === '') {
-    target.revision = source.revision
-    target.hasKey = source.hasKey
+}
+
+function requireLocalConnection(data: LocalConnection) {
+  if (
+    !data?.url ||
+    !data.defaultImageModel ||
+    typeof data.hasKey !== 'boolean' ||
+    typeof data.researchDir !== 'string' ||
+    !Array.isArray(data.models) ||
+    data.models.some(model => typeof model !== 'string' || !model.trim())
+  ) {
+    throw new Error('未收到完整的本机连接设置，请重新读取。')
   }
-  return false
+}
+
+function useImageSuggestions() {
+  const names = ref<string[]>([])
+  const loading = ref(false)
+  const error = ref('')
+  const request = useLatestLoad(loading)
+  function load() {
+    error.value = ''
+    return request.run(
+      signal => settingsApi.getModelSuggestions(signal),
+      entries => {
+        names.value = entries.filter(entry => entry.protocols.includes('images')).map(entry => entry.name)
+      },
+      cause => {
+        names.value = []
+        error.value = apiErrorText(cause)
+      }
+    )
+  }
+  return { names, loading, error, load }
 }
 
 export function useBuiltinSkillSettings(
   id: BuiltinSkillId,
   saving: Ref<boolean>,
   reloadRequired: Ref<boolean>,
-  onSaved?: (saved: BuiltinSkillSettings) => void
+  onSaved: (saved: BuiltinSkillSettings, unchangedConnectionRevision?: string) => void
 ) {
   const draft = ref<BuiltinSkillSettings>()
   const local = ref<LocalConnection>()
   const notice = ref<SettingsNotice>(null)
   const loading = ref(false)
   const checking = ref(false)
+  const profiles = useLatestLoad(loading)
+  const checks = useLatestLoad(checking)
+  const suggestions = useImageSuggestions()
   const gatewayModels = ref<string[]>([])
-  const suggestedModels = ref<string[]>([])
-  const suggestionsLoading = ref(false)
-  const suggestionsError = ref('')
-  const suggestions = useLatestLoad(suggestionsLoading)
-  const models = computed(() => [...new Set([...suggestedModels.value, ...gatewayModels.value])])
+  const models = computed(() => [...new Set([...suggestions.names.value, ...gatewayModels.value])])
   const sources = ref<AvailableSource[]>()
-  const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
+  // 修订号由两个表单共享，推进修订不属于用户改动。
+  const { dirty, markSaved } = useDraftSnapshot(() => ({ ...draft.value, revision: undefined }))
 
+  let baseline: BuiltinSkillSettings | undefined
   function apply(data: BuiltinSkillSettings) {
-    draft.value = data
+    baseline = data
+    draft.value = { ...data, channels: [...data.channels] }
     markSaved()
   }
 
-  async function load() {
-    if (id !== 'generate-image') return loadProfile()
-    suggestionsError.value = ''
-    await Promise.all([
-      loadProfile(),
-      suggestions.run(
-        signal => settingsApi.getModelSuggestions(signal),
-        entries => {
-          suggestedModels.value = entries.filter(entry => entry.protocols.includes('images')).map(entry => entry.name)
-        },
-        cause => {
-          suggestedModels.value = []
-          suggestionsError.value = apiErrorText(cause)
-        }
-      )
-    ])
-  }
-
-  async function loadProfile() {
-    if (loading.value || (dirty.value && !reloadRequired.value)) return
-    notice.value = null
-    return runWithBusy(
-      loading,
-      async () => {
-        const [defaults, data] = await Promise.all([api.defaults(), api.get(id)])
-        local.value = defaults
-        sources.value = undefined
-        gatewayModels.value = data.local ? defaults.models : []
-        apply(data)
-        if (id === 'web-research' && data.local && data.hasKey) await check()
-      },
-      cause => {
-        notice.value = { type: 'error', message: apiErrorText(cause) }
-        draft.value = undefined
-        markSaved()
-      }
-    )
-  }
-
-  function changeConnection(useLocal: boolean, url = '') {
-    const current = draft.value!
-    const defaults = local.value!
-    const changed = useLocal !== current.local || url !== current.url
-    if (!changed) return
-    current.local = useLocal
-    current.url = useLocal ? defaults.url : url
-    current.key = ''
-    current.hasKey = useLocal && defaults.hasKey
-    current.channels = []
-    current.searchId = ''
-    current.readId = ''
-    if (id === 'generate-image') current.model = defaults.defaultImageModel
-    if (id === 'web-research' && useLocal && !current.saveDir?.trim() && defaults.researchDir) {
-      current.saveDir = defaults.researchDir
-    }
-    gatewayModels.value = useLocal ? defaults.models : []
+  function resetConnection(models: string[]) {
+    checks.invalidate()
+    gatewayModels.value = models
     sources.value = undefined
     notice.value = null
   }
 
-  async function check() {
-    if (!draft.value || checking.value) return
-    checking.value = true
-    try {
-      const result = await api.check(id, draft.value)
-      if (id === 'web-research') {
-        if (!Array.isArray(result.channels)) throw new Error('未返回可用的搜索渠道清单')
-        sources.value = result.channels
-      } else {
-        if (!Array.isArray(result.models)) throw new Error('未返回可用的图片模型清单')
-        gatewayModels.value = result.models
+  async function load(discardDraft = false) {
+    if (!discardDraft && (loading.value || checking.value || dirty.value || reloadRequired.value)) return false
+    checks.invalidate()
+    notice.value = null
+    let loaded = false
+    const profile = profiles.run(
+      signal => Promise.all([api.defaults(signal), api.get(id, signal)]),
+      async ([defaults, data]) => {
+        requireProfile(data, false)
+        requireLocalConnection(defaults)
+        local.value = defaults
+        resetConnection(data.local ? defaults.models : [])
+        apply(data)
+        loaded = true
+        if (id === 'web-research' && data.local && data.hasKey) await check()
+      },
+      cause => {
+        notice.value = { type: 'error', message: apiErrorText(cause) }
       }
-      notice.value = { type: 'success', message: '已连接网关' }
-    } catch (cause) {
-      sources.value = undefined
-      gatewayModels.value = []
-      notice.value = { type: 'error', message: apiErrorText(cause) }
-    } finally {
-      checking.value = false
+    )
+    await Promise.all([profile, id === 'generate-image' && suggestions.load()])
+    return loaded
+  }
+
+  function changeConnection(useLocal: boolean, url = '') {
+    const current = draft.value
+    const defaults = local.value
+    if (!current || !defaults) return
+    const address = useLocal ? defaults.url : url
+    if (current.local === useLocal && current.url === address) return
+    current.local = useLocal
+    current.url = address
+    current.key = ''
+    current.hasKey = useLocal && defaults.hasKey
+    if (id === 'generate-image') {
+      current.model = defaults.defaultImageModel
+    } else {
+      current.channels = []
+      current.searchId = ''
+      current.readId = ''
+      if (useLocal && !current.saveDir.trim() && defaults.researchDir) current.saveDir = defaults.researchDir
     }
+    resetConnection(useLocal ? defaults.models : [])
+  }
+
+  function check() {
+    const current = draft.value
+    if (!current || checking.value) return
+    return checks.run(
+      signal => api.check(id, current, signal),
+      result => {
+        if (id === 'web-research') {
+          if (!Array.isArray(result.channels)) throw new Error('未返回可用的搜索渠道清单')
+          sources.value = result.channels
+        } else {
+          if (!Array.isArray(result.models)) throw new Error('未返回可用的图片模型清单')
+          gatewayModels.value = result.models
+        }
+        notice.value = { type: 'success', message: '已连接网关' }
+      },
+      cause => {
+        sources.value = undefined
+        gatewayModels.value = []
+        notice.value = { type: 'error', message: apiErrorText(cause) }
+      }
+    )
   }
 
   const save = settingsSaver(
@@ -157,16 +196,33 @@ export function useBuiltinSkillSettings(
       const data = draft.value!
       validateBuiltinDraft(id, data)
       const saved = await api.save(id, data)
+      requireProfile(saved, true)
+      const unchanged = !data.key && baseline?.local === saved.local && baseline.url === saved.url
       apply(saved)
-      onSaved?.(saved)
+      onSaved(saved, unchanged ? data.revision : undefined)
       notice.value = { type: 'success', message: '技能设置已保存' }
     },
     () => loading.value || checking.value || !dirty.value
   )
 
-  function syncSharedConnection(source: BuiltinSkillSettings) {
-    if (!draft.value) return
-    if (mergeSharedConnection(draft.value, source, dirty.value)) markSaved()
+  function syncSharedConnection(source: BuiltinSkillSettings, unchangedConnectionRevision?: string) {
+    const current = draft.value
+    const defaults = local.value
+    if (!current || !defaults) {
+      if (loading.value) void load(true)
+      return
+    }
+    profiles.invalidate()
+    checks.invalidate()
+    const sameConnection =
+      current.revision === unchangedConnectionRevision && current.local === source.local && current.url === source.url
+    if (dirty.value) {
+      if (sameConnection && !current.key) current.revision = source.revision
+      else notice.value = { type: 'warning', message: '共享连接或配置已变化，请核对草稿并重新读取。' }
+      return
+    }
+    if (!sameConnection) resetConnection(source.local ? defaults.models : [])
+    apply(source)
   }
 
   return {
@@ -174,8 +230,8 @@ export function useBuiltinSkillSettings(
     draft,
     local,
     models,
-    suggestionsLoading,
-    suggestionsError,
+    suggestionsLoading: suggestions.loading,
+    suggestionsError: suggestions.error,
     sources,
     dirty,
     notice,

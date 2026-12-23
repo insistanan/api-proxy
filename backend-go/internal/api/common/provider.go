@@ -1,11 +1,10 @@
 package common
 
 import (
-	"insistanan/api-proxy/internal/dialogue/conversation"
-	"insistanan/api-proxy/internal/dialogue/session"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/dialogue/conversation"
+	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
@@ -13,19 +12,19 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-func BindResponseSession(c *gin.Context, snapshot *types.Session) {
+func BindResponseSession(c *Context, snapshot *types.Session) {
 	RequestState(c).ResponseSession = snapshot
 }
-func ResponseSessionForRequest(c *gin.Context) *types.Session {
+func ResponseSessionForRequest(c *Context) *types.Session {
 	return RequestState(c).ResponseSession
 }
-func ResponseToolsForRequest(c *gin.Context) *converters.ResponseToolContext {
+func ResponseToolsForRequest(c *Context) *converters.ResponseToolContext {
 	return RequestState(c).ResponseTools
 }
 
 // ConvertToProviderRequest 只在 HTTP 边界读取入站请求并消费转换结果。
 // Provider 在同一轮请求中复用，保留普通响应与流式回程所需的转换状态。
-func ConvertToProviderRequest(c *gin.Context, provider providers.RequestBuilder, upstream *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+func ConvertToProviderRequest(c *Context, provider providers.RequestBuilder, upstream *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 	state := RequestState(c)
 	state.PreviousIDDropped = false
 	state.HistoryBoundary = false

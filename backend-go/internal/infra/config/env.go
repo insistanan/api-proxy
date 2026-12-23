@@ -20,6 +20,7 @@ type EnvConfig struct {
 	loginKeyState  *loginKeyState
 	EnableWebUI    bool
 	LogLevel       string
+	LogFormat      string
 	LogToConsole   bool
 
 	// 以下字段保留内部默认值；请求与日志策略由 Current 从设置快照覆盖，不再逐次读取旧 env。
@@ -62,6 +63,7 @@ func DefaultEnvConfig() *EnvConfig {
 		ProxyAccessKey: "",
 		EnableWebUI:    true,
 		LogLevel:       "info",
+		LogFormat:      "text",
 		LogToConsole:   false,
 
 		// 日志与调试：根据 LogLevel 或稳态默认值自动决定
@@ -124,6 +126,12 @@ func LoadEnvConfig() (*EnvConfig, error) {
 		default:
 			return nil, fmt.Errorf("LOG_LEVEL 必须是 error、warn、info 或 debug")
 		}
+	}
+	if value, exists := os.LookupEnv("LOG_FORMAT"); exists {
+		if value != "text" && value != "json" {
+			return nil, fmt.Errorf("LOG_FORMAT 必须是 text 或 json")
+		}
+		current.LogFormat = value
 	}
 	current.ProxyAccessKey = os.Getenv("PROXY_ACCESS_KEY")
 	if strings.ContainsAny(current.ProxyAccessKey, "\r\n") || (current.ProxyAccessKey != "" && strings.TrimSpace(current.ProxyAccessKey) == "") {

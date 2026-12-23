@@ -3,7 +3,7 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -17,10 +17,10 @@ var procSetConsoleTitleW = windows.NewLazySystemDLL("kernel32.dll").NewProc("Set
 func setConsoleTitle(title string) {
 	ptr, err := windows.UTF16PtrFromString(title)
 	if err != nil {
-		log.Printf("[Server-Init] 控制台标题编码失败: %v", err)
+		slog.Error("[Server-Init] 控制台标题编码失败", "error", err)
 		return
 	}
 	if result, _, callErr := procSetConsoleTitleW.Call(uintptr(unsafe.Pointer(ptr))); result == 0 {
-		log.Printf("[Server-Init] 设置控制台标题失败: %v", callErr)
+		slog.Error("[Server-Init] 设置控制台标题失败", "error", callErr)
 	}
 }

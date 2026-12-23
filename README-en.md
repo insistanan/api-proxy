@@ -80,19 +80,19 @@ To use your own provider, try setting up the example alias `demo-chat`.
 
 > **Costs**
 >
-> URL latency checks only test connectivity. Quick tests call the model. [Model fingerprinting](docs/功能/渠道与协议.md#模型指纹) samples models every two hours by default and may incur charges. You can turn it off in Settings → Scheduled tasks.
+> URL latency checks only test connectivity. Quick tests call the model. [Model fingerprinting](docs/功能/渠道与协议.md#模型指纹) samples models every two hours by default and may incur charges. You can turn it off in Settings → Scheduled tasks. For API updates, read and submit the [complete schedule form](docs/功能/渠道与协议.md#定时任务).
 
 ## Features
 
 | Task | Where to start |
 | --- | --- |
-| Configure routing | [Channels and protocols](docs/功能/渠道与协议.md) covers mappings, promotions, inference modes, image handling, and free model ordering. For rate limits, see [concurrency, cooldowns, and failover](docs/功能/渠道与协议.md#并发控制与故障转移). |
+| Configure routing | [Channels and protocols](docs/功能/渠道与协议.md) covers mappings, promotions, inference modes, image handling, and free model ordering. On load, the gateway converts legacy `compatibility` settings to an [explicit client identity](docs/功能/渠道与协议.md#身份伪装的处理范围) based on the entry protocol. Pass `channelType` to `POST /api/upstream/models` and both `protocol` and `identity` to `PUT /api/settings/client-disguise`. The Channels page reads switches and identities from the gateway. Refresh before changing a setting shown as unknown. Uncertain group-order saves trigger a read; a failed read never resubmits the save. Enable automatic version updates under Client disguise. [Scheduled tasks](docs/功能/渠道与协议.md#定时任务) only controls the sync interval. For rate limits, see [concurrency, cooldowns, and failover](docs/功能/渠道与协议.md#并发控制与故障转移). |
 | Trace requests | [Pin the source channel for a conversation](docs/功能/会话与观测.md#网关对话与固定路由), [filter upstream attempts by error type](docs/功能/会话与观测.md#判断一次尝试为什么失败) to distinguish interrupted streams, timeouts, and rejections, export traces, or [query logs offline](docs/功能/会话与观测.md#命令行查询工具api-proxy-logs). |
 | Protect sensitive data | [Content safety](docs/功能/内容安全.md) is off by default. Check coverage, reversible redaction, allowlists, and command review before enabling it. In redaction mode, the gateway records detections of new credentials in response tool arguments and delivers those values unchanged. |
 | Orchestrate local agents | Connect workspaces, agents, and tasks on the [canvas](docs/功能/智能体编排.md) or register the current OpenCode input while the gateway is online. Native handoffs support natural-language instructions (as well as explicit JSON plans) to select models and reasoning levels across clients, reuse sessions, and share deliverables with direct dependents. Managed execution supports OpenCode 2.x and Pi (`pi --mode rpc`) on the gateway host under the same OS account, requiring Python 3.10+ and built-in Skill 4.2.0 enabled for target clients (UTF-8 request files avoid Windows pipe transcoding). Models are starting configurations: manual model switches and conversation are allowed. Append tasks with prerequisites from the conversation or run monitor; follow-up answers stay in the original task. Codex, Claude Code, and dsh support detection only. Tasks can modify files and incur charges. Automatic continuation is off by default and never switches models or lowers reasoning effort. [Back up and archive v2 runtime data](docs/指南/运维说明.md#智能体编排运行库归档) before upgrading. |
 | Manage clients and personal material | [Clients and extensions](docs/功能/客户端与拓展.md) covers six clients, MCP servers, plugins, and Skills. The gateway creates the pi configuration directory on first save if it is missing. Use the console to [search local material](docs/指南/管理台使用.md#智能搜索与索引), organize prompts and memos, or track usage in the [journal and forest](docs/功能/用量手账与森林.md). |
 | Review conversations | [Automatic reviews and group chat](docs/功能/复盘与群聊.md) are off by default. Enabling either feature or starting a manual review can send stored conversations to providers and incur charges. Group chat can generate work diaries even with scheduled messages off. |
-| Back up or migrate | [Configuration exports](docs/指南/运维说明.md#配置导出与恢复) default to a ZIP containing `config.json` and `settings/*.json`. Import it without restarting. Configuration and MCP exports may contain credentials. For migration or rollback, [back up the full installation](docs/指南/运维说明.md#完整迁移), including databases, paired keys, and external attachments. |
+| Back up or migrate | [Configuration exports](docs/指南/运维说明.md#配置导出与恢复) default to a ZIP containing `config.json` and `settings/*.json`. Import it without restarting. Configuration and MCP exports may contain credentials. [Upgrades remove retired channel fields](docs/指南/运维说明.md#升级与回退). Before upgrading, migrating or rolling back, [back up the full installation](docs/指南/运维说明.md#完整迁移), including databases, paired keys, and external attachments. |
 
 ## Startup Settings
 
@@ -104,6 +104,7 @@ To use your own provider, try setting up the example alias `demo-chat`.
 | `PORT` | `3000` | Listening port. Restart after changing it. |
 | `ENV` | `production` | Set to `development` to bind to `127.0.0.1` only. |
 | `LOG_LEVEL` | `info` | Runtime log level. The bundled Compose file sets `warn`. |
+| `LOG_FORMAT` | `text` | Structured runtime logs support `text` and `json`. `LOG_LEVEL` filters access, authentication and lifecycle events. Existing tagged log lines keep their text format. |
 | `LOG_TO_CONSOLE` | `false` | Also print runtime logs to the terminal. |
 | `GOMEMLIMIT` / `GOGC` | `256MiB` / `50` | Go runtime soft memory limit and GC target percentage. Both accept `off`. |
 
@@ -111,7 +112,7 @@ Adjust body capture, timeouts, request size limits, and CORS in Settings → Req
 
 ## Endpoints
 
-For external requests to `/v1/` and `/v1beta/`, send `PROXY_ACCESS_KEY` in a supported header such as `x-api-key`. [Admin requests](docs/开发/架构说明.md#鉴权与停机) use separate credentials.
+For external requests to `/v1/` and `/v1beta/`, send `PROXY_ACCESS_KEY` in a supported header such as `x-api-key`. [Admin requests](docs/开发/架构说明.md#鉴权与停机) use separate credentials. Use the paths and methods shown below. The gateway does not redirect requests to add or remove a trailing slash.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -121,10 +122,10 @@ For external requests to `/v1/` and `/v1beta/`, send `PROXY_ACCESS_KEY` in a sup
 | `POST /v1beta/models/*` | Gemini |
 | `POST /v1/images/{generations,edits,variations}` | Image generation, editing, and variations |
 | `POST /v1/embeddings`, `/v1/decisions` | Native Embeddings and Decisions APIs |
-| `POST /v1/search`, `/v1/search/read` | [Web search and page extraction](docs/功能/联网搜索.md). Capability discovery only reads local settings. |
+| `POST /v1/search`, `/v1/search/read` | [Web search and page extraction](docs/功能/联网搜索.md). Capability discovery only reads local settings. Search channels and defaults share a revision. [Reload and verify](docs/功能/联网搜索.md#配置渠道) after a conflict or an uncertain save. |
 | `GET /v1/models`, `/v1/models/*model` | Model catalog and details with entry-protocol filtering |
 | `GET /v1beta/models`, `/v1beta/models/*model` | Gemini model catalog and details |
-| `GET /v1/builtin-skills/:id/config` | [Image generation and web research settings](docs/功能/客户端与拓展.md#私有连接配置与跨机部署). `GET /v1/official-skills/:id/config` remains available. |
+| `GET /v1/builtin-skills/:id/config` | [Image generation and web research settings](docs/功能/客户端与拓展.md#私有连接配置与跨机部署). New scripts read only `connection.json` and gateway settings. Back up any old `generate-image/config.json` and transfer its settings manually before reinstalling. Reference paths are relative to `--project`. Read image paths from `images[].path` and use `--dir` for the research output root. Older installations can still use `GET /v1/official-skills/:id/config`. |
 | `/api/*`, `/admin/*` | Admin endpoints. Pass `PROXY_LOGIN_KEY` via `x-api-key` except during initialization. |
 | `GET /health` | Public health check |
 

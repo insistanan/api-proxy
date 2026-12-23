@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -28,7 +27,7 @@ func IsEventStreamResponse(resp *http.Response) bool {
 
 // ForwardUpstreamResponseBody 逐块转发上游响应体，避免为图片 Base64 或 SSE 事件设置固定行长上限。
 // 本函数负责取消绑定和关闭 resp.Body；SSE 必须使用有完成判据的 ForwardEventStream。
-func ForwardUpstreamResponseBody(c *gin.Context, resp *http.Response, defaultContentType string, flush bool) error {
+func ForwardUpstreamResponseBody(c *common.Context, resp *http.Response, defaultContentType string, flush bool) error {
 	if c == nil || c.Request == nil || resp == nil || resp.Body == nil {
 		return errors.New("转发上游响应缺少请求或响应体")
 	}
@@ -89,7 +88,7 @@ func ForwardUpstreamResponseBody(c *gin.Context, resp *http.Response, defaultCon
 }
 
 // ForwardJSONWithUsage 解码透传接口的完整 JSON 响应；上游未报告用量时按原始请求估算。
-func ForwardJSONWithUsage(c *gin.Context, resp *http.Response, env *config.EnvConfig, start time.Time, requestBody []byte, protocol string) (*types.Usage, error) {
+func ForwardJSONWithUsage(c *common.Context, resp *http.Response, env *config.EnvConfig, start time.Time, requestBody []byte, protocol string) (*types.Usage, error) {
 	env = common.RequestLogEnv(c, env)
 	defer resp.Body.Close()
 

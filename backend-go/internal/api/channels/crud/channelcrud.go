@@ -3,13 +3,12 @@ package channelcrud
 
 import (
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/channelcrud"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -39,7 +38,7 @@ func (h *Handlers) resetMetrics(index int) {
 // respondConfigError 响应配置写操作失败：配置错误返回 400，其余返回 500。
 // 已过提交点的错误额外携带 code=CONFIG_COMMITTED 与 committed=true，
 // 前端不得将其当作未提交而自动重试。
-func respondConfigError(c *gin.Context, err error) {
+func respondConfigError(c *common.Context, err error) {
 	status := http.StatusInternalServerError
 	if config.IsConfigError(err) {
 		status = http.StatusBadRequest
@@ -48,7 +47,7 @@ func respondConfigError(c *gin.Context, err error) {
 	} else if errors.Is(err, config.ErrChannelIdentityConflict) || errors.Is(err, config.ErrConfigConflict) {
 		status = http.StatusConflict
 	}
-	body := gin.H{"error": err.Error()}
+	body := map[string]any{"error": err.Error()}
 	if config.IsCommittedError(err) {
 		status = http.StatusInternalServerError
 		body["code"] = "CONFIG_COMMITTED"
@@ -58,22 +57,22 @@ func respondConfigError(c *gin.Context, err error) {
 }
 
 // GetUpstreams 获取上游列表（兼容前端 channels 字段名）
-func (h *Handlers) GetUpstreams(c *gin.Context) {
+func (h *Handlers) GetUpstreams(c *common.Context) {
 	list, strategy, err := h.cfg.GetChannelConfig(string(h.kind))
 	if err != nil {
 		respondConfigError(c, err)
 		return
 	}
-	c.JSON(200, gin.H{
+	c.JSON(200, map[string]any{
 		"channels":    config.ChannelListToDTO(list),
 		"loadBalance": strategy,
 	})
 }
 
 // AddUpstream 添加上游
-func (h *Handlers) AddUpstream(c *gin.Context) {
+func (h *Handlers) AddUpstream(c *common.Context) {
 	var upstream config.UpstreamConfig
-	if !common.BindJSON(c, &upstream, "Invalid request body") {
+	if !common.BindJSONOrError(c, &upstream, "Invalid request body") {
 		return
 	}
 
@@ -85,115 +84,116 @@ func (h *Handlers) AddUpstream(c *gin.Context) {
 		return
 	}
 
-	c.JSON(200, gin.H{
+	c.JSON(200, map[string]any{
 		"message":   "上游已添加",
-		"channel":   gin.H{"id": created.ID, "index": created.Index},
+		"channel":   map[string]any{"id": created.ID, "index": created.Index},
 		"channelId": created.ID,
 	})
 }
 
 // UpdateUpstream 更新上游
-func (h *Handlers) UpdateUpstream(c *gin.Context) {
+func (h *Handlers) UpdateUpstream(c *common.Context) {
 	id, ok := parseUpstreamID(c)
 	if !ok {
 		return
 	}
 
 	var updates config.UpstreamUpdate
-	if !common.BindJSON(c, &updates, "Invalid request body") {
+	if !common.BindJSONOrError(c, &updates, "Invalid request body") {
 		return
 	}
 
 	shouldResetMetrics, err := h.cfg.UpdateChannel(string(h.kind), id, updates)
 	if errors.Is(err, config.ErrChannelIdentityConflict) {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "channel_identity_conflict"})
+		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "channel_identity_conflict"})
 		return
 	}
 	if shouldResetMetrics && (err == nil || config.IsCommittedError(err)) {
 		h.resetMetrics(id)
 	}
-	common.WriteJSON(c, 200, gin.H{"message": "上游已更新"}, err, respondConfigError)
+	common.WriteJSON(c, 200, map[string]any{"message": "上游已更新"}, err, respondConfigError)
 }
 
 // DeleteUpstream 删除上游
-func (h *Handlers) DeleteUpstream(c *gin.Context) {
+func (h *Handlers) DeleteUpstream(c *common.Context) {
 	id, ok := parseUpstreamID(c)
 	if !ok {
 		return
 	}
 
-	removed, err := h.cfg.RemoveChannel(string(h.kind), id, c.GetHeader("X-Channel-ID"))
+	removed, err := h.cfg.RemoveChannel(string(h.kind), id, c.Request.Header.Get("X-Channel-ID"))
 	// 已提交错误表示删除已经生效，指标与亲和性也必须同步清理。
 	if h.sch != nil && (err == nil || config.IsCommittedError(err)) {
 		h.sch.DeleteChannelMetrics(removed, id, h.kind)
 		h.sch.GetTraceAffinityManager().RemoveByChannelForKind(string(h.kind), id)
 	}
-	common.WriteJSON(c, 200, gin.H{"message": "上游已删除", "removed": removed}, err, respondConfigError)
+	common.WriteJSON(c, 200, map[string]any{"message": "上游已删除", "removed": removed}, err, respondConfigError)
 }
 
 // AddApiKey 添加 API 密钥。
-func (h *Handlers) AddApiKey(c *gin.Context) {
-	h.changeChannelKey(c, h.cfg.AddChannelKey, "Invalid request body", gin.H{"message": "API密钥已添加", "success": true})
+func (h *Handlers) AddApiKey(c *common.Context) {
+	h.changeChannelKey(c, h.cfg.AddChannelKey, "Invalid request body", map[string]any{"message": "API密钥已添加", "success": true})
 }
 
 // DeleteApiKey 删除 API 密钥。
-func (h *Handlers) DeleteApiKey(c *gin.Context) {
-	h.changeChannelKey(c, h.cfg.RemoveChannelKey, "必须提供 API 密钥", gin.H{"message": "API密钥已删除"})
+func (h *Handlers) DeleteApiKey(c *common.Context) {
+	h.changeChannelKey(c, h.cfg.RemoveChannelKey, "必须提供 API 密钥", map[string]any{"message": "API密钥已删除"})
 }
 
 // MoveApiKeyToTop 将 API 密钥移到顶部。
-func (h *Handlers) MoveApiKeyToTop(c *gin.Context) {
-	h.changeChannelKey(c, h.cfg.MoveChannelKeyTop, "必须提供 API 密钥", gin.H{"message": "API密钥已移到顶部"})
+func (h *Handlers) MoveApiKeyToTop(c *common.Context) {
+	h.changeChannelKey(c, h.cfg.MoveChannelKeyTop, "必须提供 API 密钥", map[string]any{"message": "API密钥已移到顶部"})
 }
 
 // MoveApiKeyToBottom 将 API 密钥移到底部。
-func (h *Handlers) MoveApiKeyToBottom(c *gin.Context) {
-	h.changeChannelKey(c, h.cfg.MoveChannelKeyBottom, "必须提供 API 密钥", gin.H{"message": "API密钥已移到底部"})
+func (h *Handlers) MoveApiKeyToBottom(c *common.Context) {
+	h.changeChannelKey(c, h.cfg.MoveChannelKeyBottom, "必须提供 API 密钥", map[string]any{"message": "API密钥已移到底部"})
 }
 
-func parseUpstreamID(c *gin.Context) (int, bool) {
+func parseUpstreamID(c *common.Context) (int, bool) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+		c.JSON(400, map[string]any{"error": "Invalid upstream ID"})
 		return 0, false
 	}
 	return id, true
 }
 
-func (h *Handlers) changeChannelKey(c *gin.Context, change func(string, int, string, ...string) error, invalidBody string, response gin.H) {
+func (h *Handlers) changeChannelKey(c *common.Context, change func(string, int, string, ...string) error, invalidBody string, response map[string]any) {
 	id, ok := parseUpstreamID(c)
 	if !ok {
 		return
 	}
 	var req struct {
-		APIKey string `json:"apiKey" binding:"required"`
+		APIKey string `json:"apiKey"`
 	}
-	if !common.BindJSON(c, &req, invalidBody) {
+	if common.BindJSON(c, &req) != nil || req.APIKey == "" {
+		c.JSON(http.StatusBadRequest, map[string]any{"error": invalidBody})
 		return
 	}
-	err := change(string(h.kind), id, req.APIKey, c.GetHeader("X-Channel-ID"))
+	err := change(string(h.kind), id, req.APIKey, c.Request.Header.Get("X-Channel-ID"))
 	common.WriteJSON(c, http.StatusOK, response, err, respondConfigError)
 }
 
 // UpdateLoadBalance 更新负载均衡策略
-func (h *Handlers) UpdateLoadBalance(c *gin.Context) {
+func (h *Handlers) UpdateLoadBalance(c *common.Context) {
 	var req struct {
 		Strategy string `json:"strategy"`
 	}
-	if !common.BindJSON(c, &req, "Invalid request body") {
+	if !common.BindJSONOrError(c, &req, "Invalid request body") {
 		return
 	}
 
 	err := h.cfg.SetLoadBalanceFor(string(h.kind), req.Strategy)
-	common.WriteJSON(c, 200, gin.H{"message": "负载均衡策略已更新", "strategy": req.Strategy}, err, respondConfigError)
+	common.WriteJSON(c, 200, map[string]any{"message": "负载均衡策略已更新", "strategy": req.Strategy}, err, respondConfigError)
 }
 
 // ReorderChannels 重新排序渠道
-func (h *Handlers) ReorderChannels(c *gin.Context) {
+func (h *Handlers) ReorderChannels(c *common.Context) {
 	var req struct {
 		Order []int `json:"order"`
 	}
-	if !common.BindJSON(c, &req, "Invalid request body") {
+	if !common.BindJSONOrError(c, &req, "Invalid request body") {
 		return
 	}
 
@@ -202,40 +202,41 @@ func (h *Handlers) ReorderChannels(c *gin.Context) {
 		return
 	}
 
-	c.JSON(200, gin.H{"success": true, "message": "渠道顺序已更新"})
+	c.JSON(200, map[string]any{"success": true, "message": "渠道顺序已更新"})
 }
 
 // SetChannelStatus 设置渠道状态；手动激活同时重置运行时熔断。
-func (h *Handlers) SetChannelStatus(c *gin.Context) {
+func (h *Handlers) SetChannelStatus(c *common.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid channel ID"})
+		c.JSON(400, map[string]any{"error": "Invalid channel ID"})
 		return
 	}
 
 	var req struct {
-		Status string `json:"status" binding:"required"`
+		Status string `json:"status"`
 	}
-	if !common.BindJSON(c, &req, "Invalid request body") {
+	if common.BindJSON(c, &req) != nil || req.Status == "" {
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "Invalid request body"})
 		return
 	}
 
-	err = h.cfg.SetChannelStatusFor(string(h.kind), id, req.Status, c.GetHeader("X-Channel-ID"))
+	err = h.cfg.SetChannelStatusFor(string(h.kind), id, req.Status, c.Request.Header.Get("X-Channel-ID"))
 	if (err == nil || config.IsCommittedError(err)) &&
 		strings.EqualFold(strings.TrimSpace(req.Status), config.ChannelStatusActive) {
 		h.resetMetrics(id)
 	}
-	common.WriteJSON(c, 200, gin.H{"success": true, "message": "渠道状态已更新", "status": req.Status}, err, respondConfigError)
+	common.WriteJSON(c, 200, map[string]any{"success": true, "message": "渠道状态已更新", "status": req.Status}, err, respondConfigError)
 }
 
 // SetChannelPromotion 设置渠道促销期
 // 促销只在同组内优先，会话亲和性仍优先于促销。
-func (h *Handlers) SetChannelPromotion(c *gin.Context) {
+func (h *Handlers) SetChannelPromotion(c *common.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		c.JSON(400, gin.H{"error": "无效的渠道 ID"})
+		c.JSON(400, map[string]any{"error": "无效的渠道 ID"})
 		return
 	}
 
@@ -243,11 +244,11 @@ func (h *Handlers) SetChannelPromotion(c *gin.Context) {
 		Duration *int `json:"duration"` // 促销期时长（秒），0 表示不设时间限制
 		Count    *int `json:"count"`    // 促销请求次数，0 表示不设次数限制
 	}
-	if !common.BindJSON(c, &req, "无效的请求参数") {
+	if !common.BindJSONOrError(c, &req, "无效的请求参数") {
 		return
 	}
 	if req.Duration == nil && req.Count == nil {
-		c.JSON(400, gin.H{"error": "必须提供 duration 或 count；清除促销请显式传 0"})
+		c.JSON(400, map[string]any{"error": "必须提供 duration 或 count；清除促销请显式传 0"})
 		return
 	}
 	duration, count := 0, 0
@@ -258,11 +259,11 @@ func (h *Handlers) SetChannelPromotion(c *gin.Context) {
 		count = *req.Count
 	}
 	if duration < 0 || count < 0 || int64(duration) > int64((1<<63-1)/time.Second) {
-		c.JSON(400, gin.H{"error": "促销时长和次数必须是有效的非负整数"})
+		c.JSON(400, map[string]any{"error": "促销时长和次数必须是有效的非负整数"})
 		return
 	}
 
-	if err := h.cfg.SetChannelPromotionFor(string(h.kind), id, time.Duration(duration)*time.Second, count, c.GetHeader("X-Channel-ID")); err != nil {
+	if err := h.cfg.SetChannelPromotionFor(string(h.kind), id, time.Duration(duration)*time.Second, count, c.Request.Header.Get("X-Channel-ID")); err != nil {
 		respondConfigError(c, err)
 		return
 	}
@@ -272,7 +273,7 @@ func (h *Handlers) SetChannelPromotion(c *gin.Context) {
 	if duration == 0 && count == 0 {
 		message = "渠道促销期已清除"
 	}
-	c.JSON(200, gin.H{
+	c.JSON(200, map[string]any{
 		"success":  true,
 		"message":  message,
 		"duration": duration,

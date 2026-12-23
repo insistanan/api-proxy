@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
@@ -16,13 +15,13 @@ import (
 )
 
 type imagesStreamWriter struct {
-	context *gin.Context
+	context *common.Context
 	headers http.Header
 	prefix  string
 	started bool
 }
 
-func newImagesStreamWriter(c *gin.Context, headers http.Header, endpoint string) *imagesStreamWriter {
+func newImagesStreamWriter(c *common.Context, headers http.Header, endpoint string) *imagesStreamWriter {
 	prefix := "image_generation"
 	if endpoint == "/images/edits" {
 		prefix = "image_edit"

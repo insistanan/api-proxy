@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { headingAnchors, satisfies } from '../scripts/doc-contracts.mjs'
+import { headingAnchors, protocolFacts, satisfies } from '../scripts/doc-contracts.mjs'
+
+test('协议事实从当前入口和严格校验中提取', () => {
+  const facts = protocolFacts()
+  assert.equal(facts.length, 7)
+  for (const kind of ['embeddings', 'decisions']) {
+    const fact = facts.find(item => item.kind === kind)
+    assert.deepEqual(fact?.services, ['openai'])
+    assert.deepEqual(fact?.routes, [`/v1/${kind}`])
+  }
+})
 
 test('标题锚点保留中文、编译标记和重复标题序号', () => {
   assert.deepEqual(
@@ -13,7 +23,7 @@ test('标题锚点保留中文、编译标记和重复标题序号', () => {
   )
 })
 
-test('两个锁文件分别遵守 manifest 版本范围', () => {
+test('npm 锁定版本遵守 manifest 版本范围', () => {
   for (const [version, range, expected] of [
     ['7.3.5', '^7.3.1', true],
     ['8.0.0', '^7.3.1', false],

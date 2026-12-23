@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -21,7 +21,7 @@ import (
 
 // handleStreamSuccess 处理流式响应
 func handleStreamSuccess(
-	c *gin.Context,
+	c *common.Context,
 	resp *http.Response,
 	upstreamType string,
 	envCfg *config.EnvConfig,
@@ -58,7 +58,7 @@ func handleStreamSuccess(
 }
 
 // streamGeminiToGemini Gemini 上游直接透传
-func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, error) {
+func streamGeminiToGemini(c *common.Context, resp *http.Response) (*types.Usage, error) {
 	scanner := codec.NewSSEEventReader(c.Request.Context(), resp.Body)
 	defer scanner.Release()
 
@@ -179,7 +179,7 @@ func parseUpstreamStreamObject(payload string) (map[string]interface{}, error) {
 	return object, nil
 }
 
-func writeGeminiSSE(c *gin.Context, chunk types.GeminiStreamChunk) error {
+func writeGeminiSSE(c *common.Context, chunk types.GeminiStreamChunk) error {
 	payload, err := json.Marshal(chunk)
 	if err != nil {
 		return err
@@ -187,7 +187,7 @@ func writeGeminiSSE(c *gin.Context, chunk types.GeminiStreamChunk) error {
 	return common.DeliverRestoredSSE(c, codec.SSEDataLinePrefix+string(payload)+"\n\n", "", true)
 }
 
-func feedGeminiStreamChunk(c *gin.Context, chunk *types.GeminiStreamChunk) error {
+func feedGeminiStreamChunk(c *common.Context, chunk *types.GeminiStreamChunk) error {
 	if chunk == nil {
 		return nil
 	}

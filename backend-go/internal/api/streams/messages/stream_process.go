@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -15,8 +14,8 @@ import (
 
 // ProcessStreamEvent 处理单个流事件
 func ProcessStreamEvent(
-	c *gin.Context,
-	w gin.ResponseWriter,
+	c *common.Context,
+	w http.ResponseWriter,
 	flusher http.Flusher,
 	event string,
 	ctx *Context,
@@ -261,7 +260,7 @@ func logSSEDebugEvent(ctx *Context, envCfg *config.EnvConfig, event string) {
 }
 
 // feedStreamSafety 把事件中的工具参数片段送入内容安全流式检查。
-func feedStreamSafety(c *gin.Context, eventData map[string]interface{}) error {
+func feedStreamSafety(c *common.Context, eventData map[string]interface{}) error {
 	for _, toolArgument := range streamSafetyFragments(eventData) {
 		var err error
 		if toolArgument.snapshot {

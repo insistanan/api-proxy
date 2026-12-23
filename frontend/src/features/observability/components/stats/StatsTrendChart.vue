@@ -41,13 +41,12 @@
         @pointerup.capture="endPointer"
         @pointercancel="cancelPointer"
       >
-        <apexchart
+        <TrendChart
           :type="chartType"
           :height="height"
           :options="chartOptions"
           :series="series"
-          @data-point-selection="handleBarSelect"
-          @marker-click="handleMarkerSelect"
+          @point-select="handlePointSelect"
         />
       </div>
       <div v-else class="trend-data">
@@ -119,9 +118,9 @@ import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import { computed, ref, watch } from 'vue'
-import type { ApexOptions } from 'apexcharts'
+import type { TrendOptions } from '@/shared/utils/trendChart'
 import type { RequestStatsPoint } from '@/types/metrics'
-import { defineLazyChart } from '@/shared/utils/lazyChart'
+import { TrendChart } from '@/shared/utils/lazyChart'
 import { useChartColors } from '@/shared/theme'
 import { formatCompactNumber } from '@/shared/utils/format'
 import { formatStatMs, formatStatNumber, formatStatPercent } from '@/features/observability/utils/statsFormat'
@@ -130,7 +129,6 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 
 export type StatsTrendMode = 'traffic' | 'tokens' | 'cache' | 'latency' | 'errors' | 'rates'
 
-const apexchart = defineLazyChart(() => import('vue3-apexcharts'))
 const props = withDefaults(
   defineProps<{
     points: RequestStatsPoint[]
@@ -251,84 +249,24 @@ const colors = computed(() => {
 const longRange = computed(() =>
   props.from && props.to ? new Date(props.to).getTime() - new Date(props.from).getTime() > 36 * 3600000 : false
 )
-const chartOptions = computed<ApexOptions>(() => {
-  const colorsForTheme = chartColors.value
+const chartOptions = computed<TrendOptions>(() => {
   const latency = props.mode === 'latency'
   const rates = props.mode === 'rates'
+  const title = latency ? '耗时' : rates ? '%' : props.mode === 'traffic' || props.mode === 'errors' ? '次' : 'Token'
   return {
-    chart: {
-      background: 'transparent',
-      foreColor: colorsForTheme.text,
-      fontFamily: 'inherit',
-      animations: { enabled: false },
-      toolbar: {
-        show: true,
-        tools: { download: false, selection: false, zoom: true, zoomin: true, zoomout: true, pan: false, reset: true }
-      },
-      zoom: { enabled: true, type: 'x', autoScaleYaxis: true }
-    },
-    theme: { mode: chartColors.value.isDark ? 'dark' : 'light' },
+    theme: chartColors.value,
     colors: colors.value,
-    dataLabels: { enabled: false },
-    markers: { size: 0, hover: { size: 5 } },
-    stroke: { curve: 'straight', width: props.mode === 'errors' ? 0 : 2, dashArray: 0 },
-    fill: {
-      type: chartType.value === 'area' ? 'gradient' : 'solid',
-      gradient: { opacityFrom: 0.28, opacityTo: 0.03, stops: [0, 95, 100] }
-    },
-    plotOptions: { bar: { columnWidth: '55%', borderRadius: 3 } },
-    grid: { borderColor: colorsForTheme.grid, strokeDashArray: 3, padding: { top: 18, left: 12, right: 12 } },
-    xaxis: {
-      type: 'datetime',
-      labels: {
-        datetimeUTC: false,
-        format: longRange.value ? 'MM/dd HH:mm' : 'HH:mm',
-        style: { colors: colorsForTheme.text, fontSize: '11px' }
-      },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-      tooltip: { enabled: false }
-    },
-    yaxis: {
-      min: 0,
-      max: rates ? 100 : undefined,
-      labels: {
-        formatter: (value: number) =>
-          latency ? formatStatMs(value) : rates ? formatStatPercent(value) : formatCompactNumber(value),
-        style: { colors: colorsForTheme.text, fontSize: '11px' }
-      },
-      title: {
-        text: latency ? '耗时' : rates ? '%' : props.mode === 'traffic' || props.mode === 'errors' ? '次' : 'Token',
-        style: { color: colorsForTheme.text, fontWeight: 400 }
-      }
-    },
-    legend: {
-      show: true,
-      position: 'bottom',
-      horizontalAlign: 'center',
-      fontSize: '12px',
-      labels: { colors: colorsForTheme.text },
-      markers: { size: 5, strokeWidth: 0, shape: 'circle' },
-      itemMargin: { horizontal: 8 }
-    },
-    tooltip: {
-      theme: chartColors.value.isDark ? 'dark' : 'light',
-      shared: true,
-      intersect: false,
-      x: { format: 'yyyy-MM-dd HH:mm' },
-      y: {
-        formatter: (value: number) =>
-          latency
-            ? formatStatMs(value)
-            : rates
-              ? formatStatPercent(value)
-              : `${formatStatNumber(value)}${props.mode === 'traffic' || props.mode === 'errors' ? ' 次' : ' Token'}`
-      }
-    },
-    noData: { text: '暂无数据', style: { color: colorsForTheme.text } }
+    longRange: longRange.value,
+    title,
+    max: rates ? 100 : undefined,
+    legend: 'bottom',
+    zoom: true,
+    empty: '暂无数据',
+    axisLabel: value => (latency ? formatStatMs(value) : rates ? formatStatPercent(value) : formatCompactNumber(value)),
+    valueLabel: value =>
+      latency ? formatStatMs(value) : rates ? formatStatPercent(value) : `${formatStatNumber(value)} ${title}`
   }
 })
-type PointSelection = { dataPointIndex?: number }
 let pointerStart: { x: number; y: number } | undefined
 let dragged = false
 function beginPointer(event: PointerEvent) {
@@ -344,23 +282,8 @@ function cancelPointer() {
   dragged = true
   pointerStart = undefined
 }
-function handlePointSelect(config: PointSelection) {
-  const index = config?.dataPointIndex
-  if (
-    !props.loading &&
-    !dragged &&
-    typeof index === 'number' &&
-    Number.isInteger(index) &&
-    index >= 0 &&
-    props.points[index]?.requestCount
-  )
-    emit('pointSelect', index)
-}
-function handleBarSelect(_event: unknown, _context: unknown, config: PointSelection) {
-  if (props.mode === 'errors') handlePointSelect(config)
-}
-function handleMarkerSelect(_event: unknown, _context: unknown, config: PointSelection) {
-  if (props.mode !== 'errors') handlePointSelect(config)
+function handlePointSelect(index: number) {
+  if (!props.loading && !dragged && props.points[index]?.requestCount) emit('pointSelect', index)
 }
 </script>
 
@@ -387,12 +310,6 @@ p {
 }
 .trend-page-size {
   @apply w-24;
-}
-.trend-panel :deep(.apexcharts-toolbar > div[class$='-icon'] svg) {
-  fill: var(--chart-text);
-}
-.trend-panel :deep(.apexcharts-toolbar > div:is(:hover, .apexcharts-selected) svg) {
-  fill: var(--primary);
 }
 .trend-data {
   @apply mt-1 text-muted-foreground [font-size:12px];

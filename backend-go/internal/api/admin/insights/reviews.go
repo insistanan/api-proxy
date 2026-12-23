@@ -6,12 +6,11 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/insights"
 )
 
-func writeInsightsError(c *gin.Context, err error) {
+func writeInsightsError(c *common.Context, err error) {
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, insights.ErrNotFound):
@@ -21,32 +20,32 @@ func writeInsightsError(c *gin.Context, err error) {
 	case errors.Is(err, insights.ErrInvalidInput):
 		status = http.StatusBadRequest
 	}
-	c.JSON(status, gin.H{"error": err.Error()})
+	c.JSON(status, map[string]any{"error": err.Error()})
 }
-func sessionKey(c *gin.Context) (string, bool) {
+func sessionKey(c *common.Context) (string, bool) {
 	data, err := base64.RawURLEncoding.DecodeString(c.Param("key"))
 	if err != nil || len(data) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "会话 key 必须是 base64url"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "会话 key 必须是 base64url"})
 		return "", false
 	}
 	return string(data), true
 }
-func registerReviews(group *gin.RouterGroup, store *insights.Store, service *insights.Service) {
-	routes := group.Group("/insights", common.NoStore)
-	routes.GET("/sessions", func(c *gin.Context) {
+func registerReviews(group common.Router, store *insights.Store, service *insights.Service) {
+	routes := group.With(common.NoStoreMiddleware)
+	routes.Get("/insights/sessions", common.Handle(func(c *common.Context) {
 		limit := 30
 		if raw := c.Query("limit"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "limit 无效"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "limit 无效"})
 				return
 			}
 			limit = parsed
 		}
 		page, err := store.Sessions(c.Request.Context(), insights.SessionQuery{Cursor: c.Query("cursor"), Search: c.Query("search"), Filter: c.Query("filter"), Limit: limit})
 		common.WriteJSON(c, http.StatusOK, page, err, writeInsightsError)
-	})
-	routes.HEAD("/sessions/:key", func(c *gin.Context) {
+	}))
+	routes.Head("/insights/sessions/{key}", common.Handle(func(c *common.Context) {
 		key, ok := sessionKey(c)
 		if !ok {
 			return
@@ -61,44 +60,44 @@ func registerReviews(group *gin.RouterGroup, store *insights.Store, service *ins
 			return
 		}
 		c.Status(http.StatusNoContent)
-	})
-	routes.GET("/sessions/:key", func(c *gin.Context) {
+	}))
+	routes.Get("/insights/sessions/{key}", common.Handle(func(c *common.Context) {
 		key, ok := sessionKey(c)
 		if !ok {
 			return
 		}
 		detail, err := store.Session(c.Request.Context(), key, c.Query("filtered") == "1")
 		common.WriteJSON(c, http.StatusOK, detail, err, writeInsightsError)
-	})
-	routes.GET("/sessions/:key/report", func(c *gin.Context) {
+	}))
+	routes.Get("/insights/sessions/{key}/report", common.Handle(func(c *common.Context) {
 		key, ok := sessionKey(c)
 		if !ok {
 			return
 		}
 		report, err := store.Report(c.Request.Context(), key)
 		common.WriteJSON(c, http.StatusOK, report, err, writeInsightsError)
-	})
-	routes.POST("/reviews", func(c *gin.Context) {
+	}))
+	routes.Post("/insights/reviews", common.Handle(func(c *common.Context) {
 		var input struct {
 			SessionKey string `json:"sessionKey"`
 			Model      string `json:"model"`
 		}
-		if err := c.ShouldBindJSON(&input); err != nil || input.SessionKey == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 sessionKey"})
+		if err := common.BindJSON(c, &input); err != nil || input.SessionKey == "" {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "请提供 sessionKey"})
 			return
 		}
 		task, err := service.QueueReview(c.Request.Context(), input.SessionKey, input.Model)
 		common.WriteJSON(c, http.StatusAccepted, task, err, writeInsightsError)
-	})
-	routes.GET("/reviews", func(c *gin.Context) {
+	}))
+	routes.Get("/insights/reviews", common.Handle(func(c *common.Context) {
 		tasks, err := store.ReviewTasks(c.Request.Context())
-		common.WriteJSON(c, http.StatusOK, gin.H{"tasks": tasks}, err, writeInsightsError)
-	})
-	routes.DELETE("/reviews/:taskId", func(c *gin.Context) {
+		common.WriteJSON(c, http.StatusOK, map[string]any{"tasks": tasks}, err, writeInsightsError)
+	}))
+	routes.Delete("/insights/reviews/{taskId}", common.Handle(func(c *common.Context) {
 		common.WriteJSON(c, http.StatusNoContent, nil, service.CancelReview(c.Request.Context(), c.Param("taskId")), writeInsightsError)
-	})
-	routes.GET("/profile", common.JSONQuery(store.Profile, writeInsightsError))
-	routes.POST("/profile", func(c *gin.Context) {
-		common.WriteJSON(c, http.StatusAccepted, gin.H{"status": "pending"}, service.QueueProfile(c.Request.Context()), writeInsightsError)
-	})
+	}))
+	routes.Get("/insights/profile", common.JSONQuery(store.Profile, writeInsightsError))
+	routes.Post("/insights/profile", common.Handle(func(c *common.Context) {
+		common.WriteJSON(c, http.StatusAccepted, map[string]any{"status": "pending"}, service.QueueProfile(c.Request.Context()), writeInsightsError)
+	}))
 }

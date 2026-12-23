@@ -17,10 +17,17 @@ func (cm *ConfigManager) FindChannelByID(id string) (LocatedChannel, bool) {
 		return LocatedChannel{}, false
 	}
 
-	snapshot := cm.readSnapshot()
+	located, ok := cm.readSnapshot().config.locateChannel(id)
+	if ok {
+		located.Upstream = *located.Upstream.Clone()
+	}
+	return located, ok
+}
 
-	for _, set := range snapshot.config.channelSets() {
-		if located, ok := findChannelInSlice(*set.upstreams, set.kind, id, false); ok {
+// 校验配置时只借用渠道；将结果交给外部调用方前才复制嵌套字段。
+func (cfg *Config) locateChannel(id string) (LocatedChannel, bool) {
+	for _, set := range cfg.channelSets() {
+		if located, ok := set.findByID(id); ok {
 			return located, true
 		}
 	}
@@ -35,7 +42,10 @@ func (cm *ConfigManager) FindChannelByIDForKind(kind, id string) (LocatedChannel
 	if err != nil || id == "" {
 		return LocatedChannel{}, false, err
 	}
-	located, ok := findChannelInSlice(*set.upstreams, set.kind, id, true)
+	located, ok := set.findByID(id)
+	if ok {
+		located.Upstream = *located.Upstream.Clone()
+	}
 	return located, ok, nil
 }
 
@@ -60,17 +70,11 @@ func (cm *ConfigManager) GetChannelAtIndexWithCount(kind string, index int) (*Up
 	return upstreams[index].Clone(), len(upstreams), nil
 }
 
-func findChannelInSlice(upstreams []UpstreamConfig, kind, id string, exactID bool) (LocatedChannel, bool) {
-	for index := range upstreams {
-		upstream := &upstreams[index]
-		if upstream.ID != id && (exactID || strings.TrimSpace(upstream.ID) != id) {
-			continue
-		}
-		return LocatedChannel{
-			Kind:     kind,
-			Index:    index,
-			Upstream: *upstream.Clone(),
-		}, true
+func (set channelSet) findByID(id string) (LocatedChannel, bool) {
+	upstreams := *set.upstreams
+	index := findUpstreamIndexByID(upstreams, id)
+	if index < 0 {
+		return LocatedChannel{}, false
 	}
-	return LocatedChannel{}, false
+	return LocatedChannel{Kind: set.kind, Index: index, Upstream: upstreams[index]}, true
 }

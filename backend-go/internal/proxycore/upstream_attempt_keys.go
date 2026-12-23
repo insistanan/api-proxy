@@ -100,9 +100,9 @@ func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult,
 		return nil, handledNeutral(err), false
 	}
 
-	limit := a.Upstream.BranchConcurrencyLimit()
+	limit := a.Upstream.MaxBranchConcurrency
 	if latest, ok := a.ConfigManager.FindChannelByID(a.Upstream.ID); ok {
-		limit = latest.Upstream.BranchConcurrencyLimit()
+		limit = latest.Upstream.MaxBranchConcurrency
 	}
 	// 先占用分支额度，再做转换和视觉层等准备；重试共用同一份额度。新分支满额时在此排队。
 	admitStart := time.Now()

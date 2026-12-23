@@ -36,10 +36,7 @@ export const channelsApi = {
   getChannelPoolDeletionImpact(type: ApiTab, poolId: string): Promise<ChannelDeletionImpact> {
     return apiRequest(`/${type}/pools/${encodeURIComponent(poolId)}/deletion-impact`)
   },
-  /**
-   * 根据入口协议构造管理 API 的路径前缀。
-   * 五组渠道共用这套操作，避免分别维护重复的 CRUD 实现。
-   */
+  /** 各入口协议共用渠道操作，只改变管理 API 前缀。 */
   channelApi(type: ApiTab): ChannelApi {
     const p = `/${type}`
     return {

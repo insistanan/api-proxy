@@ -11,3 +11,5 @@ export function defineLazyChart<T extends Component>(loader: () => Promise<{ def
     timeout: 15000
   })
 }
+
+export const TrendChart = defineLazyChart(() => import('@/shared/components/charts/TrendChart.vue'))

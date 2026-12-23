@@ -33,8 +33,7 @@ export function useChannelPoolDisplay(poolViews: Ref<PoolView[]>) {
   }
 
   const matchesChannelFilter = (channel: Channel) => {
-    const status = channel.status || 'active'
-    if (statusFilter.value !== 'all' && status !== statusFilter.value) return false
+    if (statusFilter.value !== 'all' && channel.status !== statusFilter.value) return false
     const keyword = (channelQuery.value ?? '').trim().toLowerCase()
     if (!keyword) return true
     const haystack = [

@@ -18,7 +18,7 @@ type ResponsesProvider struct {
 	SessionManager ResponseSessions
 }
 
-// BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
+// BuildRequest 以显式输入构造 Responses 上游请求（不依赖 HTTP 框架）。
 // 转换产物经 RequestOutcome 返回（错误路径同样返回部分产物供调用方消费）。
 func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	outcome := &RequestOutcome{}

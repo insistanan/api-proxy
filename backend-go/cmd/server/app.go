@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/gin-gonic/gin"
+	"log/slog"
+	"net/http"
+	"sync"
+
 	adminai "insistanan/api-proxy/internal/api/admin/ai"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/history"
@@ -33,34 +36,45 @@ import (
 	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"insistanan/api-proxy/internal/storage/usageledger"
-	"log"
-	"sync"
 )
 
 // app 聚合一次进程运行的全部组件。
 // 资源创建后立即登记；停机先停止后台生产者，再逆序释放存储。
 type app struct {
-	library               *adminai.Service
-	localModels           *localembed.Manager
-	envCfg                *config.EnvConfig
-	cfgManager            *config.ConfigManager
-	logStore              *logger.Store
-	requestLogStore       *metrics.RequestLogStore
-	usageLedger           *usageledger.Store
-	forest                *forest.Store
-	modelSuggestions      *modelsuggestions.Store
-	modelTests            *modelcatalog.TestStore
-	quickTests            *modelcatalog.QuickTestJobs
-	fingerprintService    *modelfingerprint.Service
-	fingerprintJobs       *modelfingerprint.Jobs
-	fingerprintSchedule   *fingerprintScheduleWorker
-	promptLibrary         *promptlibrary.Store
-	agentFlowStore        *agentflow.Store
-	agentDrivers          map[string]func(context.Context) (agentflow.AgentDriver, error)
-	memoStore             *memo.Store
-	insightsStore         *insights.Store
-	insightsExtractor     *insights.Extractor
-	insightsService       *insights.Service
+	infra      appInfra
+	proxy      appProxy
+	storage    appStorage
+	safety     appSafety
+	clients    appClients
+	management appManagement
+	insights   appInsights
+	lifecycle  appLifecycle
+}
+
+type appInfra struct {
+	envCfg     *config.EnvConfig
+	cfgManager *config.ConfigManager
+	engine     http.Handler
+}
+
+type appProxy struct {
+	sessionManager       *session.SessionManager
+	geminiShadows        *providers.GeminiShadowStore
+	conversationRegistry *conversation.Registry
+	channelScheduler     *scheduler.ChannelScheduler
+	cacheKeepalive       *cachekeepalive.Manager
+}
+
+type appStorage struct {
+	logStore        *logger.Store
+	requestLogStore *metrics.RequestLogStore
+	usageLedger     *usageledger.Store
+	metricsStore    *metrics.SQLiteStore
+	metricsByKind   map[scheduler.ChannelKind]*metrics.MetricsManager
+	profileManager  *metrics.ProfileManager
+}
+
+type appSafety struct {
 	blockedStore          *sensitive.BlockedStore
 	allowlistStore        *sensitive.AllowlistStore
 	gateStore             *sensitive.GateStore
@@ -68,27 +82,46 @@ type app struct {
 	cmdGate               *pipeline.CmdGate
 	contentSafetyPipeline *pipeline.Pipeline
 	aiCaller              *llmgate.Caller
-	sessionManager        *session.SessionManager
-	geminiShadows         *providers.GeminiShadowStore
-	conversationRegistry  *conversation.Registry
-	metricsStore          *metrics.SQLiteStore
-	metricsByKind         map[scheduler.ChannelKind]*metrics.MetricsManager
-	channelScheduler      *scheduler.ChannelScheduler
-	cacheKeepalive        *cachekeepalive.Manager
-	profileManager        *metrics.ProfileManager
-	localHistory          *history.Service
-	pluginManager         *clients.PluginManager
-	mcpService            *mcpsync.Service
-	piAgentAPI            *clients.PiAgentAPI
-	skillsAPI             *clients.SkillsAPI
-	skillTranslator       clients.SkillTranslator
-	disguiseSyncer        *clients.DisguiseSyncer
-	engine                *gin.Engine
-	cleanups              []appCleanup
-	workers               []appCleanup
-	shutdownOnce          sync.Once
-	shutdownErr           error
-	startupMem            []startupMemSample
+}
+
+type appClients struct {
+	localHistory    *history.Service
+	pluginManager   *clients.PluginManager
+	mcpService      *mcpsync.Service
+	piAgentAPI      *clients.PiAgentAPI
+	skillsAPI       *clients.SkillsAPI
+	skillTranslator clients.SkillTranslator
+	disguiseSyncer  *clients.DisguiseSyncer
+}
+
+type appManagement struct {
+	library             *adminai.Service
+	localModels         *localembed.Manager
+	forest              *forest.Store
+	modelSuggestions    *modelsuggestions.Store
+	modelTests          *modelcatalog.TestStore
+	quickTests          *modelcatalog.QuickTestJobs
+	fingerprintService  *modelfingerprint.Service
+	fingerprintJobs     *modelfingerprint.Jobs
+	fingerprintSchedule *fingerprintScheduleWorker
+	promptLibrary       *promptlibrary.Store
+	agentFlowStore      *agentflow.Store
+	agentDrivers        map[string]func(context.Context) (agentflow.AgentDriver, error)
+	memoStore           *memo.Store
+}
+
+type appInsights struct {
+	insightsStore     *insights.Store
+	insightsExtractor *insights.Extractor
+	insightsService   *insights.Service
+}
+
+type appLifecycle struct {
+	cleanups     []appCleanup
+	workers      []appCleanup
+	shutdownOnce sync.Once
+	shutdownErr  error
+	startupMem   []startupMemSample
 }
 
 // newApp 构造并装配全部组件：基础设施 → 存储 → 调度器 → 路由。
@@ -131,22 +164,22 @@ func newApp(ctx context.Context) (_ *app, err error) {
 		return nil, err
 	}
 	gateCaller := &llmgate.Caller{
-		EnvConfig:        a.envCfg,
-		CfgManager:       a.cfgManager,
-		ChannelScheduler: a.channelScheduler,
-		RequestLogStore:  a.requestLogStore,
+		EnvConfig:        a.infra.envCfg,
+		CfgManager:       a.infra.cfgManager,
+		ChannelScheduler: a.proxy.channelScheduler,
+		RequestLogStore:  a.storage.requestLogStore,
 	}
-	gateCaller.RankModels = newGlobalAIModelRanker(a.logStore, a.cfgManager, a.channelScheduler)
-	a.aiCaller = gateCaller
+	gateCaller.RankModels = newGlobalAIModelRanker(a.storage.logStore, a.infra.cfgManager, a.proxy.channelScheduler)
+	a.safety.aiCaller = gateCaller
 	if err := a.initTimed("内容安全", func() error { return a.initSafety(gateCaller) }); err != nil {
 		return nil, err
 	}
-	a.cacheKeepalive = cachekeepalive.New(a.cfgManager, proxycore.CheckCacheKeepalivePrompt(a.contentSafetyPipeline), func(fact tokenusage.Fact) {
-		if a.usageLedger != nil {
-			a.usageLedger.Record(fact)
+	a.proxy.cacheKeepalive = cachekeepalive.New(a.infra.cfgManager, proxycore.CheckCacheKeepalivePrompt(a.safety.contentSafetyPipeline), func(fact tokenusage.Fact) {
+		if a.storage.usageLedger != nil {
+			a.storage.usageLedger.Record(fact)
 		}
 	})
-	a.registerWorker("缓存保活", func() error { a.cacheKeepalive.Stop(); return nil })
+	a.registerWorker("缓存保活", func() error { a.proxy.cacheKeepalive.Stop(); return nil })
 	if err := a.initTimed("客户端与拓展", func() error { return a.initClients(gateCaller) }); err != nil {
 		return nil, err
 	}
@@ -160,15 +193,15 @@ func newApp(ctx context.Context) (_ *app, err error) {
 	if err := a.initTimed("会话分析", func() error { return a.initInsightsService(gateCaller) }); err != nil {
 		return nil, err
 	}
-	if a.agentFlowStore != nil {
+	if a.management.agentFlowStore != nil {
 		if err := a.startAgentFlow(ctx); err != nil {
-			log.Printf("[AgentFlow] 无法独占本机编排通道，已禁用智能体编排，%v", err)
-			a.agentFlowStore = nil
-			a.agentDrivers = nil
+			slog.Error("[AgentFlow] 无法独占本机编排通道，已禁用智能体编排", "error", err)
+			a.management.agentFlowStore = nil
+			a.management.agentDrivers = nil
 		}
 	}
-	a.engine = a.setupHTTP()
-	a.insightsService.Start()
+	a.infra.engine = a.setupHTTP()
+	a.insights.insightsService.Start()
 	a.startFingerprintSchedule()
 	a.logStartupMemSummary()
 

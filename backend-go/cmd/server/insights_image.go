@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/insights"
 )
@@ -144,9 +145,9 @@ func (a *app) insightsImageCaller(ctx context.Context, prompt string) (insights.
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "api-proxy-insights")
-	request.Header.Set("Authorization", "Bearer "+a.envCfg.Current().ProxyAccessKey)
+	request.Header.Set("Authorization", "Bearer "+a.infra.envCfg.Current().ProxyAccessKey)
 	writer := &insightsImageWriter{header: make(http.Header)}
-	a.engine.ServeHTTP(writer, request)
+	common.ServeInternal(a.infra.engine, writer, request)
 	if writer.err != nil {
 		return result, writer.err
 	}

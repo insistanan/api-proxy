@@ -1,7 +1,5 @@
 package config
 
-import "strings"
-
 // ResolveStreamMode 不修改客户端请求，只选择本次上游的传输方式。
 func (u *UpstreamConfig) ResolveStreamMode(requested bool) bool {
 	if u == nil {
@@ -18,7 +16,6 @@ func (u *UpstreamConfig) ResolveStreamMode(requested bool) bool {
 }
 
 func validateChannelStreamMode(kind string, upstream *UpstreamConfig) error {
-	upstream.StreamMode = strings.TrimSpace(upstream.StreamMode)
 	switch upstream.StreamMode {
 	case "", "inherit":
 		return nil

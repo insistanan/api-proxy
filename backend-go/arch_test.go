@@ -21,7 +21,7 @@ const (
 	layerL1                  // 基础设施层
 	layerL2                  // 核心域能力层（storage / dialogue / orchestration / protocol）
 	layerL3                  // 编排与垂直业务域（proxycore / safety / management / clients）
-	layerL4                  // HTTP 接入与 Gin 中间件层（api / infra/middleware）
+	layerL4                  // HTTP 接入与中间件层（api / infra/middleware）
 )
 
 func (l archLayer) String() string {
@@ -124,7 +124,7 @@ func topDomain(pkg string) string {
 
 // TestArchitectureBoundaries 使用 Go AST 扫描全仓 internal/ 源码，强制约束：
 // 1. L0 -> L4 单向无环分层依赖；
-// 2. 非 L4 接入层禁止导入 gin；
+// 2. 所有包禁用旧框架，chi 仅限 L4（包括测试）；
 // 3. SQLite 驱动仅限 storage/* 与 clients/history；
 // 4. 核心代理域与外围生态域零交叉依赖，外围生态域之间零交叉依赖；
 // 5. L2 / L3 子域隔离与无环方向。
@@ -132,17 +132,25 @@ func TestArchitectureBoundaries(t *testing.T) {
 	found := make(map[string]struct{})
 	fset := token.NewFileSet()
 
-	err := filepath.WalkDir("internal", func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+		if d.IsDir() {
+			if d.Name() == "vendor" || d.Name() == "frontend" || d.Name() == ".git" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") {
 			return nil
 		}
 		relFile := filepath.ToSlash(strings.TrimPrefix(path, "internal"+string(filepath.Separator)))
 		fromPkg := filepath.ToSlash(filepath.Dir(relFile))
 		fromLayer := classifyLayer(fromPkg)
-		if fromLayer < 0 {
+		internal := strings.HasPrefix(filepath.ToSlash(path), "internal/")
+		production := internal && !strings.HasSuffix(path, "_test.go")
+		if production && fromLayer < 0 {
 			t.Errorf("未分类的 internal 包，请更新 arch_test.go 的层级映射: %s (%s)", fromPkg, relFile)
 			return nil
 		}
@@ -153,11 +161,15 @@ func TestArchitectureBoundaries(t *testing.T) {
 		for _, imp := range parsed.Imports {
 			impPath := strings.Trim(imp.Path.Value, `"`)
 
-			// 规则 1：gin 仅限 L4（internal/api 与 internal/infra/middleware）
-			if impPath == "github.com/gin-gonic/gin" {
-				if fromLayer != layerL4 {
-					found["GIN|"+relFile+"|"+impPath] = struct{}{}
+			if strings.HasPrefix(impPath+"/", "github.com/gin-gonic/gin/") || strings.HasPrefix(impPath+"/", "github.com/go-playground/validator/") {
+				found["REMOVED_FRAMEWORK|"+relFile+"|"+impPath] = struct{}{}
+			}
+			if impPath == "github.com/go-chi/chi/v5" || strings.HasPrefix(impPath, "github.com/go-chi/chi/v5/") {
+				if !internal || fromLayer != layerL4 {
+					found["CHI|"+relFile+"|"+impPath] = struct{}{}
 				}
+			}
+			if !production {
 				continue
 			}
 
@@ -231,7 +243,7 @@ func TestArchitectureBoundaries(t *testing.T) {
 		}
 		return nil
 	})
-	require.NoError(t, err, "扫描 internal 目录失败: %v", err)
+	require.NoError(t, err, "扫描 Go 包失败: %v", err)
 
 	violations := make([]string, 0, len(found))
 	for v := range found {

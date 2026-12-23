@@ -3,12 +3,13 @@ package embeddings
 
 import (
 	"context"
-	"github.com/gin-gonic/gin"
+	"net/http"
+	"time"
+
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/proxycore"
-	"time"
 )
 
 var nativeJSON = streams.NativeJSONSpec{
@@ -29,7 +30,7 @@ var nativeJSON = streams.NativeJSONSpec{
 
 type Local func(context.Context, string, []string, bool) ([][]float32, int, error)
 
-func WithLocal(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, embed Local) gin.HandlerFunc {
+func WithLocal(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, embed Local) http.HandlerFunc {
 	spec := nativeJSON
 	spec.PreRoute = func(c *proxycore.ProxyContext, body []byte, model, _ string, _ time.Time) bool {
 		return serveLocal(c, body, model, embed)
@@ -40,7 +41,7 @@ func WithLocal(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.
 // Handler Embeddings API 代理处理器。
 // Embeddings 是独立一等公民：只走 Embeddings 渠道池，请求原样透传到 {baseUrl}/v1/embeddings。
 // 不接入内容安全管道（不做敏感数据检测与脱敏），仅负责鉴权、模型映射、调度与故障转移。
-func Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
+func Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) http.HandlerFunc {
 	return nativeJSON.Handler(env, cfg, sch)
 }
 

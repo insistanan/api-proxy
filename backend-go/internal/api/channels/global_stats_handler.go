@@ -1,16 +1,17 @@
 package channels
 
 import (
+	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 // GetGlobalStatsHistory 获取全局统计历史数据
 // GET /api/{messages|responses}/global/stats/history?duration={1h|6h|24h|today}
-func GetGlobalStatsHistory(metricsManager *metrics.MetricsManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetGlobalStatsHistory(metricsManager *metrics.MetricsManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		// 非正时长返回空历史，非正分段按一分钟处理。
 		window, ok := readHistoryRange(c, historyRangeOptions{defaultDuration: "24h", allowToday: true, allowNonPositive: true})
 		if !ok {
@@ -21,7 +22,7 @@ func GetGlobalStatsHistory(metricsManager *metrics.MetricsManager) gin.HandlerFu
 			result.Summary.Duration = "today"
 		}
 		c.JSON(200, result)
-	}
+	})
 }
 
 type historyRange struct {
@@ -36,7 +37,7 @@ type historyRangeOptions struct {
 	allowNonPositive bool
 }
 
-func readHistoryRange(c *gin.Context, options historyRangeOptions) (historyRange, bool) {
+func readHistoryRange(c *common.Context, options historyRangeOptions) (historyRange, bool) {
 	raw := c.DefaultQuery("duration", options.defaultDuration)
 	result := historyRange{today: options.allowToday && raw == "today"}
 	if result.today {
@@ -48,7 +49,7 @@ func readHistoryRange(c *gin.Context, options historyRangeOptions) (historyRange
 			if options.allowToday {
 				message += ". Use: 1h, 6h, 24h, or today"
 			}
-			c.JSON(400, gin.H{"error": message})
+			c.JSON(400, map[string]any{"error": message})
 			return historyRange{}, false
 		}
 		result.duration = duration
@@ -59,7 +60,7 @@ func readHistoryRange(c *gin.Context, options historyRangeOptions) (historyRange
 	if raw := c.Query("interval"); raw != "" {
 		interval, err := time.ParseDuration(raw)
 		if err != nil || (interval <= 0 && !options.allowNonPositive) {
-			c.JSON(400, gin.H{"error": "Invalid interval parameter"})
+			c.JSON(400, map[string]any{"error": "Invalid interval parameter"})
 			return historyRange{}, false
 		}
 		result.interval = max(interval, time.Minute)

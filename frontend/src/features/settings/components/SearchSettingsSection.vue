@@ -39,7 +39,7 @@
       </div>
       <SettingsSaveAction type="submit" :loading="saving" :disabled="!dirty">保存联网搜索设置</SettingsSaveAction>
     </UiForm>
-    <UiButton v-else variant="outlined" prepend-icon="mdi-refresh" @click="load">重新加载</UiButton>
+    <UiButton v-else variant="outlined" prepend-icon="mdi-refresh" @click="load()">重新加载</UiButton>
   </section>
 </template>
 

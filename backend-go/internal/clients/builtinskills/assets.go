@@ -14,8 +14,8 @@ type Package struct {
 }
 
 var Catalog = []Package{
-	{"generate-image", "图片生成", "1.1.0", "Node.js 18+，视觉分析另需 Python 与图像依赖"},
-	{"web-research", "联网研究", "1.1.0", "Node.js 18+"},
+	{"generate-image", "图片生成", "1.2.0", "Node.js 18+，视觉分析另需 Python 与图像依赖"},
+	{"web-research", "联网研究", "1.2.0", "Node.js 18+"},
 	{"agent-orchestration", "智能体编排", "4.2.0", "OpenCode 2.x、Python 3.10+，与支持本机编排通信的网关使用同一系统用户"},
 }
 

@@ -5,36 +5,33 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/contract"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"log"
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	messagestreams "insistanan/api-proxy/internal/api/streams/messages"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-// Handler Messages API 代理处理器
-// 支持多渠道调度：当配置多个渠道时自动启用
-// Handler Messages API 代理处理器。
-// 使用通用 RunProxyRequest 骨架，通过 ProtocolSpec 注入协议特有逻辑。
+// Handler 通过 ProtocolSpec 为 Messages API 注入协议转换与流式交付逻辑。
 func Handler(
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
-) gin.HandlerFunc {
+) http.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindMessages,
@@ -102,13 +99,13 @@ func Handler(
 			return handleNormalResponse(c, resp, provider, envCfg, startTime, body, up, apiKey)
 		},
 	}
-	return func(c *gin.Context) {
+	return common.Handle(func(c *common.Context) {
 		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
-	}
+	})
 }
 
 func handleNormalResponse(
-	c *gin.Context,
+	c *common.Context,
 	resp *http.Response,
 	provider providers.Provider,
 	envCfg *config.EnvConfig,
@@ -125,19 +122,15 @@ func handleNormalResponse(
 		return nil, err
 	}
 
-	providerResp := &types.ProviderResponse{
-		StatusCode: resp.StatusCode,
-		Headers:    resp.Header,
-		Body:       bodyBytes,
-		Stream:     false,
-	}
 	if contract.IsClaudeOnDemandCompaction(requestBody) {
 		if err := contract.ValidateClaudeCompactionResponse(bodyBytes); err != nil {
 			return tokenusage.ExtractJSONUsage(bodyBytes), fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 		}
 	}
 
-	claudeResp, err := provider.ConvertToClaudeResponse(providerResp)
+	claudeResp, err := provider.ConvertToClaudeResponse(&types.ProviderResponse{
+		StatusCode: resp.StatusCode, Headers: resp.Header, Body: bodyBytes,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", codec.ErrResponseConversion, err)
 	}
@@ -328,10 +321,9 @@ func patchClaudeUsageWithEstimate(claudeResp *types.ClaudeResponse, estimateInpu
 }
 
 // CountTokensHandler 处理 /v1/messages/count_tokens 请求
-func CountTokensHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		middleware.ProxyAuthMiddleware(envCfg)(c)
-		if c.IsAborted() {
+func CountTokensHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
+		if !middleware.AuthorizeProxy(c.Writer, c.Request, envCfg) {
 			return
 		}
 
@@ -348,24 +340,24 @@ func CountTokensHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManag
 			if trimmed[0] == '{' {
 				modelRes := gjson.GetBytes(bodyBytes, "model")
 				if modelRes.Exists() && modelRes.Type != gjson.String && modelRes.Type != gjson.Null {
-					c.JSON(400, gin.H{"error": "Invalid JSON"})
+					c.JSON(400, map[string]any{"error": "Invalid JSON"})
 					return
 				}
 				model = modelRes.Str
 			}
 		} else {
-			c.JSON(400, gin.H{"error": "Invalid JSON"})
+			c.JSON(400, map[string]any{"error": "Invalid JSON"})
 			return
 		}
 
 		inputTokens := tokenusage.EstimateRequestTokens(bodyBytes)
 
-		c.JSON(200, gin.H{
+		c.JSON(200, map[string]any{
 			"input_tokens": inputTokens,
 		})
 
 		if envCfg.Current().EnableResponseLogs {
 			log.Printf("[Messages-Token] CountTokens本地估算: model=%s, input_tokens=%d", model, inputTokens)
 		}
-	}
+	})
 }

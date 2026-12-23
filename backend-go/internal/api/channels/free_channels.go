@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
@@ -25,48 +23,48 @@ import (
 
 const maxKiloCatalogBytes = 8 << 20
 
-func GetFreeChannels(cfg *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetFreeChannels(cfg *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		writeFreeChannelsSnapshot(c, cfg)
-	}
+	})
 }
 
-func writeFreeChannelsSnapshot(c *gin.Context, cfg *config.ConfigManager) {
+func writeFreeChannelsSnapshot(c *common.Context, cfg *config.ConfigManager) {
 	snapshot, err := cfg.GetFreeChannels()
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		c.JSON(http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, snapshot)
 }
 
-func UpdateKiloFreeChannel(cfg *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func UpdateKiloFreeChannel(cfg *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var body json.RawMessage
 		var input struct {
 			Enabled              *bool                   `json:"enabled"`
 			MaxBranchConcurrency json.RawMessage         `json:"maxBranchConcurrency"`
 			ModelOrder           *config.KiloOrderUpdate `json:"modelOrder"`
 		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+		if err := common.BindJSON(c, &body); err != nil {
+			c.JSON(400, map[string]any{"error": err.Error()})
 			return
 		}
 		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+			c.JSON(400, map[string]any{"error": err.Error()})
 			return
 		}
 		var limit *int
 		if len(input.MaxBranchConcurrency) > 0 {
 			if err := json.Unmarshal(input.MaxBranchConcurrency, &limit); err != nil || limit == nil || *limit < 1 {
-				c.JSON(400, gin.H{"error": "maxBranchConcurrency 必须是正整数"})
+				c.JSON(400, map[string]any{"error": "maxBranchConcurrency 必须是正整数"})
 				return
 			}
 		}
 		if input.Enabled == nil && limit == nil && input.ModelOrder == nil {
-			c.JSON(400, gin.H{"error": "请提供免费分组开关、分支上限或模型顺序"})
+			c.JSON(400, map[string]any{"error": "请提供免费分组开关、分支上限或模型顺序"})
 			return
 		}
 		if err := cfg.UpdateKiloSettings(input.Enabled, limit, input.ModelOrder); err != nil {
@@ -74,10 +72,10 @@ func UpdateKiloFreeChannel(cfg *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 		writeFreeChannelsSnapshot(c, cfg)
-	}
+	})
 }
 
-func writeFreeConfigError(c *gin.Context, err error) {
+func writeFreeConfigError(c *common.Context, err error) {
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, config.ErrConfigConflict):
@@ -85,28 +83,28 @@ func writeFreeConfigError(c *gin.Context, err error) {
 	case config.IsConfigError(err):
 		status = http.StatusBadRequest
 	}
-	c.JSON(status, gin.H{"error": err.Error(), "committed": config.IsCommittedError(err)})
+	c.JSON(status, map[string]any{"error": err.Error(), "committed": config.IsCommittedError(err)})
 }
 
 // SyncKiloFreeModels 仅由管理页手动触发，读取模型目录，不向每个模型发送推理探测。
-func SyncKiloFreeModels(cfg *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func SyncKiloFreeModels(cfg *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		client, err := httpclient.GetManager().GetStandardClientForUpstream(0, cfg, &config.UpstreamConfig{
 			UpstreamIdentity: config.UpstreamIdentity{BuiltinProvider: "kilo", BaseURL: config.KiloModelsURL},
 		})
 		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, map[string]any{"error": err.Error()})
 			return
 		}
 		request, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, config.KiloModelsURL, nil)
 		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, map[string]any{"error": err.Error()})
 			return
 		}
 		request.Header.Set("Accept", "application/json")
 		models, err := readKiloFreeModels(client, request)
 		if err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": kiloCatalogErrorMessage(err)})
+			c.JSON(http.StatusBadGateway, map[string]any{"error": kiloCatalogErrorMessage(err)})
 			return
 		}
 		if err := cfg.SetKiloModels(models, time.Now().UTC().Format(time.RFC3339)); err != nil {
@@ -114,7 +112,7 @@ func SyncKiloFreeModels(cfg *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 		writeFreeChannelsSnapshot(c, cfg)
-	}
+	})
 }
 
 func readKiloFreeModels(client *http.Client, request *http.Request) ([]string, error) {

@@ -1,7 +1,7 @@
 // 各协议渠道操作契约；类型与 HTTP 实现分离，避免调用方依赖完整 API 门面。
 import type {
-  ApiTab,
   Channel,
+  ChannelPayload,
   ChannelDashboardResponse,
   ChannelKeyMetricsHistoryResponse,
   ChannelStatus,
@@ -12,27 +12,14 @@ import type {
   PingResult
 } from '@/types'
 
-export { API_TABS, type ApiTab } from '@/types/channel'
-
-/** 各渠道协议的展示名，供跨协议渠道列表标注来源。 */
-export const API_TAB_LABELS: Record<ApiTab, string> = {
-  messages: 'Messages',
-  responses: 'Responses',
-  gemini: 'Gemini',
-  chat: 'Chat',
-  images: 'Images',
-  embeddings: 'Embeddings',
-  decisions: 'Decisions'
-}
-
-/**
- * 对话类入口协议：具备会话语义，支持图片理解与对话缓存等特性。
- * Embeddings / Decisions 为纯透传，不属于此类。
- */
-export const CONVERSATION_PROTOCOLS = ['messages', 'responses', 'gemini', 'chat'] as const
-export type ConversationProtocol = (typeof CONVERSATION_PROTOCOLS)[number]
-export const isConversationProtocol = (value: string): value is ConversationProtocol =>
-  (CONVERSATION_PROTOCOLS as readonly string[]).includes(value)
+export {
+  API_TABS,
+  API_TAB_LABELS,
+  CONVERSATION_PROTOCOLS,
+  isConversationProtocol,
+  type ApiTab,
+  type ConversationProtocol
+} from '@/types/channel'
 
 /**
  * 定义各组渠道共用的操作方法和返回类型。
@@ -40,7 +27,7 @@ export const isConversationProtocol = (value: string): value is ConversationProt
  */
 export interface ChannelApi {
   getChannels(): Promise<ChannelsResponse>
-  addChannel(channel: Omit<Channel, 'id' | 'index' | 'latency' | 'status'>): Promise<CreatedChannelResponse>
+  addChannel(channel: Omit<ChannelPayload, 'status'>): Promise<CreatedChannelResponse>
   updateChannel(id: number, channel: Partial<Channel>, expectedChannelId?: string): Promise<void>
   deleteChannel(id: number, expectedChannelId: string): Promise<void>
   setStatus(channelId: number, status: ChannelStatus, expectedChannelId: string): Promise<void>

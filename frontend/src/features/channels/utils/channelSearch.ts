@@ -35,7 +35,7 @@ export function channelSearchResults(
     .filter(channel => channel.status !== 'deleted')
     .map(channel => {
       if (!channel.id) throw new Error(`渠道“${channel.name}”缺少稳定 ID，无法定位`)
-      const poolId = channel.poolId || 'default'
+      const poolId = channel.poolId
       const poolName = poolNames.get(poolId) ?? `未登记分组（${poolId}）`
       const models = [
         ...new Set(

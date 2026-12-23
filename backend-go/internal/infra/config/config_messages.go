@@ -22,26 +22,14 @@ func (cm *ConfigManager) ConsumePromotionCount(channelIndex int, channelType str
 		return
 	}
 	*cs.upstreams = slices.Clone(list)
-	if consumePromotionOp(*cs.upstreams, channelIndex, channelType) {
-		cm.config = candidate
-		cm.publishReadSnapshotLocked()
+	upstream := &(*cs.upstreams)[channelIndex]
+	upstream.PromotionCount--
+	if upstream.PromotionCount == 0 {
+		upstream.PromotionUntil = nil
+		log.Printf("[Config-Promotion] %s渠道 [%d] %s 促销次数已用完，自动清除促销状态", channelType, channelIndex, upstream.Name)
 	}
-}
-
-// 按次数促销属于进程运行态。混合限制也整体结束，避免重启后变成仅按时间促销。
-func clearRuntimePromotions(cfg *Config) bool {
-	changed := false
-	for _, set := range cfg.channelSets() {
-		for i := range *set.upstreams {
-			channel := &(*set.upstreams)[i]
-			if channel.PromotionCount > 0 {
-				channel.PromotionCount = 0
-				channel.PromotionUntil = nil
-				changed = true
-			}
-		}
-	}
-	return changed
+	cm.config = candidate
+	cm.publishReadSnapshotLocked()
 }
 
 // 外部配置重载不消耗运行中的额度；稳定 ID 消失或显式设置时间促销时不再继承。
@@ -58,7 +46,7 @@ func inheritRuntimePromotions(next *Config, current Config) {
 		for i := range *set.upstreams {
 			channel := &(*set.upstreams)[i]
 			previous, ok := active[channel.ID]
-			if ok && channel.PromotionUntil == nil && GetChannelStatus(channel) != ChannelStatusDeleted {
+			if ok && channel.PromotionUntil == nil && channel.Status != ChannelStatusDeleted {
 				channel.PromotionCount = previous.PromotionCount
 				channel.PromotionUntil = previous.PromotionUntil
 			}

@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -21,11 +21,11 @@ import (
 
 // buildImagesResponsesRequest 将 Images 的图片模型和生成参数放进 image_generation
 // 工具，Responses 顶层 model 单独取渠道配置，避免把图片模型当作对话主模型。
-func buildImagesResponsesRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey, endpoint string, body []byte) (*http.Request, error) {
+func buildImagesResponsesRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey, endpoint string, body []byte) (*http.Request, error) {
 	if endpoint != "/images/generations" && endpoint != "/images/edits" {
 		return nil, contract.Unsupported("Responses 图片渠道不支持 %s，请使用 Images API 渠道", endpoint)
 	}
-	payload, err := readImagesPayload(c.GetHeader("Content-Type"), body)
+	payload, err := readImagesPayload(c.Request.Header.Get("Content-Type"), body)
 	if err != nil {
 		return nil, &proxycore.RequestValidationError{Err: err}
 	}

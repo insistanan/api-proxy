@@ -109,24 +109,6 @@ func (s *Store) queryRequestLogs(ctx context.Context, opts QueryOptions, maxByte
 	})
 }
 
-func normalizeAppLog(entry AppLog) AppLog {
-	now := time.Now()
-	if entry.UnixMilli == 0 {
-		if parsed, err := time.Parse(time.RFC3339Nano, entry.Timestamp); err == nil {
-			entry.UnixMilli = parsed.UnixMilli()
-			now = parsed
-		} else {
-			entry.UnixMilli = now.UnixMilli()
-		}
-	} else {
-		now = time.UnixMilli(entry.UnixMilli)
-	}
-	if entry.Timestamp == "" {
-		entry.Timestamp = now.UTC().Format(time.RFC3339Nano)
-	}
-	return entry
-}
-
 func normalizeTrafficLog(entry TrafficLog) TrafficLog {
 	entry.URL = upstreamreq.RedactURL(entry.URL)
 	now := time.Now()

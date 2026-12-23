@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { apiErrorText } from '@/shared/services/http'
-import type { ApexOptions } from 'apexcharts'
+import type { TrendOptions } from '@/shared/utils/trendChart'
 import type { ApiTab, Channel, ChannelLogEntry } from '@/types'
 import { channelsApi } from '@/features/channels/services/channels'
 import { useChartColors } from '@/shared/theme'
@@ -31,7 +31,7 @@ type LogTrendBucket = {
   durationCount: number
 }
 
-function computeLogStats(records: ChannelLogEntry[]) {
+export function computeLogStats(records: ChannelLogEntry[]) {
   const buckets = new Map<number, LogTrendBucket>()
   const durations: number[] = []
   let success = 0
@@ -84,8 +84,7 @@ function buildLogTrendChartOptions(
   colors: ReturnType<typeof useChartColors>['value'],
   trendMode: TrendMode,
   points: LogTrendBucket[]
-): ApexOptions {
-  const mode = colors.isDark ? 'dark' : 'light'
+): TrendOptions {
   const axisLabel =
     trendMode === 'duration' ? (value: number) => (value === 0 ? '0' : formatDuration(value)) : formatCompactNumber
   const valueLabel = trendMode === 'duration' ? formatDuration : (value: number) => formatNumber(value)
@@ -100,44 +99,17 @@ function buildLogTrendChartOptions(
     duration: [colors.indigo]
   }
   return {
-    theme: { mode },
-    chart: {
-      background: 'transparent',
-      foreColor: colors.text,
-      toolbar: { show: false },
-      animations: { enabled: false },
-      fontFamily: 'inherit'
-    },
+    theme: colors,
     colors: seriesColors[trendMode],
-    dataLabels: { enabled: false },
-    plotOptions: { bar: { borderRadius: 2, columnWidth: points.length === 1 ? '20%' : '50%' } },
-    fill: { opacity: 0.75 },
-    stroke: { show: false },
-    grid: { borderColor: colors.grid, strokeDashArray: 3 },
-    xaxis: {
-      type: 'datetime',
-      min: first === undefined ? undefined : first - padding,
-      max: last === undefined ? undefined : last + padding,
-      labels: { datetimeUTC: false, format: longRange ? 'MM/dd HH:mm' : 'HH:mm', hideOverlappingLabels: true },
-      axisBorder: { show: false },
-      axisTicks: { show: false }
-    },
-    yaxis: { min: 0, labels: { formatter: axisLabel } },
-    tooltip: {
-      theme: mode,
-      shared: true,
-      intersect: false,
-      x: { format: 'MM/dd HH:mm' },
-      y: { formatter: valueLabel }
-    },
-    legend: {
-      position: 'top',
-      horizontalAlign: 'right',
-      showForSingleSeries: true,
-      labels: { colors: colors.text },
-      markers: { strokeWidth: 0, size: 5, shape: 'circle' }
-    },
-    noData: { text: '暂无趋势数据' }
+    axisLabel,
+    valueLabel,
+    longRange,
+    minTime: first === undefined ? undefined : first - padding,
+    maxTime: last === undefined ? undefined : last + padding,
+    columnWidth: points.length === 1 ? 0.2 : 0.5,
+    legend: 'top',
+    legendAlign: 'end',
+    empty: '暂无趋势数据'
   }
 }
 
@@ -201,7 +173,7 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     }
   })
 
-  const logTrendChartOptions = computed<ApexOptions>(() =>
+  const logTrendChartOptions = computed<TrendOptions>(() =>
     buildLogTrendChartOptions(chartColors.value, trendMode.value, logStats.value.buckets)
   )
 

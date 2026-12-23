@@ -52,7 +52,7 @@ func redirectModelInBody(bodyBytes []byte, upstream *conversion.ConversionOption
 	return newBytes
 }
 
-// BuildRequest 以显式输入构造 Claude 透传请求（不依赖 Gin）。
+// BuildRequest 以显式输入构造 Claude 透传请求（不依赖 HTTP 框架）。
 func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	bodyBytes := input.Body
 

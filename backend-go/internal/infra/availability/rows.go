@@ -97,7 +97,7 @@ func Candidates(upstream config.UpstreamConfig, cooldowns map[string]int64) []Ca
 func RankRows(upstreams []config.UpstreamConfig, rows []Row) []Row {
 	allowed := make(map[string]bool)
 	for _, upstream := range upstreams {
-		allowed[upstream.ID] = config.GetChannelStatus(&upstream) == config.ChannelStatusActive && !upstream.ExcludeFromConversation
+		allowed[upstream.ID] = upstream.Status == config.ChannelStatusActive && !upstream.ExcludeFromConversation
 	}
 	ranked := []Row{}
 	for _, row := range rows {

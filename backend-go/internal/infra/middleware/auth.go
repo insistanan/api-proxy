@@ -1,137 +1,70 @@
 package middleware
 
 import (
-	"log"
+	"log/slog"
+	"net/http"
 	"strings"
-	"time"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// WebAuthMiddleware Web 访问控制中间件。
-// 只负责页面与 Web UI 开关策略；管理路由的密钥校验由 AdminAuthMiddleware
-// 在路由组上显式绑定（见各 setupAdmin* 注册处），本中间件不得因 URL
-// 后缀或前缀放行管理业务。
-func WebAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		path := c.Request.URL.Path
-
-		// 公开端点、已注册静态资源和代理入口不受 Web UI 开关影响。
-		if path == "/health" || isFrontendStaticResource(path) || strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/v1beta/") {
-			c.Next()
-			return
-		}
-
-		// 如果禁用了 Web UI，返回 404
-		if !envCfg.EnableWebUI {
-			c.JSON(404, gin.H{
-				"error":   "Web界面已禁用",
-				"message": "此服务器运行在纯API模式下，请通过API端点访问服务",
-			})
-			c.Abort()
-			return
-		}
-
-		// 管理鉴权由后续路由组中间件执行，注册完整性由路由测试覆盖。
-		c.Next()
-	}
-}
-
-// AdminAuthMiddleware 仅接受浏览器控制台密码；未设置时保持管理接口锁定。
-func AdminAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		providedKey := getAPIKey(c)
-		expectedKey := envCfg.LoginKey()
-
-		// 记录认证尝试
-		clientIP := c.ClientIP()
-		timestamp := time.Now().Format(time.RFC3339)
-
-		if providedKey == "" || providedKey != expectedKey {
-			// 认证失败 - 记录详细日志
-			reason := "密钥无效"
-			if providedKey == "" {
-				reason = "密钥缺失"
+// AdminAuthMiddleware 仅接受管理密码，空值保持锁定。
+func AdminAuthMiddleware(env *config.EnvConfig) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := getAPIKey(r)
+			if key == "" || key != env.LoginKey() {
+				slog.Warn("[鉴权-管理] 验证失败", "method", r.Method, "route", RoutePattern(r), "ip", ClientIP(r), "status", 401, "missing", key == "")
+				Track(w).JSON(http.StatusUnauthorized, map[string]string{"error": "Unauthorized", "message": "Invalid or missing access key"})
+				return
 			}
-			log.Printf("[Auth-Failed] IP: %s | Path: %s | Time: %s | Reason: %s",
-				clientIP, requestRoute(c), timestamp, reason)
-
-			c.JSON(401, gin.H{
-				"error":   "Unauthorized",
-				"message": "Invalid or missing access key",
-			})
-			c.Abort()
-			return
-		}
-
-		// 标记请求已经通过管理鉴权。代理控制台会继续转发上游响应，
-		// 上游也可能返回 401；前端据此区分登录密码失效与上游凭据拒绝。
-		c.Header("X-Admin-Auth-Verified", "true")
-
-		// 认证成功 - 记录日志(可选，根据日志级别)
-		// 如果启用了 QuietPollingLogs，则复用访问日志的静默名单，避免两处名单分叉
-		if envCfg.ShouldLog("info") && (!envCfg.QuietPollingLogs || !isSilentRequest(c)) {
-			log.Printf("[Auth-Success] IP: %s | Path: %s | Time: %s", clientIP, requestRoute(c), timestamp)
-		}
-
-		c.Next()
+			// 上游也可能返回 401，控制台据此保留已验证的登录态。
+			w.Header().Set("X-Admin-Auth-Verified", "true")
+			if !env.QuietPollingLogs || !isSilentRequest(r) {
+				slog.Info("[鉴权-管理] 验证成功", "method", r.Method, "route", RoutePattern(r), "ip", ClientIP(r))
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
-}
-
-// isFrontendStaticResource 判断是否为已注册的前端静态资源路径。
-// 只放行确定的资源位置：嵌入前端的 /assets/、入口 index.html 与常见
-// 站点图标。不按扩展名匹配任意路径。
-func isFrontendStaticResource(path string) bool {
-	if strings.HasPrefix(path, "/assets/") {
-		return true
-	}
-	switch path {
-	case "/index.html", "/favicon.ico", "/favicon.png", "/favicon.svg",
-		"/apple-touch-icon.png", "/site.webmanifest", "/robots.txt":
-		return true
-	}
-	return false
 }
 
 // getAPIKey 获取 API 密钥
-func getAPIKey(c *gin.Context) string {
+func getAPIKey(r *http.Request) string {
 	// 从 header 获取
-	if key := c.GetHeader("x-api-key"); key != "" {
+	if key := r.Header.Get("x-api-key"); key != "" {
 		return key
 	}
 
-	if auth := c.GetHeader("Authorization"); auth != "" {
+	if auth := r.Header.Get("Authorization"); auth != "" {
 		// 移除 Bearer 前缀
 		return strings.TrimPrefix(auth, "Bearer ")
 	}
 
 	// 支持 Gemini SDK 的 x-goog-api-key 头部
-	if key := c.GetHeader("x-goog-api-key"); key != "" {
+	if key := r.Header.Get("x-goog-api-key"); key != "" {
 		return key
 	}
 
 	return ""
 }
 
-// ProxyAuthMiddleware 代理访问控制中间件
-func ProxyAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		providedKey := getAPIKey(c)
-		expectedKey := envCfg.AccessKey()
+// AuthorizeProxy 在进入编排或本地计量前校验代理密钥。
+func AuthorizeProxy(w http.ResponseWriter, r *http.Request, env *config.EnvConfig) bool {
+	key := getAPIKey(r)
+	if key != "" && key == env.AccessKey() {
+		return true
+	}
+	slog.Warn("[鉴权-代理] 验证失败", "method", r.Method, "route", RoutePattern(r), "ip", ClientIP(r), "status", 401, "missing", key == "")
+	Track(w).JSON(http.StatusUnauthorized, map[string]string{"error": "Invalid proxy access key"})
+	return false
+}
 
-		if providedKey == "" || providedKey != expectedKey {
-			if envCfg.ShouldLog("warn") {
-				log.Printf("[Auth-Failed] 代理访问密钥验证失败 - IP: %s", c.ClientIP())
+func ProxyAuthMiddleware(env *config.EnvConfig) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if AuthorizeProxy(w, r, env) {
+				next.ServeHTTP(w, r)
 			}
-
-			c.JSON(401, gin.H{
-				"error": "Invalid proxy access key",
-			})
-			c.Abort()
-			return
-		}
-
-		c.Next()
+		})
 	}
 }

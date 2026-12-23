@@ -22,9 +22,9 @@ func (r *responsesStreamRun) startStream() {
 	if r.streamStarted {
 		return
 	}
-	upstreamreq.ForwardResponseHeaders(r.in.Resp.Header, r.in.GinCtx.Writer)
-	common.SetSSEHeaders(r.in.GinCtx)
-	r.in.GinCtx.Status(r.in.Resp.StatusCode)
+	upstreamreq.ForwardResponseHeaders(r.in.Resp.Header, r.in.HTTP.Writer)
+	common.SetSSEHeaders(r.in.HTTP)
+	r.in.HTTP.Status(r.in.Resp.StatusCode)
 	r.streamStarted = true
 }
 
@@ -32,14 +32,14 @@ func (r *responsesStreamRun) writeEvent(event string, terminal bool) bool {
 	if r.clientGone {
 		return false
 	}
-	if err := r.in.GinCtx.Request.Context().Err(); err != nil {
+	if err := r.in.HTTP.Request.Context().Err(); err != nil {
 		r.clientGone = true
 		r.streamWriteErr = err
 		return false
 	}
 	r.startStream()
-	common.MarkRequestLogFirstToken(r.in.GinCtx)
-	if err := common.WriteStreamString(r.in.GinCtx.Writer, r.flusher, event); err != nil {
+	common.MarkRequestLogFirstToken(r.in.HTTP)
+	if err := common.WriteStreamString(r.in.HTTP.Writer, r.flusher, event); err != nil {
 		r.clientGone = true
 		r.streamWriteErr = err
 		if !httpclient.IsClientDisconnect(err) {
@@ -92,7 +92,7 @@ func (r *responsesStreamRun) commitStream(delivered bool) error {
 			return &sessionCommitError{Err: fmt.Errorf("已交付工具前仍有未完成条目，无法提交完整历史前缀")}
 		}
 	}
-	if err := commitResponsesTurn(r.in.GinCtx, r.in.SessionManager, r.in.OriginalReq,
+	if err := commitResponsesTurn(r.in.HTTP, r.in.SessionManager, r.in.OriginalReq,
 		outputItems, sessionTokens, r.streamResponseID, responseUpstreamOwner(r.in.Resp), false, delivered); err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func (r *responsesStreamRun) attachUsageFallback(usage **types.Usage, resultErr 
 
 // finalize 处理流结束后的取消判定、补发、日志与用量返回。
 func (r *responsesStreamRun) finalize() (*types.Usage, error) {
-	contextErr := r.in.GinCtx.Request.Context().Err()
+	contextErr := r.in.HTTP.Request.Context().Err()
 	toolCallCompletedCancellation := r.toolCallDelivered && errors.Is(contextErr, context.Canceled)
 	// 已成功写出终止事件后，客户端关闭 SSE 属于正常收尾；仍未交付的
 	// 流以及写出失败继续按取消或传输错误处理，不能仅凭 HTTP 200 判成功。
@@ -133,9 +133,9 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 	}
 
 	if !r.streamCompleted && !toolCallCompletedCancellation {
-		err := codec.CheckStreamCompletion(r.in.GinCtx.Request.Context(), false, r.streamReadErr)
+		err := codec.CheckStreamCompletion(r.in.HTTP.Request.Context(), false, r.streamReadErr)
 		// 缓冲期空流和缺终态沿用同一重试预算；明确终态无输出由 processEvents 处理。
-		if r.buffering && !r.in.GinCtx.Writer.Written() && errors.Is(err, codec.ErrStreamIncomplete) {
+		if r.buffering && !r.in.HTTP.Writer.Written() && errors.Is(err, codec.ErrStreamIncomplete) {
 			if !r.sawUpstreamData {
 				err = ErrEmptyStreamResponse
 			}
@@ -143,7 +143,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 		}
 		return nil, err
 	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(common.ProxyContext(r.in.GinCtx))
+	remaining, err := pipeline.DrainAttachedStreamRestoration(common.ProxyContext(r.in.HTTP))
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 			return nil, r.streamWriteErr
 		}
 	}
-	if err := pipeline.FlushAttachedStreamHooks(common.ProxyContext(r.in.GinCtx)); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.ProxyContext(r.in.HTTP)); err != nil {
 		return nil, err
 	}
 
@@ -204,8 +204,8 @@ func (r *responsesStreamRun) logCompletion() {
 func (r *responsesStreamRun) recordStreamLog(content, label string, truncated bool) {
 	if r.envCfg.ShouldLog("debug") {
 		log.Printf("[Responses-Stream] requestId=%s attemptId=%s %s=%d 字节；内容见结构化日志",
-			logger.RequestIDFromContext(r.in.GinCtx.Request.Context()),
-			logger.AttemptIDFromContext(r.in.GinCtx.Request.Context()), label, len(content))
+			logger.RequestIDFromContext(r.in.HTTP.Request.Context()),
+			logger.AttemptIDFromContext(r.in.HTTP.Request.Context()), label, len(content))
 	}
-	logger.RecordStreamSynth(r.in.GinCtx.Request.Context(), "Responses", content, truncated)
+	logger.RecordStreamSynth(r.in.HTTP.Request.Context(), "Responses", content, truncated)
 }

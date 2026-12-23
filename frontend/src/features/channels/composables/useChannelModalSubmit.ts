@@ -1,6 +1,6 @@
 // 提交共用参数编译与载荷构造；详细表单额外展开并定位错误。
 import { nextTick, type ComputedRef, type Ref } from 'vue'
-import type { Channel } from '@/types'
+import type { ChannelPayload } from '@/types'
 import { validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { compileImagesExtraParams } from '@/features/channels/utils/imagesExtraParams'
 import { compileChannelExtraParams } from '@/features/channels/utils/channelExtraParams'
@@ -32,7 +32,7 @@ interface UseChannelModalSubmitDeps {
     isEditing: boolean,
     imagesExtraParams?: Record<string, string>,
     extraParams?: Record<string, string>
-  ) => Omit<Channel, 'id' | 'index' | 'latency'>
+  ) => ChannelPayload
 }
 
 export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {

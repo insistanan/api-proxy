@@ -119,7 +119,7 @@ func applyChannelReasoning(editor *channelRequestEditor, upstream *conversion.Co
 	var path string
 	var value interface{}
 	switch upstream.ServiceType {
-	case "openai", "chat":
+	case "openai":
 		path, value = "reasoning_effort", effort
 	case "responses":
 		path, value = "reasoning.effort", effort

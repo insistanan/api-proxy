@@ -2,10 +2,10 @@ package config
 
 import (
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"sort"
-	"strings"
 	"time"
+
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
 
 // ChannelSlot 是已发布只读快照中按配置顺序排好序的可调度渠道视图条目。
@@ -19,11 +19,10 @@ type ChannelSlot struct {
 }
 
 type channelKindView struct {
-	rawPools        []ChannelPool
-	normalizedPools []ChannelPool
-	poolsValid      bool
-	allSlots        []ChannelSlot
-	slotsByPool     map[string][]ChannelSlot
+	name        string
+	pools       []ChannelPool
+	allSlots    []ChannelSlot
+	slotsByPool map[string][]ChannelSlot
 }
 
 // configSnapshot 发布后只读；配置、派生渠道视图与保活代次属于同一个版本。
@@ -42,13 +41,10 @@ func buildChannelViews(cfg *Config) map[string]*channelKindView {
 	sets := cfg.channelSets()
 	views := make(map[string]*channelKindView, len(sets))
 	for _, set := range sets {
-		rawPools := *set.pools
-		normalized, err := normalizeChannelPools(rawPools)
 		view := &channelKindView{
-			rawPools:        rawPools,
-			normalizedPools: normalized,
-			poolsValid:      err == nil,
-			slotsByPool:     make(map[string][]ChannelSlot, len(rawPools)+1),
+			name:        set.name,
+			pools:       *set.pools,
+			slotsByPool: make(map[string][]ChannelSlot, len(*set.pools)),
 		}
 		upstreams := *set.upstreams
 		for i := range upstreams {
@@ -56,40 +52,22 @@ func buildChannelViews(cfg *Config) map[string]*channelKindView {
 			if !IsChannelSchedulable(upstream) || upstream.ExcludeFromConversation {
 				continue
 			}
-			status := upstream.Status
-			if status == "" {
-				status = "active"
-			}
-			poolID := strings.TrimSpace(upstream.PoolID)
-			if poolID == "" {
-				poolID = DefaultChannelPoolID
-			}
-			priority := upstream.Priority
-			if priority == 0 {
-				priority = i + 1
-			}
 			slot := ChannelSlot{
 				Index:    i,
 				Name:     upstream.Name,
-				Priority: priority,
-				Status:   status,
+				Priority: upstream.Priority,
+				Status:   upstream.Status,
 				Upstream: upstream,
 			}
 			view.allSlots = append(view.allSlots, slot)
-			view.slotsByPool[poolID] = append(view.slotsByPool[poolID], slot)
 		}
-		sortChannelSlots := func(slots []ChannelSlot) {
-			sort.Slice(slots, func(i, j int) bool {
-				if slots[i].Priority != slots[j].Priority {
-					return slots[i].Priority < slots[j].Priority
-				}
-				return slots[i].Index < slots[j].Index
-			})
-		}
-		sortChannelSlots(view.allSlots)
-		for poolID, slots := range view.slotsByPool {
-			sortChannelSlots(slots)
-			view.slotsByPool[poolID] = slots
+		// 同优先级按原下标排序，各分组直接沿用全表顺序。
+		sort.SliceStable(view.allSlots, func(i, j int) bool {
+			return view.allSlots[i].Priority < view.allSlots[j].Priority
+		})
+		for _, slot := range view.allSlots {
+			id := slot.Upstream.PoolID
+			view.slotsByPool[id] = append(view.slotsByPool[id], slot)
 		}
 		views[set.kind] = view
 	}
@@ -109,23 +87,9 @@ func (cm *ConfigManager) publishReadSnapshotLocked() {
 	cm.published.Store(snap)
 }
 
+// NewConfigManager 在返回前发布首个快照，读取不需要回到写锁。
 func (cm *ConfigManager) readSnapshot() *configSnapshot {
-	if published := cm.published.Load(); published != nil {
-		return published
-	}
-	// 零值管理器用于未启动的装配和同包夹具；正式实例在构造完成前已发布。
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	snap := &configSnapshot{
-		config:                cloneConfig(cm.config),
-		admission:             cm.admission,
-		keepaliveEnabled:      cm.keepaliveEnabled,
-		keepaliveRevision:     cm.keepaliveRevision,
-		contentSafetyRevision: cm.contentSafetyRevision,
-		keepaliveSince:        cm.keepaliveSince,
-	}
-	snap.channelViews = buildChannelViews(&snap.config)
-	return snap
+	return cm.published.Load()
 }
 
 // GetSchedulableChannels 返回已发布快照中预分组、按配置优先级排好序的可调度渠道只读切片。
@@ -134,10 +98,7 @@ func (cm *ConfigManager) GetSchedulableChannels(kind, poolID string) ([]ChannelS
 	snapshot := cm.readSnapshot()
 	view, ok := snapshot.channelViews[kind]
 	if !ok {
-		if _, err := snapshot.config.channelSetFor(kind); err != nil {
-			return nil, err
-		}
-		return nil, nil
+		return nil, proxyConfigErrorf("不支持的渠道类型: %s", kind)
 	}
 	if poolID == "" {
 		return view.allSlots, nil
@@ -145,29 +106,31 @@ func (cm *ConfigManager) GetSchedulableChannels(kind, poolID string) ([]ChannelS
 	return view.slotsByPool[poolID], nil
 }
 
-// GetChannelCopyByIndex 返回指定协议下标对应的单个渠道深拷贝，不克隆其余渠道。
-func (cm *ConfigManager) GetChannelCopyByIndex(kind string, index int) (*UpstreamConfig, error) {
-	snapshot := cm.readSnapshot()
-	cs, err := snapshot.config.channelSetFor(kind)
+// CurrentChannelForModel 按分组优先级选择首个活跃渠道，返回同一快照中的只读渠道及原下标。
+func (cm *ConfigManager) CurrentChannelForModel(kind, model string) (*UpstreamConfig, int, error) {
+	view, ok := cm.readSnapshot().channelViews[kind]
+	if !ok {
+		return nil, -1, proxyConfigErrorf("不支持的渠道类型: %s", kind)
+	}
+	route, err := SelectChannelPoolRoute(view.pools, model)
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
-	upstreams := *cs.upstreams
-	if index < 0 || index >= len(upstreams) {
-		return nil, nil
+	for _, pool := range route {
+		for _, slot := range view.slotsByPool[pool.ID] {
+			if slot.Status == ChannelStatusActive {
+				return slot.Upstream, slot.Index, nil
+			}
+		}
 	}
-	return upstreams[index].Clone(), nil
+	return nil, -1, fmt.Errorf("命中分组及兜底分组均没有可用的%s渠道", view.name)
 }
 
 // SelectSchedulablePools 在同一配置快照版本中完成分组路由并返回各分组的预排序只读渠道切片。
 func (cm *ConfigManager) SelectSchedulablePools(kind, model, poolID string) ([]ChannelPool, [][]ChannelSlot, error) {
-	snapshot := cm.readSnapshot()
-	view, ok := snapshot.channelViews[kind]
+	view, ok := cm.readSnapshot().channelViews[kind]
 	if !ok {
-		if _, err := snapshot.config.channelSetFor(kind); err != nil {
-			return nil, nil, err
-		}
-		return nil, nil, fmt.Errorf("未配置 %s 分组", kind)
+		return nil, nil, proxyConfigErrorf("不支持的渠道类型: %s", kind)
 	}
 	route, err := selectPoolRouteFromView(view, model, poolID)
 	if err != nil {
@@ -181,55 +144,16 @@ func (cm *ConfigManager) SelectSchedulablePools(kind, model, poolID string) ([]C
 }
 
 func selectPoolRouteFromView(view *channelKindView, model, poolID string) ([]ChannelPool, error) {
-	if poolID != "" {
-		if IsFreeModel(model) != (poolID == FreeChannelPoolID) {
-			return nil, fmt.Errorf("免费模型只能使用免费分组，免费分组仅接受 free 或 free/模型ID")
-		}
-		for _, pool := range view.rawPools {
-			if pool.ID == poolID {
-				return []ChannelPool{pool}, nil
-			}
-		}
-		return nil, fmt.Errorf("指定分组 %q 不存在", poolID)
+	if poolID == "" {
+		return SelectChannelPoolRoute(view.pools, model)
 	}
-	if IsFreeModel(model) {
-		for _, pool := range view.rawPools {
-			if pool.ID == FreeChannelPoolID {
-				return []ChannelPool{pool}, nil
-			}
-		}
-		return nil, proxyConfigErrorf("未配置免费分组")
+	if IsFreeModel(model) != (poolID == FreeChannelPoolID) {
+		return nil, fmt.Errorf("免费模型只能使用免费分组，免费分组仅接受 free 或 free/模型ID")
 	}
-	if !view.poolsValid {
-		return SelectChannelPoolRoute(view.rawPools, model)
-	}
-	normalizedModel := strings.ToLower(strings.TrimSpace(model))
-	var selected *ChannelPool
-	var fallback *ChannelPool
-	for index := range view.normalizedPools {
-		pool := &view.normalizedPools[index]
-		if pool.ID == FreeChannelPoolID {
-			continue
-		}
-		if pool.ID == DefaultChannelPoolID {
-			fallback = pool
-			continue
-		}
-		if !strings.Contains(normalizedModel, pool.ModelMatcher) {
-			continue
-		}
-		if selected == nil || len(pool.ModelMatcher) > len(selected.ModelMatcher) ||
-			(len(pool.ModelMatcher) == len(selected.ModelMatcher) && pool.Priority < selected.Priority) {
-			selected = pool
+	for _, pool := range view.pools {
+		if pool.ID == poolID {
+			return []ChannelPool{pool}, nil
 		}
 	}
-	if fallback == nil {
-		return nil, proxyConfigErrorf("配置缺少兜底分组")
-	}
-	route := make([]ChannelPool, 0, 2)
-	if selected != nil {
-		route = append(route, *selected)
-	}
-	route = append(route, *fallback)
-	return route, nil
+	return nil, fmt.Errorf("指定分组 %q 不存在", poolID)
 }

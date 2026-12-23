@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
@@ -41,7 +39,7 @@ var (
 // responsesStreamInput 汇总一次流式交付的固定输入。
 // 用结构体替代长参数列表，调用方不必按位置记住 11 个参数。
 type responsesStreamInput struct {
-	GinCtx              *gin.Context
+	HTTP                *common.Context
 	Resp                *http.Response
 	UpstreamType        string
 	EnvConfig           *config.EnvConfig
@@ -101,7 +99,7 @@ type responsesStreamRun struct {
 // 在缓冲阶段（尚未收到内容 delta 前），所有 SSE 事件只缓冲不 flush；
 // 若最终 response.completed 时 output 为空，则返回 ErrEmptyStreamResponse。
 func handleStreamSuccess(in responsesStreamInput) (usage *types.Usage, resultErr error) {
-	defer func() { resultErr = common.ReportStreamFailure(in.GinCtx, "responses", resultErr) }()
+	defer func() { resultErr = common.ReportStreamFailure(in.HTTP, "responses", resultErr) }()
 	run, err := newResponsesStreamRun(in)
 	if err != nil {
 		return nil, err
@@ -112,7 +110,7 @@ func handleStreamSuccess(in responsesStreamInput) (usage *types.Usage, resultErr
 }
 
 func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error) {
-	envCfg := common.RequestLogEnv(in.GinCtx, in.EnvConfig)
+	envCfg := common.RequestLogEnv(in.HTTP, in.EnvConfig)
 	enableResponseLogs := envCfg.Current().EnableResponseLogs
 	run := &responsesStreamRun{
 		in:                 in,
@@ -125,19 +123,19 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 			time.Since(in.StartTime).Milliseconds(), in.Resp.StatusCode)
 	}
 
-	run.logBuffer = logbody.Buffer{Limit: logger.StreamLogLimit(in.GinCtx.Request.Context(), run.enableResponseLogs)}
+	run.logBuffer = logbody.Buffer{Limit: logger.StreamLogLimit(in.HTTP.Request.Context(), run.enableResponseLogs)}
 	run.loggingEnabled = run.logBuffer.Limit > 0
 	if run.loggingEnabled {
 		run.synthesizer = codec.NewStreamSynthesizer(in.UpstreamType, run.logBuffer.Limit)
 	}
 
-	run.flusher, _ = in.GinCtx.Writer.(http.Flusher)
+	run.flusher = in.HTTP.Writer
 	// 只有 Responses 原生流的 output_text.done 紧跟文本结束；Chat、Gemini 等转换路径
 	// 要等到工具调用或流结束才关闭文本块，工具参数生成期间的沉默会被误判为正文中断。
 	if in.UpstreamType == converters.ResponsesUpstreamResponses {
 		run.idleControl = httpclient.StreamIdleControlOf(in.Resp)
 	}
-	closeUpstream, err := common.OpenUpstreamStream(in.GinCtx, in.Resp, "Responses")
+	closeUpstream, err := common.OpenUpstreamStream(in.HTTP, in.Resp, "Responses")
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +160,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 	defer r.attachUsageFallback(&usage, &resultErr)
 
 	for {
-		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(r.in.GinCtx)); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(r.in.HTTP)); err != nil {
 			return nil, err
 		}
 
@@ -173,7 +171,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 		if skip {
 			continue
 		}
-		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(r.in.GinCtx)); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.ProxyContext(r.in.HTTP)); err != nil {
 			return nil, err
 		}
 		if upstreamEvent.Data != "" {
@@ -183,7 +181,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 		if finalizing {
 			r.streamReadErr = readErr
 			// 工具调用交付后的取消由后面的成功例外处理，不能继续补发完成事件。
-			if r.in.GinCtx.Request.Context().Err() != nil {
+			if r.in.HTTP.Request.Context().Err() != nil {
 				break
 			}
 		}
@@ -219,7 +217,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 func (r *responsesStreamRun) readLine() (line string, upstreamEvent codec.SSEEvent, finalizing bool, readErr, fatalErr error, skip bool) {
 	readErr = r.streamReadErr
 	if readErr == nil {
-		upstreamEvent, readErr = codec.ReadSSEEvent(r.in.GinCtx.Request.Context(), r.reader)
+		upstreamEvent, readErr = codec.ReadSSEEvent(r.in.HTTP.Request.Context(), r.reader)
 		var rawLine string
 		rawLine, fatalErr = upstreamEvent.DataLineWithReadError(readErr)
 		if fatalErr != nil {
@@ -268,8 +266,8 @@ func (r *responsesStreamRun) convertUpstreamLine(finalizing bool, line string, u
 		return []string{upstreamEvent.WithDataLine(line)}, nil
 	default:
 		return converters.ConvertUpstreamStreamLineToResponses(
-			r.in.GinCtx.Request.Context(), r.in.UpstreamType, r.in.OriginalReq.Model, r.in.OriginalRequestJSON, []byte(line), &r.converterState,
-			common.ResponseToolsForRequest(r.in.GinCtx),
+			r.in.HTTP.Request.Context(), r.in.UpstreamType, r.in.OriginalReq.Model, r.in.OriginalRequestJSON, []byte(line), &r.converterState,
+			common.ResponseToolsForRequest(r.in.HTTP),
 		)
 	}
 }
@@ -295,7 +293,7 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 		if r.buffering && !r.exitBuffering(eventToSend) {
 			if terminal {
 				log.Printf("[Responses-Stream] 检测到空响应，buffered=%d, written=%v",
-					len(r.bufferedEvents), r.in.GinCtx.Writer.Written())
+					len(r.bufferedEvents), r.in.HTTP.Writer.Written())
 				if r.enableResponseLogs {
 					//nolint:errcheck // 内存 buffer 写入不会失败
 					r.logBuffer.WriteString(eventToSend)
@@ -398,10 +396,10 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 	}
 	if kind == "response.completed" && r.in.OriginalReq != nil &&
 		(respitems.ResponsesItemsContainCompactionFromInput(r.in.OriginalReq.Input) ||
-			common.RequestState(r.in.GinCtx).PreviousIDDropped) {
+			common.RequestState(r.in.HTTP).PreviousIDDropped) {
 		eventToSend = clearResponsesPreviousIDsFromCompletedEvent(eventToSend)
 	}
-	safety := common.ProxyContext(r.in.GinCtx)
+	safety := common.ProxyContext(r.in.HTTP)
 	return pipeline.InspectAttachedSSEEvent(safety, eventToSend, func(index int, data map[string]any) error {
 		fragments, err := responsesToolFragments(index, data)
 		if err != nil {

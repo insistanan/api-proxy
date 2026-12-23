@@ -12,7 +12,7 @@
       {{ notice.message }}
     </UiAlert>
     <p v-if="loading" class="text-sm text-muted-foreground" role="status">正在加载模型建议…</p>
-    <UiButton v-else-if="!loaded" variant="tonal" @click="load">重新加载</UiButton>
+    <UiButton v-else-if="!loaded" variant="tonal" @click="load()">重新加载</UiButton>
     <div v-else class="space-y-5">
       <div class="flex flex-wrap items-start gap-3">
         <UiTextarea

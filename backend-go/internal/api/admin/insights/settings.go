@@ -3,36 +3,35 @@ package insights
 import (
 	"net/http"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/insights"
 )
 
 // Register 将复盘与群聊管理接口挂在已有管理鉴权的路由组下。
-func Register(group *gin.RouterGroup, manager *config.ConfigManager, store *insights.Store, extractor *insights.Extractor, service *insights.Service) {
+func Register(group common.Router, manager *config.ConfigManager, store *insights.Store, extractor *insights.Extractor, service *insights.Service) {
 	registerReviews(group, store, service)
 	registerChat(group, manager, store, service)
-	group.GET("/insights/status", getStatus(store, extractor))
-	group.GET("/insights/settings", GetSettings(manager))
-	group.PUT("/insights/settings", UpdateSettings(manager, service.Wake))
-	group.POST("/insights/materials/clear", clearHandler(store, false))
-	group.POST("/insights/chat/clear", clearHandler(store, true))
+	group.Get("/insights/status", getStatus(store, extractor))
+	group.Get("/insights/settings", GetSettings(manager))
+	group.Put("/insights/settings", UpdateSettings(manager, service.Wake))
+	group.Post("/insights/materials/clear", clearHandler(store, false))
+	group.Post("/insights/chat/clear", clearHandler(store, true))
 }
 
-func GetSettings(manager *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetSettings(manager *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		common.NoStore(c)
 		c.JSON(http.StatusOK, manager.GetInsightsSettings())
-	}
+	})
 }
 
 // UpdateSettings 保存设置后立即唤醒后台循环，让开关与模型变更马上生效。
-func UpdateSettings(manager *config.ConfigManager, wake func()) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func UpdateSettings(manager *config.ConfigManager, wake func()) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var settings config.InsightsSettings
-		if err := c.ShouldBindJSON(&settings); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的对话复盘设置: " + err.Error()})
+		if err := common.BindJSON(c, &settings); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的对话复盘设置: " + err.Error()})
 			return
 		}
 		if err := manager.UpdateInsightsSettings(settings); err != nil {
@@ -48,5 +47,5 @@ func UpdateSettings(manager *config.ConfigManager, wake func()) gin.HandlerFunc 
 		}
 		common.NoStore(c)
 		c.JSON(http.StatusOK, manager.GetInsightsSettings())
-	}
+	})
 }

@@ -6,32 +6,26 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/storage/usageledger"
 )
 
-func Register(parent *gin.RouterGroup, store *usageledger.Store) {
-	routes := parent.Group("/usage-journal", func(c *gin.Context) {
-		if store == nil {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "用量账本不可用，请查看网关运行日志"})
-			return
-		}
-		c.Next()
-	})
-	routes.GET("/status", func(c *gin.Context) {
+func Register(parent common.Router, store *usageledger.Store) {
+	routes := parent.With(common.RequireService(store != nil, "用量账本不可用，请查看网关运行日志"))
+	routes.Get("/usage-journal/status", common.Handle(func(c *common.Context) {
 		c.JSON(http.StatusOK, store.Status(time.Now()))
-	})
-	routes.POST("/enable", func(c *gin.Context) {
+	}))
+	routes.Post("/usage-journal/enable", common.Handle(func(c *common.Context) {
 		var input struct {
 			TimeZone string `json:"timeZone"`
 		}
-		if err := c.ShouldBindJSON(&input); err != nil || input.TimeZone == "" || input.TimeZone == "Local" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请提供有效的统计时区"})
+		if err := common.BindJSON(c, &input); err != nil || input.TimeZone == "" || input.TimeZone == "Local" {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "请提供有效的统计时区"})
 			return
 		}
 		zone, err := time.LoadLocation(input.TimeZone)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无法识别统计时区"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无法识别统计时区"})
 			return
 		}
 		if err := store.Enable(c.Request.Context(), zone, time.Now()); err != nil {
@@ -39,11 +33,11 @@ func Register(parent *gin.RouterGroup, store *usageledger.Store) {
 			return
 		}
 		c.JSON(http.StatusOK, store.Status(time.Now()))
-	})
-	routes.GET("/calendar", func(c *gin.Context) {
+	}))
+	routes.Get("/usage-journal/calendar", common.Handle(func(c *common.Context) {
 		year, err := strconv.Atoi(c.Query("year"))
 		if err != nil || year < 1970 || year > 9998 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的统计年份"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的统计年份"})
 			return
 		}
 		data, err := store.Calendar(c.Request.Context(), year, time.Now())
@@ -52,11 +46,11 @@ func Register(parent *gin.RouterGroup, store *usageledger.Store) {
 			return
 		}
 		c.JSON(http.StatusOK, data)
-	})
-	routes.GET("/days/:date", func(c *gin.Context) {
+	}))
+	routes.Get("/usage-journal/days/{date}", common.Handle(func(c *common.Context) {
 		date := c.Param("date")
 		if parsed, err := time.Parse("2006-01-02", date); err != nil || parsed.Year() < 1970 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的统计日期"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的统计日期"})
 			return
 		}
 		data, err := store.Daily(c.Request.Context(), date, time.Now())
@@ -65,10 +59,10 @@ func Register(parent *gin.RouterGroup, store *usageledger.Store) {
 			return
 		}
 		c.JSON(http.StatusOK, data)
-	})
+	}))
 }
 
-func reportError(c *gin.Context, message string, err error) {
+func reportError(c *common.Context, message string, err error) {
 	log.Printf("[UsageJournal-API] %s: %v", message, err)
-	c.JSON(http.StatusInternalServerError, gin.H{"error": message})
+	c.JSON(http.StatusInternalServerError, map[string]any{"error": message})
 }

@@ -1,29 +1,43 @@
 package config
 
-import "insistanan/api-proxy/internal/infra/conversion"
+import (
+	"maps"
+	"strings"
 
-// normalizeExtraParams 把转换层的参数校验错误统一成配置错误。
-func normalizeExtraParams(params map[string]string) (map[string]string, error) {
-	normalized, err := conversion.NormalizeExtraParams(params)
-	if err != nil {
-		return nil, &ConfigError{Message: err.Error()}
+	"insistanan/api-proxy/internal/infra/conversion"
+)
+
+// 渠道只有一套自定义参数语法。校验时保留解析结果，避免发布和每次请求重复解析 JSON。
+func normalizeChannelParams(kind string, upstream *UpstreamConfig) (bool, error) {
+	if len(upstream.ExtraParams) != 0 && !IsConversationChannelKind(kind) {
+		return false, proxyConfigErrorf("通用自定义参数只能用于 Messages、Responses、Gemini 和 Chat 渠道")
 	}
-	return normalized, nil
-}
-
-// validateChannelExtraParams 只允许四类对话渠道配置通用自定义参数；
-// 其他渠道不走这条请求体改写，保留非空配置会让用户误以为已生效。
-func validateChannelExtraParams(kind string, upstream *UpstreamConfig) error {
-	if IsConversationChannelKind(kind) {
-		normalized, err := normalizeExtraParams(upstream.ExtraParams)
-		if err != nil {
-			return err
+	if kind != "images" {
+		if len(upstream.ImagesExtraParams) != 0 {
+			return false, proxyConfigErrorf("图片自定义参数只能用于 Images 渠道")
 		}
-		upstream.ExtraParams = normalized
-		return nil
+		if upstream.parsedExtraParams.Matches(upstream.ExtraParams) {
+			return false, nil
+		}
+		params, parsed, err := conversion.PrepareExtraParams(upstream.ExtraParams)
+		if err != nil {
+			return false, err
+		}
+		changed := !maps.Equal(params, upstream.ExtraParams)
+		upstream.ExtraParams, upstream.parsedExtraParams = params, parsed
+		return changed, nil
 	}
-	if len(upstream.ExtraParams) > 0 {
-		return &ConfigError{Message: "通用自定义参数只能用于 Messages、Responses、Gemini 和 Chat 渠道"}
+	format := strings.TrimSpace(upstream.ImagesOutputFormat)
+	changed := format != upstream.ImagesOutputFormat
+	upstream.ImagesOutputFormat = format
+	if upstream.parsedImagesParams.Matches(upstream.ImagesExtraParams) {
+		return changed, nil
 	}
-	return nil
+	params, parsed, err := conversion.PrepareImagesExtraParams(upstream.ImagesExtraParams)
+	if err != nil {
+		return false, err
+	}
+	changed = changed || !maps.Equal(params, upstream.ImagesExtraParams)
+	upstream.ImagesExtraParams, upstream.parsedImagesParams = params, parsed
+	return changed, nil
 }

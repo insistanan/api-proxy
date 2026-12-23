@@ -3,11 +3,10 @@ package images
 import (
 	"context"
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 )
 
 const imagesRequestTimeout = 10 * time.Minute
@@ -107,7 +106,7 @@ func (lifecycle *responsesImageLifecycle) close() {
 	lifecycle.cancelTimer()
 }
 
-func responsesLifecycle(c *gin.Context) *responsesImageLifecycle {
+func responsesLifecycle(c *common.Context) *responsesImageLifecycle {
 	if lifecycle := currentResponsesLifecycle(c); lifecycle != nil {
 		return lifecycle
 	}
@@ -116,20 +115,20 @@ func responsesLifecycle(c *gin.Context) *responsesImageLifecycle {
 	return lifecycle
 }
 
-func resetResponsesLifecycle(c *gin.Context) *responsesImageLifecycle {
+func resetResponsesLifecycle(c *common.Context) *responsesImageLifecycle {
 	finishResponsesLifecycle(c)
 	lifecycle := newResponsesImageLifecycle(c.Request.Context())
 	common.ReplaceHTTPRequest(c, c.Request.WithContext(context.WithValue(c.Request.Context(), responsesImageLifecycleKey{}, lifecycle)))
 	return lifecycle
 }
 
-func finishResponsesLifecycle(c *gin.Context) {
+func finishResponsesLifecycle(c *common.Context) {
 	if lifecycle := currentResponsesLifecycle(c); lifecycle != nil {
 		lifecycle.close()
 	}
 }
 
-func currentResponsesLifecycle(c *gin.Context) *responsesImageLifecycle {
+func currentResponsesLifecycle(c *common.Context) *responsesImageLifecycle {
 	lifecycle, _ := c.Request.Context().Value(responsesImageLifecycleKey{}).(*responsesImageLifecycle)
 	return lifecycle
 }

@@ -161,7 +161,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 渠道弹窗入口：保持公开事件，编排逻辑与两种表单分别维护。
-import type { Channel } from '@/types'
+import type { Channel, ChannelPayload } from '@/types'
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
@@ -196,7 +196,7 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   'update:show': [value: boolean]
   'update:channelType': [value: ApiTab]
-  save: [channel: Omit<Channel, 'id' | 'index' | 'latency'>, options?: { isQuickAdd?: boolean }]
+  save: [channel: ChannelPayload, options?: { isQuickAdd?: boolean }]
 }>()
 
 const editor = useChannelModal(props, emit)

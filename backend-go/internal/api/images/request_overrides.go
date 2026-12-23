@@ -42,20 +42,16 @@ func logImagesModelMapping(requested, resolved string) {
 // JSON 不能只看 Content-Type：有的客户端不带或标错类型，正文仍是 JSON 对象。
 // 只在模型、参数或 stream 实际变化时重建正文，避免无意义地改 boundary 或字段顺序。
 func applyImagesModelMapping(contentType string, bodyBytes []byte, upstream *config.UpstreamConfig) ([]byte, string, error) {
-	var rawParams map[string]string
-	forceNonStream := false
-	if upstream != nil {
-		rawParams = upstream.ImagesExtraParams
-		forceNonStream = upstream.ImagesForceNonStream
-	}
-	extra, err := config.ParseImagesExtraParams(rawParams)
+	extra, err := upstream.ImagesRequestParams()
 	if err != nil {
 		return nil, "", err
 	}
 	overrides := imagesOutputOverrides(upstream)
-	maps.Copy(extra, overrides.extra)
-	overrides.extra = extra
-	overrides.forceNonStream = overrides.forceNonStream || forceNonStream
+	if len(extra) > 0 {
+		maps.Copy(extra, overrides.extra)
+		overrides.extra = extra
+	}
+	overrides.forceNonStream = nativeImagesForceNonStream(upstream)
 
 	if boundary, ok := codec.MultipartBoundary(contentType); ok {
 		return applyImagesMultipartOverrides(boundary, contentType, bodyBytes, upstream, overrides)
@@ -142,33 +138,29 @@ func applyImagesMultipartOverrides(boundary, contentType string, bodyBytes []byt
 	if err != nil {
 		return nil, "", fmt.Errorf("解析 Images multipart 请求体失败: %w", err)
 	}
-	changed := false
-	if modelChanged {
-		parts, changed, err = setImagesMultipartText(parts, "model", resolved, true)
-		if err != nil {
-			return nil, "", err
-		}
-		if changed {
-			logImagesModelMapping(metadata.Model, resolved)
-		}
+	// 同名字段可能出现多次，模型、流式开关和自定义参数必须覆盖所有文本部件。
+	if overrides.extra == nil {
+		overrides.extra = make(map[string]any)
 	}
-	parts, wrote, err := appendImagesMultipartParams(parts, overrides.extra)
+	if modelChanged {
+		overrides.extra["model"] = resolved
+	}
+	if overrides.forceNonStream {
+		overrides.extra["stream"] = false
+		overrides.removed = append(overrides.removed, "partial_images")
+	}
+	for _, key := range overrides.removed {
+		delete(overrides.extra, key)
+	}
+	parts, changed, err := appendImagesMultipartParams(parts, overrides.extra)
 	if err != nil {
 		return nil, "", err
 	}
-	changed = changed || wrote
-	parts, wrote = stripImagesMultipartFields(parts, overrides.removed)
-	changed = changed || wrote
-	if overrides.forceNonStream {
-		parts, wrote, err = setImagesMultipartText(parts, "stream", "false", false)
-		if err != nil {
-			return nil, "", err
-		}
-		changed = changed || wrote
-		parts, wrote = stripImagesMultipartFields(parts, []string{"partial_images"})
-		changed = changed || wrote
+	if modelChanged {
+		logImagesModelMapping(metadata.Model, resolved)
 	}
-	if !changed {
+	parts, removed := stripImagesMultipartFields(parts, overrides.removed)
+	if !changed && !removed {
 		return bodyBytes, contentType, nil
 	}
 	mappedBody, mappedContentType, err := codec.EncodeMultipartParts(parts)
@@ -176,34 +168,6 @@ func applyImagesMultipartOverrides(boundary, contentType string, bodyBytes []byt
 		return nil, "", fmt.Errorf("重建 Images multipart 请求体失败: %w", err)
 	}
 	return mappedBody, mappedContentType, nil
-}
-
-// model 忽略已经等于目标值的重复部件；stream 以第一个文本部件为准。
-func setImagesMultipartText(parts []codec.MultipartPart, field, value string, skipMatching bool) ([]codec.MultipartPart, bool, error) {
-	found := false
-	for i := range parts {
-		part := &parts[i]
-		if part.FormName != field || part.FileName != "" {
-			continue
-		}
-		found = true
-		if strings.TrimSpace(string(part.Content)) == value {
-			if skipMatching {
-				continue
-			}
-			return parts, false, nil
-		}
-		part.Content = []byte(value)
-		return parts, true, nil
-	}
-	if found {
-		return parts, false, nil
-	}
-	part, err := newImagesTextPart(field, value)
-	if err != nil {
-		return nil, false, err
-	}
-	return append(parts, part), true, nil
 }
 
 func stripImagesMultipartFields(parts []codec.MultipartPart, names []string) ([]codec.MultipartPart, bool) {
@@ -252,7 +216,12 @@ func imagesOutputOverrides(upstream *config.UpstreamConfig) imagesRequestOverrid
 	if specialFormat {
 		removed = append(removed, "output_compression", "partial_images", "prompt_rewriter")
 	}
-	return imagesRequestOverrides{params, removed, specialFormat && upstream.ServiceType != "responses"}
+	return imagesRequestOverrides{extra: params, removed: removed}
+}
+
+// 原生 Images 的 GIF、SVG 需要完整结果；检查交付方式时不必构造覆盖参数表。
+func nativeImagesForceNonStream(upstream *config.UpstreamConfig) bool {
+	return upstream != nil && (upstream.ImagesForceNonStream || upstream.ImagesOutputFormat == "gif" || upstream.ImagesOutputFormat == "svg")
 }
 
 type imagesRequestOverrides struct {

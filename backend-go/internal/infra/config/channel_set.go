@@ -84,19 +84,20 @@ func (cm *ConfigManager) AddChannel(kind string, up UpstreamConfig) (AddedUpstre
 	if up.BuiltinProvider != "" {
 		return AddedUpstream{}, proxyConfigErrorf("不能通过普通接口创建内置免费渠道")
 	}
+	if up.Status == ChannelStatusDeleted {
+		return AddedUpstream{}, proxyConfigErrorf("不能创建已删除的渠道")
+	}
 	var result AddedUpstream
 	var label, name string
-	err := cm.mutateChannelSet(kind, func(candidate *Config, cs *channelSet) error {
+	err := cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		up.DefaultModel = strings.TrimSpace(up.DefaultModel)
 		if kind == "images" {
 			up.ResponsesModel = strings.TrimSpace(up.ResponsesModel)
 		}
-		var err error
-		result, err = addValidatedUpstreamOp(candidate, cs, up)
-		if err == nil {
-			label, name = cs.name, (*cs.upstreams)[result.Index].Name
-		}
-		return err
+		*cs.upstreams, result = addUpstreamOp(*cs.upstreams, *up.Clone())
+		added := &(*cs.upstreams)[result.Index]
+		label, name = cs.name, added.Name
+		return ValidateChannelPoolAssignment(*cs.pools, added.PoolID)
 	}, func() { log.Printf("[Config-Upstream] 已添加 %s 上游（优先级1）: %s", label, name) })
 	if err != nil && !IsCommittedError(err) {
 		return AddedUpstream{}, err
@@ -108,7 +109,7 @@ func (cm *ConfigManager) AddChannel(kind string, up UpstreamConfig) (AddedUpstre
 func (cm *ConfigManager) UpdateChannel(kind string, index int, updates UpstreamUpdate) (bool, error) {
 	var shouldReset bool
 	var label, name string
-	err := cm.mutateChannelSet(kind, func(candidate *Config, cs *channelSet) error {
+	err := cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		upstreams := *cs.upstreams
 		if err := rejectBuiltinChannel(upstreams, index); err != nil {
 			return err
@@ -117,7 +118,7 @@ func (cm *ConfigManager) UpdateChannel(kind string, index int, updates UpstreamU
 			return ErrChannelIdentityConflict
 		}
 		var err error
-		shouldReset, err = applyCommonUpdatesToList(candidate, cs, index, updates)
+		shouldReset, err = applyCommonUpdatesToList(cs, index, updates)
 		label, name = cs.name, upstreams[index].Name
 		return err
 	}, func() { log.Printf("[Config-Upstream] 已更新 %s 上游: [%d] %s", label, index, name) })
@@ -137,16 +138,10 @@ func (cm *ConfigManager) RemoveChannel(kind string, index int, expectedID ...str
 			return err
 		}
 		upstream := &upstreams[index]
-		if upstream.ID != "" {
-			candidate.detachVisionLayers(map[string]struct{}{upstream.ID: {}})
-		}
+		candidate.detachVisionLayers(map[string]struct{}{upstream.ID: {}})
 		removed, label = *upstream, cs.name
-		// 以占位记录保留索引，避免会话路由和健康状态错绑后续渠道。
-		*upstream = UpstreamConfig{
-			UpstreamIdentity:   UpstreamIdentity{ID: removed.ID, Name: removed.Name},
-			UpstreamScheduling: UpstreamScheduling{Priority: removed.Priority, Status: ChannelStatusDeleted},
-		}
-		moveChannelToStatusPoolTail(upstreams, index)
+		*upstream = deletedChannel(upstream)
+		normalizeUpstreamPriorities(upstreams)
 		return nil
 	}, cm.pruneFailedKeysLocked, func() { log.Printf("[Config-Upstream] 已删除 %s 上游: %s", label, removed.Name) })
 	if err != nil && !IsCommittedError(err) {
@@ -234,17 +229,6 @@ func (cm *ConfigManager) SetLoadBalanceFor(kind string, strategy string) error {
 	}
 	log.Printf("[Config-LoadBalance] 已设置 %s 负载均衡策略: %s", kind, strategy)
 	return nil
-}
-
-// CurrentChannelForModel 返回当前活跃渠道（指定模型）。
-func (cm *ConfigManager) CurrentChannelForModel(kind string, model string) (*UpstreamConfig, int, error) {
-	snapshot := cm.readSnapshot()
-
-	cs, err := snapshot.config.channelSetFor(kind)
-	if err != nil {
-		return nil, -1, err
-	}
-	return getFirstActiveWithIndexForModel(*cs.upstreams, *cs.pools, cs.name, model)
 }
 
 // GetChannelConfig 返回同一快照中的上游列表和负载均衡策略。

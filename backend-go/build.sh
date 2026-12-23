@@ -10,7 +10,7 @@ BUILD_TIME=$(date '+%Y-%m-%d_%H:%M:%S_%Z')
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 
 # 构建标志
-LDFLAGS="-X main.Version=${VERSION} -X main.BuildTime=${BUILD_TIME} -X main.GitCommit=${GIT_COMMIT}"
+LDFLAGS="-s -w -X main.Version=${VERSION} -X main.BuildTime=${BUILD_TIME} -X main.GitCommit=${GIT_COMMIT}"
 
 echo "🚀 开始构建 API Proxy Go 版本..."
 echo "📌 版本: ${VERSION}"
@@ -38,23 +38,23 @@ echo "🔨 构建二进制文件..."
 
 # Linux
 echo "  - 构建 Linux (amd64)..."
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags=nomsgpack -ldflags "${LDFLAGS}" -o dist/api-proxy-linux-amd64 ./cmd/server
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" -o dist/api-proxy-linux-amd64 ./cmd/server
 
 # Linux ARM64
 echo "  - 构建 Linux (arm64)..."
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags=nomsgpack -ldflags "${LDFLAGS}" -o dist/api-proxy-linux-arm64 ./cmd/server
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "${LDFLAGS}" -o dist/api-proxy-linux-arm64 ./cmd/server
 
 # macOS
 echo "  - 构建 macOS (amd64)..."
-CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -tags=nomsgpack -ldflags "${LDFLAGS}" -o dist/api-proxy-darwin-amd64 ./cmd/server
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" -o dist/api-proxy-darwin-amd64 ./cmd/server
 
 # macOS ARM64 (M1/M2)
 echo "  - 构建 macOS (arm64)..."
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags=nomsgpack -ldflags "${LDFLAGS}" -o dist/api-proxy-darwin-arm64 ./cmd/server
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "${LDFLAGS}" -o dist/api-proxy-darwin-arm64 ./cmd/server
 
 # Windows
 echo "  - 构建 Windows (amd64)..."
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags=nomsgpack -ldflags "${LDFLAGS}" -o dist/api-proxy-windows-amd64.exe ./cmd/server
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" -o dist/api-proxy-windows-amd64.exe ./cmd/server
 
 echo ""
 echo "✅ 构建完成！"

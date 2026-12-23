@@ -92,7 +92,7 @@ func TestUpstreamAttemptBuildPreparedRequestClassifiesBuildError(t *testing.T) {
 }
 
 func newAttemptTestContext(ctx context.Context) *ProxyContext {
-	c, _ := createProxyTestContext(httptest.NewRecorder())
+	c := createProxyTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
 	return c
 }

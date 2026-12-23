@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
 	"insistanan/api-proxy/internal/api/common"
@@ -35,7 +34,7 @@ func Handler(
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
-) gin.HandlerFunc {
+) http.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindChat,
@@ -43,20 +42,20 @@ func Handler(
 		HookPipeline: contentSafetyPipeline,
 		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			if len(body) == 0 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Chat Completions request body"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "Invalid Chat Completions request body"})
 				return "", false, nil, false
 			}
 			var chatReq types.OpenAIRequest
 			if err := json.Unmarshal(body, &chatReq); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Chat Completions request body", "detail": err.Error()})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "Invalid Chat Completions request body", "detail": err.Error()})
 				return "", false, nil, false
 			}
 			if strings.TrimSpace(chatReq.Model) == "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "model is required"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "model is required"})
 				return "", false, nil, false
 			}
 			if modelcatalog.IsRetiredChatAlias(chatReq.Model) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+				c.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{
 					"type": "invalid_request_error", "code": "retired_model_alias",
 					"message": "旧 Chat 渠道别名已停用，请从 /v1/models 选择分组模型，或使用渠道配置的模型名",
 				}})
@@ -85,12 +84,12 @@ func Handler(
 			return handleSuccess(c, resp, envCfg, startTime, isStream, body)
 		},
 	}
-	return func(c *gin.Context) {
+	return common.Handle(func(c *common.Context) {
 		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
-	}
+	})
 }
 
-func buildChatUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string, originalBody []byte) (*http.Request, error) {
+func buildChatUpstreamRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string, originalBody []byte) (*http.Request, error) {
 	bodyBytes, err := applyChatModelMapping(originalBody, upstream)
 	if err != nil {
 		return nil, err
@@ -218,7 +217,7 @@ func ensureChatStreamUsageOptions(payload map[string]interface{}) {
 	}
 }
 
-func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, isStream bool, originalBody []byte) (*types.Usage, error) {
+func handleSuccess(c *common.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, isStream bool, originalBody []byte) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 

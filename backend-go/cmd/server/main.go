@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -42,9 +42,9 @@ func main() {
 		os.Exit(1)
 	}
 	if len(loadedEnvFiles) == 0 {
-		log.Println("没有找到 .env 文件，使用环境变量或默认值")
+		slog.Info("[环境-加载] 没有找到 .env 文件，使用环境变量或默认值")
 	} else {
-		log.Printf("[Env-Load] 已加载: %s", strings.Join(loadedEnvFiles, ", "))
+		slog.Info("[环境-加载] 已加载环境文件", "files", loadedEnvFiles)
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "logs" {
@@ -165,11 +165,11 @@ func runApplication(ctx context.Context) (err error) {
 	}
 	defer func() { err = errors.Join(err, application.shutdown()) }()
 
-	addr := application.envCfg.ListenAddress()
+	addr := application.infra.envCfg.ListenAddress()
 	application.logStartupInfo()
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           application.engine,
+		Handler:           application.infra.engine,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

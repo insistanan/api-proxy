@@ -21,75 +21,38 @@ func IsConversationChannelKind(kind string) bool {
 	return slices.Contains(conversationChannelKinds, kind)
 }
 
-// VisionChannelRef 是跨协议定位到的图片理解渠道。
-// Kind 是渠道自身所属的会话协议，Index 是该协议切片内的数组下标；
-// 调用方必须用这两个字段访问指标、熔断、URL 健康与渠道日志。
-type VisionChannelRef struct {
-	Kind     string
-	Index    int
-	Upstream UpstreamConfig
-}
-
-func (cfg *Config) conversationSlice(kind string) ([]UpstreamConfig, bool) {
-	cs, err := cfg.channelSetFor(kind)
-	if err != nil {
-		return nil, false
-	}
-	return *cs.upstreams, true
-}
-
 // publicPoolChannels 在同一快照内枚举公共池成员；看板可跳过已取得本地指标的协议。
-func (cm *ConfigManager) publicPoolChannels(skipKind string) []VisionChannelRef {
+func (cm *ConfigManager) publicPoolChannels(skipKind string) []LocatedChannel {
 	snapshot := cm.readSnapshot()
-	result := make([]VisionChannelRef, 0)
-	for _, kind := range conversationChannelKinds {
-		if kind == skipKind {
+	result := make([]LocatedChannel, 0)
+	for _, set := range snapshot.config.channelSets() {
+		kind := set.kind
+		if kind == skipKind || !IsConversationChannelKind(kind) {
 			continue
 		}
-		upstreams, ok := snapshot.config.conversationSlice(kind)
-		if !ok {
-			continue
-		}
+		upstreams := *set.upstreams
 		for index := range upstreams {
-			upstream := upstreams[index]
-			if GetChannelStatus(&upstream) == ChannelStatusDeleted {
+			upstream := &upstreams[index]
+			if upstream.Status == ChannelStatusDeleted {
 				continue
 			}
 			if !upstream.ExcludeFromConversation || !upstream.VisionCapable {
 				continue
 			}
-			cloned := upstream.Clone()
-			if cloned == nil {
-				continue
-			}
-			result = append(result, VisionChannelRef{Kind: kind, Index: index, Upstream: *cloned})
+			result = append(result, LocatedChannel{Kind: kind, Index: index, Upstream: *upstream.Clone()})
 		}
 	}
 	return result
 }
 
 // PublicVisionChannels 返回跨四个会话协议的共享公用图片理解渠道快照。
-func (cm *ConfigManager) PublicVisionChannels() []VisionChannelRef {
+func (cm *ConfigManager) PublicVisionChannels() []LocatedChannel {
 	return cm.publicPoolChannels("")
 }
 
 // OtherPublicPoolChannels 返回其他协议的公用图片理解渠道。
-func (cm *ConfigManager) OtherPublicPoolChannels(kind string) []VisionChannelRef {
+func (cm *ConfigManager) OtherPublicPoolChannels(kind string) []LocatedChannel {
 	return cm.publicPoolChannels(kind)
-}
-
-// locateVisionChannel 按稳定 ID 跨七类渠道切片查找图片理解渠道。
-func (cfg *Config) locateVisionChannel(id string) (VisionChannelRef, bool) {
-	for _, set := range cfg.channelSets() {
-		upstreams := *set.upstreams
-		for index := range upstreams {
-			if strings.TrimSpace(upstreams[index].ID) != id {
-				continue
-			}
-			return VisionChannelRef{Kind: set.kind, Index: index, Upstream: upstreams[index]}, true
-		}
-	}
-	return VisionChannelRef{}, false
 }
 
 // VisionLayerDependent 只包含确认删除所需的渠道身份，不暴露上游地址或密钥。
@@ -114,7 +77,7 @@ func (cfg *Config) visionLayerDependents(targetIDs map[string]struct{}) []Vision
 		upstreams := *set.upstreams
 		for index := range upstreams {
 			owner := &upstreams[index]
-			if GetChannelStatus(owner) == ChannelStatusDeleted {
+			if owner.Status == ChannelStatusDeleted {
 				continue
 			}
 			if _, deleting := targetIDs[owner.ID]; deleting {
@@ -162,7 +125,7 @@ func (cm *ConfigManager) GetChannelDeletionImpact(kind string, channelIndex *int
 			return impact, fmt.Errorf("无效的渠道删除目标")
 		}
 		channel := (*cs.upstreams)[*channelIndex]
-		if GetChannelStatus(&channel) == ChannelStatusDeleted {
+		if channel.Status == ChannelStatusDeleted {
 			return impact, fmt.Errorf("渠道已删除")
 		}
 		if err := rejectBuiltinChannel(*cs.upstreams, *channelIndex); err != nil {
@@ -187,7 +150,7 @@ func (cm *ConfigManager) GetChannelDeletionImpact(kind string, channelIndex *int
 			return impact, fmt.Errorf("分组不存在")
 		}
 		for _, channel := range *cs.upstreams {
-			if effectivePoolID(channel.PoolID) == poolID && GetChannelStatus(&channel) != ChannelStatusDeleted {
+			if channel.PoolID == poolID && channel.Status != ChannelStatusDeleted {
 				impact.ChannelCount++
 				if channel.ID != "" {
 					targetIDs[channel.ID] = struct{}{}
@@ -198,12 +161,4 @@ func (cm *ConfigManager) GetChannelDeletionImpact(kind string, channelIndex *int
 	impact.Dependents = snapshot.config.visionLayerDependents(targetIDs)
 	impact.Dependents = append(impact.Dependents, snapshot.config.blockingChannelDependents(targetIDs)...)
 	return impact, nil
-}
-
-// effectivePoolID 统一空分组到兜底分组，保持与调度器一致。
-func effectivePoolID(poolID string) string {
-	if trimmed := strings.TrimSpace(poolID); trimmed != "" {
-		return trimmed
-	}
-	return DefaultChannelPoolID
 }

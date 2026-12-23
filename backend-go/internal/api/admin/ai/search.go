@@ -11,8 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/aisearch"
@@ -109,7 +107,7 @@ func (s *Service) resolve(v *aisearch.Source) (*aisearch.Source, error) {
 	if targets[0].ChannelID != "" && targets[0].ChannelID != up.ID {
 		return nil, fmt.Errorf("此映射指向其他渠道，请直接选择目标向量渠道")
 	}
-	if config.GetChannelStatus(up) != config.ChannelStatusActive || !up.HasEnabledConnections() {
+	if up.Status != config.ChannelStatusActive || !up.HasEnabledConnections() {
 		return nil, fmt.Errorf("所选向量渠道不可用")
 	}
 	model := strings.TrimSpace(targets[0].Model)
@@ -128,17 +126,17 @@ func (s *Service) active(v aisearch.Settings) (*aisearch.Source, error) {
 	}
 	return resolved, err
 }
-func (s *Service) Register(api *gin.RouterGroup) {
-	api.POST("/ai/search", s.search)
-	api.GET("/ai/library", common.NoStore, s.status)
-	api.POST("/ai/library", s.action)
-	api.POST("/ai/refresh", s.refresh)
+func (s *Service) Register(api common.Router) {
+	api.Post("/ai/search", common.Handle(s.search))
+	api.With(common.NoStoreMiddleware).Get("/ai/library", common.Handle(s.status))
+	api.Post("/ai/library", common.Handle(s.action))
+	api.Post("/ai/refresh", common.Handle(s.refresh))
 }
-func (s *Service) status(c *gin.Context) {
+func (s *Service) status(c *common.Context) {
 	ctx := c.Request.Context()
 	if c.Query("storage") == "1" {
 		bytes, err := s.local.RuntimeBytes(ctx)
-		common.WriteJSON(c, 200, gin.H{"runtimeBytes": bytes}, err, respondError)
+		common.WriteJSON(c, 200, map[string]any{"runtimeBytes": bytes}, err, respondError)
 		return
 	}
 	// 先取任务快照，避免安装刚结束却把旧模型清单与已完成状态一起返回，导致前端停止刷新。
@@ -167,15 +165,15 @@ func (s *Service) status(c *gin.Context) {
 	} else if active != nil {
 		key = active.Key()
 	}
-	channels := []gin.H{}
+	channels := []map[string]any{}
 	for _, up := range s.caller.CfgManager.GetConfig().EmbeddingsUpstream {
-		if config.GetChannelStatus(&up) != config.ChannelStatusActive || !up.HasEnabledConnections() {
+		if up.Status != config.ChannelStatusActive || !up.HasEnabledConnections() {
 			continue
 		}
-		channels = append(channels, gin.H{"id": up.ID, "name": up.Name, "models": config.ConfiguredModelOptions(&up), "dimensions": up.EmbeddingsDimensions})
+		channels = append(channels, map[string]any{"id": up.ID, "name": up.Name, "models": config.ConfiguredModelOptions(&up), "dimensions": up.EmbeddingsDimensions})
 	}
 	warning = strings.TrimSpace(warning + " " + syncError)
-	c.JSON(200, gin.H{"models": models, "channels": channels, "indexes": indexes, "counts": counts, "settings": prefs, "source": active, "active": key, "warning": warning, "job": job, "modelRoot": s.local.Root()})
+	c.JSON(200, map[string]any{"models": models, "channels": channels, "indexes": indexes, "counts": counts, "settings": prefs, "source": active, "active": key, "warning": warning, "job": job, "modelRoot": s.local.Root()})
 }
 
 type action struct {
@@ -186,16 +184,16 @@ type action struct {
 	Settings aisearch.Settings `json:"settings"`
 }
 
-func (s *Service) action(c *gin.Context) {
+func (s *Service) action(c *common.Context) {
 	var a action
-	if !common.BindJSON(c, &a, "请选择有效的搜索操作") {
+	if !common.BindJSONOrError(c, &a, "请选择有效的搜索操作") {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a.Action == "cancel" {
 		if s.cancel == nil || a.ID != s.job.ID {
-			c.JSON(409, gin.H{"error": "任务已结束或已切换"})
+			c.JSON(409, map[string]any{"error": "任务已结束或已切换"})
 			return
 		}
 		s.pending = nil
@@ -204,7 +202,7 @@ func (s *Service) action(c *gin.Context) {
 		return
 	}
 	if s.stopped || s.job.Running {
-		c.JSON(409, gin.H{"error": "其他任务正在进行，请稍后再试"})
+		c.JSON(409, map[string]any{"error": "其他任务正在进行，请稍后再试"})
 		return
 	}
 	ctx := c.Request.Context()
@@ -214,7 +212,7 @@ func (s *Service) action(c *gin.Context) {
 		return
 	}
 	if a.Settings.Revision != prefs.Revision {
-		c.JSON(409, gin.H{"error": "设置已变化，请刷新"})
+		c.JSON(409, map[string]any{"error": "设置已变化，请刷新"})
 		return
 	}
 	switch a.Action {
@@ -288,7 +286,7 @@ func (s *Service) action(c *gin.Context) {
 		return
 	case "install", "full":
 	default:
-		c.JSON(400, gin.H{"error": "未知操作"})
+		c.JSON(400, map[string]any{"error": "未知操作"})
 		return
 	}
 	s.startLocked(a, prefs)
@@ -433,14 +431,14 @@ func (s *Service) sync(ctx context.Context, scope string, items []aisearch.Item,
 	}
 	return ids, err
 }
-func (s *Service) refresh(c *gin.Context) {
+func (s *Service) refresh(c *common.Context) {
 	var req aisearch.Request
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
-	if !common.BindJSON(c, &req, "无法更新搜索目录") {
+	if !common.BindJSONOrError(c, &req, "无法更新搜索目录") {
 		return
 	}
 	if req.Scope == "MCP" && (req.Items == nil || len(req.Items) > 2000) {
-		c.JSON(400, gin.H{"error": "请提供 MCP 条目列表，最多 2000 项"})
+		c.JSON(400, map[string]any{"error": "请提供 MCP 条目列表，最多 2000 项"})
 		return
 	}
 	if err := s.update(c.Request.Context(), req.Scope, req.Items); err != nil {
@@ -448,7 +446,7 @@ func (s *Service) refresh(c *gin.Context) {
 		return
 	}
 
-	c.JSON(200, gin.H{"ok": true})
+	c.JSON(200, map[string]any{"ok": true})
 }
 func textSettings(p aisearch.Settings) config.GlobalAISettings {
 	return config.GlobalAISettings{Enabled: true, Protocol: p.Protocol, ChannelID: p.ChannelID, Model: p.Model}
@@ -468,21 +466,21 @@ func (s *Service) resolveTextAI(prefs aisearch.Settings) (config.GlobalAISetting
 	return global, true
 }
 
-func (s *Service) search(c *gin.Context) {
+func (s *Service) search(c *common.Context) {
 	var req aisearch.Request
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
-	if !common.BindJSON(c, &req, "无效的搜索参数") {
+	if !common.BindJSONOrError(c, &req, "无效的搜索参数") {
 		return
 	}
 	req.Query = sensitive.RedactAuditText(strings.TrimSpace(req.Query))
 	if req.Query == "" || utf8.RuneCountInString(req.Query) > 4000 {
-		c.JSON(400, gin.H{"error": "搜索内容应为 1 至 4000 字"})
+		c.JSON(400, map[string]any{"error": "搜索内容应为 1 至 4000 字"})
 		return
 	}
 	switch req.Scope {
 	case "Skills", "提示词", "备忘录", "MCP":
 	default:
-		c.JSON(400, gin.H{"error": "不支持该搜索范围"})
+		c.JSON(400, map[string]any{"error": "不支持该搜索范围"})
 		return
 	}
 	mode := req.Mode
@@ -493,14 +491,14 @@ func (s *Service) search(c *gin.Context) {
 	case "keyword", "smart", "expand", "deep":
 		req.Mode = mode
 	default:
-		c.JSON(400, gin.H{"error": "不支持该搜索模式"})
+		c.JSON(400, map[string]any{"error": "不支持该搜索模式"})
 		return
 	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
 	default:
-		c.JSON(429, gin.H{"error": "请稍后再搜索"})
+		c.JSON(429, map[string]any{"error": "请稍后再搜索"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
@@ -549,17 +547,17 @@ func (s *Service) search(c *gin.Context) {
 	response.Warning = sensitive.RedactAuditText(response.Warning)
 	common.WriteJSON(c, 200, response, err, respondError)
 }
-func respondError(c *gin.Context, err error) {
-	c.JSON(502, gin.H{"error": sensitive.RedactAuditText(err.Error())})
+func respondError(c *common.Context, err error) {
+	c.JSON(502, map[string]any{"error": sensitive.RedactAuditText(err.Error())})
 }
 
-func Channels(caller *llmgate.Caller) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func Channels(caller *llmgate.Caller) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		if caller == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "全局 AI 服务未初始化"})
+			c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "全局 AI 服务未初始化"})
 			return
 		}
 		options, err := caller.ConfiguredTextChannelOptions(c.Request.Context())
 		common.WriteJSON(c, http.StatusOK, options, err, respondError)
-	}
+	})
 }

@@ -6,24 +6,24 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 )
 
 // RegisterRoutes 集中注册目录端点，详情使用通配路径以保留 free/vendor/model 等完整名称。
-func RegisterRoutes(r *gin.Engine, env *config.EnvConfig, cfg *config.ConfigManager) {
+func RegisterRoutes(r common.Router, env *config.EnvConfig, cfg *config.ConfigManager) {
 	auth := middleware.ProxyAuthMiddleware(env)
-	r.GET("/v1/models", auth, publicHandler(cfg, false, false))
-	r.GET("/v1/models/*model", auth, publicHandler(cfg, false, true))
-	r.GET("/v1beta/models", auth, publicHandler(cfg, true, false))
-	r.GET("/v1beta/models/*model", auth, publicHandler(cfg, true, true))
+	r.With(auth).Get("/v1/models", publicHandler(cfg, false, false))
+	r.With(auth).Get("/v1/models/*", publicHandler(cfg, false, true))
+	r.With(auth).Get("/v1beta/models", publicHandler(cfg, true, false))
+	r.With(auth).Get("/v1beta/models/*", publicHandler(cfg, true, true))
 }
 
 // AdminListHandler 复用相同的入口筛选，管理组负责鉴权；响应始终采用 OpenAI 目录格式。
-func AdminListHandler(cfg *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func AdminListHandler(cfg *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		kind, err := requestKind(c, c.Request.URL.Query())
 		if err != nil {
 			writeError(c, formatOpenAI, http.StatusBadRequest, err.Error())
@@ -35,11 +35,11 @@ func AdminListHandler(cfg *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, models)
-	}
+	})
 }
 
-func publicHandler(cfg *config.ConfigManager, nativeGemini, detail bool) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func publicHandler(cfg *config.ConfigManager, nativeGemini, detail bool) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		query := c.Request.URL.Query()
 		options, err := requestOptions(c, query, nativeGemini)
 		if err != nil {
@@ -52,7 +52,7 @@ func publicHandler(cfg *config.ConfigManager, nativeGemini, detail bool) gin.Han
 			return
 		}
 		if detail {
-			id := strings.TrimPrefix(c.Param("model"), "/")
+			id := c.Param("*")
 			if id == "" {
 				writeError(c, options.format, http.StatusBadRequest, "模型名称不能为空")
 				return
@@ -87,23 +87,23 @@ func publicHandler(cfg *config.ConfigManager, nativeGemini, detail bool) gin.Han
 			return
 		}
 		c.JSON(http.StatusOK, response)
-	}
+	})
 }
 
-func writeError(c *gin.Context, format string, status int, message string) {
+func writeError(c *common.Context, format string, status int, message string) {
 	if format == formatGemini {
 		name := "INVALID_ARGUMENT"
 		if status == http.StatusNotFound {
 			name = "NOT_FOUND"
 		}
-		c.JSON(status, gin.H{"error": gin.H{"code": status, "message": message, "status": name}})
+		c.JSON(status, map[string]any{"error": map[string]any{"code": status, "message": message, "status": name}})
 		return
 	}
 	kind := "invalid_request_error"
 	if status == http.StatusNotFound {
 		kind = "not_found_error"
 	}
-	errorBody := gin.H{"error": gin.H{"type": kind, "message": message}}
+	errorBody := map[string]any{"error": map[string]any{"type": kind, "message": message}}
 	if format == formatAnthropic {
 		errorBody["type"] = "error"
 	}

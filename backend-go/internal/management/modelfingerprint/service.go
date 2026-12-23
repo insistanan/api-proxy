@@ -85,13 +85,11 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: 渠道不存在或已被删除", ErrNotFound)
 	}
-	u := located.Upstream.Clone()
-	if config.GetChannelStatus(u) == config.ChannelStatusDeleted || u.BuiltinProvider != "" {
+	u := &located.Upstream
+	if u.Status == config.ChannelStatusDeleted || u.BuiltinProvider != "" {
 		return nil, fmt.Errorf("%w: 该渠道不支持独立模型指纹检测", ErrInvalidInput)
 	}
-	switch located.Kind {
-	case "messages", "responses", "chat", "gemini":
-	default:
+	if !config.IsConversationChannelKind(located.Kind) {
 		return nil, fmt.Errorf("%w: 仅支持对话类渠道的文本模型检测", ErrInvalidInput)
 	}
 	switch u.ServiceType {
@@ -128,14 +126,13 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 	u.BaseURLs = []string{u.BaseURL}
 	u.APIKeys = []string{key}
 	// 冻结本轮具体身份模式，沿用主链路的解析规则，但不进入路由和正文处理管线。
-	u.ClientIdentityMode = s.cfg.ClientIdentityModeFor(u)
-	compatibility := u.ClientIdentityMode != config.ClientIdentityAPI
+	compatibility, identityKind := u.ResolveClientIdentity()
 	u.ModelMapping = nil
 	u.ModelMappingChannels = nil
 	u.DefaultModel = ""
 	target := &Target{EntryProtocol: located.Kind, ChannelID: u.ID, ChannelName: u.Name, Protocol: u.ServiceType,
 		Model: model, URLIndex: input.URLIndex, KeyIndex: input.KeyIndex, Compatibility: compatibility,
-		IdentityKind: clientIdentityKindOf(u.ClientIdentityMode),
+		IdentityKind: identityKind,
 		Effort:       effort, upstream: u, apiKey: key, proxyURL: proxyURL}
 	// 仅记录目标配置的摘要，重启后核验地址与凭据未变化，不把密钥写入任务文件。
 	identity, err := json.Marshal(struct {

@@ -1,7 +1,7 @@
 package config
 
 import (
-	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
@@ -30,43 +31,57 @@ type UpstreamConfig struct {
 
 	// upstreamProtocol 是发布快照时计算的实际上游协议；Images 的 openai 与 Chat 区分。
 	upstreamProtocol string
-	// retiredOptions 是普通保存时保留、但不参与调度或导出的旧字段。
-	retiredOptions string
 	// channelKind 是渠道所属入口协议（messages / responses / chat / gemini 等），发布快照时写入。
 	channelKind string
 	// inheritedClientIdentity 是发布快照时从全局配置解析出的“继承身份”。
 	inheritedClientIdentity string
-	// clientIdentitySupported 表示该入口协议是否允许客户端伪装。
-	clientIdentitySupported bool
-	// noClientIdentity 为旧测试保留的协议 gate；生产快照使用 clientIdentitySupported。
-	noClientIdentity bool
-	// parsedExtraParams 为发布快照时预解析的自定义参数只读视图；消费前会核对原值，避免陈旧缓存。
-	parsedExtraParams []conversion.ParsedExtraParam
+	// 对话与图片的参数语法不同，校验时生成只读视图，消费前核对原值。
+	parsedExtraParams  conversion.PreparedParams
+	parsedImagesParams conversion.PreparedParams
+}
+
+// 文件和管理接口共用并发字段的解码规则：缺失保留默认值，显式 null 不合法。
+type plainUpstream UpstreamConfig
+
+type upstreamInput struct {
+	plainUpstream
+	Concurrency       *int `json:"maxConcurrency"`
+	BranchConcurrency *int `json:"maxBranchConcurrency"`
+}
+
+func newUpstreamInput() upstreamInput {
+	return upstreamInput{Concurrency: new(upstreamcontrol.DefaultConcurrency), BranchConcurrency: new(DefaultBranchConcurrency)}
+}
+
+func (input *upstreamInput) apply(dst *UpstreamConfig) error {
+	if input.BranchConcurrency == nil || input.Concurrency == nil {
+		return fmt.Errorf("maxConcurrency 和 maxBranchConcurrency 不能为 null")
+	}
+	if err := validateBranchConcurrency(*input.BranchConcurrency); err != nil {
+		return err
+	}
+	if input.Status != ChannelStatusDeleted {
+		if err := validateMaxConcurrency(*input.Concurrency); err != nil {
+			return err
+		}
+	}
+	channel := (*UpstreamConfig)(&input.plainUpstream)
+	channel.MaxConcurrency = *input.Concurrency
+	channel.MaxBranchConcurrency = *input.BranchConcurrency
+	if err := ValidateReasoningOptions(channel); err != nil {
+		return err
+	}
+	*dst = *channel
+	return nil
 }
 
 // UnmarshalJSON 只接受当前格式；旧映射由配置文件的版本迁移处理。
 func (u *UpstreamConfig) UnmarshalJSON(data []byte) error {
-	type upstreamConfigAlias UpstreamConfig
-	alias := upstreamConfigAlias{UpstreamScheduling: UpstreamScheduling{MaxConcurrency: upstreamcontrol.DefaultConcurrency, MaxBranchConcurrency: DefaultBranchConcurrency}}
-	fields := struct {
-		*upstreamConfigAlias
-		Retired           json.RawMessage `json:"compaction"`
-		LegacyHTTPVersion json.RawMessage `json:"httpVersion"`
-	}{upstreamConfigAlias: &alias}
-	if err := decodeStrictConfigJSON(data, &fields); err != nil {
+	input := newUpstreamInput()
+	if err := decodeStrictConfigJSON(data, &input); err != nil {
 		return err
 	}
-	if err := validateExplicitBranchConcurrency(data); err != nil {
-		return err
-	}
-	if alias.Status != ChannelStatusDeleted {
-		if err := validateMaxConcurrency(alias.MaxConcurrency); err != nil {
-			return err
-		}
-	}
-	*u = UpstreamConfig(alias)
-	u.retiredOptions = string(fields.Retired)
-	return ValidateReasoningOptions(u)
+	return input.apply(u)
 }
 
 // ValidateReasoningOptions 拒绝未知思考输出模式；空值明确等价于 preserve。
@@ -94,15 +109,32 @@ type UpstreamUpdate struct {
 }
 
 func (u *UpstreamUpdate) UnmarshalJSON(data []byte) error {
-	type upstreamUpdateAlias UpstreamUpdate
-	var alias upstreamUpdateAlias
-	if err := decodeStrictConfigJSON(data, &alias); err != nil {
+	// 外层指针只在显式 null 时被清空；缺失字段的内层指针仍为 nil，不覆盖原值。
+	type patch UpstreamUpdate
+	var input struct {
+		patch
+		Concurrency       **int `json:"maxConcurrency"`
+		BranchConcurrency **int `json:"maxBranchConcurrency"`
+	}
+	input.Concurrency = &input.MaxConcurrency
+	input.BranchConcurrency = &input.MaxBranchConcurrency
+	if err := decodeStrictConfigJSON(data, &input); err != nil {
 		return err
 	}
-	if err := validateExplicitBranchConcurrency(data); err != nil {
-		return err
+	if input.Concurrency == nil || input.BranchConcurrency == nil {
+		return fmt.Errorf("maxConcurrency 和 maxBranchConcurrency 不能为 null")
 	}
-	*u = UpstreamUpdate(alias)
+	if input.MaxConcurrency != nil {
+		if err := validateMaxConcurrency(*input.MaxConcurrency); err != nil {
+			return err
+		}
+	}
+	if input.MaxBranchConcurrency != nil {
+		if err := validateBranchConcurrency(*input.MaxBranchConcurrency); err != nil {
+			return err
+		}
+	}
+	*u = UpstreamUpdate(input.patch)
 	return nil
 }
 
@@ -120,16 +152,14 @@ type Config struct {
 	FreeChannels *FreeChannelsConfig `json:"freeChannels,omitempty"`
 	Settings     SettingsConfig      `json:"settings"`
 
-	Upstream        []UpstreamConfig `json:"upstream"`
-	MessagePools    []ChannelPool    `json:"messagePools,omitempty"`
-	CurrentUpstream int              `json:"currentUpstream,omitempty"` // 已废弃：旧格式兼容用
-	LoadBalance     string           `json:"loadBalance"`               // 当前仅支持 failover
+	Upstream     []UpstreamConfig `json:"upstream"`
+	MessagePools []ChannelPool    `json:"messagePools,omitempty"`
+	LoadBalance  string           `json:"loadBalance"` // 当前仅支持 failover
 
 	// Responses 接口专用配置（独立于 /v1/messages）
-	ResponsesUpstream        []UpstreamConfig `json:"responsesUpstream"`
-	ResponsesPools           []ChannelPool    `json:"responsesPools,omitempty"`
-	CurrentResponsesUpstream int              `json:"currentResponsesUpstream,omitempty"` // 已废弃：旧格式兼容用
-	ResponsesLoadBalance     string           `json:"responsesLoadBalance"`
+	ResponsesUpstream    []UpstreamConfig `json:"responsesUpstream"`
+	ResponsesPools       []ChannelPool    `json:"responsesPools,omitempty"`
+	ResponsesLoadBalance string           `json:"responsesLoadBalance"`
 
 	// Gemini 接口专用配置（独立于 /v1/messages 和 /v1/responses）
 	GeminiUpstream    []UpstreamConfig `json:"geminiUpstream"`
@@ -168,10 +198,6 @@ type Config struct {
 	// 客户端伪装：按入口协议选择要伪装的身份（messages / responses / chat / gemini）。
 	// 取值 off、claude-code、codex、antigravity、opencode；渠道选择“继承全局”时读取对应协议的值。
 	ClientDisguiseByProtocol map[string]string `json:"clientDisguiseByProtocol,omitempty"`
-	// 旧伪装布尔开关只在读取配置文件时接收，迁移后不进入运行时快照。
-	legacyClaudeCodeDisguiseEnabled bool
-	legacyCodexDisguiseEnabled      bool
-	legacyDisguiseFieldsPresent     bool
 
 	// Insights 是对话复盘与群聊设置，两个功能开关默认关闭。
 	// omitzero 让零值结构体不落盘，加载时再补默认值；显式写入的 0 仍交给校验器拒绝。

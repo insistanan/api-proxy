@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -107,20 +106,19 @@ func NormalizeOfficialSkillsSettings(settings OfficialSkillsSettings) OfficialSk
 
 // UnmarshalJSON 拒绝未知字段与 null 子对象。
 func (settings *OfficialSkillsSettings) UnmarshalJSON(data []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	next := cloneOfficialSkillsSettings(*settings)
+	input := struct {
+		GenerateImage *GenerateImageSkillSettings `json:"generateImage"`
+		WebResearch   *WebResearchSkillSettings   `json:"webResearch"`
+	}{&next.GenerateImage, &next.WebResearch}
+	if err := decodeStrictConfigJSON(data, &input); err != nil {
 		return err
 	}
-	if fields == nil {
-		return fmt.Errorf("内置技能设置必须是 JSON 对象")
+	if input.GenerateImage == nil || input.WebResearch == nil {
+		return fmt.Errorf("内置技能设置分组不能为 null")
 	}
-	for _, name := range []string{"generateImage", "webResearch"} {
-		if raw, exists := fields[name]; exists && isNullJSON(raw) {
-			return fmt.Errorf("%s 设置不能为 null", name)
-		}
-	}
-	type plain OfficialSkillsSettings
-	return decodeStrictConfigJSON(data, (*plain)(settings))
+	*settings = OfficialSkillsSettings{GenerateImage: *input.GenerateImage, WebResearch: *input.WebResearch}
+	return nil
 }
 
 // ValidateGenerateImageSkillSettings 校验图片生成内置技能的业务参数。
@@ -183,46 +181,17 @@ func ValidateOfficialSkillsSettings(settings OfficialSkillsSettings) error {
 	return nil
 }
 
-// applyOfficialSkillsDefaults 为缺失字段补默认值；显式写入的 0 或空串保留给校验器。
-func applyOfficialSkillsDefaults(settings *OfficialSkillsSettings, raw json.RawMessage) (bool, error) {
-	previous := cloneOfficialSkillsSettings(*settings)
-	next := DefaultOfficialSkillsSettings()
-	if len(raw) != 0 {
-		if err := json.Unmarshal(raw, &next); err != nil {
-			return false, fmt.Errorf("解析内置技能配置失败: %w", err)
-		}
-	}
-	*settings = NormalizeOfficialSkillsSettings(next)
-	changed := len(raw) == 0 || !officialSkillsSettingsEqual(*settings, previous)
-	return changed, nil
-}
-
 func officialSkillsSettingsEqual(a, b OfficialSkillsSettings) bool {
-	return a.GenerateImage == b.GenerateImage &&
-		a.WebResearch.Mode == b.WebResearch.Mode &&
-		a.WebResearch.Language == b.WebResearch.Language &&
-		a.WebResearch.SearchID == b.WebResearch.SearchID &&
-		a.WebResearch.ReadID == b.WebResearch.ReadID &&
-		a.WebResearch.Limit == b.WebResearch.Limit &&
-		a.WebResearch.Searches == b.WebResearch.Searches &&
-		a.WebResearch.Reads == b.WebResearch.Reads &&
-		a.WebResearch.Seconds == b.WebResearch.Seconds &&
-		a.WebResearch.SaveSources == b.WebResearch.SaveSources &&
-		slices.Equal(a.WebResearch.Channels, b.WebResearch.Channels)
+	return a.GenerateImage == b.GenerateImage && a.WebResearch.equal(b.WebResearch)
 }
 
-func isZeroOfficialSkillsSettings(settings OfficialSkillsSettings) bool {
-	return settings.GenerateImage == (GenerateImageSkillSettings{}) &&
-		settings.WebResearch.Mode == "" &&
-		settings.WebResearch.Language == "" &&
-		settings.WebResearch.SearchID == "" &&
-		settings.WebResearch.ReadID == "" &&
-		len(settings.WebResearch.Channels) == 0 &&
-		settings.WebResearch.Limit == 0 &&
-		settings.WebResearch.Searches == 0 &&
-		settings.WebResearch.Reads == 0 &&
-		settings.WebResearch.Seconds == 0 &&
-		!settings.WebResearch.SaveSources
+// 未设置和空的允许渠道列表表示同一配置。
+func (s WebResearchSkillSettings) equal(other WebResearchSkillSettings) bool {
+	return s.Mode == other.Mode && s.Language == other.Language &&
+		s.SearchID == other.SearchID && s.ReadID == other.ReadID &&
+		s.Limit == other.Limit && s.Searches == other.Searches && s.Reads == other.Reads &&
+		s.Seconds == other.Seconds && s.SaveSources == other.SaveSources &&
+		slices.Equal(s.Channels, other.Channels)
 }
 
 func cloneOfficialSkillsSettings(settings OfficialSkillsSettings) OfficialSkillsSettings {
@@ -239,38 +208,38 @@ func (cm *ConfigManager) GetOfficialSkillsSettings() OfficialSkillsSettings {
 	return cloneOfficialSkillsSettings(snapshot.config.OfficialSkills)
 }
 
-// UpdateOfficialSkillsSettings 原子替换全部内置技能业务设置。
-func (cm *ConfigManager) UpdateOfficialSkillsSettings(settings OfficialSkillsSettings) error {
-	settings = NormalizeOfficialSkillsSettings(settings)
-	if err := ValidateOfficialSkillsSettings(settings); err != nil {
-		return proxyConfigErrorf("内置技能配置无效: %v", err)
+// MigrateOfficialSkillsSettings 在同一写锁下判断默认值并迁移，避免覆盖管理台刚保存的设置。
+func (cm *ConfigManager) MigrateOfficialSkillsSettings(legacy OfficialSkillsSettings) (bool, error) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	current := cm.config.OfficialSkills
+	next := current
+	if current.GenerateImage == DefaultGenerateImageSkillSettings() {
+		next.GenerateImage = NormalizeGenerateImageSkillSettings(legacy.GenerateImage)
 	}
-	return cm.mutateConfig(func(candidate *Config) error {
-		candidate.OfficialSkills = cloneOfficialSkillsSettings(settings)
-		return nil
-	})
+	if current.WebResearch.equal(DefaultWebResearchSkillSettings()) {
+		next.WebResearch = NormalizeWebResearchSkillSettings(legacy.WebResearch)
+	}
+	return cm.saveOfficialSkillsLocked(next)
 }
 
-// UpdateGenerateImageSkillSettings 原子更新图片生成技能的业务设置。
-func (cm *ConfigManager) UpdateGenerateImageSkillSettings(settings GenerateImageSkillSettings) error {
-	settings = NormalizeGenerateImageSkillSettings(settings)
-	if err := ValidateGenerateImageSkillSettings(settings); err != nil {
-		return proxyConfigErrorf("图片生成配置无效: %v", err)
+// UpdateOfficialSkillsSettings 写锁内复核读取时的业务设置，防止连接文件写入期间的并发更新被覆盖。
+func (cm *ConfigManager) UpdateOfficialSkillsSettings(previous, next OfficialSkillsSettings) (bool, error) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	if !officialSkillsSettingsEqual(previous, cm.config.OfficialSkills) {
+		return false, fmt.Errorf("内置技能设置已变化，请刷新后重试: %w", ErrConfigConflict)
 	}
-	return cm.mutateConfig(func(candidate *Config) error {
-		candidate.OfficialSkills.GenerateImage = settings
-		return nil
-	})
+	return cm.saveOfficialSkillsLocked(NormalizeOfficialSkillsSettings(next))
 }
 
-// UpdateWebResearchSkillSettings 原子更新联网研究技能的业务设置。
-func (cm *ConfigManager) UpdateWebResearchSkillSettings(settings WebResearchSkillSettings) error {
-	settings = NormalizeWebResearchSkillSettings(settings)
-	if err := ValidateWebResearchSkillSettings(settings); err != nil {
-		return proxyConfigErrorf("联网研究配置无效: %v", err)
+// 连接单独变化时不重写网关配置。部分提交后只报告实际发布的业务域。
+func (cm *ConfigManager) saveOfficialSkillsLocked(next OfficialSkillsSettings) (bool, error) {
+	if officialSkillsSettingsEqual(cm.config.OfficialSkills, next) {
+		return false, nil
 	}
-	return cm.mutateConfig(func(candidate *Config) error {
-		candidate.OfficialSkills.WebResearch = cloneOfficialSkillsSettings(OfficialSkillsSettings{WebResearch: settings}).WebResearch
-		return nil
-	})
+	candidate := cloneConfig(cm.config)
+	candidate.OfficialSkills = next
+	err := cm.saveConfigLocked(candidate)
+	return officialSkillsSettingsEqual(cm.config.OfficialSkills, next), err
 }

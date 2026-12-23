@@ -5,8 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/infra/config"
 )
 
@@ -14,9 +15,9 @@ func TestAuth_ConsoleAndProxyKeysAreIndependent(t *testing.T) {
 	for _, loginKey := range []string{"", "console-secret"} {
 		t.Run("login="+loginKey, func(t *testing.T) {
 			env := &config.EnvConfig{ProxyAccessKey: "proxy-secret", ProxyLoginKey: loginKey, EnableWebUI: true}
-			r := gin.New()
-			r.GET("/api/data", AdminAuthMiddleware(env), func(c *gin.Context) { c.Status(204) })
-			r.GET("/v1/models", ProxyAuthMiddleware(env), func(c *gin.Context) { c.Status(204) })
+			r := chi.NewRouter()
+			r.With(AdminAuthMiddleware(env)).Get("/api/data", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+			r.With(ProxyAuthMiddleware(env)).Get("/v1/models", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 			for _, route := range []string{"/api/data", "/v1/models"} {
 				for _, key := range []string{"", "wrong", "proxy-secret", "console-secret"} {
 					req := httptest.NewRequest(http.MethodGet, route, nil)
@@ -42,10 +43,10 @@ func TestAuth_ConsoleAndProxyKeysAreIndependent(t *testing.T) {
 func TestAdminAuth_AuthenticatedBusinessUnauthorizedPreservesVerification(t *testing.T) {
 	env := config.DefaultEnvConfig()
 	env.ProxyLoginKey = "console-secret"
-	r := gin.New()
+	r := chi.NewRouter()
 	r.Use(CORSMiddleware(env))
-	r.GET("/api/console/test", AdminAuthMiddleware(env), func(c *gin.Context) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "upstream key rejected"})
+	r.With(AdminAuthMiddleware(env)).Get("/api/console/test", func(w http.ResponseWriter, r *http.Request) {
+		Track(w).JSON(http.StatusUnauthorized, map[string]any{"error": "upstream key rejected"})
 	})
 	for _, key := range []string{"", "wrong", "console-secret"} {
 		req := httptest.NewRequest(http.MethodGet, "/api/console/test", nil)

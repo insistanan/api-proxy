@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -30,100 +28,70 @@ const (
 	imagesParams       extraParamKind = true
 )
 
-func NormalizeExtraParams(params map[string]string) (map[string]string, error) {
-	normalized, _, err := collectExtraParams(params, conversationParams, false)
-	return normalized, err
-}
+// PreparedParams 与规整后的参数表对应，值只读；修改渠道副本后不可沿用旧值。
+type PreparedParams []ParsedExtraParam
 
-func NormalizeImagesExtraParams(params map[string]string) (map[string]string, error) {
-	normalized, _, err := collectExtraParams(params, imagesParams, false)
-	return normalized, err
-}
-
-func ParseExtraParams(params map[string]string) (map[string]any, error) {
-	_, parsed, err := collectExtraParams(params, conversationParams, true)
-	return parsed, err
-}
-
-// PreparseExtraParams 在配置发布阶段预解析自定义参数，供请求热路径核对原值后直接复用。
-// 遇到无效配置时返回 nil，留待请求期由 ParseExtraParams 报出原始错误。
-func PreparseExtraParams(params map[string]string) []ParsedExtraParam {
-	if len(params) == 0 {
-		return nil
+func (p PreparedParams) Matches(params map[string]string) bool {
+	if len(p) != len(params) {
+		return false
 	}
-	normalized, parsed, err := collectExtraParams(params, conversationParams, true)
-	if err != nil || len(parsed) == 0 {
-		return nil
-	}
-	keys := sortedParamKeys(normalized)
-	result := make([]ParsedExtraParam, 0, len(keys))
-	for _, key := range keys {
-		raw, ok := params[key]
-		if !ok {
-			raw = normalized[key]
+	for _, item := range p {
+		if raw, ok := params[item.Key]; !ok || raw != item.RawValue {
+			return false
 		}
-		result = append(result, ParsedExtraParam{Key: key, RawValue: raw, Value: parsed[key]})
 	}
-	return result
+	return true
 }
 
-func ParseImagesExtraParams(params map[string]string) (map[string]any, error) {
-	_, parsed, err := collectExtraParams(params, imagesParams, true)
-	return parsed, err
+func PrepareExtraParams(params map[string]string) (map[string]string, PreparedParams, error) {
+	return collectExtraParams(params, conversationParams)
 }
 
-func collectExtraParams(params map[string]string, kind extraParamKind, parse bool) (map[string]string, map[string]any, error) {
-	var parsed map[string]any
-	if parse {
-		parsed = make(map[string]any, len(params))
-	}
+func PrepareImagesExtraParams(params map[string]string) (map[string]string, PreparedParams, error) {
+	return collectExtraParams(params, imagesParams)
+}
+
+func collectExtraParams(params map[string]string, kind extraParamKind) (map[string]string, PreparedParams, error) {
 	if len(params) == 0 {
-		return nil, parsed, nil
+		return nil, nil, nil
 	}
+	parsed := make(PreparedParams, 0, len(params))
 	var prefix string
 	validate := validateExtraParamPath
 	if kind == imagesParams {
 		prefix, validate = "Images ", validateImageParamKey
 	}
-	keys := sortedParamKeys(params)
-	normalized := make(map[string]string, len(keys))
-	for _, rawKey := range keys {
-		key := strings.TrimSpace(rawKey)
+	for key, raw := range params {
+		parsed = append(parsed, ParsedExtraParam{Key: strings.TrimSpace(key), RawValue: strings.TrimSpace(raw)})
+	}
+	slices.SortFunc(parsed, func(a, b ParsedExtraParam) int { return strings.Compare(a.Key, b.Key) })
+	normalized := make(map[string]string, len(parsed))
+	for i, item := range parsed {
+		key, value := item.Key, item.RawValue
 		if err := validate(key); err != nil {
 			return nil, nil, err
 		}
 		if _, exists := normalized[key]; exists {
 			return nil, nil, &OptionsError{Message: fmt.Sprintf("%s自定义参数名重复: %s", prefix, key)}
 		}
-		value := strings.TrimSpace(params[rawKey])
+		if kind == conversationParams {
+			// 排序后所有父路径都在当前键之前，无需为每个键再搜索后续列表。
+			for pos, ch := range key {
+				if ch == '.' {
+					if _, exists := normalized[key[:pos]]; exists {
+						return nil, nil, &OptionsError{Message: fmt.Sprintf("自定义参数 %q 与 %q 互相包含，请只保留一个", key[:pos], key)}
+					}
+				}
+			}
+		}
 		typed, err := ParseExtraParamValue(value)
 		if err != nil {
 			return nil, nil, &OptionsError{Message: fmt.Sprintf("%s自定义参数 %q 的值无效: %s", prefix, key, err)}
 		}
 		normalized[key] = value
-		if parse {
-			parsed[key] = typed
-		}
-	}
-	if kind == conversationParams {
-		keys = keys[:0]
-		for key := range normalized {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for index, key := range keys {
-			path := key + "."
-			after := keys[index+1:]
-			if i := sort.SearchStrings(after, path); i < len(after) && strings.HasPrefix(after[i], path) {
-				return nil, nil, &OptionsError{Message: fmt.Sprintf("自定义参数 %q 与 %q 互相包含，请只保留一个", key, after[i])}
-			}
-		}
+		parsed[i].Value = typed
 	}
 	return normalized, parsed, nil
-}
-
-func sortedParamKeys(params map[string]string) []string {
-	return slices.Sorted(maps.Keys(params))
 }
 
 func validateImageParamKey(key string) error {

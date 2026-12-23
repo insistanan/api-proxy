@@ -1,30 +1,31 @@
 package system
 
 import (
+	"net/http"
 	"runtime"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
 // HealthCheck 健康检查处理器
-func HealthCheck(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func HealthCheck(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		config := cfgManager.GetConfig()
 
-		healthData := gin.H{
+		healthData := map[string]any{
 			"status":    "healthy",
 			"timestamp": time.Now().Format(time.RFC3339),
 			"uptime":    time.Since(startTime).Seconds(),
 			"mode":      envCfg.Env,
 			"port":      envCfg.Port,
 			"version":   getVersion(),
-			"platform": gin.H{
+			"platform": map[string]any{
 				"os":   runtime.GOOS,
 				"arch": runtime.GOARCH,
 			},
-			"config": gin.H{
+			"config": map[string]any{
 				"upstreamCount":        len(config.Upstream),
 				"loadBalance":          config.LoadBalance,
 				"responsesLoadBalance": config.ResponsesLoadBalance,
@@ -32,13 +33,13 @@ func HealthCheck(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) gin
 		}
 
 		c.JSON(200, healthData)
-	}
+	})
 }
 
 // getVersion 获取版本信息
-func getVersion() gin.H {
+func getVersion() map[string]any {
 	// main 将构建时注入的版本信息通过 SetVersionInfo 传入。
-	return gin.H{
+	return map[string]any{
 		"version":   getVersionString(),
 		"buildTime": getBuildTime(),
 		"gitCommit": getGitCommit(),
@@ -64,10 +65,10 @@ func SetVersionInfo(version, build, commit string) {
 }
 
 // SaveConfigHandler 配置保存处理器
-func SaveConfigHandler(cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func SaveConfigHandler(cfgManager *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		if err := cfgManager.SaveConfig(); err != nil {
-			body := gin.H{
+			body := map[string]any{
 				"status":    "error",
 				"message":   "配置保存失败",
 				"error":     err.Error(),
@@ -84,29 +85,29 @@ func SaveConfigHandler(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		config := cfgManager.GetConfig()
-		c.JSON(200, gin.H{
+		c.JSON(200, map[string]any{
 			"status":    "success",
 			"message":   "配置已保存",
 			"timestamp": time.Now().Format(time.RFC3339),
-			"config": gin.H{
+			"config": map[string]any{
 				"upstreamCount":        len(config.Upstream),
 				"loadBalance":          config.LoadBalance,
 				"responsesLoadBalance": config.ResponsesLoadBalance,
 			},
 		})
-	}
+	})
 }
 
 // DevInfo 开发信息处理器
-func DevInfo(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.JSON(200, gin.H{
+func DevInfo(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
+		c.JSON(200, map[string]any{
 			"status":      "development",
 			"timestamp":   time.Now().Format(time.RFC3339),
 			"config":      cfgManager.GetConfig(),
 			"environment": envCfg,
 		})
-	}
+	})
 }
 
 var startTime = time.Now()

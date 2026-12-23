@@ -69,7 +69,7 @@ func (r *MemberRouting) Validate(manager *config.ConfigManager) error {
 		if r.PoolID != "" && channel.PoolID != r.PoolID {
 			return fmt.Errorf("%w: 指定渠道不属于所选分组", ErrInvalidInput)
 		}
-		if config.GetChannelStatus(&channel) != config.ChannelStatusActive || !channel.HasEnabledConnections() {
+		if channel.Status != config.ChannelStatusActive || !channel.HasEnabledConnections() {
 			return fmt.Errorf("%w: 指定渠道已停用或没有可用 Key", ErrInvalidInput)
 		}
 		return nil

@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
@@ -24,7 +22,7 @@ import (
 
 // handleImagesResponsesSuccess 只输出 Images 协议，绝不把 Responses 的
 // output/text/reasoning 当作成功图片返回。关闭与解压都覆盖客户端断连出口。
-func handleImagesResponsesSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, endpoint string, requestedStream bool) (*types.Usage, error) {
+func handleImagesResponsesSuccess(c *common.Context, resp *http.Response, envCfg *config.EnvConfig, endpoint string, requestedStream bool) (*types.Usage, error) {
 	lifecycle := responsesLifecycle(c)
 	defer lifecycle.close()
 	defer codec.BindStreamBody(lifecycle.ctx, resp.Body)()
@@ -113,7 +111,7 @@ type nativeImagesJSONResponse struct {
 
 // writeImagesJSONAsCompletedStream 把上游完整 Images JSON 包成一条 completed SSE。
 // 不解码或再编码整段 base64，只把原始 JSON 字符串切片写进事件。
-func writeImagesJSONAsCompletedStream(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, endpoint string) (*types.Usage, error) {
+func writeImagesJSONAsCompletedStream(c *common.Context, resp *http.Response, envCfg *config.EnvConfig, endpoint string) (*types.Usage, error) {
 	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
 	reader, _, err := codec.WrapStreamReaderIfNeeded(resp)
 	if err != nil {
@@ -173,8 +171,8 @@ func writeImagesJSONAsCompletedStream(c *gin.Context, resp *http.Response, envCf
 	return usage, nil
 }
 
-// writeImagesJSON 显式返回交付失败，避免 gin.JSON 将写错误留在 Context 后仍返回成功。
-func writeImagesJSON(c *gin.Context, headers http.Header, payload toimages.Response) error {
+// writeImagesJSON 显式返回交付失败，避免下游写入失败后仍返回成功。
+func writeImagesJSON(c *common.Context, headers http.Header, payload toimages.Response) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("编码 Images 响应失败: %w", err)

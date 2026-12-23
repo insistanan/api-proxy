@@ -1,5 +1,5 @@
 import { ref, type ComputedRef, type Ref } from 'vue'
-import { settingsApi } from '@/api/settings'
+import { requiresSettingsReload, settingsApi } from '@/api/settings'
 import type { ConfigImportResult } from '@/types'
 import type { ConfirmRequest } from '@/shared/composables/useConfirm'
 import { ApiError, apiErrorText } from '@/shared/services/http'
@@ -34,8 +34,10 @@ export function useConfigTransfer(
     }
   }
 
+  const importBlocked = () => importing.value || exporting.value || saving.value || reloadRequired.value
+
   function triggerImport() {
-    if (importing.value || exporting.value || saving.value) return
+    if (importBlocked()) return
     notice.value = null
     fileInput.value?.click()
   }
@@ -58,14 +60,18 @@ export function useConfigTransfer(
   }
 
   async function runImport(file: File) {
-    if (importing.value) return
+    if (importBlocked()) return
     importing.value = true
     notice.value = null
     try {
       const result = await settingsApi.importConfig(file)
+      if (!result?.settings || !result.contentSafetyRevision || !Array.isArray(result.importedFiles)) {
+        throw new ApiError('未收到完整的导入结果', 200, undefined, 'INVALID_RESPONSE')
+      }
       const { refreshed } = await onImported(result)
-      const filesText = result.importedFiles?.length ? `（已载入：${result.importedFiles.join('、')}）` : ''
+      const filesText = result.importedFiles.length ? `（已载入：${result.importedFiles.join('、')}）` : ''
       if (!refreshed) {
+        reloadRequired.value = true
         notice.value = {
           type: 'warning',
           message: `配置已导入并立即生效${filesText}，但部分分类刷新失败，请点击上方「重新加载」核对。`
@@ -77,18 +83,19 @@ export function useConfigTransfer(
         message: `配置已导入并立即生效，无需重启。${filesText}`
       }
     } catch (cause) {
-      if (cause instanceof ApiError && cause.committed) {
+      if (requiresSettingsReload(cause) || !(cause instanceof ApiError)) {
         reloadRequired.value = true
+        const result =
+          cause instanceof ApiError && cause.committed
+            ? `配置已写入，但收尾失败：${cause.message}`
+            : `未能确认配置导入结果：${apiErrorText(cause)}`
         notice.value = {
           type: 'warning',
-          message: `配置已写入生效，但收尾操作异常：${apiErrorText(cause)}。请点击上方「重新加载」核对当前状态。`
+          message: `${result}。请点击上方「重新加载」核对当前状态。`
         }
         return
       }
-      notice.value = {
-        type: 'error',
-        message: `配置导入失败，当前运行配置未被修改：${apiErrorText(cause)}`
-      }
+      notice.value = { type: 'error', message: `配置导入失败：${apiErrorText(cause)}` }
     } finally {
       importing.value = false
     }

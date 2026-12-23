@@ -18,7 +18,7 @@ type OpenAIProvider struct {
 	reasoningScope         string
 }
 
-// BuildRequest 以显式输入构造 OpenAI Chat 请求（不依赖 Gin）。
+// BuildRequest 以显式输入构造 OpenAI Chat 请求（不依赖 HTTP 框架）。
 func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	p.cacheLease = CacheLeaseFrom(input.Ctx)
 	originalBodyBytes := input.Body

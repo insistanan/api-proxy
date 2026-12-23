@@ -1,7 +1,7 @@
 // 渠道表单编辑独立草稿，提交时才组装请求。
 import { reactive, toValue, type MaybeRefOrGetter } from 'vue'
 import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
-import type { Channel, ChannelStatus } from '@/types'
+import type { Channel, ChannelPayload, ChannelStatus } from '@/types'
 import { rowsFromImagesExtraParams, type ImagesExtraParamRow } from '@/features/channels/utils/imagesExtraParams'
 import type { ApiTab, ImagesOutputFormat } from '@/types/channel'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
@@ -18,12 +18,6 @@ import {
   loadModelMappingDraft,
   syncModelMappingOrder
 } from '@/features/channels/utils/modelMappingState'
-
-function normalizeUpstreamProtocol(value: string): Channel['serviceType'] {
-  if (value === 'chat') return 'openai'
-  if (value === 'openai' || value === 'claude' || value === 'responses' || value === 'gemini') return value
-  throw new Error(`不支持的上游协议：${value}`)
-}
 
 export type ChannelFormState = ReturnType<typeof defaultChannelForm>
 
@@ -50,17 +44,6 @@ export function validateEmbeddingsDimensions(value: unknown): string {
  * 继承全局时按渠道所属入口协议读取设置页中的对应身份。
  */
 export const supportsChannelClientIdentity = isConversationProtocol
-
-/** 把接口返回的身份模式规整为表单值：旧版 compatibility 按上游协议映射为等价的新值。 */
-function normalizeClientIdentityMode(
-  mode: string | undefined,
-  serviceType: string
-): ChannelFormState['clientIdentityMode'] {
-  if (mode === 'api' || mode === 'claude-code' || mode === 'codex' || mode === 'antigravity' || mode === 'opencode')
-    return mode
-  if (mode === 'compatibility') return serviceType === 'claude' ? 'claude-code' : 'codex'
-  return 'inherit'
-}
 
 // 协议专属字段集中初始化，新建与跨协议复制使用同一份默认值。
 function defaultProtocolForm(channelType: ApiTab) {
@@ -99,7 +82,7 @@ export function defaultChannelForm(channelType: ApiTab) {
     ...defaultProtocolForm(channelType),
     maxConcurrency: 5 as number | string | null,
     maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY as number | string | null,
-    clientIdentityMode: 'inherit' as 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode',
+    clientIdentityMode: 'inherit' as NonNullable<Channel['clientIdentityMode']>,
     name: '',
     serviceType: (channelType === 'images' || channelType === 'embeddings' || channelType === 'decisions'
       ? 'openai'
@@ -164,14 +147,14 @@ export function buildChannelPayload(
   isEditing: boolean,
   imagesExtraParams?: Record<string, string>,
   extraParams?: Record<string, string>
-): Omit<Channel, 'id' | 'index' | 'latency'> {
+): ChannelPayload {
   if (!isPositiveInteger(form.maxBranchConcurrency)) throw new Error('渠道分支并发上限必须是大于零的整数')
   const isImages = channelType === 'images'
   const isChat = channelType === 'chat'
   const supportsConversationFeatures = isConversationProtocol(channelType)
   const urls = deduplicateBaseUrls(form)
   const mapping = isChat ? {} : cloneModelMapping(form.modelMapping)
-  const channel: Omit<Channel, 'id' | 'index' | 'latency'> = {
+  const channel: ChannelPayload = {
     cacheKeepalive: buildCacheKeepalive(form.cacheKeepalive, supportsCacheKeepalive(channelType, form.serviceType)),
     maxConcurrency: Number(form.maxConcurrency),
     maxBranchConcurrency: Number(form.maxBranchConcurrency),
@@ -230,14 +213,7 @@ export function buildChannelPayload(
   return channel
 }
 
-/** 持久化渠道状态集合（表单可写回的值）。 */
-const PERSISTABLE_STATUSES: readonly ChannelStatus[] = ['active', 'suspended', 'disabled', 'deprecated', 'deleted']
-
-function isPersistableStatus(value: string | undefined): value is ChannelStatus {
-  return !!value && (PERSISTABLE_STATUSES as readonly string[]).includes(value)
-}
-
-/** 渠道编辑器：草域草稿 + 载入编辑目标。 */
+/** 新建使用表单默认值，编辑使用已保存的渠道配置。 */
 export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
   const form = reactive<ChannelFormState>(defaultChannelForm(toValue(channelType)))
 
@@ -253,19 +229,13 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     form.cacheKeepalive = channel.cacheKeepalive?.intervalSeconds
       ? { ...channel.cacheKeepalive }
       : defaultCacheKeepalive()
-    form.maxConcurrency = channel.maxConcurrency ?? 5
-    form.maxBranchConcurrency = channel.maxBranchConcurrency ?? DEFAULT_BRANCH_CONCURRENCY
+    form.maxConcurrency = channel.maxConcurrency
+    form.maxBranchConcurrency = channel.maxBranchConcurrency
     form.name = channel.name
-    // 旧导入数据可能使用入口名 chat；只在载入边界转换为实际上游协议。
-    form.serviceType = normalizeUpstreamProtocol(channel.serviceType)
-    // 只对支持伪装的入口协议保留配置，避免误显示与回写。
-    // 旧版 compatibility（按协议强制伪装）无损映射为新值，保存后不再产生旧值。
-    form.clientIdentityMode = supportsConversationFeatures
-      ? normalizeClientIdentityMode(channel.clientIdentityMode, channel.serviceType)
-      : 'inherit'
-    // 前端 Channel.status 含运行时衍生值（''/error/healthy 等，来自 dashboard 合并）；
-    // 表单只接受持久化状态，其余回退 active。
-    form.status = isPersistableStatus(channel.status) ? channel.status : 'active'
+    form.serviceType = channel.serviceType
+    form.clientIdentityMode =
+      supportsConversationFeatures && channel.clientIdentityMode ? channel.clientIdentityMode : 'inherit'
+    form.status = channel.status
     form.baseUrl = channel.baseUrl
     form.baseUrls = [...(channel.baseUrls || [])]
     form.disabledBaseUrls = [...(channel.disabledBaseUrls || [])]
@@ -277,7 +247,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     form.proxyUrl = channel.proxyUrl || ''
     form.lowQuality = currentChannelType !== 'images' && !!channel.lowQuality
     form.visionCapable = supportsConversationFeatures && !!channel.visionCapable
-    form.poolId = channel.poolId || 'default'
+    form.poolId = channel.poolId
     form.excludeFromConversation = supportsConversationFeatures && !!channel.excludeFromConversation
     form.visionLayerEnabled = supportsConversationFeatures && !!channel.visionLayerEnabled
     form.visionLayerChannelId = supportsConversationFeatures ? channel.visionLayerChannelId || '' : ''

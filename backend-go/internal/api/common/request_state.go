@@ -1,7 +1,8 @@
 package common
 
 import (
-	"github.com/gin-gonic/gin"
+	"context"
+
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -22,14 +23,13 @@ type HTTPRequestState struct {
 	GeminiToolSequence, NativeImageCount int
 }
 
-const requestStateKey = "api.request_state"
+type requestStateKey struct{}
 
-func RequestState(c *gin.Context) *HTTPRequestState {
-	if value, exists := c.Get(requestStateKey); exists {
-		return value.(*HTTPRequestState)
+func RequestState(c *Context) *HTTPRequestState {
+	if state, _ := c.Request.Context().Value(requestStateKey{}).(*HTTPRequestState); state != nil {
+		return state
 	}
 	state := &HTTPRequestState{}
-	// 状态不随标准 Context 进入后台任务，避免持有可复用的 Gin Context。
-	c.Set(requestStateKey, state)
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestStateKey{}, state))
 	return state
 }

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
 	"insistanan/api-proxy/internal/api/common"
@@ -35,7 +34,7 @@ func Handler(
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
-) gin.HandlerFunc {
+) http.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindGemini,
@@ -43,7 +42,7 @@ func Handler(
 		HookPipeline: contentSafetyPipeline,
 		ParseRequest: func(core *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			c := common.HTTPContext(core)
-			model, action := parseModelAction(c.Param("modelAction"))
+			model, action := parseModelAction("/" + c.Param("*"))
 			if model == "" {
 				writeGeminiError(c, 400, "Model name is required in URL path", "INVALID_ARGUMENT")
 				return "", false, nil, false
@@ -79,7 +78,7 @@ func Handler(
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
-			_, action := parseModelAction(c.Param("modelAction"))
+			_, action := parseModelAction("/" + c.Param("*"))
 			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, action == actionStreamGenerateContent)
 		},
 		HandleAllFailed: func(core *proxycore.ProxyContext, failure *proxycore.FailoverError, _ error) {
@@ -91,21 +90,20 @@ func Handler(
 			writeGeminiFailoverError(c, failure, "All keys failed", fuzzy)
 		},
 	}
-	return func(c *gin.Context) {
+	return common.Handle(func(c *common.Context) {
 		// :countTokens 是纯计量方法，不需要上游渠道；与 Messages 的 count_tokens 一样
 		// 在本地估算，避免占用渠道配额、熔断计数和会话观测。
-		if _, action := parseModelAction(c.Param("modelAction")); action == actionCountTokens {
+		if _, action := parseModelAction("/" + c.Param("*")); action == actionCountTokens {
 			handleCountTokens(c, envCfg)
 			return
 		}
 		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
-	}
+	})
 }
 
 // handleCountTokens 本地处理 :countTokens，返回 Gemini 原生响应体形状 {"totalTokens": N}。
-func handleCountTokens(c *gin.Context, envCfg *config.EnvConfig) {
-	middleware.ProxyAuthMiddleware(envCfg)(c)
-	if c.IsAborted() {
+func handleCountTokens(c *common.Context, envCfg *config.EnvConfig) {
+	if !middleware.AuthorizeProxy(c.Writer, c.Request, envCfg) {
 		return
 	}
 
@@ -115,7 +113,7 @@ func handleCountTokens(c *gin.Context, envCfg *config.EnvConfig) {
 		return
 	}
 
-	if model, _ := parseModelAction(c.Param("modelAction")); model == "" {
+	if model, _ := parseModelAction("/" + c.Param("*")); model == "" {
 		writeGeminiError(c, 400, "Model name is required in URL path", "INVALID_ARGUMENT")
 		return
 	}
@@ -127,10 +125,10 @@ func handleCountTokens(c *gin.Context, envCfg *config.EnvConfig) {
 	if envCfg.Current().EnableResponseLogs {
 		log.Printf("[Gemini-Token] CountTokens本地估算: %d", totalTokens)
 	}
-	c.JSON(http.StatusOK, gin.H{"totalTokens": totalTokens})
+	c.JSON(http.StatusOK, map[string]any{"totalTokens": totalTokens})
 }
 
-func writeGeminiFailoverError(c *gin.Context, failure *proxycore.FailoverError, fallback string, fuzzy bool) {
+func writeGeminiFailoverError(c *common.Context, failure *proxycore.FailoverError, fallback string, fuzzy bool) {
 	if failure == nil {
 		writeGeminiError(c, http.StatusServiceUnavailable, fallback, "UNAVAILABLE")
 		return
@@ -151,7 +149,7 @@ func writeGeminiFailoverError(c *gin.Context, failure *proxycore.FailoverError, 
 	writeGeminiError(c, failure.Status, message, status)
 }
 
-func writeGeminiError(c *gin.Context, status int, message string, statusText string) {
+func writeGeminiError(c *common.Context, status int, message string, statusText string) {
 	c.JSON(status, types.GeminiError{
 		Error: types.GeminiErrorDetail{
 			Code:    status,
@@ -183,20 +181,20 @@ func parseModelAction(param string) (model string, action string) {
 // buildPreparedProviderRequest 解析终态正文并构建上游请求。
 // action 必须是 ParseRequest 已放行的对话方法（generateContent / streamGenerateContent），
 // 直接用于上游 URL，不再由流式标记反推，避免再次出现「静默改写方法」的问题。
-func buildPreparedProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+func buildPreparedProviderRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 	// 编排与安全管线可能更新正文，原生 RawJSON 和跨协议 DTO 必须来自同一份最终输入。
 	var request types.GeminiRequest
 	if err := json.Unmarshal(body, &request); err != nil {
 		return nil, fmt.Errorf("解析待转发 Gemini 请求失败: %w", err)
 	}
-	model, action := parseModelAction(c.Param("modelAction"))
+	model, action := parseModelAction("/" + c.Param("*"))
 	return buildProviderRequest(c, upstream, upstream.GetEffectiveBaseURL(), apiKey, &request, model, action)
 }
 
 var convertedEndpoints = map[string]string{"claude": "/messages", "openai": "/chat/completions", "responses": "/responses"}
 
 func buildProviderRequest(
-	c *gin.Context,
+	c *common.Context,
 	upstream *config.UpstreamConfig,
 	baseURL string,
 	apiKey string,
@@ -293,7 +291,7 @@ func buildProviderRequest(
 
 // handleSuccess 处理成功的响应
 func handleSuccess(
-	c *gin.Context,
+	c *common.Context,
 	resp *http.Response,
 	upstreamType string,
 	envCfg *config.EnvConfig,

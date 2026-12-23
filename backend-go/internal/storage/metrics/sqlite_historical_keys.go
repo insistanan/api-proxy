@@ -2,8 +2,9 @@ package metrics
 
 import (
 	"fmt"
-	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // 历史 API Key 注册表：换 Key 后仍需用旧 Key 聚合统计。
@@ -52,7 +53,7 @@ func (s *SQLiteStore) LoadHistoricalKeys(apiType string) (map[string][]string, e
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("读取历史 Key 失败: 指标库未初始化")
 	}
-	rows, err := s.db.Query(
+	rows, err := s.readDB.Query(
 		`SELECT channel_id, api_key FROM channel_historical_keys WHERE api_type = ? ORDER BY added_at, rowid`,
 		apiType,
 	)

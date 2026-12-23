@@ -1,20 +1,19 @@
 package channels
 
 import (
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 )
 
 // DiscoverUpstreamModels 通过服务端网络栈获取指定渠道的模型列表。
-func DiscoverUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func DiscoverUpstreamModels(cfgManager *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		var req struct {
-			BaseURL            string   `json:"baseUrl" binding:"required"`
+			BaseURL            string   `json:"baseUrl"`
 			BaseURLs           []string `json:"baseUrls"`
 			APIKey             string   `json:"apiKey"`
 			ServiceType        string   `json:"serviceType"`
@@ -24,33 +23,37 @@ func DiscoverUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			ProxyMode          string   `json:"proxyMode"`
 			ProxyURL           string   `json:"proxyUrl"`
 		}
-		if !common.BindJSON(c, &req, "请提供有效的上游地址") {
+		if common.BindJSON(c, &req) != nil || strings.TrimSpace(req.BaseURL) == "" {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "请提供有效的上游地址"})
 			return
 		}
-		baseURL := strings.TrimSpace(req.BaseURL)
-		if baseURL == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "上游地址不能为空"})
+		identity := strings.TrimSpace(req.ClientIdentityMode)
+		if !config.IsClientIdentityMode(identity) {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "客户端身份模式无效"})
 			return
 		}
 
 		upstream := config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
-			Name: "模型发现", BaseURL: baseURL, BaseURLs: req.BaseURLs, ServiceType: strings.TrimSpace(req.ServiceType),
-			ClientIdentityMode: strings.TrimSpace(req.ClientIdentityMode),
+			Name: "模型发现", BaseURL: strings.TrimSpace(req.BaseURL), BaseURLs: req.BaseURLs, ServiceType: strings.TrimSpace(req.ServiceType),
+			ClientIdentityMode: identity,
 			InsecureSkipVerify: req.InsecureSkipVerify, ProxyMode: req.ProxyMode, ProxyURL: req.ProxyURL,
 		}}
-		cfgManager.BindClientIdentity(&upstream, req.ChannelType)
+		if err := cfgManager.BindClientIdentity(&upstream, req.ChannelType); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": "请指定有效的渠道入口协议"})
+			return
+		}
 		writeDiscoveredModels(c, cfgManager, &upstream, strings.TrimSpace(req.APIKey))
-	}
+	})
 }
 
-func writeDiscoveredModels(c *gin.Context, cfg *config.ConfigManager, upstream *config.UpstreamConfig, apiKey string) {
+func writeDiscoveredModels(c *common.Context, cfg *config.ConfigManager, upstream *config.UpstreamConfig, apiKey string) {
 	response, err := modelcatalog.DiscoverUpstreamModels(c.Request.Context(), cfg, upstream, apiKey)
 	if err != nil {
 		status := http.StatusBadGateway
 		if config.IsConfigError(err) {
 			status = http.StatusBadRequest
 		}
-		c.JSON(status, gin.H{"error": err.Error()})
+		c.JSON(status, map[string]any{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, response)

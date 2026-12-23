@@ -1,36 +1,35 @@
 package logs
 
 import (
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
-func GetRequestLogs(store *metrics.RequestLogStore) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func GetRequestLogs(store *metrics.RequestLogStore) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		if !validateLogQuery(c, false) {
 			return
 		}
 		limit, ok := positiveLogInt(c.Query("limit"), 50, 50)
 		if !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "limit 必须在 1～50 之间"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "limit 必须在 1～50 之间"})
 			return
 		}
 		pageSize, ok := positiveLogInt(c.Query("pageSize"), limit, 100)
 		if !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "pageSize 必须在 1～100 之间"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "pageSize 必须在 1～100 之间"})
 			return
 		}
 		page, ok := positiveLogInt(c.Query("page"), 1, 0)
 		if !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid page"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "invalid page"})
 			return
 		}
 		from, to, ok := parseLogListRange(c)
@@ -55,18 +54,18 @@ func GetRequestLogs(store *metrics.RequestLogStore) gin.HandlerFunc {
 			Retried: retried, Stream: stream, Sort: c.Query("sort"), Order: c.Query("order"),
 		})
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load request logs"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": "failed to load request logs"})
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{
+		c.JSON(http.StatusOK, map[string]any{
 			"logs": logs, "limit": pageSize, "total": total, "page": page, "pageSize": pageSize,
 		})
-	}
+	})
 }
 
 // 列表与统计共用过滤语义；显式未知值不能变成空结果或默认排序。
-func validateLogQuery(c *gin.Context, stats bool) bool {
+func validateLogQuery(c *common.Context, stats bool) bool {
 	choices := map[string][]string{
 		"type": {
 			"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions", "search",
@@ -83,7 +82,7 @@ func validateLogQuery(c *gin.Context, stats bool) bool {
 	}
 	for name, allowed := range choices {
 		if value := c.Query(name); value != "" && !slices.Contains(allowed, value) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的参数 " + name})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的参数 " + name})
 			return false
 		}
 	}
@@ -101,21 +100,21 @@ func positiveLogInt(raw string, fallback, maximum int) (int, bool) {
 	return value, true
 }
 
-func parseOptionalBool(c *gin.Context, name string) (*bool, bool) {
+func parseOptionalBool(c *common.Context, name string) (*bool, bool) {
 	raw := strings.TrimSpace(c.Query(name))
 	if raw == "" {
 		return nil, true
 	}
 	value, err := strconv.ParseBool(raw)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid " + name})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "invalid " + name})
 		return nil, false
 	}
 	return &value, true
 }
 
 // 列表允许开放区间和相同的起止时间；自定义统计要求两个端点且起点严格早于终点。
-func parseLogListRange(c *gin.Context) (time.Time, time.Time, bool) {
+func parseLogListRange(c *common.Context) (time.Time, time.Time, bool) {
 	from, ok := parseRequestLogTime(c, "from")
 	if !ok {
 		return time.Time{}, time.Time{}, false
@@ -125,42 +124,42 @@ func parseLogListRange(c *gin.Context) (time.Time, time.Time, bool) {
 		return time.Time{}, time.Time{}, false
 	}
 	if !from.IsZero() && !to.IsZero() && from.After(to) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "开始时间不能晚于结束时间"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "开始时间不能晚于结束时间"})
 		return time.Time{}, time.Time{}, false
 	}
 	return from, to, true
 }
 
-func parseRequestLogTime(c *gin.Context, name string) (time.Time, bool) {
+func parseRequestLogTime(c *common.Context, name string) (time.Time, bool) {
 	raw := strings.TrimSpace(c.Query(name))
 	if raw == "" {
 		return time.Time{}, true
 	}
 	value, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的时间参数 " + name})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "无效的时间参数 " + name})
 		return time.Time{}, false
 	}
 	return value, true
 }
 
 // ListLogDates 返回三张日志表中存在记录的本地日历日（倒序），供清理入口选择日期。
-func ListLogDates(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func ListLogDates(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		if store == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "日志存储未初始化"})
+			c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "日志存储未初始化"})
 			return
 		}
 		dates, err := store.ListAvailableDates(c.Request.Context())
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load log dates"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": "failed to load log dates"})
 			return
 		}
 		if dates == nil {
 			dates = []logger.AvailableDate{}
 		}
-		c.JSON(http.StatusOK, gin.H{"dates": dates})
-	}
+		c.JSON(http.StatusOK, map[string]any{"dates": dates})
+	})
 }
 
 // purgeLogRequest 是清理请求体：scope=all 清空全部，scope=day 清理 date 指定的本地日历日。
@@ -170,46 +169,46 @@ type purgeLogRequest struct {
 }
 
 // PurgeLogs 清理指定范围的日志及关联索引、无引用正文，数据库文件在后台收缩。
-func PurgeLogs(store *logger.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func PurgeLogs(store *logger.Store) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
 		if store == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "日志存储未初始化"})
+			c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "日志存储未初始化"})
 			return
 		}
 		var req purgeLogRequest
-		if !common.BindJSON(c, &req, "invalid request body") {
+		if !common.BindJSONOrError(c, &req, "invalid request body") {
 			return
 		}
 		options := logger.PurgeOptions{}
 		switch strings.ToLower(strings.TrimSpace(req.Scope)) {
 		case "compact":
 			if err := store.Compact(c.Request.Context()); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
 				return
 			}
-			c.JSON(http.StatusOK, gin.H{"success": true, "purged": logger.PurgeResult{}})
+			c.JSON(http.StatusOK, map[string]any{"success": true, "purged": logger.PurgeResult{}})
 			return
 		case "all":
 			options.All = true
 		case "day":
 			options.Date = strings.TrimSpace(req.Date)
 			if options.Date == "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "date is required when scope is day"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "date is required when scope is day"})
 				return
 			}
 			if _, _, err := logger.LocalDayRange(options.Date); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})
 				return
 			}
 		default:
-			c.JSON(http.StatusBadRequest, gin.H{"error": "scope must be all, day or compact"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "scope must be all, day or compact"})
 			return
 		}
 		result, err := store.Purge(c.Request.Context(), options)
 		if err != nil && !result.Committed {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "purged": result})
-	}
+		c.JSON(http.StatusOK, map[string]any{"success": true, "purged": result})
+	})
 }

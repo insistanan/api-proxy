@@ -21,7 +21,7 @@
       </template>
       <template #free-summary="{ channel }">
         <ChannelConcurrency
-          :key="`${channelType}-${channel.id ?? channel.index}`"
+          :key="channel.id"
           class="channel-concurrency text-xs"
           :channel="channel"
           :kind="kindOf(channel)"
@@ -67,7 +67,7 @@
                 <ChannelStatusBadge
                   size="small"
                   interactive
-                  :status="element.status || 'active'"
+                  :status="element.status"
                   :metrics="getChannelMetrics(element.index)"
                   @action="runMenuAction(element, $event)"
                 />
@@ -176,7 +176,7 @@
               </div>
               <div class="channel-live-status">
                 <ChannelConcurrency
-                  :key="`${channelType}-${element.id ?? element.index}`"
+                  :key="element.id"
                   class="channel-concurrency"
                   :channel="element"
                   :kind="kindOf(element)"
@@ -366,7 +366,7 @@ async function revealChannel(channel: Channel) {
   if (
     !channel.excludeFromConversation &&
     !channel.builtinProvider &&
-    ['disabled', 'deprecated'].includes(channel.status ?? '')
+    ['disabled', 'deprecated'].includes(channel.status)
   ) {
     await reservePools.value?.revealChannel(channel)
   } else {
@@ -457,9 +457,7 @@ const deprecatedChannels = computed(() => {
 // 2. 有一个 active + 几个 suspended → 单渠道模式
 // 3. 有多个 active 渠道 → 多渠道模式
 const isMultiChannelMode = computed(() => {
-  const activeCount = props.channels.filter(
-    ch => !ch.excludeFromConversation && (ch.status === 'active' || ch.status === undefined || ch.status === '')
-  ).length
+  const activeCount = props.channels.filter(ch => !ch.excludeFromConversation && ch.status === 'active').length
   return activeCount > 1
 })
 

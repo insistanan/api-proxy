@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 // 返回不能随删除自动解除的业务引用，供预览与维护策略解释阻塞原因。
 func (cfg *Config) blockingChannelDependents(ids map[string]struct{}) []VisionLayerDependent {
@@ -12,7 +15,7 @@ func (cfg *Config) blockingChannelDependents(ids map[string]struct{}) []VisionLa
 	}
 	for _, set := range cfg.channelSets() {
 		for index, channel := range *set.upstreams {
-			if _, deleting := ids[channel.ID]; deleting || GetChannelStatus(&channel) == ChannelStatusDeleted {
+			if _, deleting := ids[channel.ID]; deleting || channel.Status == ChannelStatusDeleted {
 				continue
 			}
 			for _, targets := range channel.ModelMappingChannels {
@@ -26,11 +29,9 @@ func (cfg *Config) blockingChannelDependents(ids map[string]struct{}) []VisionLa
 		add(cfg.Settings.AI.ChannelID, cfg.Settings.AI.Protocol, "全局 AI", "默认渠道", -1)
 	}
 	safety := cfg.Settings.ContentSafety
-	if safety.Enabled && safety.DangerousCmd.Enabled {
-		cmd := safety.DangerousCmd
-		if cmd.AIGate.Enabled {
-			add(cmd.AIGate.ChannelID, "chat", "内容安全", "命令审核", -1)
-		}
+	gate := safety.DangerousCmd.AIGate
+	if safety.Enabled && safety.DangerousCmd.Enabled && gate.Enabled {
+		add(gate.ChannelID, cmp.Or(gate.Protocol, "chat"), "内容安全", "命令审核", -1)
 	}
 	return result
 }
@@ -77,7 +78,7 @@ func validateSafetyChannelReferences(cfg *Config) error {
 	cmd := safety.DangerousCmd
 	if cmd.AIGate.Enabled {
 		kinds := conversationChannelKinds
-		if cmd.AIGate.Protocol == "decisions" || cmd.AIGate.Protocol == "systemone" {
+		if cmd.AIGate.Protocol == "decisions" {
 			kinds = []string{"decisions"}
 		}
 		if err := check(cmd.AIGate.ChannelID, kinds, "命令审核"); err != nil {

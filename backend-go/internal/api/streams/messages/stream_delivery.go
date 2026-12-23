@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -16,7 +16,7 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-func (ctx *Context) writeEvent(c *gin.Context, w gin.ResponseWriter, flusher http.Flusher, event string) error {
+func (ctx *Context) writeEvent(c *common.Context, w http.ResponseWriter, flusher http.Flusher, event string) error {
 	common.MarkRequestLogFirstToken(c)
 	if err := common.WriteStreamString(w, flusher, event); err != nil {
 		ctx.ClientGone = true
@@ -27,7 +27,7 @@ func (ctx *Context) writeEvent(c *gin.Context, w gin.ResponseWriter, flusher htt
 }
 
 // failStream 统一首事件、正文和读取失败的收尾，不把未完成工具调用补成可执行结果。
-func (ctx *Context) failStream(c *gin.Context, w gin.ResponseWriter, flusher http.Flusher, envCfg *config.EnvConfig, err error) error {
+func (ctx *Context) failStream(c *common.Context, w http.ResponseWriter, flusher http.Flusher, envCfg *config.EnvConfig, err error) error {
 	logPartialResponse(c, ctx, envCfg)
 	if ctx.ClientGone || types.IsDownstreamWriteError(err) || c.Request.Context().Err() != nil {
 		return err

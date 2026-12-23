@@ -52,18 +52,6 @@ const router = createRouter({
 })
 
 router.beforeEach((to, from) => {
-  const legacyTab = to.query.tab
-  const legacyTabRoutes: Record<string, string> = {
-    skills: '/skills',
-    mcp: '/mcp',
-    plugins: '/plugins',
-    prompts: '/prompts'
-  }
-  if (to.path === '/skills' && typeof legacyTab === 'string' && legacyTabRoutes[legacyTab]) {
-    const query = { ...to.query }
-    delete query.tab
-    return { path: legacyTabRoutes[legacyTab], query, hash: to.hash, replace: true }
-  }
   if (from.matched.length > 0) {
     const fromKey = scrollKeyForRoute(from)
     const toKey = scrollKeyForRoute(to)

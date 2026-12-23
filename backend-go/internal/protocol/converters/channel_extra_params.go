@@ -57,7 +57,7 @@ func applyChannelExtraParams(editor *channelRequestEditor, upstream *conversion.
 	if len(params) == 0 {
 		return nil
 	}
-	if upstream.ServiceType == "openai" || upstream.ServiceType == "chat" {
+	if upstream.ServiceType == "openai" {
 		maxTokens := false
 		maxCompletion := false
 		for _, item := range params {

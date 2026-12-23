@@ -1,5 +1,5 @@
 // 应用设置与内容安全类型。
-import type { ApiTab } from '@/types/channel'
+import type { ApiTab, ConversationProtocol } from '@/types/channel'
 
 export interface ModelSuggestion {
   name: string
@@ -20,12 +20,12 @@ export interface AppSettings {
   /** 通用提示词版本库：可一键写入各智能体客户端的全局提示词文件 */
   prompts: PromptSettings
   /** 项目 Skills 目录 */
-  extensions?: ExtensionsSettings
+  extensions: ExtensionsSettings
 }
 
 export interface ConfigImportResult {
   importedFiles: string[]
-  settings?: AppSettings
+  settings: AppSettings
   configReload?: { revision: string; lastAttempt: string; lastSuccess: string; error?: string }
   contentSafetyRevision?: string
 }
@@ -42,15 +42,7 @@ export interface GlobalAISettings {
   retryOnFailure: boolean
 }
 
-export interface AIChannelOption {
-  kind: string
-  id: string
-  name: string
-  defaultModel: string
-  models: string[]
-  poolId: string
-  poolName: string
-}
+export type { ChannelSelectionOption as AIChannelOption } from '@/types/channel-selection'
 
 export interface ScheduleSettings {
   fingerprint: {
@@ -101,7 +93,6 @@ export interface ScheduleConfig extends ScheduleSettings {
   chatTimedSpeech: boolean
   chatIntervalMinutes: number
   reviewAutoEnabled: boolean
-  disguiseAutoUpdate: boolean
   cacheKeepalives: CacheKeepaliveSchedule[]
 }
 
@@ -148,7 +139,7 @@ export interface DisguiseSettings {
   antigravityVersion: string
   /** 自定义 OpenCode 伪装版本号，为空时跟随 npm 或内置版本 */
   opencodeVersion: string
-  /** 是否定时从 npm registry 自动同步最新版本（默认 true，仅 Claude Code / Codex 生效） */
+  /** 是否定时同步客户端官方版本（默认开启）。 */
   autoUpdateFromRegistry: boolean
   /** 自定义 Agent 身份开场白正则（Go 语法），与内置规则叠加生效 */
   identityPatterns?: string[]
@@ -174,32 +165,25 @@ export interface GatewaySettings {
   corsOrigin: string
 }
 
-/** 支持全局伪装的入口协议 */
-export type ClientDisguiseProtocol = 'messages' | 'responses' | 'chat' | 'gemini'
+export type ClientDisguiseProtocol = ConversationProtocol
 
-/** 全局伪装身份 */
-export type ClientDisguiseIdentity = 'off' | 'claude-code' | 'codex' | 'antigravity' | 'opencode'
-
-/** 支持全局伪装的入口协议及展示名 */
-export const CLIENT_DISGUISE_PROTOCOLS: ClientDisguiseProtocol[] = ['messages', 'responses', 'chat', 'gemini']
-export const CLIENT_DISGUISE_PROTOCOL_LABELS: Record<ClientDisguiseProtocol, string> = {
-  messages: 'Messages',
-  responses: 'Responses',
-  chat: 'Chat',
-  gemini: 'Gemini'
+const CLIENT_IDENTITY_LABELS = {
+  off: '关闭伪装',
+  'claude-code': 'Claude Code',
+  codex: 'Codex CLI',
+  antigravity: 'Antigravity',
+  opencode: 'OpenCode'
 }
-
-export const CLIENT_IDENTITY_OPTIONS: Array<{ label: string; value: ClientDisguiseIdentity }> = [
-  { label: '关闭伪装', value: 'off' },
-  { label: 'Claude Code', value: 'claude-code' },
-  { label: 'Codex CLI', value: 'codex' },
-  { label: 'Antigravity', value: 'antigravity' },
-  { label: 'OpenCode', value: 'opencode' }
-]
+export type ClientDisguiseIdentity = keyof typeof CLIENT_IDENTITY_LABELS
 
 export function clientIdentityLabel(identity: ClientDisguiseIdentity): string {
-  return CLIENT_IDENTITY_OPTIONS.find(option => option.value === identity)?.label ?? '关闭伪装'
+  return CLIENT_IDENTITY_LABELS[identity]
 }
+
+export const CLIENT_IDENTITY_OPTIONS = (Object.keys(CLIENT_IDENTITY_LABELS) as ClientDisguiseIdentity[]).map(value => ({
+  value,
+  label: clientIdentityLabel(value)
+}))
 
 export interface ClientDisguiseStatus {
   /** 各入口协议当前选择的身份 */
@@ -293,8 +277,8 @@ export interface CustomRuleItem {
 /** 危险命令 AI 闸门：命中后先查会话白/黑名单，再由代理调用大模型渠道二次判断 */
 export interface DangerousCmdAIGateSettings {
   enabled: boolean
-  /** 旧配置未提供时按对话 API 处理 */
-  protocol?: 'chat' | 'decisions' | 'systemone'
+  /** 未指定时使用对话 API */
+  protocol?: 'chat' | 'decisions'
   /** 空串使用渠道默认模型；显式模型优先于渠道默认值 */
   model?: string
   /** 判断渠道稳定 ID；空串表示在所选协议的渠道池内自动挑选 */

@@ -2,31 +2,30 @@ package system
 
 import (
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
 // RegisterLoginRoutes 只公开初始化状态与一次性迁移；管理数据仍由管理鉴权保护。
 // onSetupSuccess 可选回调在密钥初始化提交成功后触发（如同步本机内置技能连接文件）。
-func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig, onSetupSuccess ...func()) {
-	r.GET("/api/auth/status", func(c *gin.Context) {
+func RegisterLoginRoutes(r common.Router, env *config.EnvConfig, onSetupSuccess ...func()) {
+	r.Get("/auth/status", common.Handle(func(c *common.Context) {
 		common.NoStore(c)
 		current := env.Current()
 		accessRequired, loginRequired := current.ProxyAccessKey == "", current.ProxyLoginKey == ""
-		c.JSON(http.StatusOK, gin.H{"setupRequired": accessRequired || loginRequired, "accessKeyRequired": accessRequired, "loginKeyRequired": loginRequired})
-	})
-	r.POST("/api/auth/setup", func(c *gin.Context) {
+		c.JSON(http.StatusOK, map[string]any{"setupRequired": accessRequired || loginRequired, "accessKeyRequired": accessRequired, "loginKeyRequired": loginRequired})
+	}))
+	r.Post("/auth/setup", common.Handle(func(c *common.Context) {
 		common.NoStore(c)
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 		var input struct {
 			AccessKey string `json:"accessKey"`
 			LoginKey  string `json:"loginKey"`
 		}
-		if !common.BindJSON(c, &input, "请输入代理 API 密钥和浏览器控制台密码") {
+		if !common.BindJSONOrError(c, &input, "请输入代理 API 密钥和浏览器控制台密码") {
 			return
 		}
 		err := env.SetupLoginKey(input.AccessKey, input.LoginKey)
@@ -36,7 +35,7 @@ func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig, onSetupSuccess ..
 					fn()
 				}
 			}
-			c.JSON(http.StatusOK, gin.H{"configured": true})
+			c.JSON(http.StatusOK, map[string]any{"configured": true})
 			return
 		}
 		status := http.StatusInternalServerError
@@ -48,6 +47,6 @@ func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig, onSetupSuccess ..
 		case errors.Is(err, config.ErrLoginAlreadyConfigured):
 			status = http.StatusConflict
 		}
-		c.JSON(status, gin.H{"error": err.Error(), "committed": atomicfile.IsCommitted(err)})
-	})
+		c.JSON(status, map[string]any{"error": err.Error(), "committed": atomicfile.IsCommitted(err)})
+	}))
 }

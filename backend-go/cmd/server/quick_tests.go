@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/management/modelcatalog"
@@ -21,7 +23,7 @@ import (
 // 后台测试复用真实代理入口，沿用鉴权、限流、协议转换、日志与用量记录。
 func (a *app) runQuickTest(ctx context.Context, plan modelcatalog.QuickTestPlan, input modelcatalog.QuickTestInput, progress func(modelcatalog.QuickTestResult)) (modelcatalog.QuickTestResult, error) {
 	result := modelcatalog.QuickTestResult{Kind: input.Kind}
-	upstreams, _, err := a.cfgManager.GetChannelConfig(plan.Protocol)
+	upstreams, _, err := a.infra.cfgManager.GetChannelConfig(plan.Protocol)
 	if err != nil {
 		return result, err
 	}
@@ -75,19 +77,19 @@ func (a *app) runQuickTest(ctx context.Context, plan modelcatalog.QuickTestPlan,
 		return result, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("x-api-key", a.envCfg.AccessKey())
+	request.Header.Set("x-api-key", a.infra.envCfg.AccessKey())
 	request.Header.Set("x-proxy-purpose", "quick_test")
 	request.Header.Set("X-Channel-ID", plan.ChannelID)
 	request.Header.Set("x-proxy-test-effort", input.Effort)
 	writer := modelcatalog.NewQuickTestWriter(plan.Protocol, input, progress)
-	a.engine.ServeHTTP(writer, request)
+	common.ServeInternal(a.infra.engine, writer, request)
 	result, err = writer.Finish()
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
 	if err != nil {
 		message := err.Error()
-		for _, key := range append(append([]string{}, upstreams[index].APIKeys...), a.envCfg.AccessKey()) {
+		for _, key := range append(append([]string{}, upstreams[index].APIKeys...), a.infra.envCfg.AccessKey()) {
 			if key != "" {
 				message = strings.ReplaceAll(message, key, "[REDACTED]")
 			}

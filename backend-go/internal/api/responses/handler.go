@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
@@ -36,7 +34,7 @@ func Handler(
 	sessionManager *session.SessionManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
-) gin.HandlerFunc {
+) http.HandlerFunc {
 	return responsesHandler(envCfg, cfgManager, sessionManager, channelScheduler, false, contentSafetyPipelines...)
 }
 
@@ -47,7 +45,7 @@ func responsesHandler(
 	channelScheduler *scheduler.ChannelScheduler,
 	compact bool,
 	contentSafetyPipelines ...*pipeline.Pipeline,
-) gin.HandlerFunc {
+) http.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	provider := &providers.ResponsesProvider{SessionManager: responseSessions(sessionManager)}
 
@@ -61,17 +59,17 @@ func responsesHandler(
 				var err error
 				responsesReq, err = types.ParseResponsesRequestEnvelope(body)
 				if err != nil {
-					c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("解析 Responses 请求失败: %v", err)})
+					c.JSON(http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("解析 Responses 请求失败: %v", err)})
 					return "", false, nil, false
 				}
 				prompts, err := validateResponsesInput(responsesReq.Input)
 				if err != nil && !(compact && responsesReq.Input == nil && responsesReq.PreviousResponseID != "") {
-					c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("解析 Responses input 失败: %v", err)})
+					c.JSON(http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("解析 Responses input 失败: %v", err)})
 					return responsesReq.Model, false, nil, false
 				}
 				return responsesReq.Model, responsesReq.Stream, prompts, true
 			} else {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Responses 请求体不能为空"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "Responses 请求体不能为空"})
 				return "", false, nil, false
 			}
 		},
@@ -113,7 +111,7 @@ func responsesHandler(
 			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, core.State.ConversationID)
 		}
 	}
-	return gin.HandlerFunc(func(c *gin.Context) {
+	return common.Handle(func(c *common.Context) {
 		defer closeResponsesTurn(c)
 		// 按请求读取实时设置，避免运行时切换模糊模式后路由闭包仍沿用旧值。
 		reqSpec := spec
@@ -124,7 +122,7 @@ func responsesHandler(
 
 // handleSuccess 处理成功的 Responses 响应
 func handleSuccess(
-	c *gin.Context,
+	c *common.Context,
 	resp *http.Response,
 	provider *providers.ResponsesProvider,
 	upstreamType string,
@@ -149,7 +147,7 @@ func handleSuccess(
 
 	if isStream {
 		return handleStreamSuccess(responsesStreamInput{
-			GinCtx:              c,
+			HTTP:                c,
 			Resp:                resp,
 			UpstreamType:        upstreamType,
 			EnvConfig:           envCfg,
@@ -169,7 +167,7 @@ func handleSuccess(
 
 	responsesResp, err := converters.ConvertUpstreamResponseToResponses(upstreamType, originalRequestJSON, bodyBytes, "", common.ResponseToolsForRequest(c))
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Failed to convert response"})
+		c.JSON(500, map[string]any{"error": "Failed to convert response"})
 		return nil, fmt.Errorf("%w: %w", codec.ErrResponseConversion, err)
 	}
 

@@ -112,7 +112,7 @@ func (a UpstreamAttempt) prepareCandidateUpstream(
 	upstreamCopy := a.Upstream.Clone()
 	*upstreamCopy = upstreamCopy.ForBaseURL(baseURL)
 	// 在构建正文前固化本候选的具体身份模式，避免全局热更新使正文与发送头不一致。
-	upstreamCopy.ClientIdentityMode = a.ConfigManager.ClientIdentityModeFor(a.Upstream)
+	upstreamCopy.ClientIdentityMode = a.Upstream.EffectiveClientIdentityMode()
 	upstreamCopy.DisablePromptCacheKey = capabilities.disablePromptCacheKey
 	upstreamCopy.RequireReasoningContent = capabilities.requireReasoningContent
 	if upstreamCopy.ServiceType == "responses" && upstreamCopy.PersistentMode == "on" && compactionRequest(a.Context).Kind != "native" {

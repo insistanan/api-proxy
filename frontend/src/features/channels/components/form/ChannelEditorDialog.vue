@@ -20,7 +20,7 @@
 
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
-import type { Channel } from '@/types'
+import type { ChannelPayload } from '@/types'
 import AddChannelModal from '@/features/channels/components/form/AddChannelModal.vue'
 import { useChannelActions } from '@/features/channels/composables/useChannelActions'
 import { useChannelStore } from '@/features/channels/stores/channel'
@@ -35,10 +35,7 @@ const dialogStore = useDialogStore()
 const { showToast } = useToast()
 const { saveChannel, refreshVisionChannelPool, handleAuthError } = useChannelActions(showToast)
 
-async function handleSaveChannel(
-  channel: Omit<Channel, 'id' | 'index' | 'latency'>,
-  options?: { isQuickAdd?: boolean }
-) {
+async function handleSaveChannel(channel: ChannelPayload, options?: { isQuickAdd?: boolean }) {
   const copying = !!dialogStore.copyingChannel
   const generation = auth.generation
   const targetType = dialogStore.channelType

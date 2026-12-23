@@ -6,20 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
-	_ "modernc.org/sqlite"
 )
 
 // SQLiteStore SQLite 持久化存储
 type SQLiteStore struct {
-	db     *sql.DB
-	dbPath string
+	db, readDB *sql.DB
+	dbPath     string
 
 	// 写入缓冲区
 	writeBuffer    []PersistentRecord
@@ -84,32 +81,20 @@ func NewSQLiteStore(cfg *SQLiteStoreConfig) (*SQLiteStore, error) {
 		cfg.RetentionDays = 30
 	}
 
-	// 确保目录存在
-	dir := filepath.Dir(cfg.DBPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("创建数据库目录失败: %w", err)
-	}
-
-	// 打开数据库连接（WAL 模式 + NORMAL 同步 + 4 MiB 页缓存 + 内存临时表）
-	// modernc.org/sqlite 使用 _pragma= 语法设置 PRAGMA
-	dsn := cfg.DBPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)"
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqlitedb.Open(cfg.DBPath)
 	if err != nil {
-		return nil, fmt.Errorf("打开数据库失败: %w", err)
+		return nil, err
 	}
-
-	// 设置连接池参数
-	db.SetMaxOpenConns(1) // SQLite 单写入连接
-	db.SetMaxIdleConns(1)
-	db.SetConnMaxLifetime(0) // 不限制连接生命周期
-
-	// 初始化表结构
 	if err := initSchema(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("初始化数据库 schema 失败: %w", err)
+		return nil, errors.Join(fmt.Errorf("初始化数据库 schema 失败: %w", err), db.Close())
+	}
+	readDB, err := sqlitedb.OpenReadPool(cfg.DBPath, db)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
 	}
 
 	store := &SQLiteStore{
+		readDB:                readDB,
 		db:                    db,
 		dbPath:                cfg.DBPath,
 		writeBuffer:           make([]PersistentRecord, 0, defaultBatchSize),
@@ -299,7 +284,7 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 
 // LoadRecords 加载指定时间范围内的记录
 func (s *SQLiteStore) LoadRecords(since time.Time, apiType string) ([]PersistentRecord, error) {
-	rows, err := s.db.Query(`
+	rows, err := s.readDB.Query(`
 		SELECT metrics_key, base_url, key_mask, timestamp, success,
 		       input_tokens, input_total_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, model
 		FROM request_records
@@ -509,7 +494,7 @@ func (s *SQLiteStore) Close() error {
 		close(s.stopCh)
 		s.wg.Wait()
 
-		s.closeErr = errors.Join(s.flushErr, s.db.Close())
+		s.closeErr = errors.Join(s.flushErr, sqlitedb.ClosePools(s.db, s.readDB))
 	})
 	return s.closeErr
 }

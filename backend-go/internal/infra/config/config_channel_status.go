@@ -13,9 +13,9 @@ func reorderOp(upstreams []UpstreamConfig, order []int, label string) error {
 	if len(order) == 0 {
 		return proxyConfigErrorf("排序数组不能为空")
 	}
-	seen := make(map[int]bool)
+	seen := make([]bool, len(upstreams))
 	for _, idx := range order {
-		if idx < 0 || idx >= len(upstreams) {
+		if idx < 0 || idx >= len(upstreams) || upstreams[idx].Status == ChannelStatusDeleted {
 			return fmt.Errorf("%w: 渠道索引 %d", ErrChannelNotFound, idx)
 		}
 		if seen[idx] {
@@ -23,20 +23,22 @@ func reorderOp(upstreams []UpstreamConfig, order []int, label string) error {
 		}
 		seen[idx] = true
 	}
-	// UI 仅传入故障转移序列。将未提交渠道按当前顺序补齐，保证全量优先级连续且唯一。
-	allOrder := make([]int, 0, len(upstreams))
-	allOrder = append(allOrder, order...)
-	remaining := make([]int, 0, len(upstreams)-len(order))
+	applyChannelOrder(upstreams, order, seen)
+	log.Printf("[Config-Reorder] 已更新 %s 渠道优先级顺序 (%d 个显式渠道，%d 个总渠道)", label, len(order), len(upstreams))
+	return nil
+}
+
+// 排序和跨分组拖动都只提交可见渠道，未提交的渠道保留原相对顺序。
+func applyChannelOrder(upstreams []UpstreamConfig, order []int, seen []bool) {
+	all := make([]int, len(order), len(upstreams))
+	copy(all, order)
 	for index := range upstreams {
 		if !seen[index] {
-			remaining = append(remaining, index)
+			all = append(all, index)
 		}
 	}
-	sortChannelIndexes(upstreams, remaining)
-	allOrder = append(allOrder, remaining...)
-	assignChannelPriorities(upstreams, allOrder)
-	log.Printf("[Config-Reorder] 已更新 %s 渠道优先级顺序 (%d 个显式渠道，%d 个总渠道)", label, len(order), len(allOrder))
-	return nil
+	sortChannelIndexes(upstreams, all[len(order):])
+	assignChannelPriorities(upstreams, all)
 }
 
 func moveChannelToStatusPoolTail(upstreams []UpstreamConfig, targetIndex int) {
@@ -60,7 +62,7 @@ func moveChannelToStatusPoolTail(upstreams []UpstreamConfig, targetIndex int) {
 func sortChannelIndexes(upstreams []UpstreamConfig, indexes []int) {
 	sort.SliceStable(indexes, func(i, j int) bool {
 		left, right := indexes[i], indexes[j]
-		leftPriority, rightPriority := GetChannelPriority(&upstreams[left], left), GetChannelPriority(&upstreams[right], right)
+		leftPriority, rightPriority := upstreams[left].Priority, upstreams[right].Priority
 		if leftPriority != rightPriority {
 			return leftPriority < rightPriority
 		}
@@ -84,7 +86,7 @@ func assignChannelPriorities(upstreams []UpstreamConfig, order []int) (changed b
 }
 
 func channelStatusPool(upstream *UpstreamConfig) int {
-	switch GetChannelStatus(upstream) {
+	switch upstream.Status {
 	case ChannelStatusSuspended:
 		return 1
 	case ChannelStatusDisabled, ChannelStatusDeprecated, ChannelStatusDeleted:
@@ -135,21 +137,4 @@ func setPromotionOp(upstreams []UpstreamConfig, index int, duration time.Duratio
 		log.Printf("[Config-Promotion] 已清除 %s 渠道 [%d] %s 的促销期", label, index, upstream.Name)
 	}
 	return nil
-}
-
-// consumePromotionOp 消费促销计数（调用方必须持锁），返回是否需要保存
-func consumePromotionOp(upstreams []UpstreamConfig, index int, label string) bool {
-	if index < 0 || index >= len(upstreams) {
-		return false
-	}
-	upstream := &upstreams[index]
-	if upstream.PromotionCount <= 0 || !IsChannelInPromotion(upstream) {
-		return false
-	}
-	upstream.PromotionCount--
-	if upstream.PromotionCount == 0 {
-		upstream.PromotionUntil = nil
-		log.Printf("[Config-Promotion] %s渠道 [%d] %s 促销次数已用完，自动清除促销状态", label, index, upstream.Name)
-	}
-	return true
 }

@@ -62,12 +62,12 @@
                   : '按轮次 · 每轮一次网关调用'
               }}</span>
             </div>
-            <apexchart
+            <TrendChart
               type="bar"
               :height="fullscreen ? 320 : 190"
               :options="chartOptions"
               :series="series"
-              @data-point-selection="selectPoint"
+              @point-select="selectPoint"
             />
             <div class="trend-selection">
               <UiSelect v-model="selectedPointIndex" :items="pointItems" label="选择轮次或时段" clearable />
@@ -144,17 +144,16 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import type { ApexOptions } from 'apexcharts'
+import type { TrendOptions } from '@/shared/utils/trendChart'
 import { ApiError } from '@/shared/services/http'
 import { observabilityApi } from '@/api/observability'
 import type { ContextOverview, ContextTrendPoint } from '@/types/logs'
 import { contextKind, estimatedLabel } from '@/features/observability/utils/contextPresentation'
 import { formatDateTime } from '@/shared/utils/datetime'
 import { formatCompactNumber, formatNumber } from '@/shared/utils/format'
-import { defineLazyChart } from '@/shared/utils/lazyChart'
+import { TrendChart } from '@/shared/utils/lazyChart'
 import { useChartColors } from '@/shared/theme'
 
-const apexchart = defineLazyChart(() => import('vue3-apexcharts'))
 const props = defineProps<{ groupKey: string; version: string; fullscreen?: boolean }>()
 const emit = defineEmits<{ locate: [requestId: string] }>()
 const overview = shallowRef<ContextOverview | null>(null)
@@ -234,54 +233,21 @@ const series = computed(() =>
     }))
   }))
 )
-const chartOptions = computed<ApexOptions>(() => {
-  const colors = chartColors.value
-  return {
-    chart: {
-      type: 'bar',
-      stacked: true,
-      background: 'transparent',
-      animations: { enabled: false },
-      toolbar: { show: false }
-    },
-    theme: { mode: chartColors.value.isDark ? 'dark' : 'light' },
-    colors: kinds.value.map(kind => contextKind(kind).color),
-    plotOptions: { bar: { columnWidth: '72%', borderRadius: 2 } },
-    dataLabels: { enabled: false },
-    grid: { borderColor: colors.grid, strokeDashArray: 3, padding: { left: 10, right: 10 } },
-    xaxis: {
-      type: 'category',
-      tickAmount: trendPoints.value.length > 8 ? 8 : undefined,
-      labels: { style: { colors: colors.text, fontSize: '11px' } },
-      axisBorder: { show: false },
-      axisTicks: { show: false }
-    },
-    yaxis: {
-      min: 0,
-      title: { text: '估算 Token', style: { color: colors.text, fontWeight: 400 } },
-      labels: { style: { colors: colors.text, fontSize: '11px' }, formatter: formatCompactNumber }
-    },
-    legend: {
-      show: true,
-      position: 'top',
-      horizontalAlign: 'left',
-      fontSize: '11px',
-      labels: { colors: colors.text },
-      markers: { size: 5, strokeWidth: 0 },
-      itemMargin: { horizontal: 8 }
-    },
-    tooltip: {
-      theme: chartColors.value.isDark ? 'dark' : 'light',
-      shared: true,
-      intersect: false,
-      x: { formatter: (value: number | string) => `第 ${value} 轮` },
-      y: { formatter: (value: number) => estimatedLabel(Math.round(value)) }
-    },
-    noData: { text: '暂无可比较快照', style: { color: colors.text } }
-  }
-})
-function selectPoint(_event: unknown, _seriesIndex: number, config: { dataPointIndex?: number }) {
-  if (typeof config.dataPointIndex === 'number') selectedPointIndex.value = config.dataPointIndex
+const chartOptions = computed<TrendOptions>(() => ({
+  theme: chartColors.value,
+  colors: kinds.value.map(kind => contextKind(kind).color),
+  category: true,
+  stacked: true,
+  columnWidth: 0.72,
+  title: '估算 Token',
+  legend: 'top',
+  legendAlign: 'start',
+  axisLabel: formatCompactNumber,
+  valueLabel: value => estimatedLabel(Math.round(value)),
+  empty: '暂无可比较快照'
+}))
+function selectPoint(index: number) {
+  selectedPointIndex.value = index
 }
 async function load() {
   if (loadedKey !== props.groupKey) {

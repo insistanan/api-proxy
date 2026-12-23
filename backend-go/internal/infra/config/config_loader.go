@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,8 +36,7 @@ func NewConfigManager(configFile string) (*ConfigManager, error) {
 	// 启动文件监听（失败显式返回：配置热重载是部署行为的一部分，
 	// 静默降级会让"改了配置不生效"难以排查）
 	if err := cm.startWatcher(); err != nil {
-		_ = cm.Close()
-		return nil, fmt.Errorf("启动配置文件监听失败: %w", err)
+		return nil, errors.Join(fmt.Errorf("启动配置文件监听失败: %w", err), cm.Close())
 	}
 
 	// 启动定期清理
@@ -73,18 +73,7 @@ func (cm *ConfigManager) loadConfig() error {
 	return err
 }
 
-// applyConfigDataLocked 统一启动和热重载的校验、迁移回写与快照发布。
-// 摘要去重避免自身提交触发重复迁移。只有提交点前的失败保留旧快照。
-// published 表示本次是否真的发布了新快照（摘要未变时为 false；直接发布或回写后发布时为 true），
-// 供热重载区分"配置真的变了"与每分钟的无变化重同步。
-func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err error) {
-	splitFiles, splitDigests, err := cm.readSplitFilesFromDisk(false)
-	if err != nil {
-		return false, err
-	}
-	return cm.applyConfigWithSplitLocked(data, splitFiles, splitDigests)
-}
-
+// 启动和热重载共用迁移与发布路径；摘要未变化时不重复发布。
 func (cm *ConfigManager) applyConfigWithSplitLocked(
 	data []byte,
 	splitFiles map[string][]byte,
@@ -95,7 +84,7 @@ func (cm *ConfigManager) applyConfigWithSplitLocked(
 	if digest == cm.persistedDigest && splitDigestsMatch(cm.splitPersistedDigest, splitDigests) {
 		return false, nil
 	}
-	candidate, needSaveMain, splitNeedSave, err := cm.prepareCandidateWithSplit(data, splitFiles, true)
+	candidate, needSaveMain, splitNeedSave, err := prepareCandidate(data, splitFiles, true)
 	if err != nil {
 		return false, err
 	}
@@ -140,9 +129,9 @@ func (cm *ConfigManager) createDefaultConfig() error {
 		OfficialSkills:        DefaultOfficialSkillsSettings(),
 		Settings: SettingsConfig{
 			Schedules:     DefaultScheduleSettings(),
+			Prompts:       PromptSettings{Entries: []PromptEntry{}},
 			AI:            DefaultGlobalAISettings(),
 			ContentSafety: DefaultContentSafetyConfig(),
-			Disguise:      DisguiseSettings{AutoUpdateFromRegistry: true},
 		},
 	}
 	for _, set := range defaultConfig.channelSets() {
@@ -151,9 +140,11 @@ func (cm *ConfigManager) createDefaultConfig() error {
 		*set.loadBalance = "failover"
 	}
 
-	if _, err := migrateManagedSettings(&defaultConfig, []byte(`{}`)); err != nil {
+	if _, err := migrateManagedSettings(&defaultConfig, nil, nil); err != nil {
 		return fmt.Errorf("迁移旧环境配置失败: %w", err)
 	}
+	defaultConfig.SchemaVersion = currentConfigSchema
+	defaultConfig.ClientDisguiseByProtocol = defaultClientDisguises()
 	if err := os.MkdirAll(filepath.Dir(cm.configFile), 0755); err != nil {
 		return err
 	}

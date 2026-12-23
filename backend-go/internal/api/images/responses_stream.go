@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -22,7 +22,7 @@ import (
 // convertResponsesImageStream 即时转发预览；最终图片按 ID 合并，
 // 等 response.completed 提供最终元数据后交付一次。
 // 若随后收到 failed/incomplete 或连接截断，返回 Images 错误事件。
-func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.Header, endpoint string, requestedStream bool, maximumBytes int64) (*types.Usage, error) {
+func convertResponsesImageStream(c *common.Context, reader io.Reader, headers http.Header, endpoint string, requestedStream bool, maximumBytes int64) (*types.Usage, error) {
 	lifecycle := responsesLifecycle(c)
 	defer lifecycle.close()
 	if body, ok := reader.(io.ReadCloser); ok {

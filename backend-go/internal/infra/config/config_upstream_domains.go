@@ -66,7 +66,7 @@ type UpstreamModelRouting struct {
 
 // UpstreamImages 图片渠道参数。
 type UpstreamImages struct {
-	// ImagesExtraParams 是 Images 渠道的自定义上游参数。值按文本保存，发送前再解析类型。
+	// ImagesExtraParams 是 Images 渠道的自定义上游参数。值按文本保存，配置校验时解析类型。
 	ImagesExtraParams map[string]string `json:"imagesExtraParams,omitempty"`
 	// ImagesForceNonStream 强制上游使用 stream: false。
 	ImagesForceNonStream bool `json:"imagesForceNonStream,omitempty"`
@@ -80,7 +80,7 @@ type UpstreamImages struct {
 // UpstreamExtraParams 是 Messages / Responses / Gemini / Chat 渠道的通用自定义上游参数。
 type UpstreamExtraParams struct {
 	// ExtraParams 的键是最终上游请求体里的点号路径（如 seed、generationConfig.topK），
-	// 值按文本保存，发送前再解析类型；渠道值覆盖客户端同名字段。
+	// 值按文本保存，配置校验时解析类型；渠道值覆盖客户端同名字段。
 	ExtraParams map[string]string `json:"extraParams,omitempty"`
 }
 

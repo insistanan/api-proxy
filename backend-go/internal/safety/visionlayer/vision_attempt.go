@@ -66,7 +66,7 @@ func requestImageDescriptions(
 	}
 	// 缓存和发送使用同一次解析的模型，清空映射以防 Provider 二次重定向。
 	visionUpstream := upstream.Clone()
-	visionUpstream.ClientIdentityMode = cfgManager.ClientIdentityModeFor(upstream)
+	visionUpstream.ClientIdentityMode = upstream.EffectiveClientIdentityMode()
 	visionUpstream.DefaultModel = visionModel
 	visionUpstream.ModelMapping = nil
 
@@ -238,7 +238,7 @@ func buildProviderRequest(
 	body []byte,
 	images []visionImage,
 ) (*http.Request, error) {
-	// 以显式输入构造图片理解请求，不再复制伪造 gin 请求形态。
+	// 以显式输入构造图片理解请求，不再复制伪造 HTTP 请求形态。
 	// 保留客户端 header（透明代理语义），但目标固定为 Messages 协议。
 	outcome, err := providers.BuildUpstreamRequest(provider, providers.RequestInput{
 		Ctx:    c.Context(),

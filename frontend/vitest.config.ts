@@ -40,7 +40,11 @@ export default defineConfig(env =>
     server: { fs: { allow: [__dirname, testExampleRoot] } },
     test: {
       dir: testRoot,
-      include: ['**/*.test.ts']
+      include: ['**/*.test.ts'],
+      // 浏览器存储由 jsdom 隔离，避免 Node 的实验 WebStorage 同名全局抢先占位。
+      execArgv: process.allowedNodeEnvironmentFlags.has('--no-experimental-webstorage')
+        ? ['--no-experimental-webstorage']
+        : []
     }
   })
 )

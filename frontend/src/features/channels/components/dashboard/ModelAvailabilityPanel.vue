@@ -265,7 +265,7 @@ const poolOptions = computed(() => [
 ])
 function poolId(row: ModelAvailabilityRow) {
   const channel = channelsById.value.get(row.channelId)
-  return channel ? channel.poolId || 'default' : undefined
+  return channel?.poolId
 }
 function poolName(row: ModelAvailabilityRow) {
   const id = poolId(row)

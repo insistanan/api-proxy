@@ -26,22 +26,6 @@ import (
 const sampleTimeout = 180 * time.Second
 const maxSampleBytes = 2 << 20
 
-// clientIdentityKindOf 把固化的身份模式映射为身份类型。
-func clientIdentityKindOf(mode string) string {
-	switch mode {
-	case config.ClientIdentityClaudeCode:
-		return upstreamreq.IdentityKindClaude
-	case config.ClientIdentityCodex:
-		return upstreamreq.IdentityKindCodex
-	case config.ClientIdentityAntigravity:
-		return upstreamreq.IdentityKindAntigravity
-	case config.ClientIdentityOpenCode:
-		return upstreamreq.IdentityKindOpenCode
-	default:
-		return ""
-	}
-}
-
 // buildRequest 只构造原生协议正文和既有客户端伪装；不调用会改写模型、提示或历史的 Provider。
 func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Request, error) {
 	u := target.upstream

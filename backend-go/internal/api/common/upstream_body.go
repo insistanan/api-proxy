@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
@@ -17,7 +16,7 @@ import (
 )
 
 // ReadProxyJSON shares the non-streaming body budget and logging while preserving each client's error envelope.
-func ReadProxyJSON(c *gin.Context, resp *http.Response, env *config.EnvConfig, start time.Time, protocol string) ([]byte, error) {
+func ReadProxyJSON(c *Context, resp *http.Response, env *config.EnvConfig, start time.Time, protocol string) ([]byte, error) {
 	body, err := ReadDecodedUpstreamBody(resp, env.Current().MaxRequestBodySize)
 	if err != nil {
 		message, reason := "Failed to decode upstream response", "解码上游响应体失败"
@@ -30,7 +29,7 @@ func ReadProxyJSON(c *gin.Context, resp *http.Response, env *config.EnvConfig, s
 				Code: http.StatusBadGateway, Message: message, Status: "UNAVAILABLE",
 			}})
 		} else {
-			c.JSON(http.StatusBadGateway, gin.H{"error": message})
+			c.JSON(http.StatusBadGateway, map[string]any{"error": message})
 		}
 		return nil, err
 	}

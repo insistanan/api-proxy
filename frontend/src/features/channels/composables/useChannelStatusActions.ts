@@ -85,13 +85,13 @@ export function useChannelStatusActions(
   }
 
   const shouldResumeChannel = (channel: Channel): boolean => {
-    const status = channel.status || 'active'
+    const status = channel.status
     const circuitState = getChannelMetrics(channel.index)?.circuitState
     return status === 'suspended' || (status === 'active' && (circuitState === 'open' || circuitState === 'half_open'))
   }
 
   const toggleChannelPrimaryStatus = async (channel: Channel) => {
-    const currentStatus = channel.status || 'active'
+    const currentStatus = channel.status
     const kind = kindOf(channel)
 
     if (shouldResumeChannel(channel)) {

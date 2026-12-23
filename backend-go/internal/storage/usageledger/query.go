@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 type Status struct {
@@ -81,7 +82,7 @@ func (s *Store) daysInRange(ctx context.Context, from, to, now time.Time) ([]Day
 SUM(CASE WHEN source = 'upstream' THEN ` + bucketTotalSQL + ` ELSE 0 END),
 MAX(CASE WHEN source != 'upstream' THEN 1 ELSE 0 END)
 FROM usage_buckets WHERE day >= ? AND day < ? GROUP BY day`
-	return sqlitedb.TxResult(ctx, s.db, &sql.TxOptions{ReadOnly: true}, "UsageLedger", func(tx *sql.Tx) ([]Day, error) {
+	return sqlitedb.TxResult(ctx, s.readDB, &sql.TxOptions{ReadOnly: true}, "UsageLedger", func(tx *sql.Tx) ([]Day, error) {
 		rows, err := tx.QueryContext(ctx, query, fromDay, toDay)
 		if err != nil {
 			return nil, err
@@ -172,7 +173,7 @@ func (s *Store) Daily(ctx context.Context, date string, now time.Time) (Detail, 
 	if coverage.status(date, false) == "unrecorded" {
 		return detail, nil
 	}
-	return sqlitedb.ReadSnapshot(ctx, s.db, "UsageLedger", detail, func(tx *sql.Tx) (Detail, error) {
+	return sqlitedb.ReadSnapshot(ctx, s.readDB, "UsageLedger", detail, func(tx *sql.Tx) (Detail, error) {
 		var gap bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM usage_gaps WHERE start_day <= ? AND end_day >= ?)`, date, date).Scan(&gap); err != nil {
 			return detail, err

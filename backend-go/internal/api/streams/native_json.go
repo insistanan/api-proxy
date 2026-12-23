@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -29,7 +28,7 @@ type NativeJSONSpec struct {
 	EditPayload      func(map[string]any, *config.UpstreamConfig)
 }
 
-func (s NativeJSONSpec) Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
+func (s NativeJSONSpec) Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) http.HandlerFunc {
 	spec := proxycore.ProtocolSpec{
 		Kind:                 s.Kind,
 		PreRoute:             s.PreRoute,
@@ -40,25 +39,25 @@ func (s NativeJSONSpec) Handler(env *config.EnvConfig, cfg *config.ConfigManager
 			return ForwardJSONWithUsage(common.HTTPContext(core), resp, env, start, body, s.LogName)
 		},
 	}
-	return func(c *gin.Context) {
+	return common.Handle(func(c *common.Context) {
 		common.RunProxyRequest(c, env, cfg, sch, spec)
-	}
+	})
 }
 
 func (s NativeJSONSpec) parseRequest(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 	if len(body) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid " + s.LogName + " request body"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "Invalid " + s.LogName + " request body"})
 		return "", false, nil, false
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid " + s.LogName + " request body", "detail": err.Error()})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "Invalid " + s.LogName + " request body", "detail": err.Error()})
 		return "", false, nil, false
 	}
 	model, _ := payload["model"].(string)
 	model = strings.TrimSpace(model)
 	if model == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "model is required"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "model is required"})
 		return "", false, nil, false
 	}
 	return model, false, s.ExtractPrompts(payload), true

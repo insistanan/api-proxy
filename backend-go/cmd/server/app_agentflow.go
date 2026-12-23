@@ -15,9 +15,9 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 	var discovery opencodev2.Discovery
 	a.registerCleanup("OpenCode 本机连接", discovery.Close)
 	resolveOpenCode := func(ctx context.Context) (*opencodev2.Driver, error) {
-		return discovery.Resolve(ctx, a.openCodeSkillPath, a.agentFlowStore.Image)
+		return discovery.Resolve(ctx, a.openCodeSkillPath, a.management.agentFlowStore.Image)
 	}
-	piDriver, piInitErr := pirpc.New(a.piSkillDirs, a.agentFlowStore.Image)
+	piDriver, piInitErr := pirpc.New(a.piSkillDirs, a.management.agentFlowStore.Image)
 	if piDriver != nil {
 		a.registerCleanup("Pi 受管会话", piDriver.Close)
 	}
@@ -30,11 +30,11 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 		}
 		return piDriver, nil
 	}
-	a.agentDrivers = map[string]func(context.Context) (agentflow.AgentDriver, error){
+	a.management.agentDrivers = map[string]func(context.Context) (agentflow.AgentDriver, error){
 		"opencode": func(ctx context.Context) (agentflow.AgentDriver, error) { return resolveOpenCode(ctx) },
 		"pi":       func(ctx context.Context) (agentflow.AgentDriver, error) { return resolvePi(ctx) },
 	}
-	gateway, err := localipc.NewGateway(a.agentFlowStore, func(ctx context.Context, binding localipc.Binding) (agentflow.LocalSource, error) {
+	gateway, err := localipc.NewGateway(a.management.agentFlowStore, func(ctx context.Context, binding localipc.Binding) (agentflow.LocalSource, error) {
 		var empty agentflow.LocalSource
 		caps := make(map[string]agentflow.InstalledAgent)
 		for _, item := range a.listInstalledAgents(ctx, false) {
@@ -90,7 +90,7 @@ func (a *app) openCodeSkillPath(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	scripts, err := a.skillsAPI.AgentSkillScripts("opencode")
+	scripts, err := a.clients.skillsAPI.AgentSkillScripts("opencode")
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (a *app) piSkillDirs(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	scripts, err := a.skillsAPI.AgentSkillScripts("pi")
+	scripts, err := a.clients.skillsAPI.AgentSkillScripts("pi")
 	if err != nil {
 		return nil, err
 	}

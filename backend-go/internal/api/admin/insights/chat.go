@@ -2,30 +2,29 @@ package insights
 
 import (
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/safety/llmgate"
 )
 
-func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *insights.Store, service *insights.Service) {
-	routes := group.Group("/insights/chat", common.NoStore)
-	routes.GET("/route-options", func(c *gin.Context) {
+func registerChat(group common.Router, manager *config.ConfigManager, store *insights.Store, service *insights.Service) {
+	routes := group.With(common.NoStoreMiddleware)
+	routes.Get("/insights/chat/route-options", common.Handle(func(c *common.Context) {
 		options, err := (&llmgate.Caller{CfgManager: manager}).TextChannelOptions(c.Request.Context())
-		common.WriteJSON(c, http.StatusOK, gin.H{"options": options}, err, writeInsightsError)
-	})
-	routes.GET("/messages", func(c *gin.Context) {
+		common.WriteJSON(c, http.StatusOK, map[string]any{"options": options}, err, writeInsightsError)
+	}))
+	routes.Get("/insights/chat/messages", common.Handle(func(c *common.Context) {
 		q := insights.MessageQuery{Limit: 50}
 		for key, target := range map[string]*int64{"after": &q.After, "before": &q.Before} {
 			if raw := c.Query(key); raw != "" {
 				n, err := strconv.ParseInt(raw, 10, 64)
 				if err != nil {
-					c.JSON(http.StatusBadRequest, gin.H{"error": key + " 无效"})
+					c.JSON(http.StatusBadRequest, map[string]any{"error": key + " 无效"})
 					return
 				}
 				*target = n
@@ -34,7 +33,7 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 		if raw := c.Query("limit"); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "limit 无效"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "limit 无效"})
 				return
 			}
 			q.Limit = n
@@ -53,15 +52,15 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 				return
 			}
 		}
-		c.JSON(http.StatusOK, gin.H{"messages": messages, "updates": updates})
-	})
-	routes.GET("/members", func(c *gin.Context) {
+		c.JSON(http.StatusOK, map[string]any{"messages": messages, "updates": updates})
+	}))
+	routes.Get("/insights/chat/members", common.Handle(func(c *common.Context) {
 		members, err := store.Members(c.Request.Context())
-		common.WriteJSON(c, http.StatusOK, gin.H{"members": members}, err, writeInsightsError)
-	})
-	routes.PUT("/members/:key", func(c *gin.Context) {
+		common.WriteJSON(c, http.StatusOK, map[string]any{"members": members}, err, writeInsightsError)
+	}))
+	routes.Put("/insights/chat/members/{key}", common.Handle(func(c *common.Context) {
 		var edit insights.MemberEdit
-		if !common.BindJSON(c, &edit, "成员资料无效") {
+		if !common.BindJSONOrError(c, &edit, "成员资料无效") {
 			return
 		}
 		if edit.Routing != nil {
@@ -71,11 +70,11 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 			}
 		}
 		common.WriteJSON(c, http.StatusNoContent, nil, service.UpdateMember(c.Request.Context(), c.Param("key"), edit), writeInsightsError)
-	})
-	routes.POST("/members/:key/avatar", func(c *gin.Context) {
-		common.WriteJSON(c, http.StatusAccepted, gin.H{"status": "pending"}, service.QueueAvatar(c.Request.Context(), c.Param("key")), writeInsightsError)
-	})
-	routes.GET("/media/:id", func(c *gin.Context) {
+	}))
+	routes.Post("/insights/chat/members/{key}/avatar", common.Handle(func(c *common.Context) {
+		common.WriteJSON(c, http.StatusAccepted, map[string]any{"status": "pending"}, service.QueueAvatar(c.Request.Context(), c.Param("key")), writeInsightsError)
+	}))
+	routes.Get("/insights/chat/media/{id}", common.Handle(func(c *common.Context) {
 		image, err := store.Media(c.Request.Context(), c.Param("id"))
 		if err != nil {
 			writeInsightsError(c, err)
@@ -84,24 +83,24 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 		c.Header("Cache-Control", "private, max-age=86400, immutable")
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Data(http.StatusOK, image.MIME, image.Data)
-	})
-	routes.POST("/rounds", func(c *gin.Context) {
+	}))
+	routes.Post("/insights/chat/rounds", common.Handle(func(c *common.Context) {
 		round, err := service.QueueRound(c.Request.Context())
 		if err != nil {
 			if errors.Is(err, insights.ErrConflict) {
-				c.JSON(http.StatusConflict, gin.H{"error": "大家正在聊"})
+				c.JSON(http.StatusConflict, map[string]any{"error": "大家正在聊"})
 				return
 			}
 			writeInsightsError(c, err)
 			return
 		}
 		c.JSON(http.StatusAccepted, round)
-	})
-	routes.GET("/jobs", func(c *gin.Context) {
+	}))
+	routes.Get("/insights/chat/jobs", common.Handle(func(c *common.Context) {
 		jobs, err := store.Jobs(c.Request.Context())
-		common.WriteJSON(c, http.StatusOK, gin.H{"jobs": jobs}, err, writeInsightsError)
-	})
-	routes.POST("/jobs/:id/retry", func(c *gin.Context) {
-		common.WriteJSON(c, http.StatusAccepted, gin.H{"status": "pending"}, service.RetryJob(c.Request.Context(), c.Param("id")), writeInsightsError)
-	})
+		common.WriteJSON(c, http.StatusOK, map[string]any{"jobs": jobs}, err, writeInsightsError)
+	}))
+	routes.Post("/insights/chat/jobs/{id}/retry", common.Handle(func(c *common.Context) {
+		common.WriteJSON(c, http.StatusAccepted, map[string]any{"status": "pending"}, service.RetryJob(c.Request.Context(), c.Param("id")), writeInsightsError)
+	}))
 }

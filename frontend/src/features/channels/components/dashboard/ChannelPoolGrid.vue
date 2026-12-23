@@ -77,20 +77,10 @@
         >
           <FreeChannelPool v-if="pool.id === FREE_POOL_ID">
             <template #summary>
-              <slot
-                v-for="channel in pool.channels"
-                :key="channel.id || channel.index"
-                name="free-summary"
-                :channel="channel"
-              />
+              <slot v-for="channel in pool.channels" :key="channel.id" name="free-summary" :channel="channel" />
             </template>
             <template #activity>
-              <slot
-                v-for="channel in pool.channels"
-                :key="channel.id || channel.index"
-                name="free-activity"
-                :channel="channel"
-              />
+              <slot v-for="channel in pool.channels" :key="channel.id" name="free-activity" :channel="channel" />
             </template>
           </FreeChannelPool>
           <template v-else>
@@ -147,10 +137,10 @@
               </div>
             </header>
             <div :id="`pool-${channelType}-${pool.id}`">
-              <draggable
+              <VueDraggable
                 v-if="!collapsedPools.has(pool.id)"
-                :list="pool.channels"
-                item-key="id"
+                :model-value="pool.channels"
+                :clone="keepChannel"
                 handle=".drag-handle"
                 :disabled="!canArrange"
                 :group="{ name: `channel-pools-${channelType}`, pull: true, put: true }"
@@ -165,40 +155,40 @@
                 class="pool-channel-list"
                 :force-fallback="true"
                 :fallback-on-body="true"
-                @change="scheduleLayoutSave"
+                @update:model-value="applyPoolOrder(pool, $event)"
               >
-                <template #item="{ element, index }">
-                  <div
-                    :id="element.id ? channelAnchorId(channelType, element.id) : undefined"
-                    class="pool-drag-item"
-                    tabindex="-1"
+                <div
+                  v-for="(element, index) in pool.channels"
+                  :id="element.id ? channelAnchorId(channelType, element.id) : undefined"
+                  :key="element.id"
+                  class="pool-drag-item"
+                  tabindex="-1"
+                >
+                  <slot
+                    name="channel"
+                    :channel="element"
+                    :index="channelPosition(element, index)"
+                    :comparing="comparing"
+                    :can-arrange="canArrange && !!element.id"
+                    :open-move="() => openMove(pool, element)"
+                    :pool="pool"
+                    :move_to_top="() => moveWithinPool(pool, index, 0)"
+                    :move_to_bottom="() => moveWithinPool(pool, index, pool.channels.length - 1)"
                   >
-                    <slot
-                      name="channel"
-                      :channel="element"
-                      :index="isFiltering ? priorities.get(element.id) : index"
-                      :comparing="comparing"
-                      :can-arrange="canArrange && !!element.id"
-                      :open-move="() => openMove(pool, element)"
-                      :pool="pool"
-                      :move_to_top="() => moveWithinPool(pool, index, 0)"
-                      :move_to_bottom="() => moveWithinPool(pool, index, pool.channels.length - 1)"
-                    >
-                      <div class="pool-channel-row" @click="emit('edit', element)">
-                        <span class="drag-handle"><UiIcon size="small">mdi-drag-vertical</UiIcon></span>
-                        <span class="pool-index">{{ index + 1 }}</span>
-                        <ChannelStatusBadge :status="element.status || 'active'" />
-                        <div class="pool-channel-main">
-                          <span class="font-medium">{{ element.name }}</span>
-                          <span class="text-xs text-muted-foreground">{{
-                            channelServiceLabel(props.channelType, element.serviceType)
-                          }}</span>
-                        </div>
+                    <div class="pool-channel-row" @click="emit('edit', element)">
+                      <span class="drag-handle"><UiIcon size="small">mdi-drag-vertical</UiIcon></span>
+                      <span class="pool-index">{{ index + 1 }}</span>
+                      <ChannelStatusBadge :status="element.status" />
+                      <div class="pool-channel-main">
+                        <span class="font-medium">{{ element.name }}</span>
+                        <span class="text-xs text-muted-foreground">{{
+                          channelServiceLabel(props.channelType, element.serviceType)
+                        }}</span>
                       </div>
-                    </slot>
-                  </div>
-                </template>
-              </draggable>
+                    </div>
+                  </slot>
+                </div>
+              </VueDraggable>
               <EmptyState
                 v-if="!collapsedPools.has(pool.id) && pool.channels.length === 0"
                 variant="inline"
@@ -241,13 +231,13 @@
       <div
         v-for="channel in visionChannels"
         :id="channel.id ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined"
-        :key="`${channel.kind ?? channelType}-${channel.id ?? channel.index}`"
+        :key="channel.id"
         class="vision-channel-row"
         tabindex="-1"
         @click="emit('edit', channel)"
       >
         <UiIcon size="small" color="primary">mdi-image-search-outline</UiIcon>
-        <ChannelStatusBadge :status="channel.status || 'active'" />
+        <ChannelStatusBadge :status="channel.status" />
         <UiButton
           v-if="channel.status === 'suspended'"
           size="x-small"
@@ -308,7 +298,7 @@
         class="vision-channel-row"
         tabindex="-1"
       >
-        <ChannelStatusBadge :status="channel.status || 'active'" />
+        <ChannelStatusBadge :status="channel.status" />
         <button type="button" class="font-medium truncate" :title="channel.name" @click.stop="emit('edit', channel)">
           {{ channel.name }}
         </button>
@@ -355,7 +345,7 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import draggable from 'vuedraggable'
+import { VueDraggable } from 'vue-draggable-plus'
 import type { Channel, VisionChannel } from '@/types'
 import ChannelStatusBadge from '@/features/channels/components/dashboard/ChannelStatusBadge.vue'
 import PoolChannelActivity from '@/features/channels/components/dashboard/PoolChannelActivity.vue'
@@ -427,6 +417,10 @@ const {
   visiblePoolViews,
   poolColumns
 } = useChannelPoolDisplay(poolViews)
+function channelPosition(channel: Channel, visibleIndex: number) {
+  // 筛选仅取 poolViews 的子集，成员在原始优先级表中必然存在。
+  return isFiltering.value ? priorities.value.get(channel.id)! : visibleIndex
+}
 const canArrange = computed(
   () => !isFiltering.value && !comparing.value && !layoutSaving.value && !loading.value && !poolError.value
 )
@@ -480,7 +474,7 @@ async function revealChannel(channel: Channel) {
   resetFilters()
   await waitForLoad()
   const collapsed = new Set(collapsedPools.value)
-  collapsed.delete(channel.poolId || 'default')
+  collapsed.delete(channel.poolId)
   collapsedPools.value = collapsed
   await nextTick()
 }
@@ -515,6 +509,13 @@ const excludedChannels = computed(() =>
   )
 )
 const protocolLabel = (kind?: ApiTab) => (kind ? API_TAB_LABELS[kind] : '')
+
+const keepChannel = (channel: Channel) => channel
+function applyPoolOrder(pool: PoolView, channels: Channel[]) {
+  if (!canArrange.value) return
+  pool.channels = channels
+  scheduleLayoutSave()
+}
 
 const moveWithinPool = (pool: PoolView, from: number, to: number) => {
   if (!canArrange.value || from === to) return

@@ -10,10 +10,11 @@ export interface LogConversationGroup {
 }
 
 export interface LogUpstreamAttempt {
-  key: string
+  attemptId?: string
   label: string
   request?: TrafficLog
   response?: TrafficLog
+  synth?: TrafficLog
   error?: TrafficLog
   headers?: TrafficLog
   admission?: TrafficLog
@@ -27,13 +28,6 @@ export function logConversationKey(entry: SystemLogSummary): string {
 
 export function requestInputLog(logs: TrafficLog[]): TrafficLog | undefined {
   return logs.find(log => log.phase === 'client_input') || logs.find(log => log.phase === 'client_request')
-}
-
-export function latestStreamOutput(logs: TrafficLog[], attemptId?: string): TrafficLog | undefined {
-  for (let index = logs.length - 1; index >= 0; index--) {
-    const entry = logs[index]
-    if (entry.phase === 'stream_synth' && (!attemptId || entry.attemptId === attemptId)) return entry
-  }
 }
 
 export function groupLogConversations(entries: SystemLogSummary[]): LogConversationGroup[] {
@@ -53,45 +47,35 @@ export function groupLogConversations(entries: SystemLogSummary[]): LogConversat
     .sort((a, b) => b.latest.unixMilli - a.latest.unixMilli)
 }
 
-const attemptFields = new Map<string, Exclude<keyof LogUpstreamAttempt, 'key' | 'label'>>([
+const attemptFields = new Map<string, Exclude<keyof LogUpstreamAttempt, 'attemptId' | 'label'>>([
   ['upstream_request', 'request'],
   ['upstream_response', 'response'],
+  ['stream_synth', 'synth'],
   ['upstream_error', 'error'],
   ['upstream_headers', 'headers'],
   ['upstream_admission', 'admission']
 ])
 
-// 旧日志没有尝试 ID。只有一个请求、至多一个响应时才可安全归为同一次尝试。
-function hasSingleLegacyAttempt(logs: TrafficLog[]): boolean {
-  let requests = 0
-  let responses = 0
-  for (const log of logs) {
-    if (!attemptFields.has(log.phase)) continue
-    if (log.attemptId) return false
-    if (log.phase === 'upstream_request') requests++
-    if (log.phase === 'upstream_response') responses++
-    if (requests > 1 || responses > 1) return false
-  }
-  return requests === 1
-}
-
 export function getLogAttempts(logs: TrafficLog[]): LogUpstreamAttempt[] {
-  const singleLegacy = hasSingleLegacyAttempt(logs)
-  const groups = new Map<string, LogUpstreamAttempt>()
+  const attempts: LogUpstreamAttempt[] = []
+  const byId = new Map<string, LogUpstreamAttempt>()
   for (const entry of logs) {
     const field = attemptFields.get(entry.phase)
     if (!field) continue
-    const key =
-      entry.attemptId || (singleLegacy ? 'legacy-single' : `legacy-${entry.id || entry.timestamp}-${entry.phase}`)
-    let group = groups.get(key)
+    const { attemptId } = entry
+    if (!attemptId) {
+      attempts.push({ label: `记录 ${attempts.length + 1}（未关联）`, [field]: entry })
+      continue
+    }
+    let group = byId.get(attemptId)
     if (!group) {
-      const label = key.startsWith('legacy-') && !singleLegacy ? '历史记录（尝试关联未知）' : `尝试 ${groups.size + 1}`
-      group = { key, label }
-      groups.set(key, group)
+      group = { attemptId, label: `尝试 ${byId.size + 1}` }
+      byId.set(attemptId, group)
+      attempts.push(group)
     }
     group[field] = entry
   }
-  return [...groups.values()]
+  return attempts
 }
 
 export function traceContent(logs: TrafficLog[]) {
@@ -100,7 +84,7 @@ export function traceContent(logs: TrafficLog[]) {
   return {
     input: requestInputLog(logs),
     attempts,
-    output: latestStreamOutput(logs, last?.request?.attemptId) || last?.response
+    output: last?.synth ?? last?.response
   }
 }
 

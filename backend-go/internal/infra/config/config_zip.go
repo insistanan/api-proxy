@@ -79,7 +79,7 @@ func (cm *ConfigManager) ImportConfigArchive(raw []byte) (ConfigImportResult, er
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	candidate, _, _, err := cm.prepareCandidateWithSplit(mainJSON, splitFiles, false)
+	candidate, _, _, err := prepareCandidate(mainJSON, splitFiles, false)
 	if err != nil {
 		return ConfigImportResult{}, err
 	}

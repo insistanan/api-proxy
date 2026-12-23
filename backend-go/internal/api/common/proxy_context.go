@@ -1,21 +1,24 @@
 package common
 
 import (
-	"github.com/gin-gonic/gin"
+	"context"
+	"net/http"
+
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/proxycore"
-	"net/http"
 )
 
-type proxyResponse struct{ c *gin.Context }
+type proxyResponse struct{ c *Context }
 
 // BindProxyServices 将应用拥有的依赖直接绑定到请求编排，覆盖普通与 compact 入口。
-func BindProxyServices(services proxycore.Services) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		RequestState(c).Services = services
-		c.Next()
+func BindProxyServices(services proxycore.Services) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			state := &HTTPRequestState{Services: services}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestStateKey{}, state)))
+		})
 	}
 }
 
@@ -37,38 +40,41 @@ func (r proxyResponse) SafetyError(err error, stream, hook bool) error {
 }
 
 // ProxyContext 将框架状态限制在接入层，同一请求只创建一次编排状态。
-func ProxyContext(c *gin.Context) *proxycore.ProxyContext {
-	if state := RequestState(c).Core; state != nil {
-		return state
+func ProxyContext(c *Context) *proxycore.ProxyContext {
+	state := RequestState(c)
+	if state.Core == nil {
+		state.Core = proxycore.NewProxyContext(c.Request, proxyResponse{c})
+		state.Core.Services = state.Services
 	}
-	state := proxycore.NewProxyContext(c.Request, proxyResponse{c})
-	state.Services = RequestState(c).Services
-	RequestState(c).Core = state
-	return state
+	return state.Core
 }
 
 // HTTPContext 是核心请求到 HTTP 交付层的单向视图。当前请求始终由 core 持有。
-func HTTPContext(core *proxycore.ProxyContext) *gin.Context {
+func HTTPContext(core *proxycore.ProxyContext) *Context {
 	output, ok := core.Writer.(proxyResponse)
 	if !ok {
-		panic("HTTP 交付缺少 Gin 响应适配器")
+		panic("HTTP 交付缺少响应适配器")
 	}
 	output.c.Request = core.Request
 	return output.c
 }
 
 // ReplaceHTTPRequest 供 HTTP 特有生命周期显式更新核心请求，避免隐含的回调回写。
-func ReplaceHTTPRequest(c *gin.Context, request *http.Request) {
-	if core := RequestState(c).Core; core != nil {
+func ReplaceHTTPRequest(c *Context, request *http.Request) {
+	state := RequestState(c)
+	if request.Context().Value(requestStateKey{}) != state {
+		request = request.WithContext(context.WithValue(request.Context(), requestStateKey{}, state))
+	}
+	if core := state.Core; core != nil {
 		core.Request = request
+		core.Ctx = request.Context()
 	}
 	c.Request = request
 }
 
 // RunProxyRequest 认证后直接执行核心协议契约。
-func RunProxyRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec proxycore.ProtocolSpec) {
-	middleware.ProxyAuthMiddleware(env)(c)
-	if c.IsAborted() {
+func RunProxyRequest(c *Context, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec proxycore.ProtocolSpec) {
+	if !middleware.AuthorizeProxy(c.Writer, c.Request, env) {
 		return
 	}
 	state := ProxyContext(c)
