@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"sort"
 	"strings"
 	"time"
 
@@ -82,23 +83,33 @@ func historyPercent(part, total int64) float64 {
 	return float64(part) / float64(total) * 100
 }
 
+// historySince 在有序历史中直接定位下界，保持模型首次出现的顺序。
+// 时间乱序时仍交给 window.index 逐条判断，不能按固定回拨幅度丢弃有效记录。
+func (key *KeyMetrics) historySince(start time.Time) []RequestRecord {
+	history := key.requestHistory
+	if key.lastInversion > 0 || len(history) == 0 || !history[0].Timestamp.Before(start) {
+		return history
+	}
+	first := sort.Search(len(history), func(i int) bool { return !history[i].Timestamp.Before(start) })
+	return history[first:]
+}
+
 // GetHistoricalStatsMultiURL 按桶起点展示渠道历史。
 func (m *MetricsManager) GetHistoricalStatsMultiURL(baseURLs []string, activeKeys []string, channelIndex int, duration, interval time.Duration) []HistoryDataPoint {
 	if interval <= 0 || duration <= 0 || len(baseURLs) == 0 {
 		return []HistoryDataPoint{}
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	window := newHistoryWindow(duration, interval)
 	points := make([]HistoryDataPoint, window.count)
+	m.mu.RLock()
 	for _, key := range m.existingKeyMetrics(baseURLs, activeKeys, channelIndex) {
-		for _, record := range key.requestHistory {
+		for _, record := range key.historySince(window.start) {
 			if index := window.index(record.Timestamp, true); index >= 0 {
 				points[index].record(record.Success)
 			}
 		}
 	}
+	m.mu.RUnlock()
 	for i := range points {
 		points[i].finish(window.start.Add(time.Duration(i) * interval))
 	}
@@ -110,17 +121,15 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 	if interval <= 0 || duration <= 0 || len(baseURLs) == 0 {
 		return []KeyHistoryDataPoint{}
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	window := newHistoryWindow(duration, interval)
 	buckets := make([]struct {
 		usage      GlobalHistoryDataPoint
 		models     []string
 		cacheInput int64
 	}, window.count)
+	m.mu.RLock()
 	for _, key := range m.existingKeyMetrics(baseURLs, []string{apiKey}, channelIndex) {
-		for _, record := range key.requestHistory {
+		for _, record := range key.historySince(window.start) {
 			index := window.index(record.Timestamp, false)
 			if index < 0 {
 				continue
@@ -133,6 +142,7 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 			}
 		}
 	}
+	m.mu.RUnlock()
 	points := make([]KeyHistoryDataPoint, window.count)
 	for i, bucket := range buckets {
 		b := bucket.usage
@@ -200,18 +210,17 @@ func (m *MetricsManager) GetGlobalHistoricalStatsWithTokens(duration, interval t
 	if interval <= 0 || duration <= 0 {
 		return GlobalStatsHistoryResponse{DataPoints: []GlobalHistoryDataPoint{}, Summary: summary}
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	window := newHistoryWindow(duration, interval)
 	points := make([]GlobalHistoryDataPoint, window.count)
+	m.mu.RLock()
 	for _, key := range m.keyMetrics {
-		for _, record := range key.requestHistory {
+		for _, record := range key.historySince(window.start) {
 			if index := window.index(record.Timestamp, false); index >= 0 {
 				points[index].addRecord(record)
 			}
 		}
 	}
+	m.mu.RUnlock()
 	for i := range points {
 		point := &points[i]
 		point.finish(window.start.Add(time.Duration(i+1) * interval))
@@ -283,13 +292,7 @@ func (m *MetricsManager) recentActivity(channelIndex int, baseURLs []string, act
 	window := historyWindow{start: end.Add(-duration), end: end, interval: segmentDuration, count: numSegments}
 	var totalRequests, totalOutputTokens int64
 	for _, key := range m.existingKeyMetrics(baseURLs, activeKeys, channelIndex) {
-		// 记录按时间升序存储；倒序扫描到窗口起点即可提前结束，
-		// 避免 24h 历史在每次活跃度轮询中被完整遍历。
-		for i := len(key.requestHistory) - 1; i >= 0; i-- {
-			record := key.requestHistory[i]
-			if record.Timestamp.Before(window.start) {
-				break
-			}
+		for _, record := range key.historySince(window.start) {
 			index := window.index(record.Timestamp, true)
 			if index < 0 {
 				continue

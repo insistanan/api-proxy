@@ -1,9 +1,11 @@
 package metrics
 
 import (
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"log"
+	"sync/atomic"
 	"time"
+
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
 
 // SetCircuitEnabledProvider 注入按入口协议读取的熔断总开关。
@@ -203,9 +205,15 @@ func (m *MetricsManager) cleanupStaleKeys() {
 	var removedSet map[*KeyMetrics]struct{}
 
 	for key, metrics := range m.keyMetrics {
-		// 判断最后活动时间
+		// 首个请求结算前可能还没有成败时间，不能丢弃待回写的索引。
+		if len(metrics.pendingHistoryIdx) > 0 || atomic.LoadInt64(&metrics.ActiveRequests) > 0 {
+			continue
+		}
 		var lastActivity time.Time
-		if metrics.LastSuccessAt != nil {
+		if n := len(metrics.requestHistory); n > 0 {
+			lastActivity = metrics.requestHistory[n-1].Timestamp
+		}
+		if metrics.LastSuccessAt != nil && metrics.LastSuccessAt.After(lastActivity) {
 			lastActivity = *metrics.LastSuccessAt
 		}
 		if metrics.LastFailureAt != nil && metrics.LastFailureAt.After(lastActivity) {

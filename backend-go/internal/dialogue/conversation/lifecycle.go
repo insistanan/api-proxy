@@ -68,6 +68,10 @@ type HistoryDeletion interface {
 }
 
 func (r *Registry) DeleteWithHistory(ctx context.Context, id string, history HistoryDeletion) error {
+	if err := r.dbWriteMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer r.dbWriteMu.Unlock()
 	if err := r.mu.LockContext(ctx); err != nil {
 		return err
 	}

@@ -140,6 +140,9 @@ func initSchema(db *sql.DB) error {
 		CREATE INDEX IF NOT EXISTS idx_records_api_type_timestamp
 			ON request_records(api_type, timestamp);
 
+		CREATE INDEX IF NOT EXISTS idx_records_api_type_key_ts
+			ON request_records(api_type, metrics_key, timestamp DESC, id DESC);
+
 		-- 索引：按 metrics_key 查询
 		CREATE INDEX IF NOT EXISTS idx_records_metrics_key
 			ON request_records(metrics_key);

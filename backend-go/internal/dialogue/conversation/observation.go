@@ -10,6 +10,10 @@ import (
 func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation) (*Record, error) {
 	now := time.Now()
 
+	if err := r.dbWriteMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer r.dbWriteMu.Unlock()
 	if err := r.mu.LockContext(ctx); err != nil {
 		return nil, err
 	}
@@ -25,11 +29,11 @@ func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation)
 	// 只限制新增待保存记录；同一在途会话继续请求不会扩大待保存记录集合。
 	pendingCount := 0
 	for _, record := range r.records {
-		if record.dirty || record.ActiveRequests > 0 {
+		if record.stateDirty || record.ActiveRequests > 0 {
 			pendingCount++
 		}
 	}
-	if pendingCount >= defaultCachedRecords && (rec == nil || !rec.dirty && rec.ActiveRequests == 0) {
+	if pendingCount >= defaultCachedRecords && (rec == nil || !rec.stateDirty && rec.ActiveRequests == 0) {
 		return nil, fmt.Errorf("会话观测待保存或在途数量已达上限，请等待请求完成或数据库恢复")
 	}
 
@@ -99,7 +103,7 @@ func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation)
 }
 
 func (r *Registry) MarkAttempt(recordID string, kind string, channelIndex int, channelName string, requestedModel string, resolvedModel string, stream bool) {
-	r.mark(recordID, kind, false, func(rec *Record, now time.Time) bool {
+	r.mark(recordID, kind, func(rec *Record, now time.Time) bool {
 		rec.LastModel = firstNonEmpty(requestedModel, rec.LastModel)
 		rec.LastResolvedModel = firstNonEmpty(resolvedModel, rec.LastResolvedModel)
 		rec.Stream = stream
@@ -110,7 +114,7 @@ func (r *Registry) MarkAttempt(recordID string, kind string, channelIndex int, c
 }
 
 func (r *Registry) MarkSuccess(recordID string, target DeliveryTarget) {
-	r.mark(recordID, target.Kind, false, func(rec *Record, now time.Time) bool {
+	r.mark(recordID, target.Kind, func(rec *Record, now time.Time) bool {
 		// 并行交付可能逆序完成收尾，旧结果不能覆盖较新的交付来源。
 		if target.DeliveredAt.Before(rec.LastDelivered.DeliveredAt) {
 			return false
@@ -125,7 +129,7 @@ func (r *Registry) MarkSuccess(recordID string, target DeliveryTarget) {
 }
 
 func (r *Registry) MarkFailure(recordID string, kind string, errorMessage string) {
-	r.mark(recordID, kind, false, func(rec *Record, now time.Time) bool {
+	r.mark(recordID, kind, func(rec *Record, now time.Time) bool {
 		rec.LastCompletedAt = now
 		rec.ErrorCount++
 		rec.LastError = truncate(errorMessage, 500)
@@ -134,7 +138,7 @@ func (r *Registry) MarkFailure(recordID string, kind string, errorMessage string
 }
 
 func (r *Registry) MarkComplete(recordID string, kind string) {
-	r.mark(recordID, kind, true, func(rec *Record, now time.Time) bool {
+	r.mark(recordID, kind, func(rec *Record, now time.Time) bool {
 		if rec.ActiveRequests > 0 {
 			rec.ActiveRequests--
 		}
@@ -144,19 +148,14 @@ func (r *Registry) MarkComplete(recordID string, kind string) {
 	})
 }
 
-func (r *Registry) mark(recordID, kind string, trim bool, update func(*Record, time.Time) bool) {
+func (r *Registry) mark(recordID, kind string, update func(*Record, time.Time) bool) {
 	if strings.TrimSpace(recordID) == "" {
 		return
 	}
 	now := time.Now()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if trim {
-		defer r.trimCacheLocked()
-	}
 
 	rec := r.records[recordID]
 	if rec == nil || r.stopped || !update(rec, now) {
@@ -164,8 +163,14 @@ func (r *Registry) mark(recordID, kind string, trim bool, update func(*Record, t
 	}
 	rec.APIKind = firstNonEmpty(kind, rec.APIKind)
 	rec.LastSeenAt = now
-	//nolint:errcheck // persistStateLocked 内部已记录日志并标记 dirty 由后台重试
-	_ = r.persistStateLocked(ctx, rec)
+	if r.store != nil {
+		rec.stateVersion++
+		rec.stateDirty = true
+		select {
+		case r.flushCh <- struct{}{}:
+		default: // 已排队的刷新会读取最新版本。
+		}
+	}
 }
 
 func promptsFromObservation(obs Observation) []string {

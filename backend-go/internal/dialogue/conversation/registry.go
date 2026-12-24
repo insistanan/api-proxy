@@ -82,9 +82,10 @@ type Record struct {
 	ParentConversationID string         `json:"parentConversationId,omitempty"`
 	PersistenceError     string         `json:"persistenceError,omitempty"`
 
-	dirty       bool
-	identityKey string
-	lineage     lineageState
+	stateDirty   bool
+	stateVersion uint64
+	identityKey  string
+	lineage      lineageState
 }
 
 func (r *Record) RouteOverrideString() string {
@@ -99,6 +100,9 @@ func (r *Record) RouteOverrideString() string {
 }
 
 type Registry struct {
+	// 需要两把锁时先取 dbWriteMu；Mark* 只使用 mu，不等待后台状态写入。
+	dbWriteMu        syncstate.Mutex
+	flushCh          chan struct{}
 	mu               syncstate.Mutex
 	records          map[string]*Record
 	identityIndex    map[string]string
@@ -144,6 +148,7 @@ func newRegistry(store *SQLiteStore, cleanupInterval ...func() time.Duration) *R
 		frontierIndex:    make(map[string]map[string]struct{}),
 		maxIdle:          defaultMaxIdle,
 		cleanupInterval:  interval,
+		flushCh:          make(chan struct{}, 1),
 		stopCh:           make(chan struct{}),
 		doneCh:           make(chan struct{}),
 		store:            store,
@@ -159,15 +164,16 @@ func (r *Registry) Stop() error {
 	r.stopOnce.Do(func() {
 		close(r.stopCh)
 		<-r.doneCh
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		r.dbWriteMu.Lock()
+		defer r.dbWriteMu.Unlock()
 		r.mu.Lock()
 		r.stopped = true
-		r.stopErr = r.retryDirtyLocked(ctx)
 		r.invalidateCachesLocked("")
 		r.mu.Unlock()
 		if r.store != nil {
-			r.stopErr = errors.Join(r.stopErr, r.store.Close())
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			r.stopErr = errors.Join(r.flushStatesLocked(ctx), r.store.Close())
 		}
 	})
 	return r.stopErr

@@ -109,7 +109,11 @@ To use your own provider, try setting up the example alias `demo-chat`.
 | `LOG_TO_CONSOLE` | `false` | Also print runtime logs to the terminal. |
 | `GOMEMLIMIT` / `GOGC` | `256MiB` / `50` | Go runtime soft memory limit and GC target percentage. Both accept `off`. |
 
-Adjust body capture, timeouts, request size limits, and CORS in Settings → Requests and Logs. New configurations capture bounded request and response bodies by default. The bundled Compose file disables both on first setup. Legacy environment variables only fill missing fields in new or unversioned configurations. See [retention and storage budgets](docs/指南/运维说明.md#数据保留与资源预算).
+Adjust body capture, timeouts, request size limits, and CORS in Settings → Requests and Logs. Oversized requests return `413` and may close the connection. The standard upstream SSE reader limits each event to the larger of 64 MiB and the request body limit. The gateway does not replay a stream once delivery has started. See [protocol limits](docs/功能/渠道与协议.md#协议兼容边界).
+
+The gateway saves channel selections, errors, and completion status for [gateway conversations](docs/功能/会话与观测.md#网关对话与固定路由) in background batches. An unexpected shutdown may lose the latest unsaved updates. Renaming a conversation and pinning a channel still save synchronously.
+
+New configurations capture bounded request and response bodies by default. The bundled Compose file disables both on first setup. Legacy environment variables only fill missing fields in new or unversioned configurations. See [retention and storage budgets](docs/指南/运维说明.md#数据保留与资源预算).
 
 ## Endpoints
 

@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"log"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -45,7 +46,7 @@ func (m *MetricsManager) recordRequestConnectedAt(baseURL, apiKey string, channe
 		metrics.pendingHistoryIdx = make(map[uint64]int)
 	}
 
-	metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
+	metrics.appendHistory(RequestRecord{
 		Timestamp: timestamp,
 		Success:   true, // 先按成功计数；结束时会回写真实结果
 		Model:     model,
@@ -121,7 +122,7 @@ func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string,
 	if idx >= 0 {
 		metrics.requestHistory[idx] = record
 	} else {
-		metrics.requestHistory = append(metrics.requestHistory, record)
+		metrics.appendHistory(record)
 		m.cleanupHistoryAtLocked(metrics, now)
 	}
 	if m.store == nil {
@@ -172,7 +173,21 @@ func (m *MetricsManager) recordRequestFinalizeNeutral(baseURL, apiKey string, ch
 	}
 
 	// 从历史记录中移除（中性结果不进入成功率历史）
-	metrics.requestHistory = append(metrics.requestHistory[:idx], metrics.requestHistory[idx+1:]...)
+	metrics.requestHistory = slices.Delete(metrics.requestHistory, idx, idx+1)
+	// 只有删掉最后一对逆序记录的一端时，才需要向前找新的分界点。
+	if last := metrics.lastInversion; last > 0 && idx <= last {
+		if idx < last {
+			metrics.lastInversion--
+		}
+		if idx >= last-1 {
+			history := metrics.requestHistory
+			i := min(metrics.lastInversion, len(history)-1)
+			for i > 0 && !history[i].Timestamp.Before(history[i-1].Timestamp) {
+				i--
+			}
+			metrics.lastInversion = i
+		}
+	}
 	// 更新后续索引
 	for rid, ridx := range metrics.pendingHistoryIdx {
 		if ridx > idx {
@@ -257,6 +272,13 @@ func (m *MetricsManager) appendToWindowKey(metrics *KeyMetrics, success bool) {
 	metrics.recentResults[len(metrics.recentResults)-1] = success
 }
 
+func (key *KeyMetrics) appendHistory(record RequestRecord) {
+	if n := len(key.requestHistory); n > 0 && record.Timestamp.Before(key.requestHistory[n-1].Timestamp) {
+		key.lastInversion = n
+	}
+	key.requestHistory = append(key.requestHistory, record)
+}
+
 // cleanupHistoryLocked 按时间和数量保留历史，并按同一个偏移修正待处理索引。
 func (m *MetricsManager) cleanupHistoryLocked(metrics *KeyMetrics) {
 	m.cleanupHistoryAtLocked(metrics, time.Now())
@@ -289,6 +311,7 @@ func (m *MetricsManager) cleanupHistoryAtLocked(metrics *KeyMetrics, now time.Ti
 			}
 		}
 	}
+	metrics.lastInversion = max(0, metrics.lastInversion-first)
 	// 截断只前移起点；容量远超历史长度时再复制，释放原数组。
 	if cap(metrics.requestHistory) > maxRequestHistoryPerKey/2 && cap(metrics.requestHistory) > 4*len(metrics.requestHistory) {
 		shrunken := make([]RequestRecord, len(metrics.requestHistory))

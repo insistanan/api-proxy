@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // HistoryPruner 在同一事务清理对话记录和失去归属的历史，提交后才释放历史缓存。
@@ -16,6 +17,10 @@ type HistoryPruner interface {
 func (r *Registry) BindHistory(history HistoryPruner) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if err := r.dbWriteMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer r.dbWriteMu.Unlock()
 	if err := r.mu.LockContext(ctx); err != nil {
 		return err
 	}
@@ -80,6 +85,10 @@ func (s *SQLiteStore) deleteExpiredRecords(ctx context.Context, tx *sql.Tx, cuto
 func (r *Registry) cleanup() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if err := r.dbWriteMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer r.dbWriteMu.Unlock()
 	if err := r.mu.LockContext(ctx); err != nil {
 		return err
 	}
@@ -92,7 +101,7 @@ func (r *Registry) cleanupLocked(ctx context.Context, history HistoryPruner) err
 	active := []string{}
 	expired := map[string]bool{}
 	for id, rec := range r.records {
-		if rec.ActiveRequests > 0 || rec.dirty {
+		if rec.ActiveRequests > 0 || rec.stateDirty {
 			active = append(active, id)
 		} else if rec.LastSeenAt.Before(cutoff) {
 			expired[id] = true

@@ -3,11 +3,12 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"log"
 	"slices"
 	"strconv"
 	"time"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 const (
@@ -75,59 +76,18 @@ func (m *MetricsManager) loadFromStore() error {
 		return nil
 	}
 
-	// 加载最近 24 小时的数据
-	since := time.Now().Add(-24 * time.Hour)
-	records, err := m.store.LoadRecords(since, m.apiType)
+	// 启动阶段尚未发布管理器。两段读取共享快照，任一失败都不发布部分统计。
+	keys, err := m.store.loadKeyHistory(time.Now().Add(-24*time.Hour), m.apiType)
 	if err != nil {
 		return err
 	}
-
-	if len(records) == 0 {
-		return nil
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	// 重建内存中的 KeyMetrics
-	for _, r := range records {
-		metrics := m.getOrCreateKeyLocked(r.BaseURL, r.MetricsKey, r.KeyMask)
-
-		// 重建请求历史
-		metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
-			Timestamp:                r.Timestamp,
-			Success:                  r.Success,
-			InputTokens:              r.InputTokens,
-			InputTotalTokens:         r.InputTotalTokens,
-			OutputTokens:             r.OutputTokens,
-			CacheCreationInputTokens: r.CacheCreationTokens,
-			CacheReadInputTokens:     r.CacheReadTokens,
-			Model:                    r.Model,
-		})
-
-		// 更新聚合计数
-		metrics.RequestCount++
-		if r.Success {
-			metrics.SuccessCount++
-			if metrics.LastSuccessAt == nil || r.Timestamp.After(*metrics.LastSuccessAt) {
-				t := r.Timestamp
-				metrics.LastSuccessAt = &t
-			}
-		} else {
-			metrics.FailureCount++
-			if metrics.LastFailureAt == nil || r.Timestamp.After(*metrics.LastFailureAt) {
-				t := r.Timestamp
-				metrics.LastFailureAt = &t
-			}
-		}
-	}
+	m.keyMetrics = keys
 
 	// 重建滑动窗口（只从最近 15 分钟的记录中取最近 windowSize 条）
 	// 避免历史失败记录导致渠道长期处于不健康状态
 	windowCutoff := time.Now().Add(-15 * time.Minute)
 	for _, metrics := range m.keyMetrics {
-		// 加载完成后同步执行 24h/数量上限清理并收缩数组，
-		// 避免持久化中的高流量 Key 一启动就占满内存历史。
+		// SQL 以秒为单位取数，内存按精确时间裁掉窗口边界。
 		m.cleanupHistoryLocked(metrics)
 		metrics.recentResults = make([]bool, 0, m.windowSize)
 		// 从末尾收集窗口大小的近期结果，再恢复原记录顺序。

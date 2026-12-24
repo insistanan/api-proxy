@@ -102,6 +102,10 @@ func (r *Registry) SetName(ctx context.Context, recordID string, name string) (*
 }
 
 func (r *Registry) editRecord(ctx context.Context, recordID string, edit func(*Record)) (result *Record, err error) {
+	if err := r.dbWriteMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer r.dbWriteMu.Unlock()
 	err = r.withRecord(ctx, recordID, func(rec *Record) error {
 		if rec == nil {
 			return fmt.Errorf("conversation not found")

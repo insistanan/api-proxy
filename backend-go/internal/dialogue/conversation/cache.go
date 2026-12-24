@@ -198,7 +198,7 @@ func (r *Registry) trimCacheLocked() {
 	}
 	candidates := make([]*Record, 0, len(r.records))
 	for _, rec := range r.records {
-		if rec.ActiveRequests == 0 && !rec.dirty {
+		if rec.ActiveRequests == 0 && !rec.stateDirty {
 			candidates = append(candidates, rec)
 		}
 	}

@@ -40,6 +40,7 @@ type KeyMetrics struct {
 	recentResults []bool // true=success, false=failure
 	// 带时间戳的请求记录（用于分时段统计，保留24小时）
 	requestHistory []RequestRecord
+	lastInversion  int // 最后一对逆序时间戳的右端下标，前缀淘汰后可恢复二分定位
 	// 进行中请求在 requestHistory 中的索引（用于“连接即计数”，结束后回写成功/失败与 token）
 	pendingHistoryIdx map[uint64]int
 }

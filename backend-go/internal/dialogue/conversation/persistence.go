@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 )
@@ -11,75 +12,84 @@ func (r *Registry) cleanupLoop() {
 	retry := time.NewTicker(5 * time.Second)
 	defer retry.Stop()
 	lastCleanup := time.Now()
-
 	for {
 		select {
-		case <-retry.C:
-			now := time.Now()
+		case <-r.stopCh:
+			return
+		case <-r.flushCh:
+		case now := <-retry.C:
 			if now.Sub(lastCleanup) >= r.cleanupInterval() {
 				if err := r.cleanup(); err != nil {
 					log.Printf("[Conversation-Cleanup] 清理失败: %v", err)
 				}
 				lastCleanup = now
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			r.mu.Lock()
-			//nolint:errcheck // retryDirtyLocked 内部已逐条记录日志并保留 dirty 状态待下次重试
-			_ = r.retryDirtyLocked(ctx)
-			r.trimCacheLocked()
-			r.mu.Unlock()
-			cancel()
-		case <-r.stopCh:
-			return
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := r.flushStates(ctx); err != nil {
+			log.Printf("[Conversation-Flush] 状态未落盘，将重试: %v", err)
+		}
+		cancel()
 	}
 }
 
+// 完整记录同步提交；失败时调用方回滚候选，不能交给后台重建。
 func (r *Registry) persistLocked(ctx context.Context, rec *Record) error {
-	if r.store == nil || rec == nil {
+	if r.store == nil {
 		return nil
 	}
 	if err := r.store.Upsert(ctx, rec); err != nil {
-		rec.dirty = true
-		rec.PersistenceError = err.Error()
-		log.Printf("[Conversation] 保存对话失败: %v", err)
-		return err
+		return fmt.Errorf("保存对话失败: %w", err)
 	}
-	rec.dirty = false
+	rec.stateDirty = false
 	rec.PersistenceError = ""
 	return nil
 }
 
-// persistStateLocked 用于 MarkAttempt/MarkSuccess/MarkFailure/MarkComplete：
-// 当记录此前未处于 dirty 状态时走轻量单条 UPDATE，否则退回完整 Upsert 以补齐历史变更。
-func (r *Registry) persistStateLocked(ctx context.Context, rec *Record) error {
-	if r.store == nil || rec == nil {
+func (r *Registry) flushStates(ctx context.Context) error {
+	if r.store == nil {
 		return nil
 	}
-	if !rec.dirty {
-		updated, err := r.store.UpdateState(ctx, rec)
-		if err != nil {
-			rec.dirty = true
-			rec.PersistenceError = err.Error()
-			log.Printf("[Conversation] 更新对话状态失败: %v", err)
-			return err
-		}
-		if updated {
-			rec.PersistenceError = ""
-			return nil
-		}
+	if err := r.dbWriteMu.LockContext(ctx); err != nil {
+		return err
 	}
-	return r.persistLocked(ctx, rec)
+	defer r.dbWriteMu.Unlock()
+	return r.flushStatesLocked(ctx)
 }
 
-// 只重试观测数据的本地写入，不重新发起模型调用。控制操作失败会回滚候选副本。
-func (r *Registry) retryDirtyLocked(ctx context.Context) error {
-	for _, record := range r.records {
-		if record.dirty {
-			if err := r.persistLocked(ctx, record); err != nil {
-				return err
-			}
+// dbWriteMu 从取快照到确认一直持有；事务期间释放注册表锁，允许继续 Mark*。
+func (r *Registry) flushStatesLocked(ctx context.Context) error {
+	if err := r.mu.LockContext(ctx); err != nil {
+		return err
+	}
+	var batch []*Record
+	for _, rec := range r.records {
+		if rec.stateDirty {
+			// UPDATE 只读取值字段和只替换不改写的 LastResolved，不复制提示词、图片与历史。
+			snapshot := *rec
+			batch = append(batch, &snapshot)
 		}
 	}
-	return nil
+	r.mu.Unlock()
+	if len(batch) == 0 {
+		return nil
+	}
+
+	err := r.store.updateStates(ctx, batch)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, snapshot := range batch {
+		rec := r.records[snapshot.ID]
+		if rec == nil || rec.stateVersion != snapshot.stateVersion {
+			continue
+		}
+		if err != nil {
+			rec.PersistenceError = err.Error()
+			continue
+		}
+		rec.stateDirty = false
+		rec.PersistenceError = ""
+	}
+	r.trimCacheLocked()
+	return err
 }

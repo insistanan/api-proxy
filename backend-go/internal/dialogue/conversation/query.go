@@ -30,11 +30,11 @@ func (r *Registry) QueryPage(ctx context.Context, options ListOptions) (Page, er
 	if options.Page < 1 || options.PageSize < 1 || options.PageSize > 100 {
 		return page, fmt.Errorf("分页参数超出范围")
 	}
-	if err := r.mu.LockContext(ctx); err != nil {
+	// 过滤条件包含错误消息与渠道名，查询前先刷入已完成的状态变化。
+	if err := r.flushStates(ctx); err != nil {
 		return page, err
 	}
-	if err := r.retryDirtyLocked(ctx); err != nil {
-		r.mu.Unlock()
+	if err := r.mu.LockContext(ctx); err != nil {
 		return page, err
 	}
 	q := strings.ToLower(strings.TrimSpace(options.Query))

@@ -129,7 +129,7 @@ func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 		_, err = tx.ExecContext(ctx, `INSERT INTO conversations (id, identity_key, api_kind, name, last_model, last_resolved_model, first_prompt, prompts_json, stream,
 		first_seen_at, last_seen_at, last_request_at, last_completed_at, request_count, error_count, last_error, route_override_json, last_resolved_json, image_fingerprints_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET name=excluded.name, last_model=excluded.last_model, last_resolved_model=excluded.last_resolved_model,
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, api_kind=excluded.api_kind, last_model=excluded.last_model, last_resolved_model=excluded.last_resolved_model,
 		first_prompt=excluded.first_prompt, prompts_json=excluded.prompts_json, stream=excluded.stream, last_seen_at=excluded.last_seen_at,
 		last_request_at=excluded.last_request_at, last_completed_at=excluded.last_completed_at, request_count=excluded.request_count,
 		error_count=excluded.error_count, last_error=excluded.last_error, route_override_json=excluded.route_override_json,
@@ -169,30 +169,44 @@ func upsertLineage(ctx context.Context, tx *sql.Tx, conversationID string, linea
 	return err
 }
 
-// UpdateState 仅更新请求流转阶段变化的标量字段与最近解析结果，避免每次 Mark* 重写大 JSON 与关联表。
-func (s *SQLiteStore) UpdateState(ctx context.Context, rec *Record) (bool, error) {
+// updateStates 只更新已建行的状态，不重写提示词、路由或关联表，也不复活已删除记录。
+func (s *SQLiteStore) updateStates(ctx context.Context, records []*Record) error {
+	return sqlitedb.WithWriteTx(ctx, s.db, "Conversation", func(tx *sql.Tx) error {
+		for _, rec := range records {
+			if err := updateState(ctx, tx, rec); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func updateState(ctx context.Context, tx *sql.Tx, rec *Record) error {
 	var resolution *storedResolution
 	if rec.LastResolved != nil {
 		resolution = &storedResolution{ChannelRef: *rec.LastResolved, Delivered: &rec.LastDelivered}
 	}
 	resolved, err := marshalOptional(resolution)
 	if err != nil {
-		return false, err
+		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE conversations
+	res, err := tx.ExecContext(ctx, `UPDATE conversations
 		SET api_kind=?, last_model=?, last_resolved_model=?, stream=?,
 		    last_seen_at=?, last_completed_at=?, error_count=?, last_error=?, last_resolved_json=?
 		WHERE id=?`,
 		rec.APIKind, rec.LastModel, rec.LastResolvedModel, sqlitedb.BoolToInt(rec.Stream),
 		rec.LastSeenAt.Unix(), rec.LastCompletedAt.Unix(), rec.ErrorCount, rec.LastError, resolved, rec.ID)
 	if err != nil {
-		return false, err
+		return err
 	}
 	rows, err := res.RowsAffected()
 	if err != nil {
-		return false, err
+		return err
 	}
-	return rows > 0, nil
+	if rows != 1 {
+		return fmt.Errorf("更新对话状态失败: %w", sql.ErrNoRows)
+	}
+	return nil
 }
 
 func (s *SQLiteStore) LoadConversationImageUnderstanding(ctx context.Context, conversationID string, cacheKey string) (string, bool, error) {

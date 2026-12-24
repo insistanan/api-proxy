@@ -220,7 +220,7 @@ func (m *Manager) run(ctx context.Context, v Model, texts []string, query bool) 
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)
 		if err := proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			log.Printf("取消本地推理失败: %v", err)
+			log.Printf("[LocalEmbed-Cancel] 取消本地推理失败: %v", err)
 		}
 	})
 	var result struct {
@@ -245,7 +245,7 @@ func (m *Manager) run(ctx context.Context, v Model, texts []string, query bool) 
 		defer m.mu.Unlock()
 		if m.idle == idle {
 			if err := m.stop(); err != nil {
-				log.Printf("释放本地模型失败: %v", err)
+				log.Printf("[LocalEmbed-Release] 释放本地模型失败: %v", err)
 			}
 		}
 	})
