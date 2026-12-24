@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -145,6 +146,39 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 		}
 	}
 	return result, ctx.Err()
+}
+
+// Resolve 只从该客户端的扫描结果精确定位，不把工作区或接管命令当作可读取的路径。
+func (s *Service) Resolve(ctx context.Context, agent, id, workspace string) (Session, error) {
+	if agent == "" || id == "" || !filepath.IsAbs(workspace) {
+		return Session{}, fmt.Errorf("缺少客户端、会话编号或工作区")
+	}
+	listing, err := s.List(ctx, agent)
+	if err != nil {
+		return Session{}, err
+	}
+	return matchSession(listing.Sessions, agent, id, filepath.Clean(workspace))
+}
+
+func matchSession(items []Session, agent, id, workspace string) (Session, error) {
+	var found Session
+	for _, item := range items {
+		if item.Agent != agent || item.ID != id {
+			continue
+		}
+		project := filepath.Clean(item.Project)
+		if project != workspace && (runtime.GOOS != "windows" || !strings.EqualFold(project, workspace)) {
+			continue
+		}
+		if found.Key != "" {
+			return Session{}, fmt.Errorf("存在多个匹配的本机会话，请在对话页核对来源")
+		}
+		found = item
+	}
+	if found.Key == "" {
+		return Session{}, fmt.Errorf("尚未找到匹配的本机会话，请确认记录已保存且工作区一致")
+	}
+	return found, nil
 }
 
 // Query 只交付当前页；搜索角标基于五类摘要全集，不以已渲染的页面数量充当总数。

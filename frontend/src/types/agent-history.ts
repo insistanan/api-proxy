@@ -59,7 +59,7 @@ export interface HistoryPage {
   session: LocalSession
   revision: string
   messages: HistoryMessage[]
-  turns: Array<{ index: number; title: string }>
+  turns: Array<{ index: number; title: string; time?: number }>
   offset: number
   total: number
   notices: string[]

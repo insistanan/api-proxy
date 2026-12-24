@@ -2,24 +2,25 @@
   <UiCard class="conversation-toolbar mb-3 p-3">
     <div class="conversation-filters">
       <UiInput
-        v-if="!hideSearch"
-        v-model="searchText"
-        label="搜索对话"
-        density="compact"
+        :model-value="searchText"
+        aria-label="搜索网关对话"
+        placeholder="搜索对话标题、提示词、ID 或模型…"
+        clearable
         prepend-inner-icon="mdi-magnify"
         hide-details
         class="search-field"
+        @update:model-value="searchText = $event ?? ''"
         @keyup.enter="emit('refresh')"
       />
 
-      <UiSelect v-model="kindFilter" :items="kindItems" label="类型" placeholder="全部类型" class="filter-field" />
+      <UiSelect v-model="kindFilter" :items="kindItems" aria-label="类型" placeholder="全部类型" class="filter-field" />
 
-      <UiSelect v-model="statusFilter" :items="statusItems" label="状态" class="filter-field" />
+      <UiSelect v-model="statusFilter" :items="statusItems" aria-label="状态" class="filter-field" />
 
       <UiSelect
         v-model="orderMode"
         :items="orderItems"
-        label="排序"
+        aria-label="排序"
         class="order-field"
         prepend-inner-icon="mdi-sort"
       />
@@ -60,7 +61,7 @@ const searchText = defineModel<string>('searchText', { required: true })
 const kindFilter = defineModel<ConversationKind | null>('kindFilter', { required: true })
 const statusFilter = defineModel<ConversationStatusFilter>('statusFilter', { required: true })
 const orderMode = defineModel<ConversationOrderMode>('orderMode', { required: true })
-defineProps<{ loading: boolean; count: number; total: number; hideSearch?: boolean }>()
+defineProps<{ loading: boolean; count: number; total: number }>()
 const emit = defineEmits<{ refresh: []; 'delete-all': [] }>()
 
 const kindItems: Array<{ title: string; value: ConversationKind | null }> = [

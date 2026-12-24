@@ -10,7 +10,6 @@
       v-model:kind-filter="kindFilter"
       v-model:status-filter="statusFilter"
       v-model:order-mode="orderMode"
-      :hide-search="hideSearch"
       :loading="loading"
       :count="conversations.length"
       :total="totalConversations"
@@ -115,8 +114,6 @@
 <script setup lang="ts">
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { apiErrorText } from '@/shared/services/http'
-
-const props = defineProps<{ embedded?: boolean; hideSearch?: boolean; externalSearch?: string }>()
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
@@ -143,6 +140,8 @@ import type {
   ConversationStatusFilter
 } from '@/features/observability/utils/conversationPresentation'
 
+defineProps<{ embedded?: boolean }>()
+const searchText = defineModel<string>('searchText', { default: '' })
 const { showToast } = useToast()
 const { copyText: copyToClipboard } = useClipboard()
 const copyText = (text: string) => copyToClipboard(text, '已复制到剪贴板')
@@ -167,13 +166,6 @@ const pageSize = ref(25)
 const totalConversations = ref(0)
 const loadError = ref('')
 const routeOptionsError = ref('')
-const searchText = ref(props.externalSearch ?? '')
-watch(
-  () => props.externalSearch,
-  next => {
-    if (props.hideSearch) searchText.value = next ?? ''
-  }
-)
 const kindFilter = ref<ConversationKind | null>(null)
 const statusFilter = ref<ConversationStatusFilter>('all')
 const orderMode = ref<ConversationOrderMode>('created')

@@ -1,10 +1,22 @@
 // 客户端本地会话历史 API：复用统一 HTTP 基础层。
 import { apiJSON, apiRequest } from '@/shared/services/http'
-import type { HistoryDeleteResult, HistoryListing, HistoryMatch, HistoryPage, LocalAgent } from '@/types/agent-history'
+import type {
+  HistoryDeleteResult,
+  HistoryListing,
+  HistoryMatch,
+  HistoryPage,
+  LocalAgent,
+  LocalSession
+} from '@/types/agent-history'
 
 export const HISTORY_LIST_PAGE_SIZE = 50
+export const HISTORY_MESSAGE_PAGE_SIZE = 60
+
+export const HISTORY_REFRESH_MS = 10_000
 
 export const localHistory = {
+  resolve: (agent: string, id: string, workspace: string, signal: AbortSignal) =>
+    apiRequest<LocalSession>(`/local-sessions/resolve?${new URLSearchParams({ agent, id, workspace })}`, { signal }),
   previewDelete: (key: string, signal: AbortSignal) =>
     apiRequest<{ token: string; targets: string[]; message: string }>(
       `/local-sessions/${encodeURIComponent(key)}/delete-preview`,
@@ -29,9 +41,12 @@ export const localHistory = {
       { signal }
     ),
   messages: (key: string, offset: number, signal: AbortSignal) =>
-    apiRequest<HistoryPage>(`/local-sessions/${encodeURIComponent(key)}/messages?offset=${offset}&limit=60`, {
-      signal
-    }),
+    apiRequest<HistoryPage>(
+      `/local-sessions/${encodeURIComponent(key)}/messages?offset=${offset}&limit=${HISTORY_MESSAGE_PAGE_SIZE}`,
+      {
+        signal
+      }
+    ),
   content: (key: string, revision: string, message: number, block: number, offset: number, signal: AbortSignal) => {
     const query = new URLSearchParams({
       revision,

@@ -258,7 +258,43 @@ func parseRecord(agent string, record gjson.Result) []Message {
 			}
 		}
 	}
+	if result.Role == "user" {
+		return splitUserToolResults(result)
+	}
 	return []Message{result}
+}
+
+// Claude 将工具结果和下一轮用户输入一起写入 user 记录，结果应归到前一轮。
+func splitUserToolResults(message Message) []Message {
+	count := 0
+	for _, block := range message.Blocks {
+		if block.Kind == "tool_result" {
+			count++
+		}
+	}
+	if count == 0 {
+		return []Message{message}
+	}
+	if count == len(message.Blocks) {
+		message.Role = "tool"
+		return []Message{message}
+	}
+
+	tool := Message{Role: "tool", Time: message.Time, Model: message.Model, Blocks: make([]Block, 0, count)}
+	// 无 ID 时保留空值，由收集器分别编号，避免所有匿名工具结果共用一个 ID。
+	if message.ID != "" {
+		tool.ID = message.ID + "#tool"
+	}
+	blocks := message.Blocks
+	message.Blocks = make([]Block, 0, len(blocks)-count)
+	for _, block := range blocks {
+		if block.Kind == "tool_result" {
+			tool.Blocks = append(tool.Blocks, block)
+		} else {
+			message.Blocks = append(message.Blocks, block)
+		}
+	}
+	return []Message{tool, message}
 }
 
 func toolOutputText(content gjson.Result) string {
@@ -333,7 +369,7 @@ func contentBlocks(content gjson.Result) []Block {
 			block.Kind = "notice"
 			block.Text = "暂未支持的内容块: " + kind
 		}
-		if block.Text != "" || block.Kind == "image" {
+		if block.Text != "" || block.Kind == "image" || block.Kind == "tool_result" {
 			blocks = append(blocks, block)
 		}
 	}

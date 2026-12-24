@@ -125,13 +125,10 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 	if previous != "" && previous == revision {
 		return nil, nil
 	}
-	loaded := &transcript{session: item, revision: revision, messages: messages, turns: []Turn{}, notices: notices}
-	for index, message := range messages {
+	loaded := &transcript{session: item, revision: revision, messages: messages, notices: notices}
+	loaded.turns = buildTurns(messages)
+	for _, message := range messages {
 		loaded.bytes += 256 + len(message.ID) + len(message.Model)
-		text := messageText(message)
-		if message.Role == "user" {
-			loaded.turns = append(loaded.turns, Turn{Index: index, Title: short(text, 100)})
-		}
 		for _, block := range message.Blocks {
 			loaded.bytes += 128 + len(block.Text) + len(block.Name) + len(block.CallID)
 		}
@@ -154,6 +151,44 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 		s.mu.Unlock()
 	}
 	return loaded, nil
+}
+
+func buildTurns(messages []Message) []Turn {
+	turns := []Turn{}
+	for index, message := range messages {
+		if message.Role != "user" {
+			continue
+		}
+		if title := turnTitle(message); title != "" {
+			turns = append(turns, Turn{Index: index, Title: title, Time: message.Time})
+		}
+	}
+	return turns
+}
+
+func turnTitle(message Message) string {
+	var texts []string
+	images := 0
+	for _, block := range message.Blocks {
+		switch block.Kind {
+		case "text":
+			if text := strings.TrimSpace(block.Text); text != "" && !injected(text) {
+				texts = append(texts, text)
+			}
+		case "image":
+			images++
+		}
+	}
+	switch {
+	case len(texts) > 0:
+		return short(strings.Join(texts, " "), 100)
+	case images > 1:
+		return fmt.Sprintf("[图片 ×%d]", images)
+	case images == 1:
+		return "[图片]"
+	default:
+		return ""
+	}
 }
 
 func (s *Service) evictExpiredCacheLocked(now time.Time) {

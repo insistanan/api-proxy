@@ -13,19 +13,50 @@
       <UiButton size="small" variant="text" @click="copyText(text, '当前原文已复制')">复制当前原文</UiButton>
     </div>
     <HistoryMarkdown v-else-if="block.kind === 'text'" :text="text" />
-    <details v-else class="rounded-control border border-border p-3" :class="block.error ? 'border-destructive' : ''">
-      <summary class="cursor-pointer text-sm font-medium">
-        {{ label }} <span v-if="block.name">· {{ block.name }}</span
-        ><span v-if="block.callId" class="ml-2 text-xs text-muted-foreground">{{ block.callId }}</span>
-      </summary>
-      <HistoryDiff v-if="isDiff" :text="text" class="mt-3" />
-      <HistoryMarkdown v-else-if="block.kind === 'thinking'" :text="text" class="mt-3" />
-      <HistoryCode v-else :text="formattedText" :language="isJSON ? 'json' : ''" class="mt-3" />
-      <UiButton v-if="hasMore" size="small" variant="text" :loading="loading" @click="loadMore">继续读取原文</UiButton>
-    </details>
-    <UiButton v-if="block.kind === 'text' && hasMore" size="small" variant="text" :loading="loading" @click="loadMore"
-      >继续读取原文</UiButton
+    <div
+      v-else
+      class="overflow-hidden rounded-control border bg-muted/20"
+      :class="block.error ? 'border-destructive/50' : 'border-border'"
     >
+      <button
+        type="button"
+        class="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/60"
+        :aria-expanded="isExpanded"
+        @click="isExpanded = !isExpanded"
+      >
+        <Icon
+          icon="mdi-chevron-right"
+          size="small"
+          class="motion-safe:transition-transform"
+          :class="{ 'rotate-90': isExpanded }"
+        />
+        <Icon :icon="appearance.icon" :color="appearance.color" size="small" />
+        <span class="shrink-0 font-medium" :class="{ 'text-destructive': block.error }">{{ label }}</span>
+        <span v-if="block.name" class="max-w-[35%] truncate font-mono text-xs" :title="block.name">{{
+          block.name
+        }}</span>
+        <span v-if="summary" class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" :title="summary">{{
+          summary
+        }}</span>
+        <span v-else-if="block.callId" :title="block.callId" class="truncate text-xs text-muted-foreground">{{
+          block.callId
+        }}</span>
+      </button>
+      <div v-if="isExpanded" class="space-y-2 border-t border-border p-3">
+        <p v-if="block.callId && summary" class="break-all text-xs text-muted-foreground">{{ block.callId }}</p>
+        <HistoryDiff v-if="isDiff" :text="text" />
+        <HistoryMarkdown v-else-if="block.kind === 'thinking'" :text="text" />
+        <HistoryCode v-else-if="text" :text="formattedText" :language="isJSON ? 'json' : ''" />
+        <p v-else class="text-xs text-muted-foreground">没有返回内容</p>
+      </div>
+    </div>
+    <div
+      v-if="hasMore && block.kind !== 'image' && (block.kind === 'text' || hit || isExpanded)"
+      class="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground"
+    >
+      内容已分段展示
+      <UiButton size="small" variant="text" color="primary" :loading="loading" @click="loadMore">继续读取原文</UiButton>
+    </div>
     <UiAlert v-if="error" type="error" class="mt-2">{{ error }}</UiAlert>
   </div>
 </template>
@@ -35,6 +66,7 @@ import { computed, ref, watch } from 'vue'
 import type { HistoryBlock, HistoryMatch } from '@/types/agent-history'
 import { localHistory } from '@/api/local-sessions'
 import { apiErrorText } from '@/shared/services/http'
+import Icon from '@/shared/ui/icon/Icon.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import HistoryMarkdown from '@/shared/components/data/MarkdownContent.vue'
@@ -51,7 +83,15 @@ const props = defineProps<{
   index: number
   block: HistoryBlock
   hit?: HistoryMatch
+  expansion: { version: number; expanded: boolean }
 }>()
+const isExpanded = ref(props.expansion.expanded)
+watch(
+  () => props.expansion.version,
+  () => {
+    isExpanded.value = props.expansion.expanded
+  }
+)
 const { copyText } = useClipboard()
 const contentOffset = ref(0)
 const text = ref(props.block.text),
@@ -65,12 +105,40 @@ const read = (offset: number, signal: AbortSignal) =>
 const report = (cause: unknown) => {
   error.value = apiErrorText(cause)
 }
+const appearance = computed(() => {
+  switch (props.block.kind) {
+    case 'thinking':
+      return { icon: 'mdi-brain', color: 'info' }
+    case 'tool_call':
+      return { icon: 'mdi-wrench', color: 'primary' }
+    case 'tool_result':
+      return props.block.error
+        ? { icon: 'mdi-alert-circle-outline', color: 'error' }
+        : { icon: 'mdi-check-circle-outline', color: 'success' }
+    case 'diff':
+      return { icon: 'mdi-source-branch', color: 'primary' }
+    default:
+      return { icon: 'mdi-information-outline', color: 'info' }
+  }
+})
+const summary = computed(() => {
+  if (props.block.kind !== 'tool_call') return ''
+  // 首段可能在参数中间截断，只读取完整的字符串值。
+  const match = /"(?:file_path|path|command|pattern)"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(props.block.text)
+  if (!match) return ''
+  try {
+    const value: unknown = JSON.parse(match[1])
+    return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+  } catch {
+    return ''
+  }
+})
 const label = computed(() => {
   const names: Record<string, string> = {
     text: '正文',
     thinking: '思考',
     tool_call: '工具调用',
-    tool_result: '工具结果',
+    tool_result: props.block.error ? '工具执行失败' : '工具结果',
     diff: '改动记录',
     notice: '记录说明'
   }

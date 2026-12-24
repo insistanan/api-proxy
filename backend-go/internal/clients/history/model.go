@@ -66,6 +66,7 @@ type Message struct {
 type Turn struct {
 	Index int    `json:"index"`
 	Title string `json:"title"`
+	Time  int64  `json:"time,omitempty"`
 }
 
 type Page struct {

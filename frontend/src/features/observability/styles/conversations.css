@@ -2,19 +2,23 @@
 
 /* 对话列表与详情共享样式，由 ConversationsView 统一导入并通过页面与详情容器隔离。 */
 .conversation-view .conversation-filters {
-  @apply flex flex-wrap items-center gap-3;
+  @apply flex flex-wrap items-center gap-2.5;
+}
+
+.conversation-view .conversation-filters :is(.ui-field, .ui-button) {
+  @apply min-h-(--control-height);
 }
 
 .conversation-view .search-field {
-  @apply [flex:1_1_280px] max-w-95;
+  @apply min-w-0 [flex:1_1_280px];
 }
 
 .conversation-view .filter-field {
-  @apply [flex:0_1_170px];
+  @apply [flex:0_1_150px];
 }
 
 .conversation-view .order-field {
-  @apply [flex:0_1_200px];
+  @apply [flex:0_1_165px];
 }
 
 .conversation-view .conversation-count {
@@ -165,10 +169,6 @@
 }
 
 @media (max-width: 960px) {
-  .conversation-view .search-field {
-    @apply [max-width:none];
-  }
-
   .conversation-view .conversation-count {
     @apply [flex-basis:100%] ml-0;
   }

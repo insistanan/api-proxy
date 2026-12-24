@@ -20,6 +20,9 @@ func RegisterLocalHistory(group common.Router, service *history.Service) {
 		matches, truncated, revision, err := service.Search(c.Request.Context(), c.Param("key"), c.Query("q"))
 		common.WriteJSON(c, 200, map[string]any{"matches": matches, "truncated": truncated, "revision": revision}, err, clientBadRequest)
 	}))
+	routes.Get("/local-sessions/resolve", common.JSONHandler(200, func(c *common.Context) (history.Session, error) {
+		return service.Resolve(c.Request.Context(), c.Query("agent"), c.Query("id"), c.Query("workspace"))
+	}, historyConflict))
 	routes.Get("/local-sessions", common.Handle(func(c *common.Context) {
 		offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
 		limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "50"))

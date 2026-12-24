@@ -1,10 +1,12 @@
 <template>
   <pre
-    class="whitespace-pre-wrap break-words font-sans text-sm leading-7"
+    class="whitespace-pre-wrap font-sans text-sm leading-7 [overflow-wrap:anywhere]"
   ><template v-for="(piece, index) in pieces" :key="index"><mark v-if="piece.active" ref="target" class="rounded-sm bg-warning/35 px-0.5 font-semibold text-foreground outline-2 outline-warning" data-history-hit>{{ piece.text }}</mark><span v-else>{{ piece.text }}</span></template></pre>
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { revealHit } from '@/features/clients/history/historyReader'
+
 const props = defineProps<{ text: string; offset: number; length: number }>()
 const target = ref<HTMLElement[]>()
 const pieces = computed(() => {
@@ -19,8 +21,9 @@ const pieces = computed(() => {
 })
 async function reveal() {
   await nextTick()
-  target.value?.[0]?.scrollIntoView({ block: 'center', behavior: 'instant' })
+  const hit = target.value?.[0]
+  if (hit) revealHit(hit)
 }
-watch(() => [props.text, props.offset, props.length], reveal)
+watch(() => [props.offset, props.length], reveal)
 onMounted(reveal)
 </script>
