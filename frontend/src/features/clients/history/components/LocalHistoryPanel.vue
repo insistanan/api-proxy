@@ -1,6 +1,6 @@
 <template>
   <section class="space-y-4" aria-label="本机会话">
-    <UiAlert v-if="deleting" type="info" role="status">正在备份并处理会话，请等待完成后再切换页面。</UiAlert>
+    <UiAlert v-if="deleting" type="info" role="status">正在删除会话，请等待完成后再切换页面。</UiAlert>
     <HistorySessionList
       v-if="!selected"
       v-model:grouping="grouping"
@@ -29,7 +29,7 @@
         <UiButton v-if="selected.resume" variant="tonal" @click="copyText(selected.resume, '恢复命令已复制')"
           >复制恢复命令</UiButton
         >
-        <UiButton variant="text" color="error" :disabled="deleting" @click="removeSession(selected)">安全删除</UiButton>
+        <UiButton variant="text" color="error" :disabled="deleting" @click="removeSession(selected)">删除</UiButton>
         <UiButton variant="text" :loading="loading" @click="loadPage(page?.offset ?? -1)">刷新</UiButton>
       </div>
       <p class="break-all text-xs text-muted-foreground">
@@ -148,12 +148,7 @@
         </aside>
       </div>
     </template>
-    <UiAlert v-if="deleteResult" type="info"
-      >{{ deleteResult.message }}<span class="mt-2 block break-all text-xs">备份位置：{{ deleteResult.backup }}</span
-      ><UiButton v-if="deleteResult.undo" size="small" variant="text" :loading="deleting" @click="undoDelete"
-        >撤销删除</UiButton
-      ></UiAlert
-    >
+    <UiAlert v-if="deleteResult" type="info">{{ deleteResult.message }}</UiAlert>
     <ConfirmDialog v-bind="confirmDialog" />
   </section>
 </template>
@@ -180,7 +175,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import HistorySessionList from '@/features/clients/history/components/HistorySessionList.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
-import { ApiError, apiErrorText } from '@/shared/services/http'
+import { apiErrorText } from '@/shared/services/http'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
@@ -258,12 +253,7 @@ function usageName(name: string) {
   return names[name] ?? name
 }
 function deletionError(cause: unknown) {
-  const details = cause instanceof ApiError ? cause.details : undefined
-  const backup =
-    details && typeof details === 'object' && 'backup' in details && typeof details.backup === 'string'
-      ? details.backup
-      : ''
-  return `${apiErrorText(cause)}${backup ? `；备份位置：${backup}` : ''}；请刷新核对，勿直接重试。`
+  return `${apiErrorText(cause)}；请刷新核对，勿直接重试。`
 }
 function visible(block: HistoryBlock) {
   return (
@@ -310,9 +300,9 @@ function removeSession(session: LocalSession) {
     signal => localHistory.previewDelete(session.key, signal),
     preview => {
       askConfirm({
-        title: '安全删除本机会话',
-        message: `将移除「${session.title}」的以下数据：\n${preview.targets.join('\n')}\n\n${preview.message}`,
-        confirmText: '已停止会话，备份并删除',
+        title: '删除本机会话',
+        message: '确认删除吗？',
+        confirmText: '删除',
         confirmColor: 'error',
         action: () => {
           error.value = ''
@@ -335,21 +325,6 @@ function removeSession(session: LocalSession) {
       })
     },
     report
-  )
-}
-function undoDelete() {
-  const token = deleteResult.value?.undo
-  if (!token || deleting.value) return
-  return deletions.run(
-    signal => localHistory.restore(token, signal),
-    async result => {
-      deleteResult.value = result
-      await loadList(true)
-    },
-    cause => {
-      error.value = deletionError(cause)
-      if (cause instanceof ApiError && cause.committed && deleteResult.value) deleteResult.value.undo = undefined
-    }
   )
 }
 function loadPage(offset: number, background = false) {

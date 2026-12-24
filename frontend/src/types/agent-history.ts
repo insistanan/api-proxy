@@ -36,8 +36,6 @@ export interface HistoryMatch {
 }
 export interface HistoryDeleteResult {
   message: string
-  backup: string
-  undo?: string
   committed: boolean
 }
 export interface HistoryBlock {

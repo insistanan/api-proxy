@@ -3,7 +3,6 @@ package history
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,8 +24,6 @@ type DeletePreview struct {
 
 type DeleteResult struct {
 	Message   string `json:"message"`
-	Backup    string `json:"backup"`
-	Undo      string `json:"undo,omitempty"`
 	Committed bool   `json:"committed"`
 }
 
@@ -35,24 +32,6 @@ type deletePlan struct {
 	paths    []string
 	revision string
 	created  time.Time
-}
-
-type movedPath struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-type deleteReceipt struct {
-	Agent     string       `json:"agent"`
-	SessionID string       `json:"sessionId"`
-	Database  string       `json:"database,omitempty"`
-	Tables    []savedTable `json:"tables,omitempty"`
-	Paths     []movedPath  `json:"paths,omitempty"`
-	Backup    string       `json:"-"`
-	root      string
-	digest    string
-	revision  string
-	committed bool
 }
 
 func (s *Service) PreviewDelete(ctx context.Context, id string) (DeletePreview, error) {
@@ -107,7 +86,7 @@ func (s *Service) PreviewDelete(ctx context.Context, id string) (DeletePreview, 
 	s.deletes[token] = plan
 	return DeletePreview{
 		Token: token, Targets: targets,
-		Message: "仅处理此会话及其专属附件；先保存可恢复备份，不清理共享索引、项目或插件配置。请先在原生客户端停止此会话；确认后若记录有变化将拒绝删除。",
+		Message: "将永久删除此会话及其专属附件，不清理共享索引、项目或插件配置。请先在原生客户端停止此会话；确认后若记录有变化将拒绝删除。",
 	}, nil
 }
 
@@ -239,28 +218,6 @@ func pathsRevision(ctx context.Context, root string, paths []string) (string, er
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
-func writeReceipt(receipt *deleteReceipt) error {
-	raw, err := json.MarshalIndent(receipt, "", "  ")
-	if err != nil {
-		return err
-	}
-	if len(raw) > maxSourceBytes {
-		return fmt.Errorf("恢复备份超过 64 MiB，请在原生客户端处理")
-	}
-	file, err := os.OpenFile(filepath.Join(receipt.Backup, "receipt.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(raw)
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
-		return err
-	}
-	receipt.digest = fmt.Sprintf("%x", sha256.Sum256(raw))
-	return nil
-}
-
 // 调用者持有 scanMu；任何可能生效的变更都使摘要快照和正文缓存失效。
 func (s *Service) invalidateHistory(agent string) {
 	delete(s.scannedAt, agent)
@@ -306,27 +263,12 @@ func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, e
 		return DeleteResult{}, fmt.Errorf("删除预览已失效，请重新预览")
 	}
 	item := plan.item
-	backupRoot := filepath.Join(item.root, ".api-proxy-trash")
-	if err := os.MkdirAll(backupRoot, 0700); err != nil {
-		return DeleteResult{}, err
-	}
-	if info, err := os.Lstat(backupRoot); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return DeleteResult{}, fmt.Errorf("备份目录必须为来源中的真实目录")
-	}
-	if err := agentpaths.Within(item.root, backupRoot); err != nil {
-		return DeleteResult{}, err
-	}
-	backup := filepath.Join(backupRoot, uuid.NewString())
-	if err := os.Mkdir(backup, 0700); err != nil {
-		return DeleteResult{}, err
-	}
-	receipt := &deleteReceipt{Agent: item.Agent, SessionID: item.ID, Backup: backup, root: item.root}
-	result := DeleteResult{Backup: backup}
+	result := DeleteResult{}
 	defer s.invalidateHistory(item.Agent)
 	if item.Agent == "opencode" && item.schema != "legacy" {
-		receipt.Database = item.Source
-		if err := deleteOpenCode(ctx, item, plan.revision, receipt); err != nil {
-			result.Committed = receipt.committed
+		committed, err := deleteOpenCode(ctx, item, plan.revision)
+		result.Committed = committed
+		if err != nil {
 			return result, err
 		}
 	} else {
@@ -344,35 +286,15 @@ func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, e
 		if revision != plan.revision {
 			return result, fmt.Errorf("会话在确认期间已变化，请停止原生会话并重新预览")
 		}
-		backupPaths := []string{}
-		for index, path := range plan.paths {
-			target := filepath.Join(backup, fmt.Sprintf("%03d-%s", index, filepath.Base(path)))
-			receipt.Paths = append(receipt.Paths, movedPath{From: path, To: target})
-			backupPaths = append(backupPaths, target)
-		}
-		if err := writeReceipt(receipt); err != nil {
-			return result, err
-		}
-		moved, err := movePaths(ctx, receipt.Paths)
+		removed, err := removePaths(ctx, plan.paths)
+		result.Committed = removed
 		if err != nil {
-			result.Committed = moved
 			return result, err
-		}
-		result.Committed = true
-		// 用户取消只停止请求，已经移走的备份必须保留；自动撤销仅接收完整校验的备份。
-		receipt.revision, err = pathsRevision(context.WithoutCancel(ctx), backup, backupPaths)
-		if err != nil {
-			return result, fmt.Errorf("会话已移入备份，但备份校验失败，请人工核对 %s: %w", backup, err)
 		}
 	}
 	result.Committed = true
-	result.Message = "会话记录已移除，备份已保留。共享索引未清理，原生客户端若仍显示摘要，请刷新核对。可在当前后端进程内撤销；重启后备份仍保存在磁盘。"
-	undo := uuid.NewString()
-	result.Undo = undo
-	// 行备份保留在磁盘；撤销索引只保留路径和摘要，避免大批删除放大内存。
-	receipt.Tables = nil
+	result.Message = "会话记录已删除。共享索引未清理，原生客户端若仍显示摘要，请刷新核对。"
 	s.mu.Lock()
-	s.undo[undo] = receipt
 	for key, candidate := range s.sessions {
 		remove := key == id
 		for _, path := range plan.paths {
@@ -389,104 +311,16 @@ func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, e
 	return result, nil
 }
 
-func movePaths(ctx context.Context, paths []movedPath) (bool, error) {
-	for i, path := range paths {
+func removePaths(ctx context.Context, paths []string) (bool, error) {
+	removed := false
+	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
-			return i > 0, rollbackMoves(paths[:i], err)
+			return removed, err
 		}
-		if err := moveExclusive(path.From, path.To); err != nil {
-			return i > 0, rollbackMoves(paths[:i], err)
-		}
-	}
-	return len(paths) > 0, nil
-}
-
-func rollbackMoves(paths []movedPath, cause error) error {
-	for index := len(paths) - 1; index >= 0; index-- {
-		path := paths[index]
-		if _, err := os.Lstat(path.From); !errors.Is(err, os.ErrNotExist) {
-			cause = errors.Join(cause, fmt.Errorf("回退目标已存在或不可访问，请人工恢复备份: %s", path.To))
-			continue
-		}
-		if err := moveExclusive(path.To, path.From); err != nil {
-			cause = errors.Join(cause, fmt.Errorf("回退失败，备份位于 %s: %w", path.To, err))
+		removed = true
+		if err := os.RemoveAll(path); err != nil {
+			return removed, fmt.Errorf("删除 %s 失败: %w", path, err)
 		}
 	}
-	return cause
-}
-
-func (s *Service) UndoDelete(ctx context.Context, token string) (DeleteResult, error) {
-	if err := s.lockLoadGate(ctx); err != nil {
-		return DeleteResult{}, err
-	}
-	defer s.unlockLoadGate()
-	s.mu.Lock()
-	receipt := s.undo[token]
-	s.mu.Unlock()
-	if receipt == nil {
-		return DeleteResult{}, fmt.Errorf("撤销记录已失效，请依据磁盘备份人工恢复")
-	}
-	result := DeleteResult{Backup: receipt.Backup}
-	if err := agentpaths.Within(receipt.root, receipt.Backup); err != nil {
-		return result, err
-	}
-	defer s.invalidateHistory(receipt.Agent)
-	if receipt.Database != "" {
-		path := filepath.Join(receipt.Backup, "receipt.json")
-		if err := agentpaths.Within(receipt.Backup, path); err != nil {
-			return result, err
-		}
-		raw, err := readBoundedFile(path)
-		if err != nil {
-			return result, err
-		}
-		if fmt.Sprintf("%x", sha256.Sum256(raw)) != receipt.digest {
-			return result, fmt.Errorf("恢复备份已被外部修改，拒绝自动恢复")
-		}
-		var saved deleteReceipt
-		if err := json.Unmarshal(raw, &saved); err != nil {
-			return result, err
-		}
-		saved.root, saved.Backup = receipt.root, receipt.Backup
-		if err := restoreOpenCode(ctx, &saved); err != nil {
-			result.Committed = saved.committed
-			return result, err
-		}
-	} else {
-		backupPaths := []string{}
-		for _, path := range receipt.Paths {
-			if _, err := os.Lstat(path.From); !errors.Is(err, os.ErrNotExist) {
-				return result, fmt.Errorf("原位置已存在或不可访问，拒绝覆盖: %s", path.From)
-			}
-			if err := agentpaths.Within(receipt.root, filepath.Dir(path.From)); err != nil {
-				return result, err
-			}
-			if err := agentpaths.Within(receipt.Backup, path.To); err != nil {
-				return result, err
-			}
-			backupPaths = append(backupPaths, path.To)
-		}
-		revision, err := pathsRevision(ctx, receipt.Backup, backupPaths)
-		if err != nil {
-			return result, err
-		}
-		if revision != receipt.revision {
-			return result, fmt.Errorf("备份文件已被外部修改，拒绝自动恢复")
-		}
-		undoPaths := make([]movedPath, 0, len(receipt.Paths))
-		for _, path := range receipt.Paths {
-			undoPaths = append(undoPaths, movedPath{From: path.To, To: path.From})
-		}
-		restored, err := movePaths(ctx, undoPaths)
-		if err != nil {
-			result.Committed = restored
-			return result, err
-		}
-	}
-	s.mu.Lock()
-	delete(s.undo, token)
-	s.mu.Unlock()
-	result.Committed = true
-	result.Message = "会话已恢复，原有同名记录未被覆盖。"
-	return result, nil
+	return removed, nil
 }

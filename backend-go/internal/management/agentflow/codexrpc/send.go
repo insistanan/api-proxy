@@ -92,6 +92,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		Prompt:        req.Prompt,
 	}
 	d.stateMu.Lock()
+	th.SkillPath = skillPath
 	th.Turns[req.MessageID] = turn
 	th.ActiveMsgID = req.MessageID
 	th.Model = actualModel

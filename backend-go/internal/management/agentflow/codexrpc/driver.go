@@ -45,6 +45,7 @@ type turnState struct {
 type threadState struct {
 	ID            string
 	Workspace     string
+	SkillPath     string
 	Model         string
 	ThinkingLevel string
 	ActiveMsgID   string
@@ -188,7 +189,8 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	if err != nil {
 		return empty, rejected("create", err.Error())
 	}
-	if _, err := d.loadedSkill(ctx, srv, workspace); err != nil {
+	skillPath, err := d.loadedSkill(ctx, srv, workspace)
+	if err != nil {
 		return empty, rejected("skill", err.Error())
 	}
 	provider, slug, effort, err := d.resolveModelAndEffort(ctx, srv, req.Model, req.ThinkingLevel, false)
@@ -236,6 +238,7 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	d.threads[threadID] = &threadState{
 		ID:            threadID,
 		Workspace:     workspace,
+		SkillPath:     skillPath,
 		Model:         actualModel,
 		ThinkingLevel: actualEffort,
 		Turns:         make(map[string]*turnState),

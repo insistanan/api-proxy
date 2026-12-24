@@ -16,9 +16,6 @@ func RegisterLocalHistory(group common.Router, service *history.Service) {
 		return service.PreviewDelete(c.Request.Context(), c.Param("key"))
 	}, historyConflict))
 	routes.Delete("/local-sessions/{key}", historyDeleteToken("删除确认参数无效", service.Delete))
-	routes.Post("/local-sessions/restore", historyDeleteToken("恢复参数无效", func(ctx context.Context, _, token string) (history.DeleteResult, error) {
-		return service.UndoDelete(ctx, token)
-	}))
 	routes.Get("/local-sessions/{key}/search", common.Handle(func(c *common.Context) {
 		matches, truncated, revision, err := service.Search(c.Request.Context(), c.Param("key"), c.Query("q"))
 		common.WriteJSON(c, 200, map[string]any{"matches": matches, "truncated": truncated, "revision": revision}, err, clientBadRequest)
@@ -85,7 +82,7 @@ func historyDeleteToken(invalid string, change func(context.Context, string, str
 		}
 		result, err := change(c.Request.Context(), c.Param("key"), request.Token)
 		if err != nil {
-			c.JSON(409, map[string]any{"error": err.Error(), "backup": result.Backup, "committed": result.Committed})
+			c.JSON(409, map[string]any{"error": err.Error(), "committed": result.Committed})
 			return
 		}
 		c.JSON(200, result)

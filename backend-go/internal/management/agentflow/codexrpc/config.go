@@ -212,8 +212,9 @@ func (d *Driver) loadedSkill(ctx context.Context, srv *appServer, workspace stri
 	return "", errors.New("Codex 当前工作区未加载已启用的编排 Skill")
 }
 
-// handleServerRequest 拒绝未由用户授权的交互式服务端请求，不得默认放行。
-func (d *Driver) handleServerRequest(id json.RawMessage, method string, _ json.RawMessage) {
+// handleServerRequest 默认拒绝未由用户授权的交互式服务端请求；
+// 仅对命中严格白名单的当前受管会话内置 flow.py 调用返回 accept。
+func (d *Driver) handleServerRequest(id json.RawMessage, method string, params json.RawMessage) {
 	d.srvMu.Lock()
 	srv := d.server
 	d.srvMu.Unlock()
@@ -222,7 +223,13 @@ func (d *Driver) handleServerRequest(id json.RawMessage, method string, _ json.R
 	}
 	var err error
 	switch method {
-	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+	case "item/commandExecution/requestApproval":
+		decision := "decline"
+		if d.isTrustedFlowApproval(params) {
+			decision = "accept"
+		}
+		err = srv.reply(id, map[string]any{"decision": decision}, nil)
+	case "item/fileChange/requestApproval":
 		err = srv.reply(id, map[string]any{"decision": "decline"}, nil)
 	case "mcpServer/elicitation/request":
 		err = srv.reply(id, map[string]any{"action": "decline"}, nil)

@@ -44,14 +44,13 @@ type Service struct {
 	openCodeDB   openCodeDBCache
 	codexTitles  codexTitleCache
 	deletes      map[string]*deletePlan
-	undo         map[string]*deleteReceipt
 }
 
 func New() *Service {
 	return &Service{
 		sessions:  map[string]Session{},
 		snapshots: map[string]Listing{}, scannedAt: map[string]time.Time{},
-		deletes: map[string]*deletePlan{}, undo: map[string]*deleteReceipt{},
+		deletes:      map[string]*deletePlan{},
 		loadGate:     make(chan struct{}, 1),
 		readFailures: make(map[string]readFailure),
 	}

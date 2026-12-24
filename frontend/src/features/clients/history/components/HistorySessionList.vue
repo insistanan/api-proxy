@@ -84,7 +84,7 @@
             >复制会话 ID</UiButton
           ><UiButton size="small" variant="text" @click="emit('open', session)">阅读</UiButton
           ><UiButton size="small" variant="text" color="error" :disabled="deleting" @click="emit('remove', session)"
-            >安全删除</UiButton
+            >删除</UiButton
           >
         </div>
       </article>

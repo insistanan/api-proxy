@@ -12,8 +12,6 @@ export const localHistory = {
     ),
   remove: (key: string, token: string, signal: AbortSignal) =>
     apiJSON<HistoryDeleteResult>(`/local-sessions/${encodeURIComponent(key)}`, 'DELETE', { token }, { signal }),
-  restore: (token: string, signal: AbortSignal) =>
-    apiJSON<HistoryDeleteResult>('/local-sessions/restore', 'POST', { token }, { signal }),
   list: (
     agent: LocalAgent | '',
     signal: AbortSignal,

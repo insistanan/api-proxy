@@ -1,4 +1,4 @@
-// Package history 查询本机 Agent 历史，并提供带预览及备份的会话删除；不参与网关用量账本。
+// Package history 查询本机 Agent 历史，并提供带预览的会话删除；不参与网关用量账本。
 package history
 
 import "time"
