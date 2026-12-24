@@ -21,6 +21,8 @@ type HTTPRequestState struct {
 	ResponsesRequest                     *types.ResponsesRequest
 	ResponsesRequestBody                 []byte
 	PreviousIDDropped, HistoryBoundary   bool
+	ClaudeRequest                        *types.ClaudeRequest
+	ClaudeRequestBody                    []byte
 	GeminiRequest                        *types.GeminiRequest
 	GeminiRequestBody                    []byte
 	GeminiToolSequence, NativeImageCount int
@@ -29,13 +31,7 @@ type HTTPRequestState struct {
 // SameBodySlice 判断两次看到的只读请求体是否指向同一份未改写切片。
 // PreRequestHooks 改写正文后会分配新切片，指针或长度必然变化，从而自动失效缓存。
 func SameBodySlice(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if len(a) == 0 {
-		return true
-	}
-	return &a[0] == &b[0]
+	return proxycore.SameBodySlice(a, b)
 }
 
 type requestStateKey struct{}

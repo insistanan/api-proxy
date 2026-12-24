@@ -6,15 +6,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/conversion"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"log"
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 // applyPreviousResponseIDChain 在渠道开启 EnablePreviousResponseID 时，
@@ -217,19 +218,7 @@ func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeReques
 }
 
 func claudeAssistantOutputFingerprint(message types.ClaudeMessage) (string, error) {
-	rawItems := claudeAssistantMessageToResponsesItems(message, false)
-	if len(rawItems) == 0 {
-		return "", nil
-	}
-	data, err := json.Marshal(rawItems)
-	if err != nil {
-		return "", fmt.Errorf("序列化 assistant 输出失败: %w", err)
-	}
-	var items []types.ResponsesItem
-	if err := json.Unmarshal(data, &items); err != nil {
-		return "", fmt.Errorf("解析 assistant 输出失败: %w", err)
-	}
-	return responsesAssistantOutputFingerprint(items)
+	return responsesAssistantOutputFingerprint(claudeAssistantItems(message, false))
 }
 
 // responsesAssistantOutputFingerprint 只比较会被 Claude 客户端重放的正文和

@@ -104,7 +104,6 @@ func responsesHandler(
 		}
 		spec.HandleSuccess = func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
-			defer resp.Body.Close()
 			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, core.State.ConversationID)
 		}
 	}
@@ -130,7 +129,6 @@ func handleSuccess(
 	originalRequestJSON []byte,
 ) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
-	defer resp.Body.Close()
 
 	isStream := originalReq != nil && originalReq.Stream
 

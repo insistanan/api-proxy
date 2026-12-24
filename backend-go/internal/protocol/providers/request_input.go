@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -35,6 +36,19 @@ type RequestInput struct {
 	ConversationID    string
 	ResponseSession   *types.Session
 	ResponsesEnvelope *types.ResponsesRequest
+	// ClaudeRequest 只读，入口仅在 Body 与解析时是同一切片时传入。
+	ClaudeRequest *types.ClaudeRequest
+}
+
+func (input RequestInput) messagesRequest() (*types.ClaudeRequest, error) {
+	if input.ClaudeRequest != nil {
+		return input.ClaudeRequest, nil
+	}
+	var request types.ClaudeRequest
+	if err := json.Unmarshal(input.Body, &request); err != nil {
+		return nil, fmt.Errorf("解析Claude请求体失败: %w", err)
+	}
+	return &request, nil
 }
 
 // RequestOutcome 返回构造后的上游请求及协议转换元数据。

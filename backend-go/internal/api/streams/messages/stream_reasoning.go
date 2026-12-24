@@ -1,80 +1,104 @@
-// 本文件负责流式响应内容的累积与推理内容缓存：
-// captureReasoningContext 从每个 SSE 事件里累积 thinking / text / tool_use 参数到 Context；
-// cacheClaudeReasoning 在流结束时把累积结果组装成助手响应，写入 providers 的推理缓存。
 package messages
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"sort"
 
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-func (ctx *Context) captureReasoningContext(data map[string]interface{}) {
-	if ctx == nil || data == nil {
+func (ctx *Context) canCaptureReasoning() bool {
+	return ctx != nil && ctx.ReasoningCache != nil && ctx.ReasoningScope != "" && !ctx.reasoningCaptureDisabled
+}
+
+func (ctx *Context) consumeReasoningBudget(delta int) bool {
+	if !ctx.canCaptureReasoning() {
+		return false
+	}
+	if delta <= providers.MaxReasoningCacheEntryBytes-ctx.reasoningCaptureBytes {
+		ctx.reasoningCaptureBytes += delta
+		return true
+	}
+	// 辅助缓存不能截断后登记，也不能影响交付和安全校验。Reset 会保留底层数组。
+	ctx.reasoningCaptureDisabled = true
+	ctx.ResponseText, ctx.Reasoning = bytes.Buffer{}, bytes.Buffer{}
+	ctx.ToolCalls = nil
+	log.Printf("[Reasoning-Capture] 单轮采集超过缓存容量，已跳过本轮推理缓存")
+	return false
+}
+
+func (ctx *Context) captureText(dst *bytes.Buffer, value string) {
+	if value != "" && ctx.consumeReasoningBudget(len(value)) {
+		dst.WriteString(value)
+	}
+}
+
+func (ctx *Context) captureTool(index int, id, name, fragment string) {
+	call := ctx.ToolCalls[index]
+	size := len(id) + len(name) + len(fragment)
+	if call == nil {
+		// 空参数的独立索引也会分配 map 条目、调用对象及最终内容块。
+		size += providers.ReasoningToolOverhead
+	}
+	if !ctx.consumeReasoningBudget(size) {
 		return
 	}
-	if ctx.ToolCalls == nil {
-		ctx.ToolCalls = make(map[int]*StreamToolCall)
+	if call == nil {
+		if ctx.ToolCalls == nil {
+			ctx.ToolCalls = make(map[int]*StreamToolCall)
+		}
+		call = &StreamToolCall{}
+		ctx.ToolCalls[index] = call
 	}
-	index := 0
-	if value, ok := data["index"].(float64); ok {
-		index = int(value)
+	if id != "" {
+		call.ID = id
 	}
-	if contentBlock, ok := data["content_block"].(map[string]interface{}); ok {
-		switch contentBlock["type"] {
+	if name != "" {
+		call.Name = name
+	}
+	call.Arguments.WriteString(fragment)
+}
+
+func (ctx *Context) captureReasoningContext(data map[string]any) {
+	if !ctx.canCaptureReasoning() {
+		return
+	}
+	index, _ := data["index"].(float64)
+	if block, ok := data["content_block"].(map[string]any); ok {
+		switch block["type"] {
 		case "thinking":
-			if thinking, _ := contentBlock["thinking"].(string); thinking != "" {
-				ctx.Reasoning.WriteString(thinking)
-			}
+			value, _ := block["thinking"].(string)
+			ctx.captureText(&ctx.Reasoning, value)
 		case "text":
-			if text, _ := contentBlock["text"].(string); text != "" {
-				ctx.ResponseText.WriteString(text)
-			}
+			value, _ := block["text"].(string)
+			ctx.captureText(&ctx.ResponseText, value)
 		case "tool_use":
-			call := ctx.ToolCalls[index]
-			if call == nil {
-				call = &StreamToolCall{}
-				ctx.ToolCalls[index] = call
-			}
-			if id, _ := contentBlock["id"].(string); id != "" {
-				call.ID = id
-			}
-			if name, _ := contentBlock["name"].(string); name != "" {
-				call.Name = name
-			}
+			id, _ := block["id"].(string)
+			name, _ := block["name"].(string)
+			ctx.captureTool(int(index), id, name, "")
 		}
 	}
-
-	delta, ok := data["delta"].(map[string]interface{})
-	if !ok {
-		return
-	}
+	delta, _ := data["delta"].(map[string]any)
 	switch delta["type"] {
 	case "thinking_delta":
-		if thinking, _ := delta["thinking"].(string); thinking != "" {
-			ctx.Reasoning.WriteString(thinking)
-		}
+		value, _ := delta["thinking"].(string)
+		ctx.captureText(&ctx.Reasoning, value)
 	case "text_delta":
-		if text, _ := delta["text"].(string); text != "" {
-			ctx.ResponseText.WriteString(text)
-		}
+		value, _ := delta["text"].(string)
+		ctx.captureText(&ctx.ResponseText, value)
 	case "input_json_delta":
-		if partialJSON, _ := delta["partial_json"].(string); partialJSON != "" {
-			call := ctx.ToolCalls[index]
-			if call == nil {
-				call = &StreamToolCall{}
-				ctx.ToolCalls[index] = call
-			}
-			call.Arguments.WriteString(partialJSON)
+		if fragment, _ := delta["partial_json"].(string); fragment != "" {
+			ctx.captureTool(int(index), "", "", fragment)
 		}
 	}
 }
 
 func (ctx *Context) cacheClaudeReasoning(requestCtx context.Context) error {
-	if ctx == nil || ctx.Reasoning.Len() == 0 {
+	if !ctx.canCaptureReasoning() || ctx.Reasoning.Len() == 0 {
 		return nil
 	}
 	indexes := make([]int, 0, len(ctx.ToolCalls))
@@ -89,10 +113,7 @@ func (ctx *Context) cacheClaudeReasoning(requestCtx context.Context) error {
 	}
 	for _, index := range indexes {
 		call := ctx.ToolCalls[index]
-		if call == nil {
-			continue
-		}
-		var input interface{} = map[string]interface{}{}
+		var input any = map[string]any{}
 		if call.Arguments.Len() > 0 {
 			if err := json.Unmarshal([]byte(call.Arguments.String()), &input); err != nil {
 				return err

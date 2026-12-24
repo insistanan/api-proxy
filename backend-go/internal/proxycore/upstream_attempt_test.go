@@ -114,6 +114,39 @@ func (body *countedResponseBody) Close() error {
 	return nil
 }
 
+func TestConsumeResponse_ClosesBeforeReturningOrPanicking(t *testing.T) {
+	for _, outcome := range []string{"success", "error", "panic"} {
+		t.Run(outcome, func(t *testing.T) {
+			body := &countedResponseBody{Reader: strings.NewReader("{}")}
+			resp := &http.Response{StatusCode: http.StatusOK, Body: body}
+			step := candidateAttempt{attempt: UpstreamAttempt{
+				Context: newAttemptTestContext(t.Context()), EnvConfig: &config.EnvConfig{},
+				HandleSuccess: func(_ *ProxyContext, _ *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
+					require.False(t, body.closed)
+					switch outcome {
+					case "panic":
+						panic("delivery")
+					case "error":
+						return nil, io.ErrUnexpectedEOF
+					}
+					return &types.Usage{}, nil
+				},
+			}}
+			if outcome == "panic" {
+				require.PanicsWithValue(t, "delivery", func() { step.consumeResponse(resp) })
+			} else {
+				_, _, err := step.consumeResponse(resp)
+				if outcome == "error" {
+					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+			require.True(t, body.closed)
+		})
+	}
+}
+
 func TestReadUpstreamErrorBodyLimitsAndCloses(t *testing.T) {
 	gzipBody := func(text string) string {
 		var compressed bytes.Buffer
@@ -189,7 +222,6 @@ func TestUpstreamAttemptReadBodyErrorFailsOverToNextKey(t *testing.T) {
 	attempt := newTestUpstreamAttempt(env, upstream)
 	attempt.RequestedModel = "requested-model"
 	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-		defer resp.Body.Close()
 		if _, err := io.ReadAll(resp.Body); err != nil {
 			return nil, err
 		}
@@ -223,7 +255,6 @@ func TestUpstreamAttempt2xxErrorEnvelopeFailsOverToNextKey(t *testing.T) {
 	attempt.RequestedModel = "requested-model"
 	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 		handleSuccessCalls++
-		defer resp.Body.Close()
 		return &types.Usage{}, nil
 	}
 	result := runConfiguredAttempt(t, attempt)
@@ -343,7 +374,6 @@ func testUpstreamAttemptRepair(t *testing.T, model, initialBody, rejection, succ
 		return http.NewRequest(http.MethodPost, server.URL, bytes.NewReader(body))
 	}
 	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
-		defer resp.Body.Close()
 		return &types.Usage{}, nil
 	}
 	result := runConfiguredAttempt(t, attempt)
@@ -391,7 +421,6 @@ func TestUpstreamAttemptBreaksURLOnTransportError(t *testing.T) {
 		return http.NewRequest(http.MethodPost, up.BaseURL, strings.NewReader(`{}`))
 	}
 	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-		defer resp.Body.Close()
 		return &types.Usage{}, nil
 	}
 	result := runConfiguredAttempt(t, attempt)

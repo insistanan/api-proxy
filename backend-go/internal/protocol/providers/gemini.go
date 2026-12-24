@@ -26,14 +26,13 @@ type GeminiProvider struct {
 // BuildRequest 以显式输入构造 Gemini 请求（不依赖 HTTP 框架）。
 func (p *GeminiProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	p.cacheLease = CacheLeaseFrom(input.Ctx)
-	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "gemini"); err != nil {
 		return nil, err
 	}
 
-	var claudeReq types.ClaudeRequest
-	if err := json.Unmarshal(originalBodyBytes, &claudeReq); err != nil {
-		return nil, fmt.Errorf("解析Claude请求体失败: %w", err)
+	claudeReq, err := input.messagesRequest()
+	if err != nil {
+		return nil, err
 	}
 
 	p.shadowProviderID = upstream.RequestIdentity(apiKey).Fingerprint() + "|" + upstream.ResolveModel(claudeReq.Model)
@@ -53,7 +52,7 @@ func (p *GeminiProvider) buildRequest(input RequestInput, upstream *conversion.C
 	p.stripThoughtSignature = upstream.StripThoughtSignature
 	p.injectDummyThoughtSignature = upstream.InjectDummyThoughtSignature
 
-	geminiReq, err := p.convertToGeminiRequest(&claudeReq, upstream)
+	geminiReq, err := p.convertToGeminiRequest(claudeReq, upstream)
 	if err != nil {
 		return nil, err
 	}

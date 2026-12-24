@@ -1,10 +1,9 @@
-// Package chat 提供 OpenAI Chat Completions API 的代理处理器
+// Package chat 提供 OpenAI Chat Completions API 的代理处理器。
 package chat
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -22,50 +21,21 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-const chatToolSearchProxyName = "tool_search"
-
-// Handler Chat Completions API 代理处理器。
-// Chat 是独立一等公民：只走 Chat 渠道池，不默认进行 Anthropic/Gemini 协议转换。
-// 使用通用 RunProxyRequest 骨架，通过 ProtocolSpec 注入协议特有逻辑。
+// Handler 只走 Chat 渠道池，不做跨协议转换。
 func Handler(
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) http.HandlerFunc {
-	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	spec := proxycore.ProtocolSpec{
-		Kind:         scheduler.ChannelKindChat,
-		LogName:      "Chat",
-		HookPipeline: contentSafetyPipeline,
-		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
-			if len(body) == 0 {
-				c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", "Chat Completions 请求体不能为空")
-				return "", false, nil, false
-			}
-			var chatReq types.OpenAIRequest
-			if err := json.Unmarshal(body, &chatReq); err != nil {
-				c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("Chat Completions 请求体无效: %v", err))
-				return "", false, nil, false
-			}
-			if strings.TrimSpace(chatReq.Model) == "" {
-				c.WriteError(http.StatusBadRequest, "MODEL_REQUIRED", "model 不能为空")
-				return "", false, nil, false
-			}
-			if modelcatalog.IsRetiredChatAlias(chatReq.Model) {
-				c.WriteError(http.StatusBadRequest, "RETIRED_MODEL_ALIAS", "旧 Chat 渠道别名已停用，请从 /v1/models 选择分组模型，或使用渠道配置的模型名")
-				return "", false, nil, false
-			}
-			prompts := proxycore.ExtractPromptsFromOpenAI(chatReq.Messages)
-			return chatReq.Model, chatReq.Stream, prompts, true
-		},
-		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
-			c := common.HTTPContext(core)
-			return buildChatUpstreamRequest(c, up, apiKey, body, core.State.Stream)
-		},
+		Kind:                 scheduler.ChannelKindChat,
+		LogName:              "Chat",
+		HookPipeline:         pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...),
+		ParseRequest:         parseChatRequest,
+		BuildUpstreamRequest: buildChatUpstreamRequest,
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
-			c := common.HTTPContext(core)
-			return handleSuccess(c, resp, envCfg, startTime, core.State.Stream, body)
+			return handleSuccess(common.HTTPContext(core), resp, envCfg, startTime, core.State.Stream, body)
 		},
 	}
 	return common.Handle(func(c *common.Context) {
@@ -73,12 +43,39 @@ func Handler(
 	})
 }
 
-func buildChatUpstreamRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string, originalBody []byte, isStream bool) (*http.Request, error) {
-	bodyBytes, err := applyChatModelMapping(originalBody, upstream)
+func parseChatRequest(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
+	if len(body) == 0 {
+		c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", "Chat Completions 请求体不能为空")
+		return "", false, nil, false
+	}
+	request, err := converters.DecodeChatRequest(body)
+	if err != nil {
+		c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("Chat Completions 请求体无效: %v", err))
+		return "", false, nil, false
+	}
+	model := request.Model
+	if strings.TrimSpace(model) == "" {
+		c.WriteError(http.StatusBadRequest, "MODEL_REQUIRED", "model 不能为空")
+		return "", false, nil, false
+	}
+	if modelcatalog.IsRetiredChatAlias(model) {
+		c.WriteError(http.StatusBadRequest, "RETIRED_MODEL_ALIAS", "旧 Chat 渠道别名已停用，请从 /v1/models 选择分组模型，或使用渠道配置的模型名")
+		return "", false, nil, false
+	}
+	c.State.ParsedBodyMap, c.State.ParsedBodyBytes = request.Payload, body
+	return model, request.Stream, proxycore.ExtractPromptsFromOpenAI(request.Messages), true
+}
+
+func buildChatUpstreamRequest(c *proxycore.ProxyContext, upstream *config.UpstreamConfig, apiKey string, _ []byte) (*http.Request, error) {
+	// 同候选图片降级等兼容重试只替换当前请求体，不改写调度器持有的初始正文。
+	body, err := upstreamreq.ReadBufferedBody(c.Request)
 	if err != nil {
 		return nil, err
 	}
-
+	bodyBytes, err := prepareChatUpstreamBody(&c.State, body, upstream)
+	if err != nil {
+		return nil, err
+	}
 	url := upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/chat/completions", upstream.UseFullURL)
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, url, http.NoBody)
 	if err != nil {
@@ -86,117 +83,86 @@ func buildChatUpstreamRequest(c *common.Context, upstream *config.UpstreamConfig
 	}
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 	if enabled, identity := upstream.ResolveClientIdentity(); enabled && identity == upstreamreq.IdentityKindAntigravity {
-		bodyBytes, err = upstreamreq.ApplyDisguisedIdentity(req, bodyBytes, identity, upstreamreq.BodyFormatChat, isStream)
+		bodyBytes, err = upstreamreq.ApplyDisguisedIdentity(req, bodyBytes, identity, upstreamreq.BodyFormatChat, c.State.Stream)
 		if err != nil {
 			return nil, err
 		}
 	}
 	upstreamreq.SetReplayableBody(req, bodyBytes)
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-
 	return req, nil
 }
 
-func applyChatModelMapping(bodyBytes []byte, upstream *config.UpstreamConfig) ([]byte, error) {
-	var payload map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
-		return nil, fmt.Errorf("解析 Chat 请求体失败: %w", err)
+func prepareChatUpstreamBody(state *proxycore.RequestState, body []byte, upstream *config.UpstreamConfig) ([]byte, error) {
+	if !proxycore.SameBodySlice(state.ParsedBodyBytes, body) || state.ParsedBodyMap == nil {
+		// 安全管线改写后不能使用入口原文，也不把任何候选的改写结果写回缓存。
+		payload, err := converters.DecodeChatPayload(body)
+		if err != nil {
+			return nil, fmt.Errorf("解析 Chat 请求体失败: %w", err)
+		}
+		state.ParsedBodyMap, state.ParsedBodyBytes = payload, body
+	}
+	payload := maps.Clone(state.ParsedBodyMap)
+	model, _ := payload["model"].(string)
+	if strings.TrimSpace(model) == "" {
+		return nil, fmt.Errorf("model is required")
+	}
+	if mapped := config.ResolveUpstreamModel(model, upstream); strings.TrimSpace(mapped) != "" {
+		model = mapped
+		payload["model"] = model
 	}
 	if converters.HasChannelReasoningOverride(upstream) {
 		converters.RemovePayloadReasoningParameters(payload)
 	}
-
-	model, ok := payload["model"].(string)
-	if !ok || strings.TrimSpace(model) == "" {
-		return nil, fmt.Errorf("model is required")
-	}
-	if mappedModel := config.ResolveUpstreamModel(model, upstream); strings.TrimSpace(mappedModel) != "" {
-		payload["model"] = mappedModel
-	}
-	// 归一化 reasoning_effort：保留兼容网关扩展的 max，并将 ultra 归一化为 max。
-	// 未知值显式报错，避免静默删除后让调用方误以为思考档位已经生效。
-	if err := normalizeChatReasoningEffort(payload); err != nil {
+	if err := converters.NormalizeChatReasoningEffort(payload); err != nil {
 		return nil, err
 	}
-	if err := sanitizeOpenAIChatPayloadForUpstream(payload); err != nil {
-		if !types.IsUnsupportedProtocol(err) {
-			return nil, &types.InvalidRequestError{Err: err}
+	if err := converters.SanitizeOpenAIChatPayload(payload); err != nil {
+		if types.IsUnsupportedProtocol(err) {
+			return nil, err
 		}
-		return nil, err
+		return nil, &types.InvalidRequestError{Err: err}
 	}
 	if upstream != nil && upstream.DisablePromptCacheKey {
 		delete(payload, "prompt_cache_key")
 		delete(payload, "prompt_cache_retention")
 	}
-	stripChatRoutingMetadata(payload)
-	ensureChatStreamUsageOptions(payload)
-
-	bodyBytes, err := codec.MarshalJSONNoEscape(payload)
+	prepareChatForwardingFields(payload)
+	encoded, err := codec.MarshalJSONNoEscape(payload)
 	if err != nil {
 		return nil, err
 	}
-	return converters.ApplyChannelRequestOverrides(bodyBytes, upstream, payload["model"].(string))
+	return converters.ApplyChannelRequestOverrides(encoded, upstream, model)
 }
 
-// normalizeChatReasoningEffort 就地归一化 Chat 请求顶层 reasoning_effort 字段。
-// auto 与空字符串同样省略字段，等价于交由上游默认策略。
-func normalizeChatReasoningEffort(payload map[string]interface{}) error {
-	raw, exists := payload["reasoning_effort"]
-	if !exists {
-		return nil
+func prepareChatForwardingFields(payload map[string]any) {
+	if metadata, ok := payload["metadata"].(map[string]any); ok {
+		// 原生 Chat 也省略客户端显式传入的空 metadata。
+		if len(metadata) == 0 {
+			delete(payload, "metadata")
+		} else {
+			payload["metadata"] = maps.Clone(metadata)
+			upstreamreq.StripRoutingMetadata(payload)
+		}
 	}
-	effort, ok := raw.(string)
-	if !ok {
-		return fmt.Errorf("reasoning_effort 必须是字符串")
-	}
-	normalized, err := converters.NormalizeReasoningEffortForConstrainedUpstream(strings.TrimSpace(effort))
-	if err != nil {
-		return err
-	}
-	switch normalized {
-	case "", "auto":
-		delete(payload, "reasoning_effort")
-	default:
-		payload["reasoning_effort"] = normalized
-	}
-	return nil
-}
-
-// stripChatRoutingMetadata removes proxy-only routing fields before forwarding
-// the request. Some OpenAI-compatible upstreams reject unknown top-level fields.
-func stripChatRoutingMetadata(payload map[string]interface{}) {
-	metadata, ok := payload["metadata"].(map[string]interface{})
-	if !ok {
+	if payload["stream"] != true {
 		return
 	}
-	delete(metadata, "channel_index")
-	delete(metadata, "purpose")
-	if len(metadata) == 0 {
-		delete(payload, "metadata")
-	}
-}
-
-func ensureChatStreamUsageOptions(payload map[string]interface{}) {
-	stream, _ := payload["stream"].(bool)
-	if !stream {
+	options, _ := payload["stream_options"].(map[string]any)
+	if _, exists := options["include_usage"]; exists {
 		return
 	}
-	options, ok := payload["stream_options"].(map[string]interface{})
-	if !ok || options == nil {
-		payload["stream_options"] = map[string]interface{}{"include_usage": true}
-		return
+	if options == nil {
+		options = make(map[string]any)
+	} else {
+		options = maps.Clone(options)
 	}
-	if _, exists := options["include_usage"]; !exists {
-		options["include_usage"] = true
-	}
+	options["include_usage"] = true
+	payload["stream_options"] = options
 }
 
 func handleSuccess(c *common.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, isStream bool, originalBody []byte) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
-	defer resp.Body.Close()
-
 	if isStream {
 		return handleStreamSuccess(c, resp, envCfg, startTime)
 	}
@@ -220,6 +186,5 @@ func handleSuccess(c *common.Context, resp *http.Response, envCfg *config.EnvCon
 	if err != nil {
 		return nil, err
 	}
-
 	return usage, common.WriteUpstreamJSON(c, resp, resp.StatusCode, bodyBytes)
 }

@@ -69,9 +69,11 @@ type Context struct {
 	// 兜底注入
 	SeenMessageStart bool // 是否已收到 message_start 事件
 	// 最终转换为 Claude SSE 后的工具调用；用于限定来源的历史思考恢复。
-	ToolCalls      map[int]*StreamToolCall
-	ReasoningScope string                    // 会话、渠道及模型限定的推理缓存范围
-	ReasoningCache *providers.ReasoningCache // 注入的推理缓存实例
+	ToolCalls                map[int]*StreamToolCall
+	ReasoningScope           string                    // 会话、渠道及模型限定的推理缓存范围
+	ReasoningCache           *providers.ReasoningCache // 注入的推理缓存实例
+	reasoningCaptureBytes    int
+	reasoningCaptureDisabled bool
 	// IdleControl 为 nil 时不切换上游空闲超时阶段。
 	IdleControl *httpclient.StreamIdleControl
 
@@ -234,8 +236,11 @@ func HandleStreamResponse(
 
 	ctx := NewStreamContext(c.Request.Context(), envCfg)
 	proxyCtx := common.ProxyContext(c)
-	ctx.ReasoningScope = providers.ReasoningCacheScope(proxyCtx.State.ConversationID, upstream, requestModel)
-	ctx.ReasoningCache = proxyCtx.Services.ReasoningCache
+	// Chat 转换器需在隐藏思考之前采集原文；同一轮不能再从出口事件采集第二份。
+	if _, capturedByProvider := provider.(*providers.OpenAIProvider); !capturedByProvider {
+		ctx.ReasoningScope = providers.ReasoningCacheScope(proxyCtx.State.ConversationID, upstream, requestModel)
+		ctx.ReasoningCache = proxyCtx.Services.ReasoningCache
+	}
 	ctx.RequestModel = requestModel
 	ctx.LowQuality = upstream.LowQuality
 	ctx.inputTotal, _ = provider.(providers.StreamInputTotalReporter)

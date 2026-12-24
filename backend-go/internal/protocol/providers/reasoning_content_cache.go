@@ -6,13 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/conversion"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/types"
 	"log"
 	"strings"
 	"sync"
 	"time"
+
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // ReasoningCache 保存 "assistant 消息指纹 → reasoning_content" 的进程内缓存。
@@ -32,7 +33,10 @@ type ReasoningCache struct {
 const (
 	defaultReasoningCacheMax = 512
 	defaultReasoningCacheTTL = 20 * time.Minute
-	maxReasoningCacheBytes   = 6 * 1024 * 1024
+	// MaxReasoningCacheEntryBytes 同时约束单轮采集和缓存总容量。
+	MaxReasoningCacheEntryBytes = 6 << 20
+	// ReasoningToolOverhead 为独立索引、参数缓冲和工具快照预留空间。
+	ReasoningToolOverhead = 256
 )
 
 // NewReasoningCache 创建独立的推理内容缓存实例，供应用装配层注入与停机清理。
@@ -67,7 +71,7 @@ func newReasoningCache(max int, idleTTL ...time.Duration) *ReasoningCache {
 	if max <= 0 {
 		max = defaultReasoningCacheMax
 	}
-	return &ReasoningCache{idleCache: newIdleCache[string, string](max, maxReasoningCacheBytes, idleTTL)}
+	return &ReasoningCache{idleCache: newIdleCache[string, string](max, MaxReasoningCacheEntryBytes, idleTTL)}
 }
 
 func (c *ReasoningCache) put(key, value string) {

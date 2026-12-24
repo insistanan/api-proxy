@@ -32,8 +32,18 @@ type responsesResetBody struct {
 	err error
 }
 
+func TestResponsesSessionCollector_EventLimit(t *testing.T) {
+	for _, wire := range []string{"data: [DONE]\n\n", "event: ping\ndata: \ndata: \n\n"} {
+		collector := newResponsesStreamSessionCollector(int64(len(wire) - 1))
+		collector.consumeEvent(wire)
+		collector.reader.Release()
+		require.ErrorIs(t, collector.Err(), codec.ErrResponseLimit)
+	}
+}
+
 func TestResponsesSessionCollectorReusesReaderAcrossEvents(t *testing.T) {
-	collector := newResponsesStreamSessionCollector()
+	collector := newResponsesStreamSessionCollector(codec.DefaultMaxSSEEventBytes)
+	defer collector.reader.Release()
 	collector.consumeEvent("event: response.output_text.delta\ndata: {\ndata: \"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"甲\"}\n\n")
 	require.NoError(t, collector.Err())
 	collector.consumeEvent("data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"乙\"}")
@@ -50,10 +60,11 @@ func BenchmarkResponsesSessionCollectorDeltas(b *testing.B) {
 	const event = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"上下文 example\"}\n\n"
 	b.ReportAllocs()
 	for b.Loop() {
-		collector := newResponsesStreamSessionCollector()
+		collector := newResponsesStreamSessionCollector(codec.DefaultMaxSSEEventBytes)
 		for range 2000 {
 			collector.consumeEvent(event)
 		}
+		collector.reader.Release()
 		if err := collector.Err(); err != nil {
 			b.Fatal(err)
 		}
@@ -280,6 +291,18 @@ func TestResponsesConversion_SeparatesUnsupportedShapeFromInvalidData(t *testing
 			}
 		})
 	}
+}
+
+func TestResponsesStream_OverLimitAfterFinishReason(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c := newResponsesTestContext(recorder)
+	const frame = `data: {"choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}` + "\n\n"
+	body := &responsesResetBody{Reader: strings.NewReader(frame), err: codec.ErrResponseLimit}
+	_, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamOpenAI, body)
+	require.ErrorIs(t, err, codec.ErrResponseLimit)
+	require.Contains(t, recorder.Body.String(), "hello")
+	require.Contains(t, recorder.Body.String(), "event: error")
+	require.NotContains(t, recorder.Body.String(), "response.completed")
 }
 
 func TestResponsesStreamTruncatedEventKeepsReadError(t *testing.T) {

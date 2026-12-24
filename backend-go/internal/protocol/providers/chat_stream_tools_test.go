@@ -123,6 +123,7 @@ func TestChatStreamTools_InvalidCallsNeverComplete(t *testing.T) {
 
 func TestChatStreamTools_FragmentedNamesAndParallelCalls(t *testing.T) {
 	state := newChatToClaudeStreamState()
+	state.capture = &chatReasoningCapture{}
 	first := state.ProcessLine(`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"re","arguments":"{"}},{"index":1,"id":"b","function":{"name":"se","arguments":""}}]}}]}`)
 	require.NotContains(t, strings.Join(first, ""), `"type":"tool_use"`)
 	second := state.ProcessLine(`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"name":"arch","arguments":"{}"}},{"index":0,"function":{"name":"ad","arguments":"\"n\":9007199254740993}"}}]}}]}`)
@@ -148,8 +149,58 @@ func TestChatStreamTools_FragmentedNamesAndParallelCalls(t *testing.T) {
 	require.Equal(t, []string{"read", "search"}, names)
 	require.Equal(t, []string{"a", "b"}, ids)
 	require.Equal(t, []string{`{"n":9007199254740993}`, `{}`}, arguments)
-	require.Equal(t, "read", state.assistantToolCalls[0].Function.Name)
+	require.Equal(t, "read", state.capture.toolCalls[0].Function.Name)
 	require.Contains(t, strings.Join(state.ProcessLine("data: [DONE]"), ""), "event: message_stop")
+}
+
+func TestChatStream_HiddenReasoningCapturedByProvider(t *testing.T) {
+	cache := NewReasoningCache()
+	t.Cleanup(func() { require.NoError(t, cache.Close()) })
+	provider := &OpenAIProvider{reasoningCache: cache, reasoningScope: "scope", hideReasoning: true}
+	wire := `data: {"choices":[{"delta":{"reasoning_content":"hidden","content":"hello"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+	events, failures, err := provider.HandleStreamResponseCtx(t.Context(), io.NopCloser(strings.NewReader(wire)))
+	require.NoError(t, err)
+	var output strings.Builder
+	for event := range events {
+		output.WriteString(event)
+	}
+	for failure := range failures {
+		require.NoError(t, failure)
+	}
+	require.NotContains(t, output.String(), "hidden")
+	require.Contains(t, output.String(), "hello")
+	message := types.OpenAIMessage{Role: "assistant", Content: "hello"}
+	require.Equal(t, "hidden", cache.LookupAssistantMessage(message, "scope"))
+	require.Empty(t, cache.LookupAssistantMessage(message, "other"))
+}
+
+func TestChatStream_CaptureOverflowKeepsDeliveryAndValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, delta, finish, expected string
+		failed                        bool
+	}{
+		{"正文", `{"content":"ok"}`, "stop", `"stop_reason":"end_turn"`, false},
+		{"正常工具", `{"tool_calls":[{"id":"a","function":{"name":"read","arguments":"{}"}}]}`, "stop", `"stop_reason":"tool_use"`, false},
+		{"无效参数", `{"tool_calls":[{"id":"a","function":{"name":"read","arguments":"{"}}]}`, "tool_calls", "", true},
+		{"只有思考", `{"content":"  "}`, "stop", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := newChatToClaudeStreamState()
+			state.hideReasoning = true
+			state.capture = &chatReasoningCapture{bytes: MaxReasoningCacheEntryBytes - 1}
+			state.ProcessLine(`data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}`)
+			require.Nil(t, state.capture)
+			state.ProcessLine(`data: {"choices":[{"delta":` + tc.delta + `,"finish_reason":"` + tc.finish + `"}]}`)
+			events := strings.Join(state.ProcessLine("data: [DONE]"), "")
+			require.Equal(t, tc.failed, state.Failed(), state.streamError)
+			if tc.failed {
+				require.NotContains(t, events, "message_stop")
+			} else {
+				require.Contains(t, events, tc.expected)
+			}
+			require.Nil(t, state.capture)
+		})
+	}
 }
 
 func TestChatStreamTools_DoneAndEOFValidateBeforeDelivery(t *testing.T) {

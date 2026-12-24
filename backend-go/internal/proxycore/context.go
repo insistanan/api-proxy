@@ -2,6 +2,9 @@ package proxycore
 
 import (
 	"context"
+	"net/http"
+	"time"
+
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -10,8 +13,6 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
-	"net/http"
-	"time"
 )
 
 // ResponsePort 由 API 层实现，编排层只报告交付结果与错误。
@@ -31,12 +32,15 @@ type RequestState struct {
 	Stream                               bool
 	RequestID, ConversationID, BranchKey string
 	Compaction                           contract.CompactionRequest
-	compactionSource                     *compactionSourceTarget
-	lifecycle                            *logger.RequestLifecycle
-	startedAt, firstTokenAt              time.Time
-	availability                         *availabilityObservation
-	sawRateLimit                         bool
-	keepalive                            *cachekeepalive.Turn
+	// 仅供原生 Chat 入口、身份观测和候选构建只读共享，正文改写后不可复用。
+	ParsedBodyMap           map[string]any
+	ParsedBodyBytes         []byte
+	compactionSource        *compactionSourceTarget
+	lifecycle               *logger.RequestLifecycle
+	startedAt, firstTokenAt time.Time
+	availability            *availabilityObservation
+	sawRateLimit            bool
+	keepalive               *cachekeepalive.Turn
 }
 
 // Services 由装配层提供；请求编排不通过调度器定位会话、日志和保活任务。

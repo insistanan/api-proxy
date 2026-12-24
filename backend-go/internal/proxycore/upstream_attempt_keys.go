@@ -260,7 +260,7 @@ func (r *allKeysRunner) finishCandidates() UpstreamAttemptResult {
 	return UpstreamAttemptResult{FailoverError: r.failover.lastFailoverError, LastError: r.failover.lastError, Health: health}
 }
 
-func (r *allKeysRunner) closeBody(resp *http.Response) {
+func (r *UpstreamAttempt) closeBody(resp *http.Response) {
 	if err := resp.Body.Close(); err != nil {
 		log.Printf("[%s-Body] 警告: 关闭上游响应体失败: %v", r.APIType, err)
 	}

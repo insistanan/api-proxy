@@ -11,15 +11,17 @@ import (
 
 // 交付层仅解码完整 SSE；条目和分片归并由协议层公共收集器负责。
 type responsesStreamSessionCollector struct {
-	output *respitems.ResponsesOutputCollector
-	source strings.Reader
-	reader *codec.SSEEventReader
-	err    error
+	output        *respitems.ResponsesOutputCollector
+	source        strings.Reader
+	reader        *codec.SSEEventReader
+	err           error
+	maxEventBytes int64
 }
 
-func newResponsesStreamSessionCollector() *responsesStreamSessionCollector {
-	c := &responsesStreamSessionCollector{output: respitems.NewResponsesOutputCollector()}
-	c.reader = codec.NewSSEEventReader(context.Background(), &c.source)
+func newResponsesStreamSessionCollector(maxBytes int64) *responsesStreamSessionCollector {
+	c := &responsesStreamSessionCollector{output: respitems.NewResponsesOutputCollector(), maxEventBytes: maxBytes}
+	// 本地重读已交付的事件，不重复触发上游观测，也不受客户端断连影响。
+	c.reader = codec.NewSSEEventReaderWithLimit(context.Background(), &c.source, maxBytes)
 	return c
 }
 
@@ -52,14 +54,14 @@ func (c *responsesStreamSessionCollector) consumeEvent(event string) {
 	if c.err != nil {
 		return
 	}
-	if payload, ok := singleSSEDataPayload(event); ok {
-		if payload == "" || payload == codec.SSEDoneMarker {
+	// 较长输入可能含多个事件，交给完整读取器逐帧判断，单行快路径不能绕过预算。
+	if int64(len(event)) <= c.maxEventBytes {
+		if payload, ok := singleSSEDataPayload(event); ok {
+			if payload != "" && payload != codec.SSEDoneMarker {
+				c.err = c.output.ConsumeJSON(payload)
+			}
 			return
 		}
-		if err := c.output.ConsumeJSON(payload); err != nil {
-			c.err = err
-		}
-		return
 	}
 	c.source.Reset(event)
 	defer c.source.Reset("")

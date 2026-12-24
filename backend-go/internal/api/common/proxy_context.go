@@ -3,6 +3,7 @@ package common
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
@@ -26,6 +27,9 @@ func BindProxyServices(services proxycore.Services) func(http.Handler) http.Hand
 func (r proxyResponse) JSON(status int, body any) { r.c.JSON(status, body) }
 func (r proxyResponse) Data(status int, contentType string, body []byte) {
 	r.c.Data(status, contentType, body)
+}
+func (r proxyResponse) SetReadDeadline(deadline time.Time) error {
+	return http.NewResponseController(r.c.Writer).SetReadDeadline(deadline)
 }
 func (r proxyResponse) Header(key, value string) { r.c.Header(key, value) }
 func (r proxyResponse) Status() int              { return r.c.Writer.Status() }

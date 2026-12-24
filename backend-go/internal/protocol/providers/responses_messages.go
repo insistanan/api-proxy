@@ -51,14 +51,13 @@ type claudeResponsesRequest struct {
 
 // BuildRequest 以显式输入构造 Responses 上游请求（不依赖 HTTP 框架）。
 func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
-	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "responses"); err != nil {
 		return nil, err
 	}
 
-	var claudeReq types.ClaudeRequest
-	if err := json.Unmarshal(originalBodyBytes, &claudeReq); err != nil {
-		return nil, fmt.Errorf("解析Claude请求体失败: %w", err)
+	claudeReq, err := input.messagesRequest()
+	if err != nil {
+		return nil, err
 	}
 
 	p.cacheLease = CacheLeaseFrom(input.Ctx)
@@ -66,12 +65,12 @@ func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *c
 	// 链缓存与删除共用内部会话 ID；不自行从客户端字段猜测第二套身份。
 	conversationID := strings.TrimSpace(input.ConversationID)
 	p.conversationID = conversationID
-	p.claudeReq = &claudeReq
+	p.claudeReq = claudeReq
 	p.upstream = upstream
 	p.resolvedModel = upstream.ResolveModel(claudeReq.Model)
 	p.enableChain = upstream.EnablePreviousResponseID && conversationID != ""
 	p.chainIdentity = upstream.RequestIdentity(apiKey)
-	responsesReq, err := claudeRequestToResponsesRequest(&claudeReq, upstream, conversationID, p.chainIdentity, p.chainStore)
+	responsesReq, err := claudeRequestToResponsesRequest(claudeReq, upstream, conversationID, p.chainIdentity, p.chainStore)
 	if err != nil {
 		return nil, err
 	}

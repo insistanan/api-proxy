@@ -23,11 +23,17 @@ func ExtractPromptsFromClaude(messages []types.ClaudeMessage) []string {
 	return prompts
 }
 
-func ExtractPromptsFromOpenAI(messages []types.OpenAIMessage) []string {
+// ExtractPromptsFromOpenAI 只读取原生 Chat 中的用户消息，不为提示词再解码一份历史。
+func ExtractPromptsFromOpenAI(messages []any) []string {
 	prompts := make([]string, 0, 3)
-	for _, msg := range messages {
-		if strings.EqualFold(msg.Role, "user") {
-			appendPromptsFromContent(&prompts, msg.Content, 3)
+	for _, item := range messages {
+		msg, _ := item.(map[string]any)
+		role, _ := msg["role"].(string)
+		if strings.EqualFold(role, "user") {
+			appendPromptsFromContent(&prompts, msg["content"], 3)
+			if len(prompts) == 3 {
+				break
+			}
 		}
 	}
 	return prompts

@@ -67,7 +67,7 @@ func ResolveConversationIdentity(c *ProxyContext, bodyBytes []byte) (conversatio
 	return resolveConversationIdentity(c, bodyBytes, root, &images), nil
 }
 
-// 会话身份、历史指纹和图片指纹共享一次解码；只用于当前观测阶段，不缓存可变请求正文。
+// 会话身份、历史指纹和图片指纹只读共享入口解码结果。
 func parseConversationObservation(c *ProxyContext, kind string, body []byte) (conversation.Identity, conversation.Transcript, []string, error) {
 	var root map[string]any
 	if boundary, multipart := codec.MultipartBoundary(c.GetHeader("Content-Type")); kind == "images" && multipart {
@@ -80,6 +80,8 @@ func parseConversationObservation(c *ProxyContext, kind string, body []byte) (co
 		for key, value := range fields {
 			root[key] = value
 		}
+	} else if c.State.ParsedBodyMap != nil && SameBodySlice(c.State.ParsedBodyBytes, body) {
+		root = c.State.ParsedBodyMap
 	} else if err := json.Unmarshal(body, &root); err != nil {
 		return conversation.Identity{}, conversation.Transcript{}, nil, err
 	}
@@ -307,6 +309,12 @@ func normalizeConversationValueMode(value interface{}, stripInjected bool, image
 	switch current := value.(type) {
 	case nil:
 		return nil
+	case json.Number:
+		// Chat 出站保留数字字面量；观测沿用旧版 json.Unmarshal 的浮点归一口径。
+		if number, err := current.Float64(); err == nil {
+			return number
+		}
+		return current
 	case string:
 		text := current
 		if strings.IndexByte(text, '\r') >= 0 {

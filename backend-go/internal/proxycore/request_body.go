@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -15,9 +16,9 @@ import (
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
-// ReadRequestBody 读取并验证请求体大小
-// 返回: (bodyBytes, error)
-// 如果请求体过大，会自动返回 413 错误并排空剩余数据
+const maxOversizedBodyDrainBytes = 64 << 10
+
+// ReadRequestBody 读取并验证请求体大小，超限时只尝试排空已知的小尾部。
 func ReadRequestBody(c *ProxyContext, maxBodySize int64) ([]byte, error) {
 	bodyBytes, err := utils.ReadAllWithLimit(c.Request.Body, c.Request.ContentLength, maxBodySize)
 	if err != nil {
@@ -26,9 +27,9 @@ func ReadRequestBody(c *ProxyContext, maxBodySize int64) ([]byte, error) {
 	}
 
 	if int64(len(bodyBytes)) > maxBodySize {
-		// 排空剩余请求体，避免 keep-alive 连接污染
-		if _, err := io.Copy(io.Discard, c.Request.Body); err != nil {
-			log.Printf("[Request-Body] 警告: 排空超限请求体失败: %v", err)
+		// HTTP/2 由服务端结束当前流，不能发送 Connection 头。
+		if c.Request.ProtoMajor == 1 && !drainOversizedBody(c, int64(len(bodyBytes))) {
+			c.Header("Connection", "close")
 		}
 		c.WriteError(http.StatusRequestEntityTooLarge, "REQUEST_BODY_TOO_LARGE", fmt.Sprintf("请求体过大，最大 %d MB", maxBodySize/1024/1024))
 		return nil, fmt.Errorf("request body too large")
@@ -66,6 +67,49 @@ func ReadRequestBody(c *ProxyContext, maxBodySize int64) ([]byte, error) {
 	// 恢复请求体供后续使用
 	upstreamreq.SetBufferedBody(c.Request, bodyBytes)
 	return bodyBytes, nil
+}
+
+// 排空仅用于复用 HTTP/1 连接，不能为了等最后几个字节无限推迟 413。
+func drainOversizedBody(c *ProxyContext, consumed int64) bool {
+	remaining := c.Request.ContentLength - consumed
+	if remaining == 0 {
+		return true
+	}
+	controller, ok := c.Writer.(interface{ SetReadDeadline(time.Time) error })
+	if !ok {
+		return false
+	}
+	// net/http 在 handler 返回后仍会 Close 入站正文并尝试排空。放弃复用时
+	// 立即截止读取，避免未知长度或大尾部在收尾阶段继续占着连接。
+	canDrain := remaining > 0 && remaining <= maxOversizedBodyDrainBytes
+	deadline := time.Now()
+	if canDrain {
+		deadline = deadline.Add(100 * time.Millisecond)
+	}
+	if err := controller.SetReadDeadline(deadline); err != nil {
+		if !errors.Is(err, http.ErrNotSupported) {
+			log.Printf("[Request-Body] 设置排空时限失败: %v", err)
+		}
+		return false
+	}
+	if !canDrain {
+		return false
+	}
+	n, err := io.CopyN(io.Discard, c.Request.Body, remaining)
+	if err != nil {
+		log.Printf("[Request-Body] 排空超限请求体失败: %v", err)
+		return false
+	}
+	if err := controller.SetReadDeadline(time.Time{}); err != nil {
+		log.Printf("[Request-Body] 清除排空时限失败: %v", err)
+		return false
+	}
+	return n == remaining
+}
+
+// SameBodySlice 只比较不可变正文的起点和长度；正文改写必须分配新切片。
+func SameBodySlice(a, b []byte) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // RestoreRequestBody 恢复请求体供后续使用

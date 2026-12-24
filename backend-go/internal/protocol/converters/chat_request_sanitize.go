@@ -1,4 +1,4 @@
-package chat
+package converters
 
 import (
 	"fmt"
@@ -9,13 +9,35 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-func sanitizeOpenAIChatPayloadForUpstream(payload map[string]interface{}) error {
+// NormalizeChatReasoningEffort 归一化原生 Chat 思考等级，auto 与空字符串沿用上游默认策略。
+func NormalizeChatReasoningEffort(payload map[string]any) error {
+	raw, exists := payload["reasoning_effort"]
+	if !exists {
+		return nil
+	}
+	effort, ok := raw.(string)
+	if !ok {
+		return fmt.Errorf("reasoning_effort 必须是字符串")
+	}
+	normalized, err := NormalizeReasoningEffortForConstrainedUpstream(strings.TrimSpace(effort))
+	if err != nil {
+		return err
+	}
+	if normalized == "" || normalized == "auto" {
+		delete(payload, "reasoning_effort")
+	} else {
+		payload["reasoning_effort"] = normalized
+	}
+	return nil
+}
+
+// SanitizeOpenAIChatPayload 校验原生 Chat 消息、工具选择和模态，只改写顶层字段。
+func SanitizeOpenAIChatPayload(payload map[string]any) error {
 	if err := sanitizeOpenAIChatMessagesForUpstream(payload); err != nil {
 		return err
 	}
 
-	toolsRaw, hasToolsField := payload["tools"]
-	tools, err := sanitizeOpenAIChatTools(toolsRaw)
+	tools, err := sanitizeOpenAIChatTools(payload["tools"])
 	if err != nil {
 		return err
 	}
@@ -46,12 +68,6 @@ func sanitizeOpenAIChatPayloadForUpstream(payload map[string]interface{}) error 
 
 	if len(tools) == 0 {
 		delete(payload, "parallel_tool_calls")
-	} else if hasToolsField {
-		if _, exists := payload["parallel_tool_calls"]; exists {
-			if b, ok := payload["parallel_tool_calls"].(bool); ok {
-				payload["parallel_tool_calls"] = b
-			}
-		}
 	}
 
 	return sanitizeOpenAIChatModalities(payload)
@@ -136,10 +152,7 @@ func sanitizeOpenAIChatTool(tool map[string]interface{}, index int) (map[string]
 		if name == "" {
 			return nil, fmt.Errorf("Chat tool 第 %d 项缺少 function.name", index)
 		}
-		return map[string]interface{}{
-			"type":     "function",
-			"function": function,
-		}, nil
+		return openAIChatTool(function), nil
 	case "custom":
 		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Chat 原生路径未实现 custom 工具的对称适配，请使用 Responses custom 工具")}
 	case "web_search", "web_search_preview":
@@ -180,19 +193,9 @@ func sanitizeOpenAIChatToolChoice(raw interface{}) (interface{}, bool, error) {
 		if name == "" {
 			return nil, false, fmt.Errorf("OpenAI Chat tool_choice 对象缺少 function.name 或 name")
 		}
-		return map[string]interface{}{
-			"type": "function",
-			"function": map[string]interface{}{
-				"name": name,
-			},
-		}, true, nil
+		return openAIChatTool(map[string]any{"name": name}), true, nil
 	case "tool_search":
-		return map[string]interface{}{
-			"type": "function",
-			"function": map[string]interface{}{
-				"name": chatToolSearchProxyName,
-			},
-		}, true, nil
+		return openAIChatTool(map[string]any{"name": openAIChatToolSearchName}), true, nil
 	case "web_search", "web_search_preview":
 		return nil, false, &types.UnsupportedProtocolError{Err: fmt.Errorf("Chat 渠道无法等价执行内置 web_search tool_choice，请使用原生 Responses 搜索")}
 	case "auto", "none", "required":

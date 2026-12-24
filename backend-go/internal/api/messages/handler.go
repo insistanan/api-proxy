@@ -44,13 +44,17 @@ func Handler(
 			return body
 		},
 		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
-			var claudeReq types.ClaudeRequest
-			if len(body) > 0 {
-				if err := json.Unmarshal(body, &claudeReq); err != nil {
-					c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", "无法解析会话请求: "+err.Error())
-					return "", false, nil, false
-				}
+			if len(body) == 0 {
+				c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", "Messages 请求体不能为空")
+				return "", false, nil, false
 			}
+			var claudeReq types.ClaudeRequest
+			if err := json.Unmarshal(body, &claudeReq); err != nil {
+				c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", "无法解析会话请求: "+err.Error())
+				return "", false, nil, false
+			}
+			state := common.RequestState(common.HTTPContext(c))
+			state.ClaudeRequest, state.ClaudeRequestBody = &claudeReq, body
 			prompts := proxycore.ExtractPromptsFromClaude(claudeReq.Messages)
 			return claudeReq.Model, claudeReq.Stream, prompts, true
 		},
@@ -98,7 +102,6 @@ func handleNormalResponse(
 	requestModel string,
 ) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
-	defer resp.Body.Close()
 
 	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, scheduler.ChannelKindMessages, "Messages")
 	if err != nil {

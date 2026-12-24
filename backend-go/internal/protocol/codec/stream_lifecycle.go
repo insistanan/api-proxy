@@ -27,6 +27,10 @@ func CheckStreamCompletion(ctx context.Context, completed bool, readErr error) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// finish_reason 之后仍可能有用量尾包；拒绝超限事件不是正常断连。
+	if errors.Is(readErr, ErrResponseLimit) {
+		return readErr
+	}
 	if completed {
 		return nil
 	}

@@ -37,6 +37,10 @@ func ConvertToProviderRequest(c *Context, provider providers.RequestBuilder, ups
 	if state.ResponsesRequest != nil && SameBodySlice(state.ResponsesRequestBody, body) {
 		responsesEnvelope = state.ResponsesRequest
 	}
+	var claudeRequest *types.ClaudeRequest
+	if SameBodySlice(state.ClaudeRequestBody, body) {
+		claudeRequest = state.ClaudeRequest
+	}
 	core := ProxyContext(c)
 	outcome, err := providers.BuildUpstreamRequest(provider, providers.RequestInput{
 		Ctx:               providers.WithCacheLease(c.Request.Context(), conversation.RequestLeaseFrom(c.Request.Context()).Store),
@@ -52,6 +56,7 @@ func ConvertToProviderRequest(c *Context, provider providers.RequestBuilder, ups
 		ConversationID:    core.State.ConversationID,
 		ResponseSession:   state.ResponseSession,
 		ResponsesEnvelope: responsesEnvelope,
+		ClaudeRequest:     claudeRequest,
 	}, upstream, apiKey)
 	if outcome != nil {
 		state.PreviousIDDropped = outcome.PreviousIDDropped

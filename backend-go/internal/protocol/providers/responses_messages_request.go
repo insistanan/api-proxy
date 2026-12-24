@@ -5,14 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
+	"strings"
+
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
-	"net/url"
-	"strings"
 )
 
 func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, conversationID string, identity upstreamcontrol.Identity, chains ResponseChains) (*claudeResponsesRequest, error) {
@@ -202,58 +203,52 @@ func claudeUserMessageToResponsesItems(msg types.ClaudeMessage) []interface{} {
 	return items
 }
 
-func claudeAssistantMessageToResponsesItems(msg types.ClaudeMessage, includeHistoryThinking bool) []interface{} {
-	blocks := visionmedia.NormalizeContentBlocks(msg.Content)
-	if len(blocks) == 0 {
-		if text, ok := msg.Content.(string); ok && text != "" {
-			return []interface{}{responsesInputMessage("assistant", []interface{}{
-				map[string]interface{}{"type": "output_text", "text": text},
-			})}
+func claudeAssistantMessageToResponsesItems(msg types.ClaudeMessage, includeHistoryThinking bool) []any {
+	// 保留请求的原生字段集合（包括空 call_id/name），不依赖 ResponsesItem 的 omitempty。
+	items := claudeAssistantItems(msg, includeHistoryThinking)
+	wire := make([]any, 0, len(items))
+	for _, item := range items {
+		switch item.Type {
+		case "message":
+			wire = append(wire, map[string]any{"type": item.Type, "role": item.Role, "content": item.Content})
+		case "reasoning":
+			wire = append(wire, map[string]any{"type": item.Type, "summary": item.Summary})
+		case "function_call":
+			wire = append(wire, map[string]any{"type": item.Type, "call_id": item.CallID, "name": item.Name, "arguments": item.Arguments})
 		}
-		return nil
 	}
+	return wire
+}
 
-	var textBlocks []interface{}
-	var items []interface{}
-	for _, block := range blocks {
-		blockType, _ := block["type"].(string)
-		switch blockType {
+// 构建请求和匹配旧链使用相同的文本合并顺序，指纹忽略思考块。
+func claudeAssistantItems(msg types.ClaudeMessage, includeHistoryThinking bool) []types.ResponsesItem {
+	var textBlocks []any
+	var items []types.ResponsesItem
+	if text, ok := msg.Content.(string); ok && text != "" {
+		textBlocks = append(textBlocks, map[string]any{"type": "output_text", "text": text})
+	}
+	for _, block := range visionmedia.NormalizeContentBlocks(msg.Content) {
+		switch block["type"] {
 		case "text":
 			if text, _ := block["text"].(string); text != "" {
-				textBlocks = append(textBlocks, map[string]interface{}{"type": "output_text", "text": text})
+				textBlocks = append(textBlocks, map[string]any{"type": "output_text", "text": text})
 			}
 		case "thinking":
-			if includeHistoryThinking {
-				if text, _ := block["thinking"].(string); text != "" {
-					items = append(items, map[string]interface{}{
-						"type": "reasoning",
-						"summary": []interface{}{map[string]interface{}{
-							"type": "summary_text",
-							"text": text,
-						}},
-					})
-				}
+			if text, _ := block["thinking"].(string); includeHistoryThinking && text != "" {
+				items = append(items, types.ResponsesItem{Type: "reasoning", Summary: []any{map[string]any{"type": "summary_text", "text": text}}})
 			}
-			// 默认不回灌：减膨胀 + 稳前缀；渠道 IncludeHistoryThinking=true 时开启
-		case "redacted_thinking":
-			// redacted_thinking 即使开启历史 thinking 也不回灌（无可读内容）
 		case "tool_use":
 			id, _ := block["id"].(string)
 			name, _ := block["name"].(string)
-			argsBytes := codec.MustMarshal(block["input"])
-			if len(argsBytes) == 0 || string(argsBytes) == "null" {
-				argsBytes = []byte("{}")
+			args := string(codec.MustMarshal(block["input"]))
+			if args == "" || args == "null" {
+				args = "{}"
 			}
-			items = append(items, map[string]interface{}{
-				"type":      "function_call",
-				"call_id":   id,
-				"name":      name,
-				"arguments": string(argsBytes),
-			})
+			items = append(items, types.ResponsesItem{Type: "function_call", CallID: id, Name: name, Arguments: args})
 		}
 	}
 	if len(textBlocks) > 0 {
-		items = append([]interface{}{responsesInputMessage("assistant", textBlocks)}, items...)
+		items = append([]types.ResponsesItem{{Type: "message", Role: "assistant", Content: textBlocks}}, items...)
 	}
 	return items
 }

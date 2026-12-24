@@ -2,10 +2,12 @@ package converters
 
 import (
 	"fmt"
-	"insistanan/api-proxy/internal/infra/conversion"
+	"maps"
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -83,7 +85,12 @@ func RemovePayloadReasoningParameters(payload map[string]interface{}) {
 		}
 		parentKey, childKey := path[:idx], path[idx+1:]
 		if parent, ok := payload[parentKey].(map[string]interface{}); ok {
-			delete(parent, childKey)
+			if _, exists := parent[childKey]; exists {
+				// 顶层可能是候选浅副本，不能改写其他候选共享的嵌套参数。
+				parent = maps.Clone(parent)
+				delete(parent, childKey)
+				payload[parentKey] = parent
+			}
 		}
 	}
 	for _, parentKey := range reasoningContainerParents {

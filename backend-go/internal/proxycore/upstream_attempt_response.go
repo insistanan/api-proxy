@@ -108,12 +108,32 @@ func (step candidateAttempt) recordAddressFailure() {
 	}
 }
 
+// consumeResponse 在判定重试前释放响应。流模式适配可能替换 Body，关闭时读取最终值。
+func (step *candidateAttempt) consumeResponse(resp *http.Response) (*types.Usage, time.Time, error) {
+	a := &step.attempt
+	defer a.closeBody(resp)
+	c := a.Context
+	var usage *types.Usage
+	startedDelivery := time.Now()
+	isSSE := sse.IsEventStreamContentType(resp.Header.Get("Content-Type"))
+	a.observeResponseModel(resp)
+	err := adaptUpstreamStreamMode(c.Request.Context(), resp, step.upstream, a.IsStream, a.EnvConfig.Current().MaxRequestBodySize)
+	if err == nil {
+		usage, err = a.HandleSuccess(c, resp, step.upstream, step.apiKey)
+	}
+	deliveredAt := time.Now()
+	if isSSE {
+		log.Printf("[%s-SSE] attemptId=%s 流处理耗时=%s 成功=%t", a.APIType, logger.AttemptIDFromContext(c.Request.Context()),
+			deliveredAt.Sub(startedDelivery).Round(time.Millisecond), err == nil)
+	}
+	return usage, deliveredAt, err
+}
+
 // deliverResponse 完成本候选收尾，并区分切换地址、重选 Key 和停止交付。
 func (step candidateAttempt) deliverResponse(resp *http.Response) candidateOutcome {
 	a := step.attempt
 	c := a.Context
 	channelScheduler := a.ChannelScheduler
-	apiType := a.APIType
 	logCtx := a.LogContext
 	currentBaseURL := step.baseURL
 	originalIdx := step.originalURLIndex
@@ -121,23 +141,7 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) candidateOutco
 	upstreamCopy := step.upstream
 	lifecycle := step.lifecycle
 
-	var usage *types.Usage
-	startedDelivery := time.Now()
-	isSSE := sse.IsEventStreamContentType(resp.Header.Get("Content-Type"))
-	a.observeResponseModel(resp)
-	err := adaptUpstreamStreamMode(c.Request.Context(), resp, upstreamCopy, a.IsStream, int64(a.EnvConfig.Current().MaxRequestBodySize))
-	if err == nil {
-		usage, err = a.HandleSuccess(c, resp, upstreamCopy, apiKey)
-	}
-	deliveredAt := time.Now()
-	if isSSE {
-		log.Printf("[%s-SSE] attemptId=%s 流处理耗时=%s 成功=%t", apiType, logger.AttemptIDFromContext(c.Request.Context()),
-			deliveredAt.Sub(startedDelivery).Round(time.Millisecond), err == nil)
-	}
-	// 回调结束即交还响应所有权；失败重试前也必须释放共享名额。
-	if closeErr := resp.Body.Close(); closeErr != nil {
-		log.Printf("[%s-Body] 关闭上游响应体失败: %v", apiType, closeErr)
-	}
+	usage, deliveredAt, err := step.consumeResponse(resp)
 	// HandleSuccess 成功返回代表协议响应已交付。客户端随后结束 SSE 或
 	// 关闭连接，不应覆盖本轮成功；交付前的取消仍由响应处理器返回错误。
 	// 失败通知也可能触发取消；已写出的流应保留原始故障或明确的下游写错。

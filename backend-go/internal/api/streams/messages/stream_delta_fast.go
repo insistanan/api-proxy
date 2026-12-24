@@ -74,13 +74,13 @@ func (ctx *Context) tryFastProcessContentBlockDelta(
 			if textVal != "" {
 				mustWriteString(&ctx.OutputEstimate, textVal)
 				if deltaType == "text_delta" {
-					ctx.ResponseText.WriteString(textVal)
+					ctx.captureText(&ctx.ResponseText, textVal)
 				}
 			}
 		}
 		if deltaType == "thinking_delta" {
 			if th := delta.Get("thinking"); th.Type == gjson.String && th.Str != "" {
-				ctx.Reasoning.WriteString(th.Str)
+				ctx.captureText(&ctx.Reasoning, th.Str)
 			}
 		}
 		if p := delta.Get("partial_json"); p.Type == gjson.String {
@@ -88,16 +88,7 @@ func (ctx *Context) tryFastProcessContentBlockDelta(
 			if partialJSON != "" {
 				mustWriteString(&ctx.OutputEstimate, partialJSON)
 				if deltaType == "input_json_delta" {
-					idx := int(root.Get("index").Int())
-					if ctx.ToolCalls == nil {
-						ctx.ToolCalls = make(map[int]*StreamToolCall)
-					}
-					call := ctx.ToolCalls[idx]
-					if call == nil {
-						call = &StreamToolCall{}
-						ctx.ToolCalls[idx] = call
-					}
-					call.Arguments.WriteString(partialJSON)
+					ctx.captureTool(int(root.Get("index").Int()), "", "", partialJSON)
 				}
 			}
 		}

@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/sse"
 	"io"
 	"strings"
 
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -18,7 +18,9 @@ func (p *OpenAIProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 		state := newChatToClaudeStreamState()
 		state.hideReasoning = p.hideReasoning
 		state.parseEmbeddedReasoning = p.parseEmbeddedReasoning
-		state.reasoningScope = p.reasoningScope
+		if p.reasoningCache != nil && p.reasoningScope != "" {
+			state.capture = &chatReasoningCapture{}
+		}
 		if !pump.read(scanner, func(_ codec.SSEEvent, line string) streamStep {
 			events := state.ProcessLine(line)
 			p.store(state.streamUsage.InputTotalTokens)
@@ -114,10 +116,12 @@ func processToolUsePart(id, name string, input interface{}, index int) []string 
 }
 
 func (p *OpenAIProvider) rememberStreamReasoning(state *chatToClaudeStreamState) {
-	if state.reasoningDeltaBuffer.Len() == 0 {
+	capture := state.capture
+	if capture == nil || capture.reasoning.Len() == 0 {
 		return
 	}
 	p.cacheLease.Store(func() {
-		p.reasoningCache.StoreAssistantMessage(types.OpenAIMessage{Role: "assistant", Content: state.assistantTextBuffer.String(), ToolCalls: state.assistantToolCalls}, state.reasoningDeltaBuffer.String(), p.reasoningScope)
+		message := types.OpenAIMessage{Role: "assistant", Content: capture.text.String(), ToolCalls: capture.toolCalls}
+		p.reasoningCache.StoreAssistantMessage(message, capture.reasoning.String(), p.reasoningScope)
 	})
 }

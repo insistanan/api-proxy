@@ -47,7 +47,8 @@ type ProtocolSpec struct {
 	// BuildUpstreamRequest 构造发往上游的 http.Request（含协议特有的请求体清洗/模型映射）。
 	BuildUpstreamRequest func(c *ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error)
 
-	// HandleSuccess 处理上游 2xx 响应（含流式与非流式分派）。
+	// HandleSuccess 消费上游 2xx 响应，回调返回后尝试层统一关闭 Body。
+	// 流式处理仍需绑定取消，确保客户端断连能中断上游读取。
 	HandleSuccess func(c *ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error)
 
 	// RequestTimeoutOverride 可按原始请求覆盖普通上游请求超时。
@@ -81,11 +82,12 @@ func RunProxyRequest(
 	c.State.Kind = spec.Kind
 	bindCapturePolicy(c, envCfg)
 	envCfg = RequestLogEnv(c, envCfg)
-	c.Request = c.Request.WithContext(upstreamcontrol.WithScope(c.Request.Context()))
+	ctx := upstreamcontrol.WithScope(c.Request.Context())
+	c.Request = c.Request.WithContext(codec.WithSSEEventLimit(ctx, envCfg.MaxRequestBodySize))
 
 	// 2. 读取请求体
 	requestID := BindRequestLogID(c)
-	bodyBytes, err := ReadRequestBody(c, envCfg.Current().MaxRequestBodySize)
+	bodyBytes, err := ReadRequestBody(c, envCfg.MaxRequestBodySize)
 	if err != nil {
 		state := newRequestLifecycle(c, nil, startTime)
 		state.ErrorType, state.ErrorMessage = "request_body", truncateLogMessage(err.Error(), 500)

@@ -3,6 +3,7 @@ package providers
 import (
 	"encoding/json"
 	"fmt"
+
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
@@ -23,7 +24,6 @@ type OpenAIProvider struct {
 func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	p.cacheLease = CacheLeaseFrom(input.Ctx)
 	p.reasoningCache = input.ReasoningCache
-	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "openai"); err != nil {
 		return nil, err
 	}
@@ -33,12 +33,12 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.C
 	p.hideReasoning = upstream.ReasoningOutputMode == "hide"
 	p.parseEmbeddedReasoning = upstream.ParseEmbeddedReasoning
 
-	var claudeReq types.ClaudeRequest
-	if err := json.Unmarshal(originalBodyBytes, &claudeReq); err != nil {
-		return nil, fmt.Errorf("解析Claude请求体失败: %w", err)
+	claudeReq, err := input.messagesRequest()
+	if err != nil {
+		return nil, err
 	}
 	p.reasoningScope = ReasoningCacheScope(input.ConversationID, upstream, claudeReq.Model)
-	messages, err := p.convertMessages(&claudeReq, upstream.RequireReasoningContent)
+	messages, err := p.convertMessages(claudeReq, upstream.RequireReasoningContent)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.C
 
 	// 只发送一个 token 限制字段，避免部分 OpenAI 兼容网关因同时收到
 	// max_tokens 和 max_completion_tokens 而返回 invalid_request。
-	p.applyTokenLimit(openaiReq, &claudeReq, upstream)
+	p.applyTokenLimit(openaiReq, claudeReq, upstream)
 
 	// 转换工具
 	if len(claudeReq.Tools) > 0 {
@@ -97,14 +97,14 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.C
 
 	// 转换 thinking / output_config.effort → reasoning_effort
 	// "auto" 在 OpenAI Chat Completions 无等价字段：省略即交由上游默认策略，避免硬塞无效值触发 400。
-	if effort, err := resolveClaudeReasoningEffort(&claudeReq); err != nil {
+	if effort, err := resolveClaudeReasoningEffort(claudeReq); err != nil {
 		return nil, err
 	} else if effort != "" && effort != "auto" {
 		openaiReq.ReasoningEffort = effort
 	}
 	// 稳定 prompt_cache_key：提升 OpenAI/兼容网关的缓存亲和；不支持端通常忽略。
 	if !upstream.DisablePromptCacheKey {
-		key, err := buildClaudeChatPromptCacheKey(&claudeReq, upstream, openaiReq.Model)
+		key, err := buildClaudeChatPromptCacheKey(claudeReq, upstream, openaiReq.Model)
 		if err != nil {
 			return nil, err
 		}

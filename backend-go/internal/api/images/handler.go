@@ -131,8 +131,6 @@ func handleImagesSuccess(c *common.Context, resp *http.Response, envCfg *config.
 		return usage, err
 	}
 
-	defer resp.Body.Close()
-
 	isStream := requestedStream || streams.IsEventStreamResponse(resp)
 	if envCfg.Current().EnableResponseLogs {
 		responseTime := time.Since(startTime).Milliseconds()

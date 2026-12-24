@@ -20,6 +20,7 @@ func TestCheckStreamCompletion(t *testing.T) {
 	}
 	require.ErrorIs(t, CheckStreamCompletion(context.Background(), false, resetErr), resetErr)
 	require.NoError(t, CheckStreamCompletion(context.Background(), true, resetErr))
+	require.ErrorIs(t, CheckStreamCompletion(t.Context(), true, fmt.Errorf("尾包: %w", ErrResponseLimit)), ErrResponseLimit)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.ErrorIs(t, CheckStreamCompletion(ctx, true, resetErr), context.Canceled)

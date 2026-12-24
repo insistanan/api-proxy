@@ -37,20 +37,15 @@ type chatToClaudeStreamState struct {
 	textDeltaBuffer        strings.Builder
 	hideReasoning          bool
 	parseEmbeddedReasoning bool
-	reasoningScope         string
 	hasDedicatedReasoning  bool
 	hasEmbeddedReasoning   bool
+	hasAssistantText       bool
+	hasToolCalls           bool
+	embeddedReasoning      embeddedReasoningParser
 
-	// reasoning / 正文累积（缓存用；assistantTextBuffer 刻意不复用
-	// textDeltaBuffer，后者在 closeTextBlock 时会 Reset）
-	reasoningDeltaBuffer strings.Builder
-	assistantTextBuffer  strings.Builder
-	embeddedReasoning    embeddedReasoningParser
-
-	// 工具调用聚合：上游 index → 累加器
+	// 完成判据与工具校验不依赖可丢弃的推理缓存。
+	capture             *chatReasoningCapture
 	toolCallAccumulator map[int]*contract.ToolCallBuffer
-	// 供缓存快照的完整工具调用（index 有序导出）
-	assistantToolCalls []types.OpenAIToolCall
 
 	// message_start / 收尾状态
 	messageStartEmitted bool
@@ -63,6 +58,25 @@ type chatToClaudeStreamState struct {
 	streamFailed        bool
 	streamError         error
 	doneSeen            bool
+}
+
+type chatReasoningCapture struct {
+	bytes           int
+	text, reasoning strings.Builder
+	toolCalls       []types.OpenAIToolCall
+}
+
+// 超限后释放整轮快照，不能用正文前缀或部分工具调用登记推理内容。
+func (s *chatToClaudeStreamState) reserveCapture(n int) bool {
+	if s.capture == nil {
+		return false
+	}
+	if n > MaxReasoningCacheEntryBytes-s.capture.bytes {
+		s.capture = nil
+		return false
+	}
+	s.capture.bytes += n
+	return true
 }
 
 func newChatToClaudeStreamState() *chatToClaudeStreamState {
@@ -131,13 +145,7 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 				parts := s.embeddedReasoning.feed(content.Str)
 				out = s.appendContentParts(out, parts)
 			} else {
-				out = s.blocks.reasoning.stop(out)
-				s.assistantTextBuffer.WriteString(content.Str)
-				out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
-				s.textDeltaBuffer.WriteString(content.Str)
-				if shouldFlushOpenAITextDelta(s.textDeltaBuffer.String(), content.Str) {
-					out = s.appendFlushTextDelta(out)
-				}
+				out = s.appendAssistantText(out, content.Str)
 			}
 		}
 
@@ -315,8 +323,8 @@ func (s *chatToClaudeStreamState) Finish() []string {
 	out := s.appendContentParts(nil, tail)
 	// 正常结束却只有推理内容，客户端得不到回答。保留长度截断语义，
 	// 也不误伤只调用工具的有效回合；错误交给消费端输出并记录失败。
-	if s.reasoningDeltaBuffer.Len() > 0 && strings.TrimSpace(s.assistantTextBuffer.String()) == "" &&
-		len(s.assistantToolCalls) == 0 && len(s.toolCallAccumulator) == 0 && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
+	if (s.hasDedicatedReasoning || s.hasEmbeddedReasoning) && !s.hasAssistantText &&
+		!s.hasToolCalls && len(s.toolCallAccumulator) == 0 && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
 		s.streamFailed = true
 		s.streamError = &UpstreamStreamFailedError{Payload: "上游模型仅返回思考内容，没有回复正文或工具调用；请重试或更换模型", cause: codec.ErrEmptyResponse}
 		return nil
@@ -328,7 +336,7 @@ func (s *chatToClaudeStreamState) Finish() []string {
 		return nil
 	}
 	s.messageStopEmitted = true
-	if len(s.assistantToolCalls) > 0 && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
+	if s.hasToolCalls && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
 		s.pendingStopReason = "tool_use"
 	}
 	if s.messageStartEmitted {
@@ -353,19 +361,29 @@ func (s *chatToClaudeStreamState) appendContentParts(out []string, parts []reaso
 			out = s.appendReasoning(out, part.text)
 			continue
 		}
-		out = s.blocks.reasoning.stop(out)
-		s.assistantTextBuffer.WriteString(part.text)
-		out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
-		s.textDeltaBuffer.WriteString(part.text)
-		if shouldFlushOpenAITextDelta(s.textDeltaBuffer.String(), part.text) {
-			out = s.appendFlushTextDelta(out)
-		}
+		out = s.appendAssistantText(out, part.text)
+	}
+	return out
+}
+
+func (s *chatToClaudeStreamState) appendAssistantText(out []string, text string) []string {
+	s.hasAssistantText = s.hasAssistantText || strings.TrimSpace(text) != ""
+	if s.reserveCapture(len(text)) {
+		s.capture.text.WriteString(text)
+	}
+	out = s.blocks.reasoning.stop(out)
+	out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
+	s.textDeltaBuffer.WriteString(text)
+	if shouldFlushOpenAITextDelta(s.textDeltaBuffer.String(), text) {
+		out = s.appendFlushTextDelta(out)
 	}
 	return out
 }
 
 func (s *chatToClaudeStreamState) appendReasoning(out []string, text string) []string {
-	s.reasoningDeltaBuffer.WriteString(text)
+	if s.reserveCapture(len(text)) {
+		s.capture.reasoning.WriteString(text)
+	}
 	if s.hideReasoning || text == "" {
 		return out
 	}
@@ -431,9 +449,13 @@ func (s *chatToClaudeStreamState) appendCloseAllToolCalls(out []string) []string
 	for _, index := range indices {
 		call := s.toolCallAccumulator[index]
 		arguments := call.Arguments.String()
-		s.assistantToolCalls = append(s.assistantToolCalls, types.OpenAIToolCall{
-			ID: call.CallID, Type: "function", Function: types.OpenAIToolCallFunction{Name: call.Name, Arguments: arguments},
-		})
+		s.hasToolCalls = true
+		if s.reserveCapture(ReasoningToolOverhead + len(call.CallID) + len(call.Name) + len(arguments)) {
+			s.capture.toolCalls = append(s.capture.toolCalls, types.OpenAIToolCall{
+				ID: strings.Clone(call.CallID), Type: "function",
+				Function: types.OpenAIToolCallFunction{Name: strings.Clone(call.Name), Arguments: arguments},
+			})
+		}
 		blockIndex := s.blocks.takeIndex()
 		out = append(out,
 			sse.ClaudeToolStart(blockIndex, call.CallID, call.Name),

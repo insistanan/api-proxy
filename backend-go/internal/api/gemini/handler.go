@@ -60,12 +60,14 @@ func Handler(
 					action, actionGenerateContent, actionStreamGenerateContent, actionCountTokens))
 				return "", false, nil, false
 			}
+			if len(body) == 0 {
+				writeGeminiError(c, http.StatusBadRequest, "INVALID_REQUEST_BODY", "Gemini 请求体不能为空")
+				return "", false, nil, false
+			}
 			var geminiReq types.GeminiRequest
-			if len(body) > 0 {
-				if err := json.Unmarshal(body, &geminiReq); err != nil {
-					writeGeminiError(c, http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("请求体无效: %v", err))
-					return "", false, nil, false
-				}
+			if err := json.Unmarshal(body, &geminiReq); err != nil {
+				writeGeminiError(c, http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("请求体无效: %v", err))
+				return "", false, nil, false
 			}
 			state := common.RequestState(c)
 			state.GeminiRequest = &geminiReq
@@ -306,7 +308,6 @@ func handleSuccess(
 	isStream bool,
 ) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
-	defer resp.Body.Close()
 
 	if isStream {
 		return handleStreamSuccess(c, resp, upstreamType, envCfg, startTime)

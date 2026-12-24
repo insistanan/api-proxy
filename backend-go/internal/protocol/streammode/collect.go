@@ -20,7 +20,7 @@ func ResponseSSEToJSON(ctx context.Context, protocol string, body io.Reader, max
 		return nil, fmt.Errorf("流式汇总大小上限必须大于零")
 	}
 	limited := &io.LimitedReader{R: body, N: maximum + 1}
-	scanner := codec.NewSSEEventReader(ctx, limited)
+	scanner := codec.NewSSEEventReaderWithLimit(ctx, limited, maximum)
 	defer scanner.Release()
 	collector := nativeStreamCollector{protocol: protocol, blocks: make(map[int]map[string]any), arguments: make(map[int]*strings.Builder), closed: make(map[int]bool), choices: make(map[int]map[string]any)}
 	if protocol == "responses" {

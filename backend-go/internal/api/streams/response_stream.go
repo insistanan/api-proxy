@@ -1,8 +1,10 @@
 package streams
 
 import (
+	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -12,7 +14,6 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -27,13 +28,19 @@ func IsEventStreamResponse(resp *http.Response) bool {
 }
 
 // ForwardUpstreamResponseBody 逐块转发上游响应体，避免为图片 Base64 或 SSE 事件设置固定行长上限。
-// 本函数负责取消绑定和关闭 resp.Body；SSE 必须使用有完成判据的 ForwardEventStream。
+// 取消时主动中断阻塞读取，正常收尾由上游尝试层关闭 Body；SSE 另走 ForwardEventStream。
 func ForwardUpstreamResponseBody(c *common.Context, resp *http.Response, defaultContentType string, flush bool) error {
 	if c == nil || c.Request == nil || resp == nil || resp.Body == nil {
 		return errors.New("转发上游响应缺少请求或响应体")
 	}
 
-	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
+	body := resp.Body
+	stop := context.AfterFunc(c.Request.Context(), func() {
+		if err := body.Close(); err != nil {
+			log.Printf("[Stream-Cancel] 中断上游读取失败: %v", err)
+		}
+	})
+	defer stop()
 	// 透传模式未在本地解压响应体，保留 Content-Encoding 等实体头供客户端自行解压
 	upstreamreq.ForwardResponseHeadersEx(resp.Header, c.Writer, false)
 	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
@@ -89,7 +96,6 @@ func ForwardUpstreamResponseBody(c *common.Context, resp *http.Response, default
 // ForwardJSONWithUsage 解码透传接口的完整 JSON 响应；上游未报告用量时按原始请求估算。
 func ForwardJSONWithUsage(c *common.Context, resp *http.Response, env *config.EnvConfig, start time.Time, requestBody []byte, kind scheduler.ChannelKind, protocol string) (*types.Usage, error) {
 	env = common.RequestLogEnv(c, env)
-	defer resp.Body.Close()
 
 	body, err := common.ReadProxyJSON(c, resp, env, start, kind, protocol)
 	if err != nil {

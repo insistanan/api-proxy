@@ -3,6 +3,7 @@ package responses
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -147,7 +148,7 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 		responsesReaderPool.Put(reader)
 		closeUpstream()
 	}
-	run.sessionCollector = newResponsesStreamSessionCollector()
+	run.sessionCollector = newResponsesStreamSessionCollector(codec.SSEEventLimit(in.HTTP.Request.Context()))
 	// Chat 与 Gemini 转换后的事件只剩未缓存余量，总量与无法归属的缓存要从上游原始行读取。
 	run.readReported = in.UpstreamType == converters.ResponsesUpstreamOpenAI ||
 		in.UpstreamType == converters.ResponsesUpstreamGemini
@@ -218,6 +219,10 @@ func (r *responsesStreamRun) readLine() (line string, upstreamEvent codec.SSEEve
 	readErr = r.streamReadErr
 	if readErr == nil {
 		upstreamEvent, readErr = codec.ReadSSEEvent(r.in.HTTP.Request.Context(), r.reader)
+		if errors.Is(readErr, codec.ErrResponseLimit) {
+			// 不能把超限帧作为流尾交给转换器补发 response.completed。
+			return "", upstreamEvent, false, readErr, readErr, false
+		}
 		var rawLine string
 		rawLine, fatalErr = upstreamEvent.DataLineWithReadError(readErr)
 		if fatalErr != nil {

@@ -24,11 +24,14 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
 		return nil, err
 	}
-	var err error
-	input.Body, err = converters.RemoveRequestReasoningParameters(input.Body)
+	body, err := converters.RemoveRequestReasoningParameters(input.Body)
 	if err != nil {
 		return nil, err
 	}
+	// 渠道覆盖发生在入口校验之后，旧信封仍含客户端的思考参数。
+	input.Body = body
+	input.ClaudeRequest = nil
+	input.ResponsesEnvelope = nil
 	if upstream.ReasoningEffort == "none" && upstream.RequireReasoningContent {
 		// 关闭思考后不要求客户端补旧推理原文，仍保留已有原文与历史归属保护。
 		upstreamCopy := *upstream
