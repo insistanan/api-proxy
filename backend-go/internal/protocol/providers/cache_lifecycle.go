@@ -4,10 +4,6 @@ import (
 	"strings"
 )
 
-func ClearReasoningCache(id string) {
-	reasoningCache.clearConversation(id)
-}
-
 func (s *GeminiShadowStore) ClearConversation(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -25,7 +21,10 @@ func (s *GeminiShadowStore) clearConversationLocked(id string) {
 	s.schedule(&s.mu)
 }
 
-func (c *reasoningContentCache) clearConversation(id string) {
+func (c *ReasoningCache) ClearConversation(id string) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	prefix := reasoningFingerprint(id) + ":"

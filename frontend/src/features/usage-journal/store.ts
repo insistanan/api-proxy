@@ -1,10 +1,10 @@
 import { defineStore } from 'pinia'
 import { shallowRef } from 'vue'
-import { apiRequest } from '@/shared/services/http'
+import { usageJournalApi } from '@/api/usage-journal'
 import type { JournalDay, JournalDetail, JournalStatus } from '@/types/usage-journal'
 
-const fetchStatus = () => apiRequest<JournalStatus>('/usage-journal/status')
-const fetchDay = (date: string) => apiRequest<JournalDetail>(`/usage-journal/days/${encodeURIComponent(date)}`)
+const fetchStatus = usageJournalApi.status
+const fetchDay = usageJournalApi.day
 
 export const useUsageJournal = defineStore('usage-journal', () => {
   const status = shallowRef<JournalStatus>()
@@ -41,10 +41,7 @@ export const useUsageJournal = defineStore('usage-journal', () => {
     const today = snapshot.today
     const activeYear = year ?? Number(today.slice(0, 4))
     const activeDate = date || (String(activeYear) === today.slice(0, 4) ? today : `${activeYear}-12-31`)
-    const [calendar, ticket] = await Promise.all([
-      apiRequest<JournalDay[]>(`/usage-journal/calendar?year=${activeYear}`),
-      fetchDay(activeDate)
-    ])
+    const [calendar, ticket] = await Promise.all([usageJournalApi.calendar(activeYear), fetchDay(activeDate)])
     if (!isCurrentSelection(generation, current)) return
     status.value = snapshot
     days.value = calendar
@@ -53,10 +50,7 @@ export const useUsageJournal = defineStore('usage-journal', () => {
 
   async function enable(timeZone: string) {
     const generation = lifetime
-    const snapshot = await apiRequest<JournalStatus>('/usage-journal/enable', {
-      method: 'POST',
-      body: JSON.stringify({ timeZone })
-    })
+    const snapshot = await usageJournalApi.enable(timeZone)
     if (generation !== lifetime) return
     status.value = snapshot
     await load()

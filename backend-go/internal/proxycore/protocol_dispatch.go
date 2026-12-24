@@ -22,10 +22,7 @@ func dispatchProxyRequest(req protocolRequest, requestState *logger.RequestLifec
 	// 6. 指定渠道分支
 	requestedChannelIndex, hasRequestedChannel, err := ExtractRequestedChannelIndex(bodyBytes)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, map[string]any{
-			"error": err.Error(),
-			"code":  "INVALID_CHANNEL_INDEX",
-		})
+		c.WriteError(http.StatusBadRequest, "INVALID_CHANNEL_INDEX", err.Error())
 		return
 	}
 	var explicitIndex *int
@@ -34,23 +31,23 @@ func dispatchProxyRequest(req protocolRequest, requestState *logger.RequestLifec
 	}
 	if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, explicitIndex); err != nil {
 		requestState.ErrorType, requestState.ErrorMessage = "route_validation", truncateLogMessage(err.Error(), 500)
-		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
+		c.WriteError(http.StatusBadRequest, "FREE_CHANNEL_ROUTE", err.Error())
 		return
 	}
 	if spec.Kind == scheduler.ChannelKindEmbeddings && strings.HasPrefix(model, "local/") {
 		if hasRequestedChannel {
-			c.JSON(http.StatusBadRequest, map[string]any{"error": "本地模型不支持指定远程渠道"})
+			c.WriteError(http.StatusBadRequest, "LOCAL_MODEL_REMOTE_CHANNEL", "本地模型不支持指定远程渠道")
 			return
 		}
 		if spec.PreRoute == nil || !spec.PreRoute(c, bodyBytes, model, conversationID, startTime) {
-			c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "本地向量服务不可用"})
+			c.WriteError(http.StatusServiceUnavailable, "LOCAL_VECTOR_UNAVAILABLE", "本地向量服务不可用")
 		}
 		return
 	}
 	if compactionRequest(c).Native() {
 		upstream, channelIndex, err := ResolveCompactionSource(c, cfgManager, channelScheduler, spec.Kind, bodyBytes, model, conversationID)
 		if err != nil {
-			c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
+			c.WriteError(http.StatusConflict, "COMPACTION_SOURCE_UNAVAILABLE", err.Error())
 			return
 		}
 		handleSingleChannelProxy(req, upstream, channelIndex)
@@ -59,10 +56,7 @@ func dispatchProxyRequest(req protocolRequest, requestState *logger.RequestLifec
 	if hasRequestedChannel {
 		upstream, channelIndex, err := ResolveRequestedUpstream(cfgManager, spec.Kind, requestedChannelIndex, c.GetHeader("X-Channel-ID"))
 		if err != nil {
-			c.JSON(http.StatusBadRequest, map[string]any{
-				"error": err.Error(),
-				"code":  "INVALID_CHANNEL_INDEX",
-			})
+			c.WriteError(http.StatusBadRequest, "INVALID_CHANNEL_INDEX", err.Error())
 			return
 		}
 		handleSingleChannelProxy(req, upstream, channelIndex)
@@ -72,7 +66,7 @@ func dispatchProxyRequest(req protocolRequest, requestState *logger.RequestLifec
 	fixed, err := channelScheduler.FixedChannelForRequest(c.Request.Context(), conversationID, spec.Kind)
 	if err != nil {
 		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, err)
-		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
+		c.WriteError(http.StatusConflict, "CONVERSATION_ROUTE_OVERRIDE", err.Error())
 		return
 	}
 	if fixed != nil {
@@ -119,21 +113,18 @@ func handleSingleChannelProxy(req protocolRequest, upstream *config.UpstreamConf
 		var err error
 		upstream, channelIndex, err = cfgManager.CurrentChannelForModel(string(spec.Kind), model)
 		if err != nil {
-			c.JSON(503, map[string]any{
-				"error": err.Error(),
-				"code":  "NO_UPSTREAM",
-			})
+			c.WriteError(http.StatusServiceUnavailable, "NO_UPSTREAM", err.Error())
 			return
 		}
 	}
 
 	if err := channelScheduler.ValidateFixedChannel(c.Request.Context(), conversationID, spec.Kind, upstream.ID); err != nil {
 		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, err)
-		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
+		c.WriteError(http.StatusConflict, "CONVERSATION_ROUTE_OVERRIDE", err.Error())
 		return
 	}
 	if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, &channelIndex); err != nil {
-		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
+		c.WriteError(http.StatusBadRequest, "FREE_CHANNEL_ROUTE", err.Error())
 		return
 	}
 
@@ -167,10 +158,8 @@ func handleSingleChannelProxy(req protocolRequest, upstream *config.UpstreamConf
 			if manager := channelScheduler.CircuitManager(); manager != nil && channelIndex >= 0 {
 				cooldown = manager.SnapshotEntry(string(spec.Kind), channelIndex).CooldownRemainingSec
 			}
-			c.JSON(http.StatusServiceUnavailable, map[string]any{
-				"error": fmt.Sprintf("当前渠道 [%d] %s 处于熔断保护状态 (冷却剩余 %d 秒)，请稍后重试或切换渠道", channelIndex, upstream.Name, cooldown),
-				"code":  "CIRCUIT_OPEN",
-			})
+			c.WriteError(http.StatusServiceUnavailable, "CIRCUIT_OPEN",
+				fmt.Sprintf("当前渠道 [%d] %s 处于熔断保护状态 (冷却剩余 %d 秒)，请稍后重试或切换渠道", channelIndex, upstream.Name, cooldown))
 			return
 		}
 		if circuitResult.Probe {
@@ -181,10 +170,7 @@ func handleSingleChannelProxy(req protocolRequest, upstream *config.UpstreamConf
 
 	// 无 API Key 检查
 	if !upstream.HasEnabledConnections() {
-		c.JSON(503, map[string]any{
-			"error": "当前渠道没有启用的上游地址或API密钥",
-			"code":  "NO_API_KEYS",
-		})
+		c.WriteError(http.StatusServiceUnavailable, "NO_API_KEYS", "当前渠道没有启用的上游地址或API密钥")
 		return
 	}
 
@@ -241,7 +227,7 @@ func handleMultiChannelProxy(req protocolRequest) {
 				return UpstreamAttemptResult{}
 			}
 			if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, &channelIndex); err != nil {
-				c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
+				c.WriteError(http.StatusBadRequest, "FREE_CHANNEL_ROUTE", err.Error())
 				return UpstreamAttemptResult{Handled: true, Health: channelHealthNeutral, LastError: err}
 			}
 

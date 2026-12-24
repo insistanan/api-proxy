@@ -60,7 +60,7 @@ func handleStreamSuccess(c *common.Context, resp *http.Response, envCfg *config.
 		}
 		wire, err := pipeline.InspectAttachedSSEEvent(safety, event.WithDataLine(line), func(_ int, data map[string]any) error {
 			for _, arg := range chatStreamToolFragments(data) {
-				if err := pipeline.FeedAttachedStreamToolArgumentsForKey(safety, arg.key, arg.fragment, arg.name); err != nil {
+				if err := pipeline.FeedAttachedStreamToolArgument(safety, arg); err != nil {
 					return err
 				}
 			}
@@ -153,15 +153,9 @@ func (s *chatStreamCompletion) completed() bool {
 	return true
 }
 
-type chatStreamToolArgumentFragment struct {
-	key      string
-	fragment string
-	name     string
-}
-
-func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragment {
+func chatStreamToolFragments(event map[string]any) []pipeline.StreamToolArgument {
 	choices, _ := event["choices"].([]interface{})
-	var toolArguments []chatStreamToolArgumentFragment
+	var toolArguments []pipeline.StreamToolArgument
 	for choiceOffset, choice := range choices {
 		choiceMap, _ := choice.(map[string]interface{})
 		choiceKey := streamFragmentKeyPart(choiceMap["index"], choiceOffset)
@@ -174,10 +168,10 @@ func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragm
 			name, _ := function["name"].(string)
 			if arguments != "" || name != "" {
 				toolKey := streamFragmentKeyPart(callMap["index"], toolOffset)
-				toolArguments = append(toolArguments, chatStreamToolArgumentFragment{
-					key:      "chat.choice." + choiceKey + ".tool." + toolKey,
-					fragment: arguments,
-					name:     name,
+				toolArguments = append(toolArguments, pipeline.StreamToolArgument{
+					Key:      "chat.choice." + choiceKey + ".tool." + toolKey,
+					Fragment: arguments,
+					Name:     name,
 				})
 			}
 		}
@@ -185,10 +179,10 @@ func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragm
 			arguments, _ := functionCall["arguments"].(string)
 			name, _ := functionCall["name"].(string)
 			if arguments != "" || name != "" {
-				toolArguments = append(toolArguments, chatStreamToolArgumentFragment{
-					key:      "chat.choice." + choiceKey + ".function_call",
-					fragment: arguments,
-					name:     name,
+				toolArguments = append(toolArguments, pipeline.StreamToolArgument{
+					Key:      "chat.choice." + choiceKey + ".function_call",
+					Fragment: arguments,
+					Name:     name,
 				})
 			}
 		}

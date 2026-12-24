@@ -10,27 +10,21 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 )
 
 // ReadProxyJSON shares the non-streaming body budget and logging while preserving each client's error envelope.
-func ReadProxyJSON(c *Context, resp *http.Response, env *config.EnvConfig, start time.Time, protocol string) ([]byte, error) {
+func ReadProxyJSON(c *Context, resp *http.Response, env *config.EnvConfig, start time.Time, kind scheduler.ChannelKind, protocol string) ([]byte, error) {
 	body, err := ReadDecodedUpstreamBody(resp, env.Current().MaxRequestBodySize)
 	if err != nil {
-		message, reason := "Failed to decode upstream response", "解码上游响应体失败"
-		if protocol != "Chat" && protocol != "Gemini" && errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
-			message, reason = "Decompressed response body too large", "解压响应体超过大小限制"
+		message, reason, code := "解码上游响应失败", "解码上游响应体失败", "UPSTREAM_RESPONSE_DECODE_FAILED"
+		if kind != scheduler.ChannelKindChat && kind != scheduler.ChannelKindGemini && errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
+			message, reason, code = "解压后的响应体超过大小限制", "解压响应体超过大小限制", "UPSTREAM_RESPONSE_TOO_LARGE"
 		}
 		log.Printf("[%s-Response] 错误: %s: %v", protocol, reason, err)
-		if protocol == "Gemini" {
-			c.JSON(http.StatusBadGateway, types.GeminiError{Error: types.GeminiErrorDetail{
-				Code: http.StatusBadGateway, Message: message, Status: "UNAVAILABLE",
-			}})
-		} else {
-			c.JSON(http.StatusBadGateway, map[string]any{"error": message})
-		}
+		WriteProxyError(c, kind, http.StatusBadGateway, code, message)
 		return nil, err
 	}
 	codec.ObserveUpstreamJSON(c.Request.Context(), body)

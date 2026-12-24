@@ -54,13 +54,12 @@ type ProtocolSpec struct {
 	// 生图任务通常比对话请求耗时更长，返回 0 表示沿用 EnvConfig.RequestTimeout。
 	RequestTimeoutOverride func(body []byte) time.Duration
 
-	// HandleAllFailed 可选：所有渠道都失败时的错误响应格式。
-	// 若为 nil，使用默认 HandleAllChannelsFailed（map[string]any 格式）。
-	// Gemini 协议需要覆盖此选项以返回 types.GeminiError 格式。
+	// HandleAllFailed 可选：所有渠道都失败时的特殊错误处理。
+	// 若为 nil，使用默认 HandleAllChannelsFailed（按入口协议错误信封写出）。
 	HandleAllFailed func(c *ProxyContext, failoverErr *FailoverError, lastError error)
 
-	// HandleAllKeysFailed 可选：单渠道模式下所有 Key 都失败时的错误响应格式。
-	// 若为 nil，使用默认 HandleAllKeysFailed（map[string]any 格式）。
+	// HandleAllKeysFailed 可选：单渠道模式下所有 Key 都失败时的特殊错误处理。
+	// 若为 nil，使用默认 HandleAllKeysFailed（按入口协议错误信封写出）。
 	HandleAllKeysFailed func(c *ProxyContext, fuzzyMode bool, failoverErr *FailoverError, lastError error)
 }
 
@@ -79,6 +78,7 @@ func RunProxyRequest(
 ) {
 
 	startTime := time.Now()
+	c.State.Kind = spec.Kind
 	bindCapturePolicy(c, envCfg)
 	envCfg = RequestLogEnv(c, envCfg)
 	c.Request = c.Request.WithContext(upstreamcontrol.WithScope(c.Request.Context()))
@@ -114,18 +114,15 @@ func RunProxyRequest(
 		requestState.ErrorMessage = "请求参数或协议格式校验失败，网关已拒绝转发"
 		return
 	}
+	c.State.Model = model
+	c.State.Stream = stream
 	req := protocolRequest{
 		c: c, envCfg: envCfg, cfgManager: cfgManager, channelScheduler: channelScheduler, spec: spec,
 		bodyBytes: bodyBytes, model: model, stream: stream, startTime: startTime,
 	}
 	identity, transcript, imageFingerprints, err := parseConversationObservation(c, string(spec.Kind), bodyBytes)
 	if err != nil {
-		// Messages 客户端只认 Anthropic 错误信封，其他协议保持原有结构。
-		if spec.Kind == scheduler.ChannelKindMessages {
-			c.JSON(http.StatusBadRequest, ClaudeErrorBody("invalid_request_error", "无法解析会话请求: "+err.Error()))
-			return
-		}
-		c.JSON(http.StatusBadRequest, map[string]any{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
+		c.WriteError(http.StatusBadRequest, "INVALID_CONVERSATION_REQUEST", "无法解析会话请求: "+err.Error())
 		return
 	}
 	if routeCompactionRequest(req) {
@@ -159,7 +156,7 @@ func RunProxyRequest(
 	// 未启用请求前 Hook 时正文没有被改写，复用入口已读入的字节。
 	RestoreRequestBody(c, bodyBytes)
 	if err := maskObservedPrompts(c, prompts); err != nil {
-		c.JSON(http.StatusInternalServerError, map[string]any{"error": "脱敏会话观测文本失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_HOOK_ERROR", "脱敏会话观测文本失败: "+err.Error())
 		return
 	}
 
@@ -175,7 +172,7 @@ func RunProxyRequest(
 		stream,
 	)
 	if observeErr != nil {
-		c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONVERSATION_STORE_ERROR", observeErr.Error())
 		return
 	}
 	bindConversationLease(c, conversationID)
@@ -184,7 +181,7 @@ func RunProxyRequest(
 	// 会话记录 ID 写入请求上下文，供协议回调（如 HandleSuccess）取用。
 	c.State.ConversationID = conversationID
 	if err := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); err != nil {
-		c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_LOG_ERROR", "关联内容安全记录会话失败: "+err.Error())
 		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, err)
 		return
 	}
@@ -207,11 +204,11 @@ func rejectPreRequestHook(c *ProxyContext, channelScheduler *scheduler.ChannelSc
 		c.Services.Conversations, spec.Kind, identity, transcript, model, nil, imageFingerprints, stream,
 	)
 	if observeErr != nil {
-		c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONVERSATION_STORE_ERROR", observeErr.Error())
 		return
 	}
 	if assignErr := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); assignErr != nil {
-		c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_LOG_ERROR", "关联内容安全记录会话失败: "+assignErr.Error())
 		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, assignErr)
 		MarkConversationComplete(c.Services.Conversations, conversationID, spec.Kind)
 		return
@@ -233,7 +230,7 @@ func routeCompactionRequest(req protocolRequest) bool {
 	}
 	compaction, err := BindCompactionRequest(c, string(spec.Kind), bodyBytes)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
+		c.WriteError(http.StatusBadRequest, "INVALID_COMPACTION_REQUEST", err.Error())
 		return true
 	}
 	if compaction.Kind == "native" {

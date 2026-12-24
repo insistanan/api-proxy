@@ -1,25 +1,4 @@
-import { apiRequest } from '@/shared/services/http'
-import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-
-export interface URLProbeResult {
-  latencyMs: number
-  statusCode: number
-  reachable: boolean
-  error?: string
-}
-
-export function probeURL(baseUrl: string, form: ChannelFormState, signal: AbortSignal): Promise<URLProbeResult> {
-  return apiRequest('/upstream/latency', {
-    method: 'POST',
-    signal,
-    body: JSON.stringify({
-      baseUrl,
-      proxyMode: form.proxyMode,
-      proxyUrl: form.proxyUrl,
-      insecureSkipVerify: form.insecureSkipVerify
-    })
-  })
-}
+import type { URLProbeResult } from '@/api/channels'
 
 // 禁用项保持原位；失败项排在可达项后面，同延迟保持原先顺序。
 export function sortURLsByLatency(

@@ -54,19 +54,15 @@ func (r *allKeysRunner) handlePrepareFailure(step candidateAttempt, prepareStage
 
 	if prepareStage == "image_compress" {
 		step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusInternalServerError, errorType: prepareStage, errorMessage: err.Error()})
-		r.Context.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "IMAGE_COMPRESS_ERROR"})
+		r.Context.WriteError(http.StatusInternalServerError, "IMAGE_COMPRESS_ERROR", err.Error())
 		// 本地改写失败与渠道无关，中性结束。
 		return candidateDone(handledNeutral(err))
 	}
 
 	status, code := visionlayer.ErrorResponse(err)
-	payload := map[string]any{
-		"error": err.Error(),
-		"code":  code,
-	}
 	step.finish(attemptResult{status: attemptFailed, statusCode: status, errorType: "vision_layer", errorMessage: err.Error(), retried: true})
 	if r.ConfigManager.GetFuzzyModeEnabledForProtocol(string(r.Kind)) && r.ChannelScheduler.GetActiveChannelCountForModel(r.Kind, r.LogContext.Model) > 1 {
-		body := codec.MustMarshal(payload)
+		body := codec.MustMarshal(ProxyErrorBody(r.Kind, status, code, err.Error()))
 		// 视觉层本地失败：中性结束，交给外层换渠道。
 		return candidateDone(UpstreamAttemptResult{
 			FailoverError: &FailoverError{Status: status, Body: body},
@@ -74,13 +70,13 @@ func (r *allKeysRunner) handlePrepareFailure(step candidateAttempt, prepareStage
 			Health:        channelHealthNeutral,
 		})
 	}
-	r.Context.JSON(status, payload)
+	r.Context.WriteError(status, code, err.Error())
 	return candidateDone(handledNeutral(err))
 }
 
 func (r *allKeysRunner) handleBuildRequestFailure(step candidateAttempt, err error) candidateOutcome {
 	if types.IsUnsupportedProtocol(err) {
-		body := codec.MustMarshal(map[string]any{"error": map[string]any{"message": err.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
+		body := codec.MustMarshal(ProxyErrorBody(r.Kind, http.StatusBadRequest, "UNSUPPORTED_PROTOCOL", err.Error()))
 		step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusBadRequest, errorType: "unsupported_protocol", errorMessage: err.Error(), retried: true})
 		// 更换 Key 或 URL 不能补齐协议能力；交给模型层的其他目标渠道。
 		return candidateDone(UpstreamAttemptResult{
@@ -100,7 +96,7 @@ func (r *allKeysRunner) handleBuildRequestFailure(step candidateAttempt, err err
 			status, errorType = http.StatusInternalServerError, "configuration_error"
 		}
 		step.finish(attemptResult{status: attemptFailed, statusCode: status, errorType: errorType, errorMessage: err.Error()})
-		r.Context.JSON(status, map[string]any{"error": map[string]any{"message": err.Error(), "type": errorType, "code": errorType}})
+		r.Context.WriteError(status, errorType, err.Error())
 		return candidateDone(handledNeutral(err))
 	}
 
@@ -251,7 +247,7 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 			step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: decision.errorType, errorMessage: string(respBodyBytes)})
 			restoredBody, restoreErr := pipeline.RestoreAttachedResponseBody(r.Context, respBodyBytes)
 			if restoreErr != nil {
-				r.Context.JSON(http.StatusInternalServerError, map[string]any{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
+				r.Context.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_HOOK_ERROR", "敏感信息还原失败")
 				return nil, candidateDone(handledNeutral(restoreErr))
 			}
 			r.Context.Data(resp.StatusCode, "application/json", restoredBody)

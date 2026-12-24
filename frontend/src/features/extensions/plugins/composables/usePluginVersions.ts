@@ -1,6 +1,6 @@
 import { ref, watch } from 'vue'
 import type { PluginEntry, PluginVersions } from '@/types/agent-plugins'
-import { pluginsApi } from '@/features/extensions/plugins/services/plugins'
+import { pluginsApi } from '@/api/plugins'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 
 export function usePluginVersions(runtimeID: () => string | undefined, report: (cause: unknown) => void) {

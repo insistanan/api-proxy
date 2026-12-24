@@ -429,38 +429,14 @@ var (
 	cursorUserInfoNeedle         = []byte("<user_info>")
 )
 
-func containsFoldASCII(haystack, lowerNeedle string) bool {
-	if len(haystack) < len(lowerNeedle) {
-		return false
-	}
-	limit := len(haystack) - len(lowerNeedle)
-	for i := 0; i <= limit; i++ {
-		matched := true
-		for j := 0; j < len(lowerNeedle); j++ {
-			c := haystack[i+j]
-			if c >= 'A' && c <= 'Z' {
-				c += 'a' - 'A'
-			}
-			if c != lowerNeedle[j] {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			return true
-		}
-	}
-	return false
-}
-
 func detectConversationClient(c *ProxyContext, bodyBytes []byte) string {
 	var ua, clientName, app string
 	if c != nil {
-		ua = c.GetHeader("User-Agent")
-		clientName = c.GetHeader("X-Client-Name")
-		app = c.GetHeader("X-App")
+		ua = strings.ToLower(c.GetHeader("User-Agent"))
+		clientName = strings.ToLower(c.GetHeader("X-Client-Name"))
+		app = strings.ToLower(c.GetHeader("X-App"))
 		// 请求头已明确标识 Cursor 时跳过整包扫描。
-		if containsFoldASCII(ua, "cursor") || containsFoldASCII(clientName, "cursor") || containsFoldASCII(app, "cursor") || hasHeaderPrefix(c, "x-cursor-") {
+		if strings.Contains(ua, "cursor") || strings.Contains(clientName, "cursor") || strings.Contains(app, "cursor") || hasHeaderPrefix(c, "x-cursor-") {
 			return "cursor"
 		}
 	}
@@ -468,10 +444,10 @@ func detectConversationClient(c *ProxyContext, bodyBytes []byte) string {
 		return "cursor"
 	}
 	if c != nil {
-		if containsFoldASCII(ua, "claude-code") || containsFoldASCII(clientName, "claude-code") || containsFoldASCII(app, "claude-code") || c.GetHeader("X-Claude-Code-Session-Id") != "" {
+		if strings.Contains(ua, "claude-code") || strings.Contains(clientName, "claude-code") || strings.Contains(app, "claude-code") || c.GetHeader("X-Claude-Code-Session-Id") != "" {
 			return "claude-code"
 		}
-		if containsFoldASCII(ua, "codex") || containsFoldASCII(clientName, "codex") || containsFoldASCII(app, "codex") || c.GetHeader("X-Codex-Turn-Metadata") != "" {
+		if strings.Contains(ua, "codex") || strings.Contains(clientName, "codex") || strings.Contains(app, "codex") || c.GetHeader("X-Codex-Turn-Metadata") != "" {
 			return "codex"
 		}
 	}
@@ -482,23 +458,8 @@ func hasHeaderPrefix(c *ProxyContext, lowerPrefix string) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
-	n := len(lowerPrefix)
 	for key := range c.Request.Header {
-		if len(key) < n {
-			continue
-		}
-		matched := true
-		for i := 0; i < n; i++ {
-			ch := key[i]
-			if ch >= 'A' && ch <= 'Z' {
-				ch += 'a' - 'A'
-			}
-			if ch != lowerPrefix[i] {
-				matched = false
-				break
-			}
-		}
-		if matched {
+		if strings.HasPrefix(strings.ToLower(key), lowerPrefix) {
 			return true
 		}
 	}

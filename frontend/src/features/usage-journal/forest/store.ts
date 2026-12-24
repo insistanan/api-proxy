@@ -1,10 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
-import { ApiError, apiRequest } from '@/shared/services/http'
+import { forestApi } from '@/api/usage-journal'
+import { ApiError } from '@/shared/services/http'
 import type {
-  ForestDay,
-  ForestEvent,
-  ForestEventFeed,
   ForestEventEffects,
   ForestScene,
   ForestResources,
@@ -12,6 +10,8 @@ import type {
   ForestTree,
   ForestWorld
 } from '@/types/forest'
+
+export { forestApi }
 
 export const kinds = ['usage', 'focus', 'rest'] as const
 export const labels = { usage: '常青林', focus: '月光林', rest: '休憩林' } as const
@@ -119,7 +119,7 @@ export const useForest = defineStore('usage-forest', () => {
   async function load() {
     const generation = lifetime
     const current = ++request
-    const value = await apiRequest<ForestWorld>('/forest/world')
+    const value = await forestApi.world()
     if (generation === lifetime && current === request) {
       acceptTimer(value.timer)
       world.value = value
@@ -129,10 +129,7 @@ export const useForest = defineStore('usage-forest', () => {
   async function command(action: string, minutes = 0) {
     if (!timer.value) throw new Error('计时状态尚未加载')
     const generation = lifetime
-    const value = await apiRequest<ForestTimer>('/forest/timer', {
-      method: 'POST',
-      body: JSON.stringify({ action, minutes, revision: timer.value.revision })
-    })
+    const value = await forestApi.command(action, minutes, timer.value.revision)
     if (generation === lifetime) acceptTimer(value)
   }
   async function autoBreak(action: 'snooze' | 'enable' | 'disable') {
@@ -144,7 +141,7 @@ export const useForest = defineStore('usage-forest', () => {
   async function refreshTimer() {
     const generation = lifetime
     try {
-      const value = await apiRequest<ForestTimer>('/forest/timer')
+      const value = await forestApi.timer()
       if (generation === lifetime) acceptTimer(value)
     } catch (cause) {
       if (generation === lifetime && (!(cause instanceof ApiError && cause.status === 503) || timer.value)) {
@@ -179,23 +176,3 @@ export const useForest = defineStore('usage-forest', () => {
     reset
   }
 })
-
-export const forestApi = {
-  visit: () => apiRequest<null>('/forest/visit', { method: 'POST' }),
-  recover: (tree: ForestTree) =>
-    apiRequest<null>(`/forest/trees/${tree.id}/recover`, {
-      method: 'POST',
-      body: JSON.stringify({ revision: tree.conditionRevision })
-    }),
-  events: (after = 0) => apiRequest<ForestEventFeed>(`/forest/events?after=${after}`),
-  event: (id: string) => apiRequest<ForestEvent>(`/forest/events/${encodeURIComponent(id)}`),
-  tree: (id: number) => apiRequest<ForestTree>(`/forest/trees/${id}`),
-  scene: (since?: number) =>
-    apiRequest<ForestScene | null>(`/forest/scene${since === undefined ? '' : `?since=${since}`}`),
-  autoBreak: (action: 'snooze' | 'enable' | 'disable', revision: number) =>
-    apiRequest<ForestTimer>('/forest/auto-break', { method: 'POST', body: JSON.stringify({ action, revision }) }),
-  day: (date: string, after = 0) => apiRequest<ForestDay>(`/forest/days/${encodeURIComponent(date)}?after=${after}`),
-  treeEdit: (id: number, input: { name?: string; style?: number; x?: number; y?: number; accessory?: string }) =>
-    apiRequest<null>(`/forest/trees/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
-  redeem: (id: string) => apiRequest<null>(`/forest/ornaments/${encodeURIComponent(id)}`, { method: 'POST' })
-}

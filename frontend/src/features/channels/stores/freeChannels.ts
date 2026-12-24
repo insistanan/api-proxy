@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { useAuthStore } from '@/shared/stores/auth'
 import { ApiError } from '@/shared/services/http'
 import { ref, watch } from 'vue'
-import { freeChannelsApi, type FreeChannelsConfig } from '@/features/channels/services/free-channels'
+import { freeChannelsApi, type FreeChannelsConfig } from '@/api/channels'
 
 function requireSnapshot(snapshot: FreeChannelsConfig) {
   if (!Array.isArray(snapshot?.kilo?.models) || !snapshot.kilo.models.length) {

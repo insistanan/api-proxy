@@ -49,6 +49,9 @@ type ChannelDTO struct {
 	Priority                    int                          `json:"priority"`
 	PromotionUntil              *time.Time                   `json:"promotionUntil"`
 	PromotionCount              int                          `json:"promotionCount"`
+	Temporary                   bool                         `json:"temporary,omitempty"`
+	TemporaryUntil              *time.Time                   `json:"temporaryUntil,omitempty"`
+	DeprecatedAt                *time.Time                   `json:"deprecatedAt,omitempty"`
 	LowQuality                  bool                         `json:"lowQuality"`
 	VisionCapable               bool                         `json:"visionCapable"`
 	ExcludeFromConversation     bool                         `json:"excludeFromConversation"`
@@ -98,6 +101,7 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 		ImagesFrameCount: up.ImagesFrameCount, ImagesFrameDurationMS: up.ImagesFrameDurationMS,
 		EmbeddingsDimensions: up.EmbeddingsDimensions, Latency: nil, Status: up.Status,
 		Priority: up.Priority, PromotionUntil: up.PromotionUntil, PromotionCount: up.PromotionCount,
+		Temporary: up.Temporary, TemporaryUntil: up.TemporaryUntil, DeprecatedAt: up.DeprecatedAt,
 		LowQuality: up.LowQuality, VisionCapable: up.VisionCapable,
 		ExcludeFromConversation: up.ExcludeFromConversation, DisablePromptCacheInjection: up.DisablePromptCacheInjection,
 		DisablePromptCacheKey: up.DisablePromptCacheKey, ReasoningOutputMode: reasoningOutputMode,

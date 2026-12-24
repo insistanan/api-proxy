@@ -12,7 +12,7 @@ import {
   type ChannelPreset,
   type ChannelPresetEndpoint
 } from '@/features/channels/utils/channelPresets'
-import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
+import type { ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
 
 /** 快速输入与详细表单之间往返同步的字段集合。 */
 export interface QuickTransferValues {

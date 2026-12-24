@@ -1,16 +1,9 @@
 import { onScopeDispose, ref, shallowRef } from 'vue'
-import { apiRequest } from '@/shared/services/http'
+import { channelsApi, type CacheKeepaliveSnapshot } from '@/api/channels'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import type { CacheKeepaliveStatus } from '@/types/channel'
-
-interface KeepaliveStatus {
-  paused: boolean
-  sessions: CacheKeepaliveStatus[]
-  capacityRejections: number
-}
 
 export function useCacheKeepaliveStatus() {
-  const result = shallowRef<KeepaliveStatus>()
+  const result = shallowRef<CacheKeepaliveSnapshot>()
   const loading = ref(false)
   const error = ref('')
   const reads = useLatestLoad(loading)
@@ -27,10 +20,7 @@ export function useCacheKeepaliveStatus() {
     const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)
     let completed = false
     await reads.run(
-      signal =>
-        apiRequest<KeepaliveStatus>('/channels/' + encodeURIComponent(channelId) + '/cache-keepalive', {
-          signal: timeout ? AbortSignal.any([signal, timeout]) : signal
-        }),
+      signal => channelsApi.getCacheKeepalive(channelId, timeout ? AbortSignal.any([signal, timeout]) : signal),
       status => {
         result.value = status
         completed = true

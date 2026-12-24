@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/httpclient"
@@ -69,32 +70,32 @@ func mergeFailoverFailure(previous *FailoverError, previousError error, current 
 
 // HandleAllChannelsFailed 在没有上游状态时返回渠道不可用（503）。
 func HandleAllChannelsFailed(c *ProxyContext, fuzzyMode bool, failure *FailoverError, lastError error, apiType string) {
-	if writeFailoverError(c, fuzzyMode, failure, lastError, 503) {
+	if writeFailoverError(c, fuzzyMode, failure, lastError, http.StatusServiceUnavailable) {
 		return
 	}
 	details := "所有渠道都不可用"
 	if lastError != nil {
 		details = lastError.Error()
 	}
-	c.JSON(503, map[string]any{"error": "所有" + apiType + "渠道都不可用", "details": details})
+	c.WriteError(http.StatusServiceUnavailable, "ALL_CHANNELS_FAILED", "所有"+apiType+"渠道都不可用："+details)
 }
 
 // HandleAllKeysFailed 在没有上游状态时保留单渠道的密钥错误（500）。
 func HandleAllKeysFailed(c *ProxyContext, fuzzyMode bool, failure *FailoverError, lastError error, apiType string) {
-	if writeFailoverError(c, fuzzyMode, failure, lastError, 500) {
+	if writeFailoverError(c, fuzzyMode, failure, lastError, http.StatusInternalServerError) {
 		return
 	}
 	details := "未知错误"
 	if lastError != nil {
 		details = lastError.Error()
 	}
-	c.JSON(500, map[string]any{"error": "所有上游" + apiType + "API密钥都不可用", "details": details})
+	c.WriteError(http.StatusInternalServerError, "ALL_KEYS_FAILED", "所有上游"+apiType+"API密钥都不可用："+details)
 }
 
 // 没有可交付的具体错误时，由调用方补上渠道或密钥的终态说明。
 func writeFailoverError(c *ProxyContext, fuzzyMode bool, failure *FailoverError, lastError error, defaultStatus int) bool {
 	if types.IsUnsupportedProtocol(lastError) {
-		c.JSON(400, map[string]any{"error": map[string]any{"message": lastError.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
+		c.WriteError(http.StatusBadRequest, "UNSUPPORTED_PROTOCOL", lastError.Error())
 		return true
 	}
 	if isLocalAdmissionError(lastError) {
@@ -104,16 +105,10 @@ func writeFailoverError(c *ProxyContext, fuzzyMode bool, failure *FailoverError,
 	if fuzzyMode {
 		if failure.isRateLimit() {
 			c.Header("Retry-After", failure.RetryAfter())
-			c.JSON(http.StatusTooManyRequests, map[string]any{
-				"type":  "error",
-				"error": map[string]any{"type": "rate_limit_error", "message": "Upstream rate limit reached"},
-			})
+			c.WriteError(http.StatusTooManyRequests, "RATE_LIMITED", "上游请求过于频繁，请稍后重试")
 			return true
 		}
-		c.JSON(503, map[string]any{
-			"type":  "error",
-			"error": map[string]any{"type": "service_unavailable", "message": "All upstream channels are currently unavailable"},
-		})
+		c.WriteError(http.StatusServiceUnavailable, "UPSTREAM_UNAVAILABLE", "所有上游渠道当前不可用")
 		return true
 	}
 	if failure == nil {
@@ -126,7 +121,7 @@ func writeFailoverError(c *ProxyContext, fuzzyMode bool, failure *FailoverError,
 	}
 	body, err := pipeline.RestoreAttachedResponseBody(c, failure.Body)
 	if err != nil {
-		c.JSON(500, map[string]any{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_HOOK_ERROR", "敏感信息还原失败")
 		return true
 	}
 	if delay := failure.RetryAfter(); delay != "" {
@@ -134,7 +129,7 @@ func writeFailoverError(c *ProxyContext, fuzzyMode bool, failure *FailoverError,
 	}
 	var upstreamError map[string]any
 	if err := json.Unmarshal(body, &upstreamError); err != nil {
-		c.JSON(status, map[string]any{"error": string(body)})
+		c.WriteError(status, "UPSTREAM_ERROR", strings.TrimSpace(string(body)))
 		return true
 	}
 	c.JSON(status, upstreamError)

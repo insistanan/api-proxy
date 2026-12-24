@@ -70,7 +70,8 @@ type Context struct {
 	SeenMessageStart bool // 是否已收到 message_start 事件
 	// 最终转换为 Claude SSE 后的工具调用；用于限定来源的历史思考恢复。
 	ToolCalls      map[int]*StreamToolCall
-	ReasoningScope string // 会话、渠道及模型限定的推理缓存范围
+	ReasoningScope string                    // 会话、渠道及模型限定的推理缓存范围
+	ReasoningCache *providers.ReasoningCache // 注入的推理缓存实例
 	// IdleControl 为 nil 时不切换上游空闲超时阶段。
 	IdleControl *httpclient.StreamIdleControl
 
@@ -232,7 +233,9 @@ func HandleStreamResponse(
 	var flusher http.Flusher = w
 
 	ctx := NewStreamContext(c.Request.Context(), envCfg)
-	ctx.ReasoningScope = providers.ReasoningCacheScope(common.ProxyContext(c).State.ConversationID, upstream, requestModel)
+	proxyCtx := common.ProxyContext(c)
+	ctx.ReasoningScope = providers.ReasoningCacheScope(proxyCtx.State.ConversationID, upstream, requestModel)
+	ctx.ReasoningCache = proxyCtx.Services.ReasoningCache
 	ctx.RequestModel = requestModel
 	ctx.LowQuality = upstream.LowQuality
 	ctx.inputTotal, _ = provider.(providers.StreamInputTotalReporter)

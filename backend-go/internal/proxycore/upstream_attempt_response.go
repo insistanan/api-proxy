@@ -209,7 +209,7 @@ func (step candidateAttempt) deliveredResponseFailure(resp *http.Response, err e
 		lifecycle.finalizeNeutral()
 		step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusInternalServerError, errorType: "local_response", errorMessage: err.Error(), usage: usage})
 		if !c.Writer.Written() {
-			c.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{"message": err.Error(), "type": "local_response_error"}})
+			c.WriteError(http.StatusInternalServerError, "LOCAL_RESPONSE_ERROR", err.Error())
 		}
 	case responseProcessingClientCancelled:
 		// 客户端取消/断开：计入总请求数但不计入失败
@@ -227,7 +227,7 @@ func (step candidateAttempt) deliveredResponseFailure(resp *http.Response, err e
 		} else {
 			if writeErr := c.Writer.SafetyError(decision.safetyErr, false, false); writeErr != nil {
 				log.Printf("[%s-ContentSafety] 协议错误写出失败: %v", apiType, writeErr)
-				c.JSON(http.StatusInternalServerError, map[string]any{"error": writeErr.Error(), "code": "CONTENT_SAFETY_RESPONSE_ERROR"})
+				c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_RESPONSE_ERROR", writeErr.Error())
 			}
 		}
 
@@ -240,10 +240,7 @@ func (step candidateAttempt) deliveredResponseFailure(resp *http.Response, err e
 				log.Printf("[%s-ContentSafety] 流内部错误写出失败: %v", apiType, writeErr)
 			}
 		} else {
-			c.JSON(http.StatusInternalServerError, map[string]any{
-				"error": "内容安全检查失败",
-				"code":  "CONTENT_SAFETY_HOOK_ERROR",
-			})
+			c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_HOOK_ERROR", "内容安全检查失败")
 		}
 
 	case responseProcessingRetryCandidate:

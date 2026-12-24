@@ -187,9 +187,7 @@ function goCommand(plan, options) {
 function frontendCommand(plan, options) {
   const vitest = path.join(frontendRoot, 'node_modules', 'vitest', 'vitest.mjs')
   if (plan.mode === 'full') return [vitest, 'run', '--passWithNoTests']
-  const guard = options.guard
-    ? tiers.guard.frontend.map(file => path.join(testRoot, file)).filter(file => fs.existsSync(file))
-    : []
+  const guard = options.guard ? tiers.guard.frontend.map(file => path.join(testRoot, file)) : []
   const files = new Set([...plan.files.map(file => path.join(repoRoot, file)), ...guard])
   return files.size ? [vitest, 'related', '--run', ...files] : null
 }
@@ -225,7 +223,48 @@ function planOrFull(planner, files) {
   }
 }
 
+function validateGuard(side) {
+  // 护栏名单写错或测试被删除后，go test / vitest 对空目标会正常退出，必须在这里拦下。
+  const problems = []
+  if (side !== 'go') {
+    const missingFrontend = tiers.guard.frontend.filter(file => !fs.existsSync(path.join(testRoot, file)))
+    if (missingFrontend.length) problems.push(`前端护栏测试不存在：${missingFrontend.join('、')}`)
+  }
+  if (side !== 'frontend') {
+    if (!tiers.guard.go.length) {
+      problems.push('Go 护栏名单为空')
+    } else {
+      const packages = goPackages()
+      const byDir = new Map(packages.map(pkg => [path.resolve(pkg.Dir), pkg]))
+      for (const guard of tiers.guard.go) {
+        const pkg = byDir.get(path.resolve(backendRoot, guard))
+        if (!pkg) {
+          problems.push(`Go 护栏包不存在：${guard}`)
+          continue
+        }
+        if ((pkg.TestGoFiles?.length ?? 0) + (pkg.XTestGoFiles?.length ?? 0) === 0) {
+          problems.push(`Go 护栏包没有测试文件：${guard}`)
+        }
+      }
+    }
+  }
+  return problems
+}
+
 const options = parseArgs(process.argv.slice(2))
+if (options.guard) {
+  let problems
+  try {
+    problems = validateGuard(options.only)
+  } catch (error) {
+    console.error(`[affected] 护栏名单校验失败：${error.message.split('\n')[0]}`)
+    process.exit(1)
+  }
+  if (problems.length) {
+    console.error(`[affected] 护栏名单无效：\n${problems.join('\n')}`)
+    process.exit(1)
+  }
+}
 let files = null
 if (options.files) {
   files = options.files

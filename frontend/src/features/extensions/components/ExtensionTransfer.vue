@@ -84,12 +84,13 @@ import { computed, ref } from 'vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
-import { apiRequest, apiDownload, apiErrorText } from '@/shared/services/http'
+import { extensionsApi, type ExtensionImportPlan, type ExtensionSelection } from '@/api/extensions'
+import { apiErrorText } from '@/shared/services/http'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { downloadBlob } from '@/shared/utils/download'
 
-type Selection = { skills: string[]; mcp: string[] }
-type Plan = { revision: string; entries: { id: string; conflict: boolean; status?: string; targets?: string[] }[] }
+type Selection = ExtensionSelection
+type Plan = ExtensionImportPlan
 const props = defineProps<{ scope?: keyof Selection; disabled?: boolean; hideTrigger?: boolean }>()
 const emit = defineEmits<{ restored: [] }>()
 const kinds = computed<(keyof Selection)[]>(() => (props.scope ? [props.scope] : ['skills', 'mcp']))
@@ -119,12 +120,12 @@ function show() {
   selected.value = { skills: [], mcp: [] }
   inventory.value = { skills: [], mcp: [] }
   void run(async () => {
-    inventory.value = await apiRequest<Selection>('/extensions/inventory')
+    inventory.value = await extensionsApi.inventory()
   })
 }
 function download() {
   void run(async () => {
-    const blob = await apiDownload('/extensions/export', selected.value)
+    const blob = await extensionsApi.exportArchive(selected.value)
     downloadBlob(selected.value.skills.length ? 'api-proxy-extensions.zip' : 'mcp.json', blob)
   })
 }
@@ -133,25 +134,15 @@ function choose(event: Event) {
   plan.value = undefined
   if (!file) return
   void run(async () => {
-    const next = await apiRequest<Plan>('/extensions/import', {
-      method: 'POST',
-      body: file,
-      headers: { 'Content-Type': 'application/octet-stream' }
-    })
+    const next = await extensionsApi.previewImport(file!)
     apply.value = next.entries.filter(entry => !entry.conflict).map(entry => entry.id)
     plan.value = next
   })
 }
 function restore() {
   if (!file || !plan.value) return
-  const params = new URLSearchParams({ revision: plan.value.revision })
-  apply.value.forEach(id => params.append('apply', id))
   void run(async () => {
-    plan.value = await apiRequest<Plan>('/extensions/import?' + params, {
-      method: 'POST',
-      body: file,
-      headers: { 'Content-Type': 'application/octet-stream' }
-    })
+    plan.value = await extensionsApi.applyImport(file!, plan.value!.revision, apply.value)
     emit('restored')
   })
 }

@@ -60,7 +60,7 @@
 
 <script setup lang="ts">
 import { ApiError, apiErrorText } from '@/shared/services/http'
-import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
+import { channelApiByType, channelsApi } from '@/api/channels'
 import type { ApiTab, Channel } from '@/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDateTime } from '@/shared/utils/datetime'

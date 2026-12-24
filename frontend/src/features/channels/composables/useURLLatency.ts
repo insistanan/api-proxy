@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-import { probeURL, sortURLsByLatency, type URLProbeResult } from '@/features/channels/services/url-latency'
+import { probeURL, type URLProbeResult } from '@/api/channels'
+import { sortURLsByLatency } from '@/features/channels/services/url-latency'
 
 export function useURLLatency(form: ChannelFormState, urls: Ref<string[]>, writeUrls: (values: string[]) => void) {
   const results = ref<Record<string, URLProbeResult>>({})

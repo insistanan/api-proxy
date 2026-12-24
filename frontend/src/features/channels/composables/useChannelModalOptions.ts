@@ -3,7 +3,7 @@ import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { Channel, ChannelStatus, ModelSuggestion } from '@/types'
 import { settingsApi } from '@/api/settings'
 import { API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
-import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
+import type { ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
 import { apiErrorText } from '@/shared/services/http'
 
 type Option = { title: string; value: string }

@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import { latestQuickTest, startQuickTest, stopQuickTest } from '@/features/channels/services/quick-tests'
+import { latestQuickTest, startQuickTest, stopQuickTest } from '@/api/channels'
 import type { ApiTab } from '@/types/channel'
 import type { QuickTestInput, QuickTestPlan, QuickTestTask } from '@/types/quick-test'
 

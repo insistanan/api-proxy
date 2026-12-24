@@ -88,7 +88,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
-import { localHistory } from '@/features/clients/history/service'
+import { localHistory } from '@/api/local-sessions'
 import { apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 

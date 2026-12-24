@@ -47,21 +47,19 @@ func Handler(
 		},
 		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 			c := common.HTTPContext(core)
-			return buildImagesUpstreamRequest(c, up, apiKey, endpoint, body)
+			return buildImagesUpstreamRequest(c, up, apiKey, endpoint, body, core.State.Stream)
 		},
 		RequestTimeoutOverride: func([]byte) time.Duration {
 			return imagesRequestTimeout
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
-			// Images 的 stream 位于 JSON 或 multipart 字段中；解析阶段已经识别，
-			// 成功出口也必须用原始请求判断回程格式。强制非流式只改写出站正文，
-			// 不能用改写后的 stream=false 去决定返回 JSON 还是 SSE。
-			requestMeta := extractImagesRequestMetadata(c.Request.Header.Get("Content-Type"), body)
+			// Images 的 stream 在 ParseRequest 阶段已识别并存入 core.State.Stream；
+			// 强制非流式只改写出站正文，成功出口沿用原始请求的流式标志决定返回 JSON 还是 SSE。
 			if up.ServiceType == "responses" {
-				return handleImagesResponsesSuccess(c, resp, envCfg, endpoint, requestMeta.Stream)
+				return handleImagesResponsesSuccess(c, resp, envCfg, endpoint, core.State.Stream)
 			}
-			return handleImagesSuccess(c, resp, envCfg, startTime, endpoint, requestMeta.Stream, nativeImagesForceNonStream(up))
+			return handleImagesSuccess(c, resp, envCfg, startTime, endpoint, core.State.Stream, nativeImagesForceNonStream(up))
 		},
 	}
 	return common.Handle(func(c *common.Context) {
@@ -74,7 +72,7 @@ func Handler(
 	})
 }
 
-func buildImagesUpstreamRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string, endpoint string, originalBody []byte) (*http.Request, error) {
+func buildImagesUpstreamRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string, endpoint string, originalBody []byte, requestedStream bool) (*http.Request, error) {
 	if err := config.ValidateImagesUpstream(upstream); err != nil {
 		return nil, err
 	}
@@ -92,7 +90,7 @@ func buildImagesUpstreamRequest(c *common.Context, upstream *config.UpstreamConf
 		}
 		return nil, &proxycore.RequestValidationError{Err: err}
 	}
-	if nativeImagesForceNonStream(upstream) && extractImagesRequestMetadata(c.Request.Header.Get("Content-Type"), originalBody).Stream {
+	if nativeImagesForceNonStream(upstream) && requestedStream {
 		if err := validateImagesStreamFormat(contentType, bodyBytes); err != nil {
 			return nil, err
 		}

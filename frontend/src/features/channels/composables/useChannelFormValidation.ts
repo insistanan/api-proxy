@@ -4,7 +4,7 @@ import { validateProxyUrl } from '@/shared/utils/proxyUrl'
 import { isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
 import { isImagesServiceType } from '@/features/channels/utils/imagesChannelProtocol'
 import { validateEmbeddingsDimensions, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
+import type { ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
 
 interface UseChannelFormValidationDeps {
   props: ChannelModalProps

@@ -4,6 +4,7 @@ import (
 	"context"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -25,6 +26,9 @@ type ResponsePort interface {
 
 // RequestState 显式保存同一请求及全部候选共享的状态。
 type RequestState struct {
+	Kind                                 scheduler.ChannelKind
+	Model                                string
+	Stream                               bool
 	RequestID, ConversationID, BranchKey string
 	Compaction                           contract.CompactionRequest
 	compactionSource                     *compactionSourceTarget
@@ -42,6 +46,7 @@ type Services struct {
 	RequestLogs    *metrics.RequestLogStore
 	CacheKeepalive *cachekeepalive.Manager
 	GeminiShadows  *providers.GeminiShadowStore
+	ReasoningCache *providers.ReasoningCache
 }
 
 // ProxyContext 是已经通过入口鉴权的请求，不持有 HTTP 框架上下文。

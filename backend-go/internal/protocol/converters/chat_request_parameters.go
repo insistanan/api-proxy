@@ -8,8 +8,14 @@ func ChatOutputTokenLimitField(model string) string {
 	value := strings.ToLower(model)
 	if strings.Contains(value, "o1") || strings.Contains(value, "o3") ||
 		strings.Contains(value, "o4") || strings.Contains(value, "gpt-5") ||
-		strings.Contains(value, "kimi") || strings.Contains(value, "moonshot") {
+		IsKimiOrMoonshot(value) {
 		return "max_completion_tokens"
 	}
 	return "max_tokens"
+}
+
+// IsKimiOrMoonshot 识别 Kimi/Moonshot 系列；模型名、渠道名与地址共用同一判据。
+func IsKimiOrMoonshot(value string) bool {
+	value = strings.ToLower(value)
+	return strings.Contains(value, "kimi") || strings.Contains(value, "moonshot")
 }

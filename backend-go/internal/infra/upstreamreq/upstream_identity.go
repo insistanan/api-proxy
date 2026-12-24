@@ -59,27 +59,29 @@ func (v AntigravityVersion) Bind(ctx context.Context) context.Context {
 // ApplyDisguisedIdentity 按上游协议改写正文，成功后将身份头和版本绑定到出站请求。
 func ApplyDisguisedIdentity(req *http.Request, body []byte, identityKind, bodyFormat string, stream bool) ([]byte, error) {
 	headers := req.Header
+	snap := DisguiseSnapshotFromContext(req.Context())
 	switch identityKind {
 	case IdentityKindClaude:
-		ApplyClaudeCodeDisguise(headers, stream)
+		version := snap.VersionsSnapshot().EffectiveClaude
+		applyClaudeCodeDisguiseWithVersion(headers, stream, version)
 		if bodyFormat == BodyFormatMessages {
-			return ApplyClaudeCodeBodyDisguise(body, headers.Get("X-Claude-Code-Session-Id")), nil
+			return applyClaudeCodeBodyDisguiseWithVersion(body, headers.Get("X-Claude-Code-Session-Id"), version), nil
 		}
 	case IdentityKindCodex:
-		ApplyCodexDisguise(headers, stream)
+		snap.ApplyCodexDisguise(headers, stream)
 	case IdentityKindAntigravity:
-		version := antigravityDisguiseVersion()
-		rewrite := newAntigravityRewrite(version)
+		version := snap.VersionsSnapshot().EffectiveAntigravity
+		rewrite := newAntigravityRewrite(snap, version)
 		updated, err := rewrite.body(body, bodyFormat)
 		if err != nil {
 			return nil, err
 		}
 		applyAntigravityHeaders(headers, stream, version)
 		snapshot := AntigravityVersion{value: version}
-		*req = *req.WithContext(snapshot.Bind(req.Context()))
+		*req = *req.WithContext(snapshot.Bind(WithDisguiseSnapshot(req.Context(), snap)))
 		return updated, nil
 	case IdentityKindOpenCode:
-		ApplyOpenCodeDisguise(headers, stream)
+		snap.ApplyOpenCodeDisguise(headers, stream)
 	}
 	return body, nil
 }

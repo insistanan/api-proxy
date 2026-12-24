@@ -162,9 +162,8 @@ import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 渠道弹窗入口：保持公开事件，编排逻辑与两种表单分别维护。
 import type { Channel, ChannelPayload } from '@/types'
-import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { findNavigation } from '@/router/navigation'
@@ -209,6 +208,7 @@ const selectTargetProtocol = (value: ApiTab) => {
   if (canSelectProtocol.value && !props.saving && API_TABS.includes(value)) emit('update:channelType', value)
 }
 const {
+  dirty,
   isEditing,
   isQuickMode,
   toggleMode,
@@ -217,27 +217,11 @@ const {
   handleSubmit,
   handleCancel,
   form,
-  quickInput,
   detectedBaseUrls
 } = editor
 
 const { probeResult, fetchModelsError } = editor
 const { askConfirm, dialog: confirmDialog } = useConfirm()
-const { dirty, markSaved } = useDraftSnapshot(() => [
-  props.channelType,
-  form,
-  quickInput.value,
-  editor.quickChannelName.value,
-  editor.baseUrlsText.value,
-  editor.newApiKey.value
-])
-watch(
-  () => props.show,
-  visible => {
-    if (visible) markSaved()
-  },
-  { immediate: true, flush: 'post' }
-)
 
 function chooseProvider(preset: ChannelPreset) {
   const apply = () => editor.applyProviderPreset(preset)

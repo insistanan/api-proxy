@@ -214,7 +214,9 @@ func feedGeminiStreamChunk(c *common.Context, chunk *types.GeminiStreamChunk) er
 					id = "part-" + strconv.Itoa(sequence)
 				}
 				key := branch + "call." + id
-				if err := pipeline.FeedAttachedStreamToolArgumentsSnapshot(safety, key, string(arguments), part.FunctionCall.Name); err != nil {
+				if err := pipeline.FeedAttachedStreamToolArgument(safety, pipeline.StreamToolArgument{
+					Key: key, Fragment: string(arguments), Name: part.FunctionCall.Name, Snapshot: true,
+				}); err != nil {
 					return err
 				}
 			}

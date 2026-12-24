@@ -36,7 +36,7 @@ func (s NativeJSONSpec) Handler(env *config.EnvConfig, cfg *config.ConfigManager
 		ParseRequest:         s.parseRequest,
 		BuildUpstreamRequest: s.buildUpstreamRequest,
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, _ *config.UpstreamConfig, _ string, body []byte, start time.Time) (*types.Usage, error) {
-			return ForwardJSONWithUsage(common.HTTPContext(core), resp, env, start, body, s.LogName)
+			return ForwardJSONWithUsage(common.HTTPContext(core), resp, env, start, body, s.Kind, s.LogName)
 		},
 	}
 	return common.Handle(func(c *common.Context) {
@@ -46,18 +46,18 @@ func (s NativeJSONSpec) Handler(env *config.EnvConfig, cfg *config.ConfigManager
 
 func (s NativeJSONSpec) parseRequest(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 	if len(body) == 0 {
-		c.JSON(http.StatusBadRequest, map[string]any{"error": "Invalid " + s.LogName + " request body"})
+		c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", s.LogName+" 请求体不能为空")
 		return "", false, nil, false
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
-		c.JSON(http.StatusBadRequest, map[string]any{"error": "Invalid " + s.LogName + " request body", "detail": err.Error()})
+		c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("%s 请求体无效: %v", s.LogName, err))
 		return "", false, nil, false
 	}
 	model, _ := payload["model"].(string)
 	model = strings.TrimSpace(model)
 	if model == "" {
-		c.JSON(http.StatusBadRequest, map[string]any{"error": "model is required"})
+		c.WriteError(http.StatusBadRequest, "MODEL_REQUIRED", "model 不能为空")
 		return "", false, nil, false
 	}
 	return model, false, s.ExtractPrompts(payload), true

@@ -151,7 +151,7 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
-import { apiRequest } from '@/shared/services/http'
+import { channelsApi } from '@/api/channels'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useCacheKeepaliveStatus } from '@/features/channels/composables/useCacheKeepaliveStatus'
@@ -207,12 +207,7 @@ async function stopSession(sessionId = '') {
   if (!channelId || stopping.value) return
   stopError.value = ''
   await stops.run(
-    signal =>
-      apiRequest(`/channels/${encodeURIComponent(channelId)}/cache-keepalive/stop`, {
-        method: 'POST',
-        signal,
-        body: JSON.stringify({ sessionId })
-      }),
+    signal => channelsApi.stopCacheKeepalive(channelId, sessionId, signal),
     refresh,
     error => {
       stopError.value = error instanceof Error ? error.message : '停止保活失败'

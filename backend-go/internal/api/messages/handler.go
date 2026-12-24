@@ -47,7 +47,7 @@ func Handler(
 			var claudeReq types.ClaudeRequest
 			if len(body) > 0 {
 				if err := json.Unmarshal(body, &claudeReq); err != nil {
-					c.JSON(http.StatusBadRequest, proxycore.ClaudeErrorBody("invalid_request_error", "无法解析会话请求: "+err.Error()))
+					c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", "无法解析会话请求: "+err.Error())
 					return "", false, nil, false
 				}
 			}
@@ -75,28 +75,10 @@ func Handler(
 			if provider == nil {
 				return nil, fmt.Errorf("Messages 请求缺少已构建的 Provider")
 			}
-			// 成功回调只需要改写后的模型与流式标志，避免整包反序列化请求历史和工具定义。
-			var deliveryModel string
-			var deliveryStream bool
-			trimmed := bytes.TrimLeft(body, " \t\r\n")
-			if len(trimmed) > 0 && trimmed[0] == '{' && gjson.ValidBytes(body) {
-				deliveryModel = gjson.GetBytes(body, "model").String()
-				deliveryStream = gjson.GetBytes(body, "stream").Bool()
-			} else {
-				var delivery struct {
-					Model  string `json:"model"`
-					Stream bool   `json:"stream"`
-				}
-				if err := json.Unmarshal(body, &delivery); err != nil {
-					return nil, fmt.Errorf("解析 Messages 交付参数失败: %w", err)
-				}
-				deliveryModel = delivery.Model
-				deliveryStream = delivery.Stream
+			if core.State.Stream {
+				return messagestreams.HandleStreamResponse(c, resp, provider, envCfg, startTime, up, body, core.State.Model)
 			}
-			if deliveryStream {
-				return messagestreams.HandleStreamResponse(c, resp, provider, envCfg, startTime, up, body, deliveryModel)
-			}
-			return handleNormalResponse(c, resp, provider, envCfg, startTime, body, up, apiKey)
+			return handleNormalResponse(c, resp, provider, envCfg, startTime, body, up, apiKey, core.State.Model)
 		},
 	}
 	return common.Handle(func(c *common.Context) {
@@ -113,11 +95,12 @@ func handleNormalResponse(
 	requestBody []byte,
 	upstream *config.UpstreamConfig,
 	apiKey string,
+	requestModel string,
 ) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
-	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, "Messages")
+	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, scheduler.ChannelKindMessages, "Messages")
 	if err != nil {
 		return nil, err
 	}
@@ -135,10 +118,9 @@ func handleNormalResponse(
 		return nil, fmt.Errorf("%w: %w", codec.ErrResponseConversion, err)
 	}
 	// 思考缓存限定同一会话、渠道和模型；跨渠道续接依赖客户端回传原文。
-	// 只需要 model，不再整份反序列化请求历史和工具定义。
-	cacheModel := gjson.GetBytes(requestBody, "model").String()
-	if err := providers.CacheClaudeResponseReasoning(c.Request.Context(), claudeResp, providers.ReasoningCacheScope(
-		common.ProxyContext(c).State.ConversationID, upstream, cacheModel,
+	proxyCtx := common.ProxyContext(c)
+	if err := providers.CacheClaudeResponseReasoning(c.Request.Context(), proxyCtx.Services.ReasoningCache, claudeResp, providers.ReasoningCacheScope(
+		proxyCtx.State.ConversationID, upstream, requestModel,
 	)); err != nil {
 		return claudeResp.Usage, err
 	}
@@ -340,13 +322,13 @@ func CountTokensHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManag
 			if trimmed[0] == '{' {
 				modelRes := gjson.GetBytes(bodyBytes, "model")
 				if modelRes.Exists() && modelRes.Type != gjson.String && modelRes.Type != gjson.Null {
-					c.JSON(400, map[string]any{"error": "Invalid JSON"})
+					common.WriteProxyError(c, scheduler.ChannelKindMessages, http.StatusBadRequest, "INVALID_REQUEST_BODY", "请求体不是有效的 JSON 对象")
 					return
 				}
 				model = modelRes.Str
 			}
 		} else {
-			c.JSON(400, map[string]any{"error": "Invalid JSON"})
+			common.WriteProxyError(c, scheduler.ChannelKindMessages, http.StatusBadRequest, "INVALID_REQUEST_BODY", "请求体不是有效的 JSON 对象")
 			return
 		}
 

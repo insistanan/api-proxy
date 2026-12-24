@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// reasoningContentCache 保存 "assistant 消息指纹 → reasoning_content" 的进程内缓存。
+// ReasoningCache 保存 "assistant 消息指纹 → reasoning_content" 的进程内缓存。
 //
 // 背景：Chat 推理模型（如 DeepSeek）要求将 thinking 模式产生的 reasoning_content
 // 原样随 assistant 历史消息回传，否则下一轮返回 400
@@ -24,17 +24,24 @@ import (
 //
 // 默认由客户端保存并回传原文。缓存仅辅助恢复丢失的历史，并严格限定会话、
 // 渠道和模型来源；没有会话标识时禁止使用全局文本匹配。
-type reasoningContentCache struct {
+type ReasoningCache struct {
 	mu sync.Mutex
 	idleCache[string, string]
 }
 
-// reasoningCache 全局缓存实例。GetProvider 每次返回新的 OpenAIProvider 实例，
-// 因此缓存必须挂在包级，不能放在 provider 实例上。仅服务近期活跃对话的补回，
-// 容量按单机多会话控制并在空闲后自动释放。
-var reasoningCache = newReasoningContentCache(512, 20*time.Minute)
+const (
+	defaultReasoningCacheMax = 512
+	defaultReasoningCacheTTL = 20 * time.Minute
+	maxReasoningCacheBytes   = 6 * 1024 * 1024
+)
 
-const maxReasoningCacheBytes = 6 * 1024 * 1024
+// NewReasoningCache 创建独立的推理内容缓存实例，供应用装配层注入与停机清理。
+func NewReasoningCache(idleTTL ...time.Duration) *ReasoningCache {
+	if len(idleTTL) == 0 {
+		idleTTL = []time.Duration{defaultReasoningCacheTTL}
+	}
+	return newReasoningCache(defaultReasoningCacheMax, idleTTL...)
+}
 
 // ReasoningCacheScope 生成不含凭据的来源范围；缺少会话时不启用缓存。
 func ReasoningCacheScope(conversationID string, source conversion.ConversionSource, model string) string {
@@ -56,14 +63,14 @@ func scopedReasoningKey(scope, key string) string {
 	return scope + ":" + key
 }
 
-func newReasoningContentCache(max int, idleTTL ...time.Duration) *reasoningContentCache {
+func newReasoningCache(max int, idleTTL ...time.Duration) *ReasoningCache {
 	if max <= 0 {
-		max = 512
+		max = defaultReasoningCacheMax
 	}
-	return &reasoningContentCache{idleCache: newIdleCache[string, string](max, maxReasoningCacheBytes, idleTTL)}
+	return &ReasoningCache{idleCache: newIdleCache[string, string](max, maxReasoningCacheBytes, idleTTL)}
 }
 
-func (c *reasoningContentCache) put(key, value string) {
+func (c *ReasoningCache) put(key, value string) {
 	if c == nil || key == "" || value == "" {
 		return
 	}
@@ -91,7 +98,7 @@ func (c *reasoningContentCache) put(key, value string) {
 }
 
 // lookup 区分未命中和已标记歧义；歧义键不能再通过工具 ID 猜测恢复。
-func (c *reasoningContentCache) lookup(key string) (string, bool) {
+func (c *ReasoningCache) lookup(key string) (string, bool) {
 	if c == nil || key == "" {
 		return "", false
 	}
@@ -109,15 +116,16 @@ func (c *reasoningContentCache) lookup(key string) (string, bool) {
 	return value, true
 }
 
-// reset 仅供测试清理全局状态。
-func (c *reasoningContentCache) reset() {
+// Close 停止内部过期定时器并清空缓存。
+func (c *ReasoningCache) Close() error {
 	if c == nil {
-		return
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.dropMatching(func(string) bool { return true })
 	c.stop()
+	return nil
 }
 
 // reasoningFingerprint 生成缓存键的指纹。
@@ -187,40 +195,40 @@ func reasoningToolCallFingerprint(id string) string {
 	return reasoningFingerprint("assistant-tool-call:" + id)
 }
 
-// storeReasoningForAssistantMessage 保存完整助手消息与 reasoning_content 的关联。
+// StoreAssistantMessage 保存完整助手消息与 reasoning_content 的关联。
 // 工具调用消息没有文本也必须缓存，否则 Claude Code 回传 redacted_thinking 后无法
 // 满足上游对 reasoning_content 原样回传的要求。
-func storeReasoningForAssistantMessage(message types.OpenAIMessage, reasoning string, scopes ...string) {
-	if reasoning == "" || len(scopes) == 0 || scopes[0] == "" {
+func (c *ReasoningCache) StoreAssistantMessage(message types.OpenAIMessage, reasoning string, scope string) {
+	if c == nil || reasoning == "" || scope == "" {
 		return
 	}
 	if key := reasoningMessageFingerprint(message); key != "" {
-		reasoningCache.put(scopedReasoningKey(scopes[0], key), reasoning)
+		c.put(scopedReasoningKey(scope, key), reasoning)
 	}
 	// Claude Code 在上下文压缩后可能裁剪 tool_use.input，但通常保留工具调用 ID。
 	// 因此以 ID 额外保存受控回退键；工具调用 ID 为单轮响应生成，碰撞风险极低。
 	for _, toolCall := range message.ToolCalls {
 		if key := reasoningToolCallFingerprint(toolCall.ID); key != "" {
-			reasoningCache.put(scopedReasoningKey(scopes[0], key), reasoning)
+			c.put(scopedReasoningKey(scope, key), reasoning)
 		}
 	}
 }
 
-// lookupReasoningForAssistantMessage 查询完整助手消息对应的 reasoning_content。
+// LookupAssistantMessage 查询完整助手消息对应的 reasoning_content。
 // 只匹配同一来源范围，禁止退回未隔离的全局文本缓存。
-func lookupReasoningForAssistantMessage(message types.OpenAIMessage, scopes ...string) string {
-	if len(scopes) == 0 || scopes[0] == "" {
+func (c *ReasoningCache) LookupAssistantMessage(message types.OpenAIMessage, scope string) string {
+	if c == nil || scope == "" {
 		return ""
 	}
 	if key := reasoningMessageFingerprint(message); key != "" {
-		if reasoning, exists := reasoningCache.lookup(scopedReasoningKey(scopes[0], key)); exists {
+		if reasoning, exists := c.lookup(scopedReasoningKey(scope, key)); exists {
 			return reasoning
 		}
 	}
 	var recovered string
 	for _, toolCall := range message.ToolCalls {
 		if key := reasoningToolCallFingerprint(toolCall.ID); key != "" {
-			if reasoning, exists := reasoningCache.lookup(scopedReasoningKey(scopes[0], key)); exists {
+			if reasoning, exists := c.lookup(scopedReasoningKey(scope, key)); exists {
 				if reasoning == "" {
 					return ""
 				}
@@ -234,16 +242,10 @@ func lookupReasoningForAssistantMessage(message types.OpenAIMessage, scopes ...s
 	return recovered
 }
 
-// reasoningContentForAssistantMessage 返回应随 assistant 历史消息回传的推理内容。
-// 仅返回缓存中的原文，必需历史缺失由请求构造层显式报错。
-func reasoningContentForAssistantMessage(message types.OpenAIMessage, scope string) string {
-	return lookupReasoningForAssistantMessage(message, scope)
-}
-
 // CacheClaudeResponseReasoning 在入口已知会话和来源时登记缓存。
 // 来源范围必传，删除后的晚到结果不能重新填充缓存。
-func CacheClaudeResponseReasoning(ctx context.Context, response *types.ClaudeResponse, scope string) error {
-	if response == nil || response.Role != "assistant" || scope == "" {
+func CacheClaudeResponseReasoning(ctx context.Context, cache *ReasoningCache, response *types.ClaudeResponse, scope string) error {
+	if cache == nil || response == nil || response.Role != "assistant" || scope == "" {
 		return nil
 	}
 
@@ -276,16 +278,11 @@ func CacheClaudeResponseReasoning(ctx context.Context, response *types.ClaudeRes
 	}
 
 	CacheLeaseFrom(ctx).Store(func() {
-		storeReasoningForAssistantMessage(types.OpenAIMessage{
+		cache.StoreAssistantMessage(types.OpenAIMessage{
 			Role:      "assistant",
 			Content:   text.String(),
 			ToolCalls: toolCalls,
 		}, reasoning.String(), scope)
 	})
 	return nil
-}
-
-// clearReasoningContentCacheForTest 清空全局缓存，仅供测试使用。
-func clearReasoningContentCacheForTest() {
-	reasoningCache.reset()
 }

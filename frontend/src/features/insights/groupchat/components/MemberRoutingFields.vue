@@ -34,7 +34,7 @@ import ChannelPicker from '@/shared/components/domain/ChannelPicker.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { apiErrorText } from '@/shared/services/http'
-import { groupchat } from '@/features/insights/groupchat/services/chat'
+import { groupchat } from '@/api/insights'
 
 defineProps<{ disabled?: boolean; historyModel: string }>()
 const routing = defineModel<MemberRouting>({ required: true })

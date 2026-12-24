@@ -111,7 +111,7 @@ func (ctx *Context) tryFastProcessContentBlockDelta(
 					key = "messages.content_block." + strings.TrimSpace(idxRes.Raw)
 				}
 			}
-			if err := pipeline.FeedAttachedStreamToolArgumentsForKey(safety, key, partialJSON, ""); err != nil {
+			if err := pipeline.FeedAttachedStreamToolArgument(safety, pipeline.StreamToolArgument{Key: key, Fragment: partialJSON}); err != nil {
 				return true, err
 			}
 		}

@@ -1,5 +1,6 @@
-import { apiRequest } from '@/shared/services/http'
-import type { PluginAgent, PluginListing, PluginTask, PluginRuntime, PluginVersions } from '@/types/agent-plugins'
+// 智能体插件管理 API：复用统一 HTTP 基础层。
+import { apiJSON, apiRequest } from '@/shared/services/http'
+import type { PluginAgent, PluginListing, PluginRuntime, PluginTask, PluginVersions } from '@/types/agent-plugins'
 
 export const pluginsApi = {
   list: (
@@ -27,13 +28,9 @@ export const pluginsApi = {
       version?: string
     },
     signal: AbortSignal
-  ) => apiRequest<PluginTask>('/plugins/actions', { method: 'POST', body: JSON.stringify(payload), signal }),
+  ) => apiJSON<PluginTask>('/plugins/actions', 'POST', payload, { signal }),
   connect: (address: string, token: string, signal: AbortSignal) =>
-    apiRequest<PluginRuntime>('/plugins/runtime/connect', {
-      method: 'POST',
-      body: JSON.stringify({ address, token }),
-      signal
-    }),
+    apiJSON<PluginRuntime>('/plugins/runtime/connect', 'POST', { address, token }, { signal }),
   disconnect: (id: string, signal: AbortSignal) =>
     apiRequest(`/plugins/runtime?${new URLSearchParams({ id })}`, { method: 'DELETE', signal }),
   versions: (name: string, id: string, signal: AbortSignal) =>
@@ -41,7 +38,7 @@ export const pluginsApi = {
   market: (
     payload: { agent: PluginAgent; profile: string; operation: string; source: string; revision: string },
     signal: AbortSignal
-  ) => apiRequest<PluginTask>('/plugins/markets', { method: 'POST', body: JSON.stringify(payload), signal }),
+  ) => apiJSON<PluginTask>('/plugins/markets', 'POST', payload, { signal }),
   tasks: (agent: PluginAgent, signal: AbortSignal) =>
     apiRequest<{ tasks: PluginTask[] }>(`/plugins/tasks?agent=${agent}`, { signal }),
   cancel: (id: string, signal: AbortSignal) =>

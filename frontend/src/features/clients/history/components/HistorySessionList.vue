@@ -98,7 +98,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { LocalSession, HistorySource } from '@/types/agent-history'
-import { HISTORY_LIST_PAGE_SIZE } from '@/features/clients/history/service'
+import { HISTORY_LIST_PAGE_SIZE } from '@/api/local-sessions'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'

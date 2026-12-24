@@ -353,7 +353,7 @@ import ChannelWebsiteLink from '@/features/channels/components/dashboard/Channel
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import { API_TAB_LABELS, isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'
 import { useChannelStore } from '@/features/channels/stores/channel'
-import { FREE_POOL_ID } from '@/features/channels/services/free-channels'
+import { FREE_POOL_ID } from '@/api/channels'
 import { channelAnchorId } from '@/features/channels/utils/channelSearch'
 import type { ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
 import FreeChannelPool from '@/features/channels/components/dashboard/FreeChannelPool.vue'

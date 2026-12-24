@@ -95,7 +95,7 @@ import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 import { ApiError, apiErrorText } from '@/shared/services/http'
-import { insightsSettings } from '@/features/insights/settings/service'
+import { insightsSettings } from '@/api/insights'
 import type { InsightsSettings, InsightsStatus } from '@/types/insights'
 const protocols = [
   { title: '留空，要求明确来源', value: '' },

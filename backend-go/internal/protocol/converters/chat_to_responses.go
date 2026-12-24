@@ -57,12 +57,9 @@ func newChatToResponsesState() *chatToResponsesState {
 // originalRequestRawJSON: 原始的 Responses API 请求 JSON（用于回显字段）
 // requestRawJSON: 转换后的 Chat Completions 请求 JSON
 // rawJSON: OpenAI Chat Completions SSE 行
-// param: 状态指针（在多次调用间保持状态）
-func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any, toolContexts ...*ResponseToolContext) []string {
-	if *param == nil {
-		*param = newChatToResponsesState()
-	}
-	st := (*param).(*chatToResponsesState)
+// state: 跨事件保持的状态
+func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, state *ResponsesStreamState, toolContexts ...*ResponseToolContext) []string {
+	st := state.chatState()
 	if st.Completed || st.Failed || st.Err != nil {
 		return nil
 	}
@@ -92,11 +89,8 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 	return sse.EncodeAll(st.applyChatChunk(root, originalRequestRawJSON, toolContexts...))
 }
 
-func convertOpenAIChatDoneToResponses(originalRequestRawJSON []byte, param *any) ([]string, error) {
-	if *param == nil {
-		*param = newChatToResponsesState()
-	}
-	st := (*param).(*chatToResponsesState)
+func convertOpenAIChatDoneToResponses(originalRequestRawJSON []byte, state *ResponsesStreamState) ([]string, error) {
+	st := state.chatState()
 	if st.Completed || st.Failed || st.Err != nil {
 		return nil, st.Err
 	}
@@ -104,11 +98,8 @@ func convertOpenAIChatDoneToResponses(originalRequestRawJSON []byte, param *any)
 	return out, st.Err
 }
 
-func convertOpenAIChatRootToResponses(originalRequestRawJSON []byte, root gjson.Result, param *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	if *param == nil {
-		*param = newChatToResponsesState()
-	}
-	st := (*param).(*chatToResponsesState)
+func convertOpenAIChatRootToResponses(originalRequestRawJSON []byte, root gjson.Result, state *ResponsesStreamState, toolContexts ...*ResponseToolContext) ([]string, error) {
+	st := state.chatState()
 	if st.Completed || st.Failed || st.Err != nil {
 		return nil, st.Err
 	}

@@ -1,5 +1,5 @@
 import { useAuthStore } from '@/shared/stores/auth'
-import { groupchat } from '@/features/insights/groupchat/services/chat'
+import { groupchat } from '@/api/insights'
 
 // 群聊图片按 ID 不可变，同一张图（如头像）在列表里反复出现时只请求一次；认证会话变化后整体作废。
 const cache = new Map<string, Promise<string>>()

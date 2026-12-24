@@ -33,19 +33,25 @@ func ConvertToProviderRequest(c *Context, provider providers.RequestBuilder, ups
 	if err != nil {
 		return nil, err
 	}
+	var responsesEnvelope *types.ResponsesRequest
+	if state.ResponsesRequest != nil && SameBodySlice(state.ResponsesRequestBody, body) {
+		responsesEnvelope = state.ResponsesRequest
+	}
 	core := ProxyContext(c)
 	outcome, err := providers.BuildUpstreamRequest(provider, providers.RequestInput{
-		Ctx:             providers.WithCacheLease(c.Request.Context(), conversation.RequestLeaseFrom(c.Request.Context()).Store),
-		Chains:          session.DefaultResponseChainManager(),
-		GeminiShadows:   core.Services.GeminiShadows,
-		Method:          c.Request.Method,
-		Path:            c.Request.URL.Path,
-		RawQuery:        c.Request.URL.RawQuery,
-		Header:          c.Request.Header,
-		Body:            body,
-		Query:           c.Query,
-		ConversationID:  core.State.ConversationID,
-		ResponseSession: state.ResponseSession,
+		Ctx:               providers.WithCacheLease(c.Request.Context(), conversation.RequestLeaseFrom(c.Request.Context()).Store),
+		Chains:            session.DefaultResponseChainManager(),
+		GeminiShadows:     core.Services.GeminiShadows,
+		ReasoningCache:    core.Services.ReasoningCache,
+		Method:            c.Request.Method,
+		Path:              c.Request.URL.Path,
+		RawQuery:          c.Request.URL.RawQuery,
+		Header:            c.Request.Header,
+		Body:              body,
+		Query:             c.Query,
+		ConversationID:    core.State.ConversationID,
+		ResponseSession:   state.ResponseSession,
+		ResponsesEnvelope: responsesEnvelope,
 	}, upstream, apiKey)
 	if outcome != nil {
 		state.PreviousIDDropped = outcome.PreviousIDDropped

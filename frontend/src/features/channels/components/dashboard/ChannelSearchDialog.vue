@@ -105,7 +105,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
-import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
+import { channelApiByType, channelsApi } from '@/api/channels'
 import { API_TABS, API_TAB_LABELS } from '@/features/channels/services/channel-api'
 import {
   channelSearchResults,

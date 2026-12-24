@@ -191,14 +191,11 @@ func handleContentSafetyPreparationError(c *ProxyContext, apiType string, err er
 	if safetyErr := pipeline.ContentSafetyErrorFrom(err); safetyErr != nil {
 		if writeErr := c.Writer.SafetyError(safetyErr, false, false); writeErr != nil {
 			log.Printf("[%s-ContentSafety] 协议错误写出失败: %v", apiType, writeErr)
-			c.JSON(http.StatusInternalServerError, map[string]any{"error": writeErr.Error(), "code": "CONTENT_SAFETY_RESPONSE_ERROR"})
+			c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_RESPONSE_ERROR", writeErr.Error())
 			return http.StatusInternalServerError
 		}
 		return http.StatusForbidden
 	}
-	c.JSON(http.StatusInternalServerError, map[string]any{
-		"error": err.Error(),
-		"code":  "CONTENT_SAFETY_HOOK_ERROR",
-	})
+	c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_HOOK_ERROR", err.Error())
 	return http.StatusInternalServerError
 }

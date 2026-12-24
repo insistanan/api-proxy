@@ -105,5 +105,5 @@ func (ctx *Context) cacheClaudeReasoning(requestCtx context.Context) error {
 			Input: input,
 		})
 	}
-	return providers.CacheClaudeResponseReasoning(requestCtx, &types.ClaudeResponse{Role: "assistant", Content: content}, ctx.ReasoningScope)
+	return providers.CacheClaudeResponseReasoning(requestCtx, ctx.ReasoningCache, &types.ClaudeResponse{Role: "assistant", Content: content}, ctx.ReasoningScope)
 }

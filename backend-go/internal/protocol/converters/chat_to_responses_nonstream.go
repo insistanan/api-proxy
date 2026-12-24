@@ -59,7 +59,7 @@ func chatToolOutputItem(itemID, itemType, itemName, namespace, execution string,
 }
 
 // ConvertOpenAIChatToResponsesNonStream 将 OpenAI Chat Completions 响应转换为 Responses 格式（非流式）
-func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, originalRequestRawJSON, _, rawJSON []byte, _ *any, toolContexts ...*ResponseToolContext) (string, error) {
+func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, originalRequestRawJSON, _, rawJSON []byte, toolContexts ...*ResponseToolContext) (string, error) {
 	if err := contract.ValidateResponse("openai", rawJSON); err != nil {
 		return "", err
 	}

@@ -23,11 +23,21 @@ import (
 	"insistanan/api-proxy/internal/clients/piagent"
 )
 
-const codexAPIKeyField = "OPENAI_API_KEY"
+const (
+	codexAPIKeyField    = "OPENAI_API_KEY"
+	codexAuthModeField  = "auth_mode"
+	codexAuthModeAPIKey = "apikey"
+	codexDefaultWireAPI = "responses"
+)
 
 var (
-	codexSettingsMu sync.Mutex
-	codexProviderID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	codexSettingsMu        sync.Mutex
+	codexProviderID        = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	codexReservedProviders = map[string]bool{
+		"openai":   true,
+		"ollama":   true,
+		"lmstudio": true,
+	}
 )
 
 type CodexSettingsResponse struct {
@@ -67,6 +77,7 @@ type SaveCodexSettingsRequest struct {
 	BaseURL      string `json:"baseUrl"`
 	APIKeyAction string `json:"apiKeyAction"`
 	APIKey       string `json:"apiKey"`
+	SetActive    bool   `json:"setActive"`
 }
 
 type codexConfigDocument struct {
@@ -79,8 +90,23 @@ type codexConfigDocument struct {
 }
 
 type codexProviderConfig struct {
-	Name    string `toml:"name"`
-	BaseURL string `toml:"base_url"`
+	Name                    string         `toml:"name"`
+	BaseURL                 string         `toml:"base_url"`
+	WireAPI                 string         `toml:"wire_api"`
+	EnvKey                  string         `toml:"env_key"`
+	ExperimentalBearerToken string         `toml:"experimental_bearer_token"`
+	RequiresOpenAIAuth      *bool          `toml:"requires_openai_auth"`
+	Auth                    map[string]any `toml:"auth"`
+	GatewayOAuth            map[string]any `toml:"gateway_oauth"`
+}
+
+// hasAlternativeAuth 判断 provider 是否已配置非 OpenAI 凭据鉴权；
+// Codex 禁止同时配置 [model_providers.<id>.auth] 与 requires_openai_auth，存在其他鉴权时不得自动补写。
+func (p codexProviderConfig) hasAlternativeAuth() bool {
+	return strings.TrimSpace(p.EnvKey) != "" ||
+		strings.TrimSpace(p.ExperimentalBearerToken) != "" ||
+		len(p.Auth) > 0 ||
+		len(p.GatewayOAuth) > 0
 }
 
 // GetCodexSettings 读取当前服务运行用户的 Codex 凭据状态与 provider 配置。
@@ -119,12 +145,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 	}
 	providers := codexProviderViews(config)
 	selectedProvider := selectCodexProvider(config.ModelProvider, providers)
-	var apiKey string
-	if rawAPIKey, exists := auth[codexAPIKeyField]; exists {
-		if err := json.Unmarshal(rawAPIKey, &apiKey); err != nil {
-			apiKey = ""
-		}
-	}
+	apiKey := codexAuthStringField(auth, codexAPIKeyField)
 	return CodexSettingsResponse{
 		Revision:             filetxn.RevisionSet(configRaw, authRaw),
 		CatalogRevision:      filetxn.RevisionSet(configRaw, modelsRaw),
@@ -138,7 +159,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 		SelectedProvider:     selectedProvider,
 		Providers:            providers,
 		APIKeyMasked:         piagent.MaskSecret(apiKey),
-		APIKeyPresent:        strings.TrimSpace(apiKey) != "",
+		APIKeyPresent:        apiKey != "",
 		Model:                strings.TrimSpace(config.Model),
 		ModelCatalogJSON:     strings.TrimSpace(config.ModelCatalogJSON),
 		ModelReasoningEffort: strings.TrimSpace(config.ModelReasoningEffort),
@@ -151,7 +172,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 	}, nil
 }
 
-// SaveCodexSettings 只更新 auth.json 的密钥和所选 provider 的地址。
+// SaveCodexSettings 更新 config.toml 所选 provider（及可选的根级 model_provider）与 auth.json 凭据。
 func SaveCodexSettings(req SaveCodexSettingsRequest) (string, string, error) {
 	if err := validateCodexRequest(req); err != nil {
 		return "", "", invalidClientInput(err)
@@ -244,6 +265,9 @@ func validateCodexRequest(req SaveCodexSettingsRequest) error {
 	if !codexProviderID.MatchString(provider) {
 		return errors.New("provider 仅支持字母、数字、下划线和连字符")
 	}
+	if codexReservedProviders[provider] {
+		return fmt.Errorf("provider %q 为 Codex 内置保留名称，不能覆盖，请改用其他名称（如 local）", provider)
+	}
 	if req.APIKeyAction != "" && req.APIKeyAction != "keep" && req.APIKeyAction != "replace" && req.APIKeyAction != "remove" {
 		return errors.New("API Key 操作无效")
 	}
@@ -253,7 +277,30 @@ func validateCodexRequest(req SaveCodexSettingsRequest) error {
 	return nil
 }
 
-func mergeCodexAPIKey(raw []byte, req SaveCodexSettingsRequest) ([]byte, error) {
+func codexAuthStringField(auth map[string]json.RawMessage, field string) string {
+	rawValue, exists := auth[field]
+	if !exists {
+		return ""
+	}
+	var value string
+	if err := json.Unmarshal(rawValue, &value); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+func codexWillHaveAPIKey(auth map[string]json.RawMessage, req SaveCodexSettingsRequest) bool {
+	switch req.APIKeyAction {
+	case "replace":
+		return strings.TrimSpace(req.APIKey) != ""
+	case "remove":
+		return false
+	default:
+		return codexAuthStringField(auth, codexAPIKeyField) != ""
+	}
+}
+
+func mergeCodexAPIKey(auth map[string]json.RawMessage, raw []byte, req SaveCodexSettingsRequest) ([]byte, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = []byte("{}\n")
 	}
@@ -263,9 +310,15 @@ func mergeCodexAPIKey(raw []byte, req SaveCodexSettingsRequest) ([]byte, error) 
 	)
 	switch req.APIKeyAction {
 	case "replace":
-		updated, err = sjson.SetBytes(raw, codexAPIKeyField, strings.TrimSpace(req.APIKey))
+		updated, err = sjson.SetBytes(raw, codexAuthModeField, codexAuthModeAPIKey)
+		if err == nil {
+			updated, err = sjson.SetBytes(updated, codexAPIKeyField, strings.TrimSpace(req.APIKey))
+		}
 	case "remove":
 		updated, err = sjson.DeleteBytes(raw, codexAPIKeyField)
+		if err == nil && codexAuthStringField(auth, codexAuthModeField) == codexAuthModeAPIKey {
+			updated, err = sjson.DeleteBytes(updated, codexAuthModeField)
+		}
 	default:
 		return raw, nil
 	}
@@ -274,6 +327,57 @@ func mergeCodexAPIKey(raw []byte, req SaveCodexSettingsRequest) ([]byte, error) 
 	}
 	if len(updated) > 0 && updated[len(updated)-1] != '\n' {
 		updated = append(updated, '\n')
+	}
+	return updated, nil
+}
+
+func mergeCodexConfig(config codexConfigDocument, raw []byte, provider, baseURL string, setActive, willHaveAPIKey bool) ([]byte, error) {
+	existing, exists := config.ModelProviders[provider]
+	if !exists && baseURL == "" {
+		return nil, fmt.Errorf("provider %q 不存在，Base URL 不能为空", provider)
+	}
+
+	updated := raw
+	var err error
+	if setActive && strings.TrimSpace(config.ModelProvider) != provider {
+		if updated, err = editCodexString(updated, []string{"model_provider"}, &provider); err != nil {
+			return nil, err
+		}
+	}
+
+	if !exists {
+		name := provider
+		if updated, err = editCodexString(updated, []string{"model_providers", provider, "name"}, &name); err != nil {
+			return nil, err
+		}
+		if updated, err = editCodexString(updated, []string{"model_providers", provider, "base_url"}, &baseURL); err != nil {
+			return nil, err
+		}
+		wireAPI := codexDefaultWireAPI
+		if updated, err = editCodexString(updated, []string{"model_providers", provider, "wire_api"}, &wireAPI); err != nil {
+			return nil, err
+		}
+		requiresAuth := true
+		if updated, err = editCodexBool(updated, []string{"model_providers", provider, "requires_openai_auth"}, &requiresAuth); err != nil {
+			return nil, err
+		}
+		return updated, nil
+	}
+
+	if strings.TrimSpace(existing.Name) == "" {
+		name := provider
+		if updated, err = editCodexString(updated, []string{"model_providers", provider, "name"}, &name); err != nil {
+			return nil, err
+		}
+	}
+	if updated, err = mergeCodexProviderBaseURL(updated, provider, baseURL); err != nil {
+		return nil, err
+	}
+	if existing.RequiresOpenAIAuth == nil && !existing.hasAlternativeAuth() && willHaveAPIKey && baseURL != "" {
+		requiresAuth := true
+		if updated, err = editCodexBool(updated, []string{"model_providers", provider, "requires_openai_auth"}, &requiresAuth); err != nil {
+			return nil, err
+		}
 	}
 	return updated, nil
 }

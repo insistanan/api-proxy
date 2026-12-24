@@ -17,7 +17,7 @@ export function useChannelActions(notify: ToastFn) {
   const dialogStore = useDialogStore()
   const authStore = useAuthStore()
   const handleAuthError = (error: unknown) => {
-    if (error instanceof Error && error.message.includes('认证失败')) {
+    if (error instanceof ApiError && error.status === 401) {
       authStore.setAuthError('访问密钥无效或已过期，请重新输入')
     } else {
       notify(`操作失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')

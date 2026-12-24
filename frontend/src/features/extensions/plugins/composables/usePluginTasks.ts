@@ -1,6 +1,6 @@
 import { ref, onUnmounted, watch, type Ref } from 'vue'
 import type { PluginTask, PluginAgent } from '@/types/agent-plugins'
-import { pluginsApi } from '@/features/extensions/plugins/services/plugins'
+import { pluginsApi } from '@/api/plugins'
 import { apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'

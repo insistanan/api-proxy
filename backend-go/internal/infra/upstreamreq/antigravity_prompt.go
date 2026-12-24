@@ -3,7 +3,6 @@ package upstreamreq
 import (
 	"fmt"
 	"strings"
-	"sync/atomic"
 )
 
 type AntigravityPromptStatus struct {
@@ -15,8 +14,6 @@ type antigravityPromptSnapshot struct {
 	AntigravityPromptStatus
 	text string
 }
-
-var activeAntigravityPrompt atomic.Pointer[antigravityPromptSnapshot]
 
 func ValidateAntigravityIdentity(identity string) error {
 	// 官方身份段会引用请求分隔标签；允许这些字面标签，但不接纳其它嵌套区块。
@@ -30,32 +27,9 @@ func ValidateAntigravityIdentity(identity string) error {
 }
 
 func SetAntigravityIdentity(version, source, identity string) error {
-	if version == "" || source == "" {
-		return fmt.Errorf("Antigravity 身份段缺少版本或来源")
-	}
-	if err := ValidateDisguiseVersion(version); err != nil {
-		return err
-	}
-	if err := ValidateAntigravityIdentity(identity); err != nil {
-		return err
-	}
-	activeAntigravityPrompt.Store(&antigravityPromptSnapshot{
-		AntigravityPromptStatus: AntigravityPromptStatus{Version: version, Source: source},
-		text:                    identity,
-	})
-	return nil
+	return defaultDisguiseStore.SetAntigravityIdentity(version, source, identity)
 }
 
 func AntigravityIdentityStatus() AntigravityPromptStatus {
-	if snapshot := activeAntigravityPrompt.Load(); snapshot != nil && snapshot.Version == antigravityDisguiseVersion() {
-		return snapshot.AntigravityPromptStatus
-	}
-	return AntigravityPromptStatus{Source: "builtin"}
-}
-
-func antigravityPromptText(version string) string {
-	if snapshot := activeAntigravityPrompt.Load(); snapshot != nil && snapshot.Version == version {
-		return snapshot.text
-	}
-	return antigravityIdentityPrompt
+	return CurrentDisguiseSnapshot().AntigravityIdentityStatus()
 }

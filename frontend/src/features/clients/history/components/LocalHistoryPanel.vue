@@ -170,7 +170,7 @@ import type {
   LocalAgent,
   LocalSession
 } from '@/types/agent-history'
-import { HISTORY_LIST_PAGE_SIZE, localHistory } from '@/features/clients/history/service'
+import { HISTORY_LIST_PAGE_SIZE, localHistory } from '@/api/local-sessions'
 import HistoryContent from '@/features/clients/history/components/HistoryContent.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiButton from '@/shared/ui/button/Button.vue'

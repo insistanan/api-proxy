@@ -15,11 +15,11 @@ func saveCodexConfiguration(req SaveCodexSettingsRequest) (string, string, error
 	if err != nil {
 		return "", "", fmt.Errorf("解析 Codex 配置目录失败: %w", err)
 	}
-	_, configRaw, _, err := readCodexConfig(configPath)
+	config, configRaw, _, err := readCodexConfig(configPath)
 	if err != nil {
 		return configPath, authPath, fmt.Errorf("读取 Codex config.toml 失败: %w", err)
 	}
-	_, authRaw, _, err := readCodexAuth(authPath)
+	auth, authRaw, _, err := readCodexAuth(authPath)
 	if err != nil {
 		return configPath, authPath, fmt.Errorf("读取 Codex auth.json 失败: %w", err)
 	}
@@ -29,13 +29,15 @@ func saveCodexConfiguration(req SaveCodexSettingsRequest) (string, string, error
 	if req.Revision != filetxn.RevisionSet(configRaw, authRaw) {
 		return configPath, authPath, filetxn.ErrConflict
 	}
-	updatedConfig, err := mergeCodexProviderBaseURL(configRaw, strings.TrimSpace(req.Provider), strings.TrimSpace(req.BaseURL))
+	provider := strings.TrimSpace(req.Provider)
+	baseURL := strings.TrimSpace(req.BaseURL)
+	updatedConfig, err := mergeCodexConfig(config, configRaw, provider, baseURL, req.SetActive, codexWillHaveAPIKey(auth, req))
 	if err != nil {
 		return configPath, authPath, fmt.Errorf("%w: %w", errClientEdit, err)
 	}
 	changes := []filetxn.Change{{Path: configPath, Previous: configRaw, Next: updatedConfig}}
-	if req.APIKeyAction != "keep" {
-		updatedAuth, err := mergeCodexAPIKey(authRaw, req)
+	if req.APIKeyAction == "replace" || req.APIKeyAction == "remove" {
+		updatedAuth, err := mergeCodexAPIKey(auth, authRaw, req)
 		if err != nil {
 			return configPath, authPath, fmt.Errorf("更新 Codex auth.json 失败: %w", err)
 		}

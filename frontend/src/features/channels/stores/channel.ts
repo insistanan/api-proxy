@@ -3,7 +3,7 @@ import { ref, shallowRef, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '@/shared/services/http'
 import { API_TABS } from '@/features/channels/services/channel-api'
-import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
+import { channelApiByType, channelsApi } from '@/api/channels'
 import { LATENCY_VALID_DURATION } from '@/features/channels/utils/channelMetricsFormat'
 import type {
   ApiTab,

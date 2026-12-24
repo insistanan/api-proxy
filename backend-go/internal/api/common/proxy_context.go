@@ -6,6 +6,7 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/proxycore"
 )
@@ -77,6 +78,10 @@ func RunProxyRequest(c *Context, env *config.EnvConfig, cfg *config.ConfigManage
 	if !middleware.AuthorizeProxy(c.Writer, c.Request, env) {
 		return
 	}
+	// 入口捕获一次不可变伪装快照并绑定到请求上下文，避免同一次请求及重试期间读到分裂版本。
+	ReplaceHTTPRequest(c, c.Request.WithContext(
+		upstreamreq.WithDisguiseSnapshot(c.Request.Context(), upstreamreq.CurrentDisguiseSnapshot()),
+	))
 	state := ProxyContext(c)
 	proxycore.RunProxyRequest(state, env, cfg, sch, spec)
 	HTTPContext(state)

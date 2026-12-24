@@ -7,7 +7,11 @@ import { compileChannelExtraParams } from '@/features/channels/utils/channelExtr
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { supportsCacheKeepalive, validateCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-import type { ChannelModalProps, ChannelModalEmit } from '@/features/channels/composables/useChannelModal'
+import type {
+  ChannelDetailedSections,
+  ChannelModalEmit,
+  ChannelModalProps
+} from '@/features/channels/composables/channelModalTypes'
 
 /** 表单组件实例：UiForm 暴露的校验方法与根元素。 */
 interface ChannelFormInstance {
@@ -24,7 +28,7 @@ interface UseChannelModalSubmitDeps {
   isFormValid: ComputedRef<boolean>
   apiKeyError: Ref<string>
   submitError: Ref<string>
-  detailedSections: { connection: boolean; identity: boolean; compatibility: boolean; advanced: boolean }
+  detailedSections: ChannelDetailedSections
   imagesOutputError: Ref<string>
   imagesExtraParamsError: Ref<string>
   extraParamsError: Ref<string>

@@ -196,7 +196,7 @@ import { useRoutingModes } from '@/features/channels/composables/useRoutingModes
 import { useToast } from '@/shared/composables/useToast'
 import { findNavigation } from '@/router/navigation'
 import type { ApiTab, Channel, ClientDisguiseIdentity } from '@/types'
-import { channelsApi } from '@/features/channels/services/channels'
+import { channelsApi } from '@/api/channels'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { usePreferencesStore } from '@/shared/stores/preferences'

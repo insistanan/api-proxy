@@ -75,6 +75,10 @@ func mergeClaudeCodeBetaHeaders(existingHeaderValues []string) string {
 // 原有 system 和 metadata 内容会被保留，仅在缺少计费标记或合法 user_id 时补充。
 // 仅按需读取并局部改写顶层 system/metadata，不反序列化 messages 和 tools。
 func ApplyClaudeCodeBodyDisguise(bodyBytes []byte, sessionID string) []byte {
+	return applyClaudeCodeBodyDisguiseWithVersion(bodyBytes, sessionID, CurrentDisguiseSnapshot().VersionsSnapshot().EffectiveClaude)
+}
+
+func applyClaudeCodeBodyDisguiseWithVersion(bodyBytes []byte, sessionID, version string) []byte {
 	if len(bodyBytes) == 0 {
 		return bodyBytes
 	}
@@ -82,23 +86,27 @@ func ApplyClaudeCodeBodyDisguise(bodyBytes []byte, sessionID string) []byte {
 	if err != nil {
 		return bodyBytes
 	}
-	ApplyClaudeCodeBodyDisguiseEditor(editor, sessionID)
+	applyClaudeCodeBodyDisguiseEditorWithVersion(editor, sessionID, version)
 	return editor.Bytes()
 }
 
 // ApplyClaudeCodeBodyDisguiseEditor 在已解析的顶层 RawObjectEditor 上原地应用 Claude Code 伪装。
 func ApplyClaudeCodeBodyDisguiseEditor(editor *codec.RawObjectEditor, sessionID string) {
+	applyClaudeCodeBodyDisguiseEditorWithVersion(editor, sessionID, CurrentDisguiseSnapshot().VersionsSnapshot().EffectiveClaude)
+}
+
+func applyClaudeCodeBodyDisguiseEditorWithVersion(editor *codec.RawObjectEditor, sessionID, version string) {
 	if editor == nil {
 		return
 	}
 	if sessionID == "" {
 		sessionID = fallbackDisguiseSessionID
 	}
-	ensureClaudeCodeBillingSystemBlockEditor(editor)
+	ensureClaudeCodeBillingSystemBlockEditor(editor, version)
 	ensureClaudeCodeMetadataUserIDEditor(editor, sessionID)
 }
 
-func ensureClaudeCodeBillingSystemBlockEditor(editor *codec.RawObjectEditor) {
+func ensureClaudeCodeBillingSystemBlockEditor(editor *codec.RawObjectEditor, version string) {
 	existingSystem, hasSystem := editor.Get("system")
 	if hasSystem && existingSystem.IsArray() && hasClaudeCodeBillingSystemBlockGJSON(existingSystem) {
 		return
@@ -106,7 +114,7 @@ func ensureClaudeCodeBillingSystemBlockEditor(editor *codec.RawObjectEditor) {
 
 	billingBlockBytes, err := codec.MarshalJSONNoEscape(map[string]interface{}{
 		"type": "text",
-		"text": buildClaudeCodeBillingTextFromEditor(editor),
+		"text": buildClaudeCodeBillingTextFromEditor(editor, version),
 	})
 	if err != nil {
 		return
@@ -194,17 +202,17 @@ func hasClaudeCodeBillingSystemBlockGJSON(systemValue gjson.Result) bool {
 	return found
 }
 
-func buildClaudeCodeBillingTextFromEditor(editor *codec.RawObjectEditor) string {
-	fingerprint := computeClaudeCodeFingerprintFromEditor(editor)
+func buildClaudeCodeBillingTextFromEditor(editor *codec.RawObjectEditor, version string) string {
+	fingerprint := computeClaudeCodeFingerprintFromEditor(editor, version)
 	return fmt.Sprintf(
 		"%s cc_version=%s.%s; cc_entrypoint=cli;",
 		claudeCodeBillingPrefix,
-		claudeCodeDisguiseVersion(),
+		version,
 		fingerprint,
 	)
 }
 
-func computeClaudeCodeFingerprintFromEditor(editor *codec.RawObjectEditor) string {
+func computeClaudeCodeFingerprintFromEditor(editor *codec.RawObjectEditor, version string) string {
 	firstUserText := extractFirstClaudeCodeUserTextFromEditor(editor)
 	fingerprintCharacters := [3]byte{'0', '0', '0'}
 	characterIndices := [3]int{4, 7, 20}
@@ -216,7 +224,7 @@ func computeClaudeCodeFingerprintFromEditor(editor *codec.RawObjectEditor) strin
 	}
 
 	fingerprintDigest := sha256.Sum256([]byte(
-		claudeCodeFingerprintSalt + string(fingerprintCharacters[:]) + claudeCodeDisguiseVersion(),
+		claudeCodeFingerprintSalt + string(fingerprintCharacters[:]) + version,
 	))
 	return hex.EncodeToString(fingerprintDigest[:])[:3]
 }

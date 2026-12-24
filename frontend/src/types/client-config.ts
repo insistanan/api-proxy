@@ -214,6 +214,7 @@ export interface SaveCodexSettings {
   baseUrl: string
   apiKeyAction: 'keep' | 'replace' | 'remove'
   apiKey?: string
+  setActive?: boolean
 }
 
 export interface SaveCodexModelCatalog {

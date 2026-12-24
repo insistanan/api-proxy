@@ -4,7 +4,7 @@ import { ApiError } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import { requiresSettingsReload } from '@/api/settings'
 import type { Channel, ApiTab } from '@/types'
-import { channelsApi } from '@/features/channels/services/channels'
+import { channelsApi } from '@/api/channels'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import type { PoolView } from '@/features/channels/composables/useChannelPoolDisplay'
 

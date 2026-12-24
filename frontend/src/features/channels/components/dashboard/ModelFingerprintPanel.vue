@@ -273,7 +273,7 @@ import {
   stopModelFingerprint,
   retryModelFingerprintSample,
   retryFailedModelFingerprint
-} from '@/features/channels/services/model-fingerprint'
+} from '@/api/channels'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { formatDateTime } from '@/shared/utils/datetime'
 import UiButton from '@/shared/ui/button/Button.vue'

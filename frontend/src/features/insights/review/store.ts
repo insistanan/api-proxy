@@ -3,8 +3,7 @@ import { ref, watch, type Ref } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import { insightsReview } from '@/features/insights/review/service'
-import { insightsSettings } from '@/features/insights/settings/service'
+import { insightsReview, insightsSettings } from '@/api/insights'
 import type {
   InsightSession,
   SessionDetail,

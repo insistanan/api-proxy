@@ -69,6 +69,34 @@ func removeRequestReasoningParameters(editor *channelRequestEditor) error {
 	return nil
 }
 
+// RemovePayloadReasoningParameters 在已解码的顶层 JSON map 上原地移除请求级思考配置，
+// 与 RemoveRequestReasoningParameters 保持同一字段集合，避免热路径额外解析和序列化一次正文。
+func RemovePayloadReasoningParameters(payload map[string]interface{}) {
+	if payload == nil {
+		return
+	}
+	for _, path := range reasoningRemovePaths {
+		idx := strings.IndexByte(path, '.')
+		if idx < 0 {
+			delete(payload, path)
+			continue
+		}
+		parentKey, childKey := path[:idx], path[idx+1:]
+		if parent, ok := payload[parentKey].(map[string]interface{}); ok {
+			delete(parent, childKey)
+		}
+	}
+	for _, parentKey := range reasoningContainerParents {
+		raw, exists := payload[parentKey]
+		if !exists {
+			continue
+		}
+		if parent, ok := raw.(map[string]interface{}); !ok || len(parent) == 0 {
+			delete(payload, parentKey)
+		}
+	}
+}
+
 // ApplyChannelReasoningOverride 在模型映射与协议转换完成后渲染实际协议的参数。
 // 不支持的模型参数由上游明确拒绝，不删除参数重试或偷偷降档。
 func ApplyChannelReasoningOverride(body []byte, source conversion.ConversionSource, model string) ([]byte, error) {

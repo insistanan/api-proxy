@@ -162,7 +162,7 @@ func ConvertUpstreamResponseToResponses(serviceType string, originalRequestJSON 
 }
 
 // ConvertUpstreamStreamLineToResponses 将单行上游 SSE 转换为 Responses SSE。
-func ConvertUpstreamStreamLineToResponses(ctx context.Context, serviceType string, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
+func ConvertUpstreamStreamLineToResponses(ctx context.Context, serviceType string, model string, originalRequestJSON []byte, line []byte, state *ResponsesStreamState, toolContexts ...*ResponseToolContext) ([]string, error) {
 	payload, isData := codec.ParseSSEDataLineBytes(line)
 	if isData {
 		if string(payload) == codec.SSEDoneMarker {
@@ -214,7 +214,7 @@ func ConvertUpstreamStreamLineToResponses(ctx context.Context, serviceType strin
 		return []string{strings.TrimRight(string(line), "\r\n") + "\n\n"}, nil
 	case ResponsesUpstreamOpenAI:
 		out := ConvertOpenAIChatToResponses(ctx, model, originalRequestJSON, nil, line, state, toolContexts...)
-		if st, ok := (*state).(*chatToResponsesState); ok && st.Err != nil {
+		if st := state.chat; st != nil && st.Err != nil {
 			return nil, st.Err
 		}
 		return out, nil
@@ -229,15 +229,15 @@ func ConvertUpstreamStreamLineToResponses(ctx context.Context, serviceType strin
 
 // FinishUpstreamStreamToResponses 在读取结束时定稿，保留 finish_reason 之后的 usage。
 // 没有协议定稿信号时返回空事件，由 handler 根据读取结果判定截断或空响应。
-func FinishUpstreamStreamToResponses(serviceType string, originalRequestJSON []byte, state *any) ([]string, error) {
+func FinishUpstreamStreamToResponses(serviceType string, originalRequestJSON []byte, state *ResponsesStreamState) ([]string, error) {
 	switch serviceType {
 	case ResponsesUpstreamOpenAI:
-		if st, ok := (*state).(*chatToResponsesState); ok && st.FinishPending {
+		if st := state.chat; st != nil && st.FinishPending {
 			out := st.generateCompletedEvents(originalRequestJSON)
 			return sse.EncodeAll(out), st.Err
 		}
 	case ResponsesUpstreamGemini:
-		if st, ok := (*state).(*responsesStreamState); ok && st.FinishPending {
+		if st := state.stream; st != nil && st.FinishPending {
 			out := st.closeAllBlocks()
 			out = append(out, st.completed(originalRequestJSON)...)
 			return sse.EncodeAll(out), st.Err

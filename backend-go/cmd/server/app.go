@@ -60,6 +60,7 @@ type appInfra struct {
 type appProxy struct {
 	sessionManager       *session.SessionManager
 	geminiShadows        *providers.GeminiShadowStore
+	reasoningCache       *providers.ReasoningCache
 	conversationRegistry *conversation.Registry
 	channelScheduler     *scheduler.ChannelScheduler
 	cacheKeepalive       *cachekeepalive.Manager

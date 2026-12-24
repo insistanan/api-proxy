@@ -11,6 +11,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
+	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
 // 保留原始行号，缺少工具索引的旧上游仍按原行定位参数片段。
@@ -236,25 +237,17 @@ type responsesStreamUsage struct {
 	HasClaudeCache bool
 }
 
-type responsesStreamToolArgumentFragment struct {
-	key      string
-	fragment string
-	name     string
-	snapshot bool
-	rawInput bool
-}
-
-func responsesToolFragments(lineIndex int, data map[string]any) ([]responsesStreamToolArgumentFragment, error) {
-	var toolArguments []responsesStreamToolArgumentFragment
+func responsesToolFragments(lineIndex int, data map[string]any) ([]pipeline.StreamToolArgument, error) {
+	var toolArguments []pipeline.StreamToolArgument
 	eventType, _ := data["type"].(string)
 	delta, _ := data["delta"].(string)
 	switch eventType {
 	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		if delta != "" {
-			toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-				key:      responsesStreamToolArgumentKey(data, lineIndex),
-				fragment: delta,
-				rawInput: eventType == "response.custom_tool_call_input.delta",
+			toolArguments = append(toolArguments, pipeline.StreamToolArgument{
+				Key:      responsesStreamToolArgumentKey(data, lineIndex),
+				Fragment: delta,
+				RawInput: eventType == "response.custom_tool_call_input.delta",
 			})
 		}
 	case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
@@ -262,9 +255,9 @@ func responsesToolFragments(lineIndex int, data map[string]any) ([]responsesStre
 		if eventType == "response.custom_tool_call_input.done" {
 			arguments, _ = data["input"].(string)
 		}
-		toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-			key: responsesStreamToolArgumentKey(data, lineIndex), fragment: arguments, snapshot: true,
-			rawInput: eventType == "response.custom_tool_call_input.done",
+		toolArguments = append(toolArguments, pipeline.StreamToolArgument{
+			Key: responsesStreamToolArgumentKey(data, lineIndex), Fragment: arguments, Snapshot: true,
+			RawInput: eventType == "response.custom_tool_call_input.done",
 		})
 	case "response.output_item.added", "response.output_item.done":
 		item, _ := codec.MapField(data, "item")
@@ -285,28 +278,28 @@ func responsesToolFragments(lineIndex int, data map[string]any) ([]responsesStre
 	return toolArguments, nil
 }
 
-func appendResponsesToolItem(out *[]responsesStreamToolArgumentFragment, item map[string]any, key string, snapshot bool) error {
-	fragment := responsesStreamToolArgumentFragment{key: key}
-	fragment.name, _ = codec.StringField(item, "name")
+func appendResponsesToolItem(out *[]pipeline.StreamToolArgument, item map[string]any, key string, snapshot bool) error {
+	fragment := pipeline.StreamToolArgument{Key: key}
+	fragment.Name, _ = codec.StringField(item, "name")
 	switch item["type"] {
 	case "function_call":
-		fragment.fragment, _ = codec.StringField(item, "arguments")
+		fragment.Fragment, _ = codec.StringField(item, "arguments")
 	case "custom_tool_call":
-		fragment.fragment, _ = codec.StringField(item, "input")
-		fragment.rawInput = true
+		fragment.Fragment, _ = codec.StringField(item, "input")
+		fragment.RawInput = true
 	case "tool_search_call":
-		if fragment.name == "" {
-			fragment.name = "tool_search"
+		if fragment.Name == "" {
+			fragment.Name = "tool_search"
 		}
 		var err error
-		fragment.fragment, err = responsesToolSearchArguments(item)
+		fragment.Fragment, err = responsesToolSearchArguments(item)
 		if err != nil {
 			return err
 		}
 	default:
 		return nil
 	}
-	fragment.snapshot = snapshot || fragment.fragment != ""
+	fragment.Snapshot = snapshot || fragment.Fragment != ""
 	*out = append(*out, fragment)
 	return nil
 }

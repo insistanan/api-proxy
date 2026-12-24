@@ -11,6 +11,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -86,11 +87,11 @@ func ForwardUpstreamResponseBody(c *common.Context, resp *http.Response, default
 }
 
 // ForwardJSONWithUsage 解码透传接口的完整 JSON 响应；上游未报告用量时按原始请求估算。
-func ForwardJSONWithUsage(c *common.Context, resp *http.Response, env *config.EnvConfig, start time.Time, requestBody []byte, protocol string) (*types.Usage, error) {
+func ForwardJSONWithUsage(c *common.Context, resp *http.Response, env *config.EnvConfig, start time.Time, requestBody []byte, kind scheduler.ChannelKind, protocol string) (*types.Usage, error) {
 	env = common.RequestLogEnv(c, env)
 	defer resp.Body.Close()
 
-	body, err := common.ReadProxyJSON(c, resp, env, start, protocol)
+	body, err := common.ReadProxyJSON(c, resp, env, start, kind, protocol)
 	if err != nil {
 		return nil, err
 	}

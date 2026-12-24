@@ -3,8 +3,7 @@ import { ref, watch } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { apiErrorText } from '@/shared/services/http'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import { groupchat } from '@/features/insights/groupchat/services/chat'
-import { insightsSettings } from '@/features/insights/settings/service'
+import { groupchat, insightsSettings } from '@/api/insights'
 import type { ChatMember, ChatMessage, InsightJob, InsightsSettings, InsightsStatus } from '@/types/insights'
 
 const PAGE_SIZE = 50

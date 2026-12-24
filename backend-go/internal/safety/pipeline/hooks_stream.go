@@ -101,6 +101,27 @@ func FeedAttachedStreamToolInput(c requestContextGetter, key, input string, snap
 	return feedAttachedStreamToolArguments(c, key, input, snapshot, true, toolName)
 }
 
+// StreamToolArgument 是各协议流事件提取出的一次工具参数增量或完整快照。
+type StreamToolArgument struct {
+	Key      string
+	Fragment string
+	Name     string
+	Snapshot bool
+	// RawInput 表示工具参数是未经 JSON 包装的原始输入（Responses 自定义工具）。
+	RawInput bool
+}
+
+// FeedAttachedStreamToolArgument 按参数形态选择校验路径，统一各协议流式入口的调用方式。
+func FeedAttachedStreamToolArgument(c requestContextGetter, arg StreamToolArgument) error {
+	if arg.RawInput {
+		return FeedAttachedStreamToolInput(c, arg.Key, arg.Fragment, arg.Snapshot, arg.Name)
+	}
+	if arg.Snapshot {
+		return FeedAttachedStreamToolArgumentsSnapshot(c, arg.Key, arg.Fragment, arg.Name)
+	}
+	return FeedAttachedStreamToolArgumentsForKey(c, arg.Key, arg.Fragment, arg.Name)
+}
+
 func feedAttachedStreamToolArguments(c requestContextGetter, key, fragment string, snapshot, rawInput bool, toolNames ...string) error {
 	attached, err := lockAttachedStreamScanner(c)
 	if err != nil || attached == nil {

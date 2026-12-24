@@ -31,7 +31,7 @@ func (a UpstreamAttempt) TryWithModelMappingFailover() UpstreamAttemptResult {
 	}
 	preparedCompaction, err := a.prepareCompactionAttempt()
 	if err != nil {
-		a.Context.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_INCOMPATIBLE"})
+		a.Context.WriteError(http.StatusConflict, "COMPACTION_INCOMPATIBLE", err.Error())
 		return handledNeutral(err).withAbortFailover()
 	}
 	a = preparedCompaction
@@ -39,7 +39,7 @@ func (a UpstreamAttempt) TryWithModelMappingFailover() UpstreamAttemptResult {
 	if a.isFreeAttempt() {
 		prepared, err := a.prepareFreeModels()
 		if err != nil {
-			a.Context.JSON(http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "code": "FREE_MODELS_UNAVAILABLE"})
+			a.Context.WriteError(http.StatusServiceUnavailable, "FREE_MODELS_UNAVAILABLE", err.Error())
 			return handledNeutral(err)
 		}
 		a = prepared

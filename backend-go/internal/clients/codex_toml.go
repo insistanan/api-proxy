@@ -69,6 +69,20 @@ func tomlCodeLines(lines []string) []bool {
 
 // editCodexString 只匹配字符串外的字段，编辑后核对完整语义树，保留未托管内容。
 func editCodexString(raw []byte, path []string, value *string) ([]byte, error) {
+	if value == nil {
+		return editCodexValue(raw, path, nil)
+	}
+	return editCodexValue(raw, path, *value)
+}
+
+func editCodexBool(raw []byte, path []string, value *bool) ([]byte, error) {
+	if value == nil {
+		return editCodexValue(raw, path, nil)
+	}
+	return editCodexValue(raw, path, *value)
+}
+
+func editCodexValue(raw []byte, path []string, value any) ([]byte, error) {
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	code := tomlCodeLines(lines)
 	start, end := 0, len(lines)
@@ -93,11 +107,17 @@ func editCodexString(raw []byte, path []string, value *string) ([]byte, error) {
 	}
 	key := path[len(path)-1]
 	literal := ""
-	if value != nil {
-		literal = quoteTOMLString(*value)
+	switch typed := value.(type) {
+	case nil:
+	case string:
+		literal = quoteTOMLString(typed)
 		if providerField {
-			literal = strconv.Quote(*value)
+			literal = strconv.Quote(typed)
 		}
+	case bool:
+		literal = strconv.FormatBool(typed)
+	default:
+		return nil, fmt.Errorf("不支持的 TOML 字段值类型 %T", value)
 	}
 	if start < 0 {
 		if value == nil {
@@ -131,12 +151,9 @@ func editCodexString(raw []byte, path []string, value *string) ([]byte, error) {
 		case index >= 0:
 			lines[index] = indent + key + " = " + literal
 		case value != nil:
-			insertAt := start
-			if !providerField {
-				insertAt = end
-				for insertAt > 0 && (strings.TrimSpace(lines[insertAt-1]) == "" || strings.HasPrefix(strings.TrimSpace(lines[insertAt-1]), "#")) {
-					insertAt--
-				}
+			insertAt := end
+			for insertAt > start && code[insertAt-1] && (strings.TrimSpace(lines[insertAt-1]) == "" || strings.HasPrefix(strings.TrimSpace(lines[insertAt-1]), "#")) {
+				insertAt--
 			}
 			lines = append(lines[:insertAt], append([]string{key + " = " + literal}, lines[insertAt:]...)...)
 		}
@@ -157,7 +174,7 @@ func editCodexString(raw []byte, path []string, value *string) ([]byte, error) {
 }
 
 // verifyCodexEdit 比较完整语义树，保证文本补丁只改变指定字段。
-func verifyCodexEdit(previous []byte, actual map[string]interface{}, path []string, value *string) error {
+func verifyCodexEdit(previous []byte, actual map[string]interface{}, path []string, value any) error {
 	var expected map[string]interface{}
 	if err := toml.Unmarshal(previous, &expected); err != nil {
 		return err
@@ -185,7 +202,7 @@ func verifyCodexEdit(previous []byte, actual map[string]interface{}, path []stri
 	if value == nil {
 		delete(object, key)
 	} else {
-		object[key] = *value
+		object[key] = value
 	}
 	if !reflect.DeepEqual(expected, actual) {
 		return fmt.Errorf("无法无损修改 TOML 字段 %s，请检查该字段的表达形式", strings.Join(path, "."))

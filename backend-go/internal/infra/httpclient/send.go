@@ -144,22 +144,23 @@ func PrepareInferenceHeaders(req *http.Request, stream bool) {
 	upstreamreq.PrepareTargetIdentity(req.Header, candidate.Identity.Protocol, candidate.Compatibility, candidate.IdentityKind)
 	if candidate.Compatibility {
 		// 显式身份与上游协议可能不同（跨协议伪装），优先按身份类型注入；
-		// 未携带身份的调用方回退协议匹配。
+		// 未携带身份的调用方回退协议匹配，并复用请求上下文中的不可变伪装快照。
+		disguise := upstreamreq.DisguiseSnapshotFromContext(req.Context())
 		switch candidate.IdentityKind {
 		case upstreamreq.IdentityKindClaude:
-			upstreamreq.ApplyClaudeCodeDisguise(req.Header, stream)
+			disguise.ApplyClaudeCodeDisguise(req.Header, stream)
 		case upstreamreq.IdentityKindCodex:
-			upstreamreq.ApplyCodexDisguise(req.Header, stream)
+			disguise.ApplyCodexDisguise(req.Header, stream)
 		case upstreamreq.IdentityKindAntigravity:
 			upstreamreq.FinalizeAntigravityHeaders(req, stream)
 		case upstreamreq.IdentityKindOpenCode:
-			upstreamreq.ApplyOpenCodeDisguise(req.Header, stream)
+			disguise.ApplyOpenCodeDisguise(req.Header, stream)
 		default:
 			switch candidate.Identity.Protocol {
 			case "claude":
-				upstreamreq.ApplyClaudeCodeDisguise(req.Header, stream)
+				disguise.ApplyClaudeCodeDisguise(req.Header, stream)
 			case "responses":
-				upstreamreq.ApplyCodexDisguise(req.Header, stream)
+				disguise.ApplyCodexDisguise(req.Header, stream)
 			}
 		}
 	}

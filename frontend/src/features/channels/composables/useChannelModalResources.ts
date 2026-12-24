@@ -2,10 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { Channel, ChannelPool } from '@/types'
-import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
+import { channelApiByType, channelsApi } from '@/api/channels'
 
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
+import type { ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 
 interface UseChannelModalResourcesDeps {

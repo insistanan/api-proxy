@@ -56,7 +56,7 @@
           item-value="value"
           :return-object="false"
           label="Model Provider"
-          placeholder="选择已有 provider，或输入 provider 名称"
+          placeholder="选择已有 provider，或输入自定义名称（如 local）"
         >
           <template #item="{ item }">
             <span class="min-w-0"
@@ -67,17 +67,19 @@
         </UiSelect>
 
         <UiAlert v-if="settings?.activeProvider" type="info" class="mt-3 mb-4">
-          当前 model_provider：<strong>{{ settings.activeProvider }}</strong>
+          当前生效提供商（model_provider）：<strong>{{ settings.activeProvider }}</strong>
+        </UiAlert>
+        <UiAlert v-else type="warning" class="mt-3 mb-4">
+          尚未设置生效提供商（model_provider），Codex 默认连接官方 OpenAI。开启下方开关并保存即可生效。
         </UiAlert>
 
-        <p class="mb-2 text-sm text-muted-foreground">
-          仅更新所选提供商的连接地址，不切换当前提供商。清空地址后保存将移除对应字段。
-        </p>
         <UiInput
           v-model.trim="baseUrl"
           label="Base URL"
           density="comfortable"
-          placeholder="例如 http://localhost:9996/v1"
+          placeholder="例如 http://localhost:8996/v1"
+          hint="清空地址后保存将移除该提供商的 base_url 字段。"
+          persistent-hint
         />
 
         <AgentCredentialInput
@@ -93,6 +95,15 @@
           @update:model-value="updateAPIKey()"
           @clear="clearAPIKey"
         />
+
+        <div class="mt-4 border-t border-border pt-4">
+          <UiSwitch
+            v-model="setActive"
+            label="设为当前生效提供商"
+            :hint="activeProviderHint"
+            :disabled="isCurrentActiveProvider"
+          />
+        </div>
       </div>
     </UiCard>
 
@@ -113,13 +124,14 @@ import ConnectionQuickFill from '@/features/clients/components/ConnectionQuickFi
 import { useClientConfig } from '@/features/clients/composables/useClientConfig'
 import { useCredentialDraft } from '@/features/clients/composables/useCredentialDraft'
 import UiCard from '@/shared/ui/card/Card.vue'
+import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // Codex CLI 配置页：
-// - 代理连接：只修改所选 [model_providers.<provider>] 的 base_url，不切换根级 model_provider；
-//   Base URL 留空保存会删除该字段；一键连接会填充本代理 Responses 地址（Codex 固定走 Responses 协议）
-//   并保留现有凭据。
+// - 代理连接：维护所选 [model_providers.<provider>]（新建时补齐 name / wire_api / requires_openai_auth）
+//   与 auth.json 的 OPENAI_API_KEY，并按开关决定是否同步根级 model_provider；
+//   Base URL 留空保存会删除该字段；一键连接会填充本代理 Responses 地址（Codex 固定走 Responses 协议）。
 // - 模型目录：见 CodexModelCatalog.vue。
 import { computed, ref, watch } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
@@ -127,11 +139,13 @@ import CodexModelCatalog from '@/features/clients/components/CodexModelCatalog.v
 import { useDirectChannelFill, useProxyConnection } from '@/features/clients/composables/useProxyProtocolPick'
 import { clientConfigApi } from '@/api/clients'
 
+const DEFAULT_PROVIDER = 'local'
 const catalogBusy = ref(false)
 // 连接草稿只使用回填时的修订号，目录刷新不能替它接受外部文件修改。
 let connectionRevision: string
 const provider = ref('')
 const baseUrl = ref('')
+const setActive = ref(false)
 const {
   value: apiKey,
   masked: apiKeyMasked,
@@ -143,18 +157,21 @@ const {
 } = useCredentialDraft(true)
 
 const { connecting, defaultBaseUrl, preview, connect } = useProxyConnection(url => {
+  if (!(provider.value ?? '').trim()) provider.value = DEFAULT_PROVIDER
   baseUrl.value = url
 }, true)
 
 const editor = useClientConfig({
   read: clientConfigApi.getCodexSettings,
-  draft: () => [provider.value, baseUrl.value, apiKey.value, apiKeyAction.value],
+  draft: () => [provider.value, baseUrl.value, setActive.value, apiKey.value, apiKeyAction.value],
   otherBusy: () => connecting.value || catalogBusy.value,
   loadError: '加载 GPT 配置失败',
   apply(loaded) {
     connectionRevision = loaded.revision
-    provider.value = loaded.selectedProvider
-    baseUrl.value = loaded.providers.find(item => item.id === loaded.selectedProvider)?.baseUrl ?? ''
+    const nextProvider = loaded.selectedProvider || (loaded.providers.length === 0 ? DEFAULT_PROVIDER : '')
+    provider.value = nextProvider
+    baseUrl.value = loaded.providers.find(item => item.id === nextProvider)?.baseUrl ?? ''
+    setActive.value = !loaded.activeProvider || (nextProvider !== '' && nextProvider === loaded.activeProvider)
     loadAPIKey(loaded.apiKeyPresent, loaded.apiKeyMasked)
     preview()
   }
@@ -169,11 +186,39 @@ const providerOptions = computed(() =>
   }))
 )
 
-// 只在切换 provider 时带出其 Base URL；模型目录写入后的静默刷新不覆盖正在编辑的地址。
+const isCurrentActiveProvider = computed(
+  () => Boolean(settings.value?.activeProvider) && (provider.value ?? '').trim() === settings.value?.activeProvider
+)
+
+const activeProviderHint = computed(() => {
+  if (isCurrentActiveProvider.value) return '当前提供商已是生效的 model_provider'
+  if (settings.value?.activeProvider) {
+    return `开启后保存将把 model_provider 从 ${settings.value.activeProvider} 切换为当前提供商；关闭则仅更新连接地址`
+  }
+  return '保存时将 model_provider 设为所选提供商，使 Codex 接入当前配置'
+})
+
+// 切换到已存在的 provider 时回填其 Base URL 和生效状态；输入新建 provider 名称时保留已修改的地址。
 watch(
   provider,
-  id => {
-    baseUrl.value = settings.value?.providers.find(item => item.id === id)?.baseUrl ?? ''
+  (id, previousId) => {
+    const providers = settings.value?.providers ?? []
+    const active = settings.value?.activeProvider ?? ''
+    const nextID = (id ?? '').trim()
+    const existing = providers.find(item => item.id === id)
+    if (existing) {
+      baseUrl.value = existing.baseUrl
+      setActive.value = !active || existing.id === active
+      return
+    }
+    const previousExisting = providers.find(item => item.id === previousId)
+    if (previousExisting && baseUrl.value === previousExisting.baseUrl) {
+      baseUrl.value = ''
+    }
+    if (active) {
+      if (nextID === active) setActive.value = true
+      else if (previousExisting) setActive.value = false
+    }
   },
   { flush: 'sync' }
 )
@@ -186,6 +231,7 @@ const applyDirectChannel = useDirectChannelFill(
   'codex',
   () => editorBusy.value || reloadRequired.value,
   ({ baseUrl: rawUrl, apiKey: key }) => {
+    if (!(provider.value ?? '').trim()) provider.value = DEFAULT_PROVIDER
     baseUrl.value = rawUrl
     updateAPIKey(key)
   }
@@ -193,14 +239,15 @@ const applyDirectChannel = useDirectChannelFill(
 
 const saveSettings = () =>
   save(async () => {
-    const providerID = provider.value.trim()
+    const providerID = (provider.value ?? '').trim()
     if (!providerID) throw new Error('请选择或输入 Model Provider')
     const response = await clientConfigApi.saveCodexSettings({
       revision: connectionRevision,
       provider: providerID,
       baseUrl: baseUrl.value,
       apiKeyAction: apiKeyAction.value,
-      apiKey: apiKey.value
+      apiKey: apiKey.value,
+      setActive: setActive.value
     })
     return `GPT 配置已保存到 ${response.configPath}`
   })

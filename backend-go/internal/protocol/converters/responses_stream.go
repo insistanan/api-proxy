@@ -50,7 +50,7 @@ type responsesStreamBlock struct {
 	Args        strings.Builder
 }
 
-func ConvertClaudeStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
+func ConvertClaudeStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *ResponsesStreamState, toolContexts ...*ResponseToolContext) ([]string, error) {
 	st, payload, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
 	if !isData {
 		return nil, nil
@@ -65,8 +65,8 @@ func ConvertClaudeStreamToResponses(_ context.Context, model string, originalReq
 	return convertClaudeStreamRootToResponses(st, originalRequestJSON, root)
 }
 
-func convertClaudeRootToResponses(model string, originalRequestJSON []byte, root gjson.Result, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	st := ensureResponsesStreamState(state, model, originalRequestJSON, toolContexts...)
+func convertClaudeRootToResponses(model string, originalRequestJSON []byte, root gjson.Result, state *ResponsesStreamState, toolContexts ...*ResponseToolContext) ([]string, error) {
+	st := state.ensureResponsesState(model, originalRequestJSON, toolContexts...)
 	if st.Completed {
 		return nil, nil
 	}
@@ -121,7 +121,7 @@ func convertClaudeStreamRootToResponses(st *responsesStreamState, originalReques
 	return sse.EncodeAll(out), nil
 }
 
-func ConvertGeminiStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
+func ConvertGeminiStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *ResponsesStreamState, toolContexts ...*ResponseToolContext) ([]string, error) {
 	st, payload, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
 	if !isData {
 		return nil, nil
@@ -129,8 +129,8 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 	return convertGeminiStreamPayloadToResponses(st, originalRequestJSON, payload)
 }
 
-func convertGeminiPayloadToResponses(model string, originalRequestJSON []byte, payload []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	st := ensureResponsesStreamState(state, model, originalRequestJSON, toolContexts...)
+func convertGeminiPayloadToResponses(model string, originalRequestJSON []byte, payload []byte, state *ResponsesStreamState, toolContexts ...*ResponseToolContext) ([]string, error) {
+	st := state.ensureResponsesState(model, originalRequestJSON, toolContexts...)
 	if st.Completed {
 		return nil, nil
 	}
@@ -199,20 +199,8 @@ func convertGeminiStreamPayloadToResponses(st *responsesStreamState, originalReq
 	return sse.EncodeAll(out), nil
 }
 
-func ensureResponsesStreamState(state *any, model string, original []byte, contexts ...*ResponseToolContext) *responsesStreamState {
-	if *state == nil {
-		*state = &responsesStreamState{Model: model, Blocks: map[int]*responsesStreamBlock{}, Output: map[int]interface{}{}, Completion: contract.Completion{Status: "completed"}}
-	}
-	st := (*state).(*responsesStreamState)
-	if !st.ToolsLoaded {
-		st.Tools = responseTools(original, contexts...)
-		st.ToolsLoaded = true
-	}
-	return st
-}
-
-func prepareResponsesStreamLine(state *any, model string, original []byte, line []byte, contexts ...*ResponseToolContext) (*responsesStreamState, []byte, bool) {
-	st := ensureResponsesStreamState(state, model, original, contexts...)
+func prepareResponsesStreamLine(state *ResponsesStreamState, model string, original []byte, line []byte, contexts ...*ResponseToolContext) (*responsesStreamState, []byte, bool) {
+	st := state.ensureResponsesState(model, original, contexts...)
 	if st.Completed {
 		return st, nil, false
 	}

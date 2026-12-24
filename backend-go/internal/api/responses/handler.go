@@ -53,25 +53,22 @@ func responsesHandler(
 		Kind:         scheduler.ChannelKindResponses,
 		LogName:      "Responses",
 		HookPipeline: contentSafetyPipeline,
-		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
-			var responsesReq types.ResponsesRequest
-			if len(body) > 0 {
-				var err error
-				responsesReq, err = types.ParseResponsesRequestEnvelope(body)
-				if err != nil {
-					c.JSON(http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("解析 Responses 请求失败: %v", err)})
-					return "", false, nil, false
-				}
-				prompts, err := validateResponsesInput(responsesReq.Input)
-				if err != nil && !(compact && responsesReq.Input == nil && responsesReq.PreviousResponseID != "") {
-					c.JSON(http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("解析 Responses input 失败: %v", err)})
-					return responsesReq.Model, false, nil, false
-				}
-				return responsesReq.Model, responsesReq.Stream, prompts, true
-			} else {
-				c.JSON(http.StatusBadRequest, map[string]any{"error": "Responses 请求体不能为空"})
+		ParseRequest: func(core *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
+			if len(body) == 0 {
+				core.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", "Responses 请求体不能为空")
 				return "", false, nil, false
 			}
+			responsesReq, err := parseResponsesEnvelopeCached(common.HTTPContext(core), body)
+			if err != nil {
+				core.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("解析 Responses 请求失败: %v", err))
+				return "", false, nil, false
+			}
+			prompts, err := validateResponsesInput(responsesReq.Input)
+			if err != nil && (!compact || responsesReq.Input != nil || responsesReq.PreviousResponseID == "") {
+				core.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("解析 Responses input 失败: %v", err))
+				return responsesReq.Model, false, nil, false
+			}
+			return responsesReq.Model, responsesReq.Stream, prompts, true
 		},
 		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 			c := common.HTTPContext(core)
@@ -89,15 +86,15 @@ func responsesHandler(
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
-			var responsesReq types.ResponsesRequest
+			var responsesReq *types.ResponsesRequest
 			if len(body) > 0 {
 				var err error
-				responsesReq, err = types.ParseResponsesRequestEnvelope(body)
+				responsesReq, err = parseResponsesEnvelopeCached(c, body)
 				if err != nil {
 					return nil, fmt.Errorf("解析 Responses 请求失败: %w", err)
 				}
 			}
-			return handleSuccess(c, resp, provider, up.ServiceType, envCfg, sessionManager, startTime, &responsesReq, body)
+			return handleSuccess(c, resp, provider, up.ServiceType, envCfg, sessionManager, startTime, responsesReq, body)
 		},
 	}
 	if compact {
@@ -160,14 +157,14 @@ func handleSuccess(
 	}
 
 	// 非流式响应处理
-	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, "Responses")
+	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, scheduler.ChannelKindResponses, "Responses")
 	if err != nil {
 		return nil, err
 	}
 
 	responsesResp, err := converters.ConvertUpstreamResponseToResponses(upstreamType, originalRequestJSON, bodyBytes, "", common.ResponseToolsForRequest(c))
 	if err != nil {
-		c.JSON(500, map[string]any{"error": "Failed to convert response"})
+		common.WriteProxyError(c, scheduler.ChannelKindResponses, http.StatusInternalServerError, "RESPONSE_CONVERSION_FAILED", "无法转换上游响应")
 		return nil, fmt.Errorf("%w: %w", codec.ErrResponseConversion, err)
 	}
 

@@ -122,12 +122,12 @@ func runIndependentCompactionRequest(req protocolRequest) {
 	body, model, stream := req.bodyBytes, req.model, req.stream
 	identity, err := ResolveConversationIdentity(c, body)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_REQUEST_BODY"})
+		c.WriteError(http.StatusBadRequest, "INVALID_REQUEST_BODY", err.Error())
 		return
 	}
 	conversationID, err := ResolveExistingConversationID(c.Request.Context(), c.Services.Conversations, spec.Kind, identity)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "CONVERSATION_STORE_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONVERSATION_STORE_ERROR", err.Error())
 		return
 	}
 	pipeline.AttachHookPipeline(c, spec.HookPipeline, pipeline.HookContext{
@@ -136,7 +136,7 @@ func runIndependentCompactionRequest(req protocolRequest) {
 	})
 	defer pipeline.ClearAttachedSensitiveData(c)
 	if err := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); err != nil {
-		c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "CONTENT_SAFETY_LOG_ERROR"})
+		c.WriteError(http.StatusInternalServerError, "CONTENT_SAFETY_LOG_ERROR", err.Error())
 		return
 	}
 	if err := pipeline.RunAttachedPreRequestHooks(c.Request.Context(), c, c.Request, "", string(spec.Kind)); err != nil {
@@ -154,13 +154,13 @@ func runIndependentCompactionRequest(req protocolRequest) {
 	LogOriginalRequest(c, body, env, spec.LogName)
 	owner, _, err := ResolveCompactionSource(c, cfg, sch, spec.Kind, body, model, conversationID)
 	if err != nil {
-		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
+		c.WriteError(http.StatusConflict, "COMPACTION_SOURCE_UNAVAILABLE", err.Error())
 		return
 	}
 	c.State.ConversationID = conversationID
 	selection, err := sch.SelectMappedChannel(spec.Kind, owner.ID)
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
+		c.WriteError(http.StatusServiceUnavailable, "COMPACTION_SOURCE_UNAVAILABLE", err.Error())
 		return
 	}
 	defer selection.Permit.Release()

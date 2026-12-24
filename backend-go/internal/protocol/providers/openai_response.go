@@ -78,7 +78,7 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		if thinkingContent != "" {
 			cacheMessage := msg
 			cacheMessage.Content = visibleContent
-			p.cacheLease.Store(func() { storeReasoningForAssistantMessage(cacheMessage, thinkingContent, p.reasoningScope) })
+			p.cacheLease.Store(func() { p.reasoningCache.StoreAssistantMessage(cacheMessage, thinkingContent, p.reasoningScope) })
 			if !p.hideReasoning {
 				claudeResp.Content = append(claudeResp.Content, types.ClaudeContent{
 					Type:     "thinking",

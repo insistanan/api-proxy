@@ -1,12 +1,12 @@
 // 渠道编辑器的模型探测与候选缓存；只操作传入的草稿，不提交渠道配置。
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
-import { channelsApi, channelApiByType } from '@/features/channels/services/channels'
+import { channelsApi, channelApiByType } from '@/api/channels'
 import type { UpstreamModelsRequest } from '@/types'
 import { ApiError } from '@/shared/services/http'
 import { imagesProtocolLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
+import type { ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
 import type { useQuickChannelDraft } from '@/features/channels/composables/useQuickChannelDraft'
 
 type ModelOption = { title: string; value: string }

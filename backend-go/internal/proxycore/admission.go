@@ -34,7 +34,7 @@ func localAdmissionResult(c *ProxyContext, err error, allowFailover bool) Upstre
 		if errors.Is(err, scheduler.ErrBranchCapacity) {
 			code = "channel_branch_capacity_exceeded"
 		}
-		c.JSON(http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"type": "local_capacity_error", "code": code, "message": err.Error()}})
+		c.WriteError(http.StatusServiceUnavailable, code, err.Error())
 		result.Handled = true
 	}
 	return result

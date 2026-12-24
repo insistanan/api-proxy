@@ -24,6 +24,20 @@ func responseSessions(manager *session.SessionManager) providers.ResponseSession
 	return manager
 }
 
+func parseResponsesEnvelopeCached(c *common.Context, body []byte) (*types.ResponsesRequest, error) {
+	state := common.RequestState(c)
+	if state.ResponsesRequest != nil && common.SameBodySlice(state.ResponsesRequestBody, body) {
+		return state.ResponsesRequest, nil
+	}
+	parsed, err := types.ParseResponsesRequestEnvelope(body)
+	if err != nil {
+		return nil, err
+	}
+	state.ResponsesRequest = &parsed
+	state.ResponsesRequestBody = body
+	return state.ResponsesRequest, nil
+}
+
 func beginResponsesTurn(c *common.Context, manager *session.SessionManager, body []byte, conversationID string) error {
 	if manager == nil {
 		return nil
@@ -31,11 +45,21 @@ func beginResponsesTurn(c *common.Context, manager *session.SessionManager, body
 	if common.RequestState(c).ResponsesTurn != nil {
 		return nil
 	}
-	previous := strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String())
-	for _, item := range gjson.GetBytes(body, "input").Array() {
-		if respitems.IsResponsesCompactionType(item.Get("type").String()) {
+	var previous string
+	if req, err := parseResponsesEnvelopeCached(c, body); err == nil && req != nil {
+		previous = strings.TrimSpace(req.PreviousResponseID)
+		if previous != "" && respitems.ResponsesItemsContainCompactionFromInput(req.Input) {
 			previous = ""
-			break
+		}
+	} else {
+		previous = strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String())
+		if previous != "" {
+			for _, item := range gjson.GetBytes(body, "input").Array() {
+				if respitems.IsResponsesCompactionType(item.Get("type").String()) {
+					previous = ""
+					break
+				}
+			}
 		}
 	}
 	var turn *session.Turn

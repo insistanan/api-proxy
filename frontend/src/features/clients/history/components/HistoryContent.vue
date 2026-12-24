@@ -33,7 +33,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { HistoryBlock, HistoryMatch } from '@/types/agent-history'
-import { localHistory } from '@/features/clients/history/service'
+import { localHistory } from '@/api/local-sessions'
 import { apiErrorText } from '@/shared/services/http'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'

@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { ApiError, apiErrorText } from '@/shared/services/http'
-import { channelApiByType } from '@/features/channels/services/channels'
+import { channelApiByType } from '@/api/channels'
 import type { ApiTab, Channel, ChannelMetrics, ChannelStatus } from '@/types'
 import { useChannelStore } from '@/features/channels/stores/channel'
 

@@ -1,5 +1,6 @@
-import { apiRequest } from '@/shared/services/http'
-import type { HistoryListing, HistoryPage, HistoryMatch, HistoryDeleteResult, LocalAgent } from '@/types/agent-history'
+// 客户端本地会话历史 API：复用统一 HTTP 基础层。
+import { apiJSON, apiRequest } from '@/shared/services/http'
+import type { HistoryDeleteResult, HistoryListing, HistoryMatch, HistoryPage, LocalAgent } from '@/types/agent-history'
 
 export const HISTORY_LIST_PAGE_SIZE = 50
 
@@ -10,24 +11,23 @@ export const localHistory = {
       { method: 'POST', signal }
     ),
   remove: (key: string, token: string, signal: AbortSignal) =>
-    apiRequest<HistoryDeleteResult>(`/local-sessions/${encodeURIComponent(key)}`, {
-      method: 'DELETE',
-      body: JSON.stringify({ token }),
-      signal
-    }),
+    apiJSON<HistoryDeleteResult>(`/local-sessions/${encodeURIComponent(key)}`, 'DELETE', { token }, { signal }),
   restore: (token: string, signal: AbortSignal) =>
-    apiRequest<HistoryDeleteResult>('/local-sessions/restore', {
-      method: 'POST',
-      body: JSON.stringify({ token }),
-      signal
-    }),
+    apiJSON<HistoryDeleteResult>('/local-sessions/restore', 'POST', { token }, { signal }),
   list: (
     agent: LocalAgent | '',
     signal: AbortSignal,
     options: { query?: string; project?: string; offset?: number; limit?: number; refresh?: boolean } = {}
   ) =>
     apiRequest<HistoryListing>(
-      `/local-sessions?${new URLSearchParams({ agent, q: options.query ?? '', project: options.project ?? '', offset: String(options.offset ?? 0), limit: String(options.limit ?? HISTORY_LIST_PAGE_SIZE), refresh: String(options.refresh ?? false) })}`,
+      `/local-sessions?${new URLSearchParams({
+        agent,
+        q: options.query ?? '',
+        project: options.project ?? '',
+        offset: String(options.offset ?? 0),
+        limit: String(options.limit ?? HISTORY_LIST_PAGE_SIZE),
+        refresh: String(options.refresh ?? false)
+      })}`,
       { signal }
     ),
   messages: (key: string, offset: number, signal: AbortSignal) =>

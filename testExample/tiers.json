@@ -1,5 +1,5 @@
 {
-  "说明": "测试分层清单，由 scripts/affected-tests.mjs 读取。guard 为核心护栏，增量门禁随受影响测试一起运行，纯文档改动除外；fullTriggers 命中时该侧升级全量；fanInThreshold 表示改动包被多少个测试包依赖时升级为 Go 全量（分母是当前有测试文件的包数量，精简测试后需按新分母下调阈值）。",
+  "说明": "测试分层清单，由 scripts/affected-tests.mjs 读取。guard 为核心护栏，增量门禁随受影响测试一起运行，纯文档改动除外，运行前会校验护栏包存在且有测试文件、前端护栏文件存在；fullTriggers 命中时该侧升级全量；fanInThreshold 表示改动包被多少个测试包依赖时升级为 Go 全量（分母是当前有测试文件的包数量，精简测试后需按新分母下调阈值）。",
   "guard": {
     "go": [
       "./internal/protocol/contract",

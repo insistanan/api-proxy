@@ -13,6 +13,7 @@ import (
 type OpenAIProvider struct {
 	streamInputTotal
 	cacheLease             *CacheLease
+	reasoningCache         *ReasoningCache
 	hideReasoning          bool
 	parseEmbeddedReasoning bool
 	reasoningScope         string
@@ -21,6 +22,7 @@ type OpenAIProvider struct {
 // BuildRequest 以显式输入构造 OpenAI Chat 请求（不依赖 HTTP 框架）。
 func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	p.cacheLease = CacheLeaseFrom(input.Ctx)
+	p.reasoningCache = input.ReasoningCache
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "openai"); err != nil {
 		return nil, err

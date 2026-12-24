@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"sync"
 
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -36,10 +35,6 @@ var agentIdentityOpeners = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are (?:WorkBuddy|DeepSeek(?: Harness)?|Grok(?: Build)?|Kimi(?: CLI)?|Pi|OpenClaw|Cursor|Windsurf|Cline|Roo(?: Code)?|Aider|Continue|Zed|Trae|Qwen Code|Gemini CLI)\b\.?`),
 }
 
-// 规则发布时合并为不可变快照，避免每个系统块都复制内置与自定义规则。
-var customIdentityMu sync.RWMutex
-var activeIdentityOpeners = agentIdentityOpeners
-
 // BuiltinIdentityPatterns 返回设置页展示的内置正则。
 func BuiltinIdentityPatterns() []string {
 	patterns := make([]string, 0, len(agentIdentityOpeners))
@@ -51,23 +46,7 @@ func BuiltinIdentityPatterns() []string {
 
 // SetCustomIdentityPatterns 全部编译成功后才替换生效，保留内置规则的匹配优先级。
 func SetCustomIdentityPatterns(patterns []string) error {
-	compiled := make([]*regexp.Regexp, 0, len(agentIdentityOpeners)+len(patterns))
-	compiled = append(compiled, agentIdentityOpeners...)
-	for _, pattern := range patterns {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			continue
-		}
-		compiledPattern, err := regexp.Compile(pattern)
-		if err != nil {
-			return fmt.Errorf("身份指纹正则编译失败 %q: %w", pattern, err)
-		}
-		compiled = append(compiled, compiledPattern)
-	}
-	customIdentityMu.Lock()
-	defer customIdentityMu.Unlock()
-	activeIdentityOpeners = compiled
-	return nil
+	return defaultDisguiseStore.SetCustomIdentityPatterns(patterns)
 }
 
 // ValidateIdentityPatterns 校验自定义身份正则全部可编译，空白行忽略。
@@ -82,12 +61,6 @@ func ValidateIdentityPatterns(patterns []string) error {
 		}
 	}
 	return nil
-}
-
-func identityOpeners() []*regexp.Regexp {
-	customIdentityMu.RLock()
-	defer customIdentityMu.RUnlock()
-	return activeIdentityOpeners
 }
 
 // BodyFormatForServiceType 把上游 serviceType 映射为请求体格式。
@@ -111,8 +84,11 @@ type antigravityRewrite struct {
 	hasIdentity bool
 }
 
-func newAntigravityRewrite(version string) antigravityRewrite {
-	return antigravityRewrite{prompt: antigravityPromptText(version), openers: identityOpeners()}
+func newAntigravityRewrite(snap *DisguiseSnapshot, version string) antigravityRewrite {
+	if snap == nil {
+		snap = CurrentDisguiseSnapshot()
+	}
+	return antigravityRewrite{prompt: snap.antigravityPromptText(version), openers: snap.openers()}
 }
 
 func (r *antigravityRewrite) body(body []byte, format string) ([]byte, error) {

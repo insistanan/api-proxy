@@ -14,9 +14,10 @@ import (
 // RequestInput 供 HTTP 入口、命令审核和图片理解共享请求构建，不依赖 HTTP 框架。
 type RequestInput struct {
 	// Ctx 取消与截止时间（对应入站请求的 context）。
-	Ctx           context.Context
-	Chains        ResponseChains
-	GeminiShadows *GeminiShadowStore
+	Ctx            context.Context
+	Chains         ResponseChains
+	GeminiShadows  *GeminiShadowStore
+	ReasoningCache *ReasoningCache
 	// Method / Path / RawQuery 入站请求的方法与目标
 	// （透传类 provider 用 Path 推导上游 endpoint，如 "/v1/messages"）。
 	Method   string
@@ -31,8 +32,9 @@ type RequestInput struct {
 
 	// ConversationID 是编排流程通过 registry 解析得到的内部会话 ID。
 	// llmgate 和 visionlayer 的内部调用不记录会话，传入空串。
-	ConversationID  string
-	ResponseSession *types.Session
+	ConversationID    string
+	ResponseSession   *types.Session
+	ResponsesEnvelope *types.ResponsesRequest
 }
 
 // RequestOutcome 返回构造后的上游请求及协议转换元数据。

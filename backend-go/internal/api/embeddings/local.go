@@ -19,7 +19,7 @@ func serveLocal(c *proxycore.ProxyContext, body []byte, model string, embed Loca
 		Type       string `json:"input_type"`
 	}
 	fail := func(code int, message string) bool {
-		c.JSON(code, map[string]any{"error": map[string]string{"message": message}})
+		c.WriteError(code, "INVALID_REQUEST_BODY", message)
 		return true
 	}
 	if err := json.Unmarshal(body, &req); err != nil || req.Format != "" && req.Format != "float" {
@@ -45,7 +45,8 @@ func serveLocal(c *proxycore.ProxyContext, body []byte, model string, embed Loca
 	defer cancel()
 	vectors, tokens, err := embed(ctx, strings.TrimPrefix(model, "local/"), texts, req.Type == "query")
 	if err != nil {
-		return fail(503, "本地向量模型不可用，请检查安装和运行状态")
+		c.WriteError(503, "LOCAL_EMBEDDING_UNAVAILABLE", "本地向量模型不可用，请检查安装和运行状态")
+		return true
 	}
 	data := make([]map[string]any, len(vectors))
 	for i, v := range vectors {

@@ -152,6 +152,8 @@ func (a *app) initStores() error {
 	}
 	a.proxy.geminiShadows = providers.NewGeminiShadowStore(a.proxy.sessionManager)
 	a.registerCleanup("Gemini 签名缓存", a.proxy.geminiShadows.Close)
+	a.proxy.reasoningCache = providers.NewReasoningCache()
+	a.registerCleanup("推理内容缓存", a.proxy.reasoningCache.Close)
 	a.proxy.conversationRegistry.RegisterCacheInvalidator("protocol", func(id string) {
 		if id == "" {
 			session.DefaultResponseChainManager().ClearAll()
@@ -159,7 +161,7 @@ func (a *app) initStores() error {
 			session.DefaultResponseChainManager().Clear(id)
 		}
 		a.proxy.geminiShadows.ClearConversation(id)
-		providers.ClearReasoningCache(id)
+		a.proxy.reasoningCache.ClearConversation(id)
 	})
 
 	// 初始化指标持久化存储；历史 API Key 与指标同库。

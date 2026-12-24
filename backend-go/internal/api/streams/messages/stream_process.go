@@ -262,27 +262,14 @@ func logSSEDebugEvent(ctx *Context, envCfg *config.EnvConfig, event string) {
 // feedStreamSafety 把事件中的工具参数片段送入内容安全流式检查。
 func feedStreamSafety(c *common.Context, eventData map[string]interface{}) error {
 	for _, toolArgument := range streamSafetyFragments(eventData) {
-		var err error
-		if toolArgument.snapshot {
-			err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.ProxyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
-		} else {
-			err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.ProxyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
-		}
-		if err != nil {
+		if err := pipeline.FeedAttachedStreamToolArgument(common.ProxyContext(c), toolArgument); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-type streamToolArgumentFragment struct {
-	key      string
-	fragment string
-	name     string
-	snapshot bool
-}
-
-func streamSafetyFragments(data map[string]interface{}) []streamToolArgumentFragment {
+func streamSafetyFragments(data map[string]interface{}) []pipeline.StreamToolArgument {
 	if data == nil {
 		return nil
 	}
@@ -292,21 +279,21 @@ func streamSafetyFragments(data map[string]interface{}) []streamToolArgumentFrag
 		}
 		return "messages.content_block.default"
 	}
-	var toolArguments []streamToolArgumentFragment
+	var toolArguments []pipeline.StreamToolArgument
 	if block, ok := data["content_block"].(map[string]interface{}); ok {
 		if block["type"] == "tool_use" {
 			name, _ := block["name"].(string)
-			fragment := streamToolArgumentFragment{key: key(), name: name}
+			fragment := pipeline.StreamToolArgument{Key: key(), Name: name}
 			if input, ok := block["input"].(map[string]interface{}); ok && len(input) > 0 {
-				fragment.fragment = string(codec.MustMarshal(input)) // 来自 JSON 解码器，仅包含 JSON 值。
-				fragment.snapshot = true
+				fragment.Fragment = string(codec.MustMarshal(input)) // 来自 JSON 解码器，仅包含 JSON 值。
+				fragment.Snapshot = true
 			}
 			toolArguments = append(toolArguments, fragment)
 		}
 	}
 	if delta, ok := data["delta"].(map[string]interface{}); ok {
 		if fragment, _ := delta["partial_json"].(string); fragment != "" {
-			toolArguments = append(toolArguments, streamToolArgumentFragment{key: key(), fragment: fragment})
+			toolArguments = append(toolArguments, pipeline.StreamToolArgument{Key: key(), Fragment: fragment})
 		}
 	}
 	return toolArguments

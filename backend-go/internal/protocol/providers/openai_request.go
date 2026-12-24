@@ -69,7 +69,7 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) ([]types.OpenAI
 				Content: str,
 			}
 			if openaiMsg.Role == "assistant" {
-				openaiMsg.ReasoningContent = reasoningContentForAssistantMessage(openaiMsg, p.reasoningScope)
+				openaiMsg.ReasoningContent = p.reasoningCache.LookupAssistantMessage(openaiMsg, p.reasoningScope)
 			}
 			messages = append(messages, openaiMsg)
 		}
@@ -115,7 +115,7 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) ([]types.OpenAI
 		}
 		// 明文优先；只从当前会话与来源缓存恢复原文，不生成占位推理。
 		if role == "assistant" && len(reasoningContents) == 0 {
-			if reasoning := reasoningContentForAssistantMessage(openaiMsg, p.reasoningScope); reasoning != "" {
+			if reasoning := p.reasoningCache.LookupAssistantMessage(openaiMsg, p.reasoningScope); reasoning != "" {
 				reasoningContents = append(reasoningContents, reasoning)
 			}
 		}
@@ -249,22 +249,17 @@ func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeReq
 		return true
 	}
 
-	if looksLikeKimiOrMoonshot(upstream.Name) || looksLikeKimiOrMoonshot(upstream.BaseURL) {
+	if converters.IsKimiOrMoonshot(upstream.Name) || converters.IsKimiOrMoonshot(upstream.BaseURL) {
 		return true
 	}
 
 	for sourceModel, mappedModels := range upstream.ModelMapping {
-		if sourceModel == claudeReq.Model && len(mappedModels) > 0 && looksLikeKimiOrMoonshot(mappedModels[0]) {
+		if sourceModel == claudeReq.Model && len(mappedModels) > 0 && converters.IsKimiOrMoonshot(mappedModels[0]) {
 			return true
 		}
 	}
 
 	return false
-}
-
-func looksLikeKimiOrMoonshot(value string) bool {
-	value = strings.ToLower(value)
-	return strings.Contains(value, "kimi") || strings.Contains(value, "moonshot")
 }
 
 // convertToolChoice 转换 tool_choice

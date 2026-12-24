@@ -65,7 +65,7 @@ type responsesStreamRun struct {
 	reader         *bufio.Reader
 	flusher        http.Flusher
 	streamStarted  bool
-	converterState any
+	converterState converters.ResponsesStreamState
 
 	closeUpstream func()
 
@@ -406,15 +406,7 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 			return err
 		}
 		for _, fragment := range fragments {
-			switch {
-			case fragment.rawInput:
-				err = pipeline.FeedAttachedStreamToolInput(safety, fragment.key, fragment.fragment, fragment.snapshot, fragment.name)
-			case fragment.snapshot:
-				err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(safety, fragment.key, fragment.fragment, fragment.name)
-			default:
-				err = pipeline.FeedAttachedStreamToolArgumentsForKey(safety, fragment.key, fragment.fragment, fragment.name)
-			}
-			if err != nil {
+			if err := pipeline.FeedAttachedStreamToolArgument(safety, fragment); err != nil {
 				return err
 			}
 		}

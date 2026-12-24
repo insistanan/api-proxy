@@ -217,7 +217,7 @@ import {
 import type { Channel } from '@/types'
 import { prepareQuickTestInput } from '@/features/channels/services/quick-tests'
 import { useQuickTestTask } from '@/features/channels/composables/useQuickTestTask'
-import { channelsApi } from '@/features/channels/services/channels'
+import { channelsApi } from '@/api/channels'
 
 import { API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'

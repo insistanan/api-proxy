@@ -49,18 +49,24 @@ func decodeResponsesRequest(body []byte) (types.ResponsesRequest, error) {
 // buildResponsesBody 共用历史根改写与转换，原生路径仍只解析 envelope。
 func (p *ResponsesProvider) buildResponsesBody(input RequestInput, upstream *conversion.ConversionOptions, apiKey string, outcome *RequestOutcome) (responsesUpstreamBody, error) {
 	native := upstream.ServiceType == converters.ResponsesUpstreamResponses
-	decode := types.ParseResponsesRequestEnvelope
-	if !native {
-		decode = decodeResponsesRequest
+	var (
+		req types.ResponsesRequest
+		err error
+	)
+	if native && input.ResponsesEnvelope != nil {
+		// 值拷贝后使用，不修改入口缓存的只读信封。
+		req = *input.ResponsesEnvelope
+	} else if native {
+		req, err = types.ParseResponsesRequestEnvelope(input.Body)
+	} else {
+		req, err = decodeResponsesRequest(input.Body)
 	}
-	req, err := decode(input.Body)
 	if err != nil {
 		return responsesUpstreamBody{}, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
 	}
 	model, stream := "", req.Stream
 	if native {
 		model = upstream.ResolveModel(req.Model)
-		stream = converters.ResponsesRequestStream(input.Body)
 	}
 	previousID := req.PreviousResponseID
 	body := input.Body

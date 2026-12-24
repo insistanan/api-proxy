@@ -1,6 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import type { Channel, ChannelPool } from '@/types'
-import { FREE_POOL_ID } from '@/features/channels/services/free-channels'
+import { FREE_POOL_ID } from '@/api/channels'
 
 export type PoolView = ChannelPool & { channels: Channel[] }
 

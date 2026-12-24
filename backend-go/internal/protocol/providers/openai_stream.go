@@ -118,6 +118,6 @@ func (p *OpenAIProvider) rememberStreamReasoning(state *chatToClaudeStreamState)
 		return
 	}
 	p.cacheLease.Store(func() {
-		storeReasoningForAssistantMessage(types.OpenAIMessage{Role: "assistant", Content: state.assistantTextBuffer.String(), ToolCalls: state.assistantToolCalls}, state.reasoningDeltaBuffer.String(), p.reasoningScope)
+		p.reasoningCache.StoreAssistantMessage(types.OpenAIMessage{Role: "assistant", Content: state.assistantTextBuffer.String(), ToolCalls: state.assistantToolCalls}, state.reasoningDeltaBuffer.String(), p.reasoningScope)
 	})
 }

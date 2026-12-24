@@ -18,9 +18,21 @@ const onlyBackend = process.argv.includes('--backend-only')
 const ALLOWED_LAYERS = {
   types: ['types'],
   shared: ['shared', 'types'],
-  api: ['api', 'shared', 'types', 'features'],
+  api: ['api', 'shared', 'types'],
   features: ['features', 'api', 'shared', 'types', 'router']
 }
+
+// features 层只能从 shared/services/http 导入错误辅助与控制台模型流代理，管理 API 必须走 api/<领域>。
+const DIRECT_ADMIN_HTTP_IMPORT = /^\s*import\s*\{([^}]*)\}\s*from\s*['"]@\/shared\/services\/http['"]/gm
+const FORBIDDEN_FEATURE_HTTP_EXPORTS = new Set([
+  'apiRequest',
+  'apiJSON',
+  'apiEndpoint',
+  'apiJSONEndpoint',
+  'apiDownload',
+  'apiReadResponse',
+  'apiStreamRequest'
+])
 
 const STATIC_IMPORT = /^\s*(import|export)\s+(type\s+)?[^'"]*?\bfrom\s*['"]([^'"]+)['"]|^\s*import\s*['"]([^'"]+)['"]/gm
 const DYNAMIC_IMPORT = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g
@@ -83,6 +95,26 @@ function checkFrontend() {
 
     const runtimeDeps = []
     const fromLayer = layerOf(file)
+    if (fromLayer === 'features' || fromLayer === 'app') {
+      for (const m of text.matchAll(DIRECT_ADMIN_HTTP_IMPORT)) {
+        const names = m[1]
+          .split(',')
+          .map(part =>
+            part
+              .trim()
+              .replace(/^type\s+/, '')
+              .split(/\s+as\s+/)[0]
+              ?.trim()
+          )
+          .filter(Boolean)
+        const forbidden = names.filter(name => FORBIDDEN_FEATURE_HTTP_EXPORTS.has(name))
+        if (forbidden.length > 0) {
+          problems.push(
+            `[API 归属] ${rel(file)} 不得直接从 shared/services/http 导入管理请求函数（${forbidden.join(', ')}），应通过 api/<领域> 调用`
+          )
+        }
+      }
+    }
     for (const { spec, runtime } of imports) {
       const target = resolveImport(file, spec)
       if (target === null) continue

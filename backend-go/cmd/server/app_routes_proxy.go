@@ -43,7 +43,7 @@ func (a *app) setupConsoleEndpoints(r common.Router) {
 
 func (a *app) registerProxyHandlers(proxy common.Router) {
 	proxy = proxy.With(common.BindProxyServices(proxycore.Services{
-		Conversations: a.proxy.conversationRegistry, RequestLogs: a.storage.requestLogStore, CacheKeepalive: a.proxy.cacheKeepalive, GeminiShadows: a.proxy.geminiShadows,
+		Conversations: a.proxy.conversationRegistry, RequestLogs: a.storage.requestLogStore, CacheKeepalive: a.proxy.cacheKeepalive, GeminiShadows: a.proxy.geminiShadows, ReasoningCache: a.proxy.reasoningCache,
 	}))
 	// 实际发起模型调用的控制台操作也要记录用量。
 	if ledger := a.storage.usageLedger; ledger != nil {

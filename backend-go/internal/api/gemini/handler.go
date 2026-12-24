@@ -44,7 +44,7 @@ func Handler(
 			c := common.HTTPContext(core)
 			model, action := parseModelAction("/" + c.Param("*"))
 			if model == "" {
-				writeGeminiError(c, 400, "Model name is required in URL path", "INVALID_ARGUMENT")
+				writeGeminiError(c, http.StatusBadRequest, "MODEL_REQUIRED", "URL 路径缺少模型名称")
 				return "", false, nil, false
 			}
 			// 只代理对话方法。历史实现在这里丢弃 action 并无条件改写为 generateContent，
@@ -53,21 +53,23 @@ func Handler(
 			switch action {
 			case actionGenerateContent, actionStreamGenerateContent:
 			case "":
-				writeGeminiError(c, 400, "Model action is required in URL path, expected /v1beta/models/{model}:{action}", "INVALID_ARGUMENT")
+				writeGeminiError(c, http.StatusBadRequest, "MODEL_ACTION_REQUIRED", "URL 路径缺少 Gemini 方法名，应为 /v1beta/models/{model}:{action}")
 				return "", false, nil, false
 			default:
-				writeGeminiError(c, 400, fmt.Sprintf("Gemini method \":%s\" is not supported by this proxy; supported: :%s, :%s, :%s",
-					action, actionGenerateContent, actionStreamGenerateContent, actionCountTokens), "INVALID_ARGUMENT")
+				writeGeminiError(c, http.StatusBadRequest, "UNSUPPORTED_GEMINI_METHOD", fmt.Sprintf("Gemini 方法 \":%s\" 不受此代理支持；支持的方法：:%s、:%s、:%s",
+					action, actionGenerateContent, actionStreamGenerateContent, actionCountTokens))
 				return "", false, nil, false
 			}
 			var geminiReq types.GeminiRequest
 			if len(body) > 0 {
 				if err := json.Unmarshal(body, &geminiReq); err != nil {
-					writeGeminiError(c, 400, fmt.Sprintf("Invalid request body: %v", err), "INVALID_ARGUMENT")
+					writeGeminiError(c, http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("请求体无效: %v", err))
 					return "", false, nil, false
 				}
 			}
-			common.RequestState(c).GeminiRequest = &geminiReq
+			state := common.RequestState(c)
+			state.GeminiRequest = &geminiReq
+			state.GeminiRequestBody = body
 			isStream := action == actionStreamGenerateContent
 			prompts := proxycore.ExtractPromptsFromGemini(geminiReq.Contents)
 			return model, isStream, prompts, true
@@ -78,16 +80,15 @@ func Handler(
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
-			_, action := parseModelAction("/" + c.Param("*"))
-			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, action == actionStreamGenerateContent)
+			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, core.State.Stream)
 		},
 		HandleAllFailed: func(core *proxycore.ProxyContext, failure *proxycore.FailoverError, _ error) {
 			c := common.HTTPContext(core)
-			writeGeminiFailoverError(c, failure, "All channels failed", cfgManager.GetFuzzyModeEnabledForProtocol(string(scheduler.ChannelKindGemini)))
+			writeGeminiFailoverError(c, failure, "ALL_CHANNELS_FAILED", "所有渠道均不可用", cfgManager.GetFuzzyModeEnabledForProtocol(string(scheduler.ChannelKindGemini)))
 		},
 		HandleAllKeysFailed: func(core *proxycore.ProxyContext, fuzzy bool, failure *proxycore.FailoverError, _ error) {
 			c := common.HTTPContext(core)
-			writeGeminiFailoverError(c, failure, "All keys failed", fuzzy)
+			writeGeminiFailoverError(c, failure, "ALL_KEYS_FAILED", "所有上游密钥均不可用", fuzzy)
 		},
 	}
 	return common.Handle(func(c *common.Context) {
@@ -114,12 +115,12 @@ func handleCountTokens(c *common.Context, envCfg *config.EnvConfig) {
 	}
 
 	if model, _ := parseModelAction("/" + c.Param("*")); model == "" {
-		writeGeminiError(c, 400, "Model name is required in URL path", "INVALID_ARGUMENT")
+		writeGeminiError(c, http.StatusBadRequest, "MODEL_REQUIRED", "URL 路径缺少模型名称")
 		return
 	}
 	totalTokens, err := tokenusage.EstimateGeminiRequestTokens(bodyBytes)
 	if err != nil {
-		writeGeminiError(c, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err), "INVALID_ARGUMENT")
+		writeGeminiError(c, http.StatusBadRequest, "INVALID_REQUEST_BODY", fmt.Sprintf("请求体无效: %v", err))
 		return
 	}
 	if envCfg.Current().EnableResponseLogs {
@@ -128,35 +129,29 @@ func handleCountTokens(c *common.Context, envCfg *config.EnvConfig) {
 	c.JSON(http.StatusOK, map[string]any{"totalTokens": totalTokens})
 }
 
-func writeGeminiFailoverError(c *common.Context, failure *proxycore.FailoverError, fallback string, fuzzy bool) {
+func writeGeminiFailoverError(c *common.Context, failure *proxycore.FailoverError, fallbackCode, fallback string, fuzzy bool) {
 	if failure == nil {
-		writeGeminiError(c, http.StatusServiceUnavailable, fallback, "UNAVAILABLE")
+		writeGeminiError(c, http.StatusServiceUnavailable, fallbackCode, fallback)
 		return
 	}
-	message, status := "Upstream rate limit reached", "UNAVAILABLE"
+	message, code := "上游触发限流，请稍后重试", "RATE_LIMITED"
 	if failure.Status != http.StatusTooManyRequests || !fuzzy {
 		body, err := pipeline.RestoreAttachedResponseBody(common.ProxyContext(c), failure.Body)
 		if err != nil {
-			writeGeminiError(c, http.StatusInternalServerError, "Sensitive data restoration failed", "INTERNAL")
+			writeGeminiError(c, http.StatusInternalServerError, "CONTENT_SAFETY_HOOK_ERROR", "敏感信息还原失败")
 			return
 		}
-		message = string(body)
+		message, code = string(body), "UPSTREAM_ERROR"
 	}
 	if failure.Status == http.StatusTooManyRequests {
-		status = "RESOURCE_EXHAUSTED"
 		c.Header("Retry-After", failure.RetryAfter())
 	}
-	writeGeminiError(c, failure.Status, message, status)
+	writeGeminiError(c, failure.Status, code, message)
 }
 
-func writeGeminiError(c *common.Context, status int, message string, statusText string) {
-	c.JSON(status, types.GeminiError{
-		Error: types.GeminiErrorDetail{
-			Code:    status,
-			Message: message,
-			Status:  statusText,
-		},
-	})
+// writeGeminiError 使用统一的协议错误信封，Google status 由 HTTP 状态映射。
+func writeGeminiError(c *common.Context, status int, code, message string) {
+	common.WriteProxyError(c, scheduler.ChannelKindGemini, status, code, message)
 }
 
 // Gemini 模型方法名。本项目只代理对话类方法，countTokens 在本地估算。
@@ -182,13 +177,20 @@ func parseModelAction(param string) (model string, action string) {
 // action 必须是 ParseRequest 已放行的对话方法（generateContent / streamGenerateContent），
 // 直接用于上游 URL，不再由流式标记反推，避免再次出现「静默改写方法」的问题。
 func buildPreparedProviderRequest(c *common.Context, upstream *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
-	// 编排与安全管线可能更新正文，原生 RawJSON 和跨协议 DTO 必须来自同一份最终输入。
-	var request types.GeminiRequest
-	if err := json.Unmarshal(body, &request); err != nil {
-		return nil, fmt.Errorf("解析待转发 Gemini 请求失败: %w", err)
+	// 编排与安全管线可能更新正文；只有底层切片未变化时才复用入口已解析的 DTO。
+	state := common.RequestState(c)
+	req := state.GeminiRequest
+	if req == nil || !common.SameBodySlice(state.GeminiRequestBody, body) {
+		var parsed types.GeminiRequest
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return nil, fmt.Errorf("解析待转发 Gemini 请求失败: %w", err)
+		}
+		req = &parsed
+		state.GeminiRequest = req
+		state.GeminiRequestBody = body
 	}
 	model, action := parseModelAction("/" + c.Param("*"))
-	return buildProviderRequest(c, upstream, upstream.GetEffectiveBaseURL(), apiKey, &request, model, action)
+	return buildProviderRequest(c, upstream, upstream.GetEffectiveBaseURL(), apiKey, req, model, action)
 }
 
 var convertedEndpoints = map[string]string{"claude": "/messages", "openai": "/chat/completions", "responses": "/responses"}
@@ -248,16 +250,21 @@ func buildProviderRequest(
 		}
 	}
 
-	requestBody, err = converters.ApplyChannelReasoningOverride(requestBody, upstream, mappedModel)
-	if err != nil {
-		return nil, err
-	}
 	if upstream.ServiceType == "claude" && !upstream.DisablePromptCacheInjection {
+		requestBody, err = converters.ApplyChannelReasoningOverride(requestBody, upstream, mappedModel)
+		if err != nil {
+			return nil, err
+		}
 		requestBody, _, _ = prompt.InjectPromptCacheBreakpoints(requestBody)
-	}
-	requestBody, err = converters.ApplyChannelExtraParams(requestBody, upstream)
-	if err != nil {
-		return nil, err
+		requestBody, err = converters.ApplyChannelExtraParams(requestBody, upstream)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		requestBody, err = converters.ApplyChannelRequestOverrides(requestBody, upstream, mappedModel)
+		if err != nil {
+			return nil, err
+		}
 	}
 	req, err := http.NewRequestWithContext(c.Request.Context(), "POST", url, http.NoBody)
 	if err != nil {
@@ -306,7 +313,7 @@ func handleSuccess(
 	}
 
 	// 非流式响应处理
-	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, "Gemini")
+	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, scheduler.ChannelKindGemini, "Gemini")
 	if err != nil {
 		return nil, err
 	}
