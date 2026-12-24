@@ -181,6 +181,15 @@ export interface CodexCatalogModel {
   builtinModified: boolean
 }
 
+export interface CodexRuntimeSettings {
+  daemonAutoStart: boolean
+  statsigGates: boolean
+  analyticsEnabled: boolean
+  feedbackEnabled: boolean
+  otelEnabled: boolean
+  updateCheckEnabled: boolean
+}
+
 export interface CodexSettings {
   catalogRevision: string
   revision: string
@@ -195,6 +204,7 @@ export interface CodexSettings {
   providers: CodexProvider[]
   apiKeyMasked: string
   apiKeyPresent: boolean
+  runtime: CodexRuntimeSettings
   model: string
   modelCatalogJson: string
   modelReasoningEffort: string
@@ -215,6 +225,7 @@ export interface SaveCodexSettings {
   apiKeyAction: 'keep' | 'replace' | 'remove'
   apiKey?: string
   setActive?: boolean
+  runtime?: CodexRuntimeSettings
 }
 
 export interface SaveCodexModelCatalog {

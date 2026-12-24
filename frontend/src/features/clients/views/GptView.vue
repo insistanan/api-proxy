@@ -28,7 +28,7 @@
       />
     </details>
 
-    <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel">
+    <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel mb-5">
       <div class="agent-config-panel-header">
         <div>
           <div class="agent-config-panel-title">代理连接</div>
@@ -107,6 +107,60 @@
       </div>
     </UiCard>
 
+    <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel mb-5">
+      <div class="agent-config-panel-header">
+        <div>
+          <div class="agent-config-panel-title">运行与隐私</div>
+          <p class="agent-config-panel-subtitle">
+            控制 Codex 后台守护进程、Statsig、遥测上报与更新检查，随上方保存写入 config.toml。
+          </p>
+        </div>
+        <UiButton
+          variant="tonal"
+          color="primary"
+          size="small"
+          prepend-icon="mdi-shield-off-outline"
+          :disabled="editorBusy || reloadRequired || allRuntimeDisabled"
+          @click="disableAllRuntime"
+        >
+          关闭守护进程与全部遥测
+        </UiButton>
+      </div>
+      <hr class="border-0 border-t border-border" />
+      <div class="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
+        <UiSwitch
+          v-model="runtime.daemonAutoStart"
+          label="后台守护进程（daemon_auto_start）"
+          hint="关闭后默认直接运行，不自动拉起后台 app-server 守护进程。"
+        />
+        <UiSwitch
+          v-model="runtime.statsigGates"
+          label="Statsig 特性开关（statsig_gates）"
+          hint="关闭后不再向 Statsig 拉取远程特性开关。"
+        />
+        <UiSwitch
+          v-model="runtime.analyticsEnabled"
+          label="使用分析（analytics.enabled）"
+          hint="关闭匿名使用统计上报。"
+        />
+        <UiSwitch
+          v-model="runtime.feedbackEnabled"
+          label="反馈上报（feedback.enabled）"
+          hint="关闭内置反馈数据上报。"
+        />
+        <UiSwitch
+          v-model="runtime.otelEnabled"
+          label="OpenTelemetry 遥测（otel）"
+          hint="关闭后将 exporter / trace_exporter / metrics_exporter 设为 none 并关闭提示词记录。"
+        />
+        <UiSwitch
+          v-model="runtime.updateCheckEnabled"
+          label="启动与内置更新检查"
+          hint="同步控制 check_for_update_on_startup 与 features.in_app_updates。"
+        />
+      </div>
+    </UiCard>
+
     <CodexModelCatalog
       :blocked="editorBusy || reloadRequired"
       :settings="settings"
@@ -123,6 +177,7 @@ import AgentConfigPage from '@/features/clients/components/AgentConfigPage.vue'
 import ConnectionQuickFill from '@/features/clients/components/ConnectionQuickFill.vue'
 import { useClientConfig } from '@/features/clients/composables/useClientConfig'
 import { useCredentialDraft } from '@/features/clients/composables/useCredentialDraft'
+import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -132,11 +187,13 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 // - 代理连接：维护所选 [model_providers.<provider>]（新建时补齐 name / wire_api / requires_openai_auth）
 //   与 auth.json 的 OPENAI_API_KEY，并按开关决定是否同步根级 model_provider；
 //   Base URL 留空保存会删除该字段；一键连接会填充本代理 Responses 地址（Codex 固定走 Responses 协议）。
+// - 运行与隐私：维护 config.toml 中的后台守护进程、Statsig、遥测与更新检查开关。
 // - 模型目录：见 CodexModelCatalog.vue。
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import CodexModelCatalog from '@/features/clients/components/CodexModelCatalog.vue'
 import { useDirectChannelFill, useProxyConnection } from '@/features/clients/composables/useProxyProtocolPick'
+import { DEFAULT_CODEX_RUNTIME_SETTINGS, DISABLED_CODEX_RUNTIME_SETTINGS } from '@/features/clients/utils/codexCatalog'
 import { clientConfigApi } from '@/api/clients'
 
 const DEFAULT_PROVIDER = 'local'
@@ -146,6 +203,7 @@ let connectionRevision: string
 const provider = ref('')
 const baseUrl = ref('')
 const setActive = ref(false)
+const runtime = reactive({ ...DEFAULT_CODEX_RUNTIME_SETTINGS })
 const {
   value: apiKey,
   masked: apiKeyMasked,
@@ -163,7 +221,19 @@ const { connecting, defaultBaseUrl, preview, connect } = useProxyConnection(url 
 
 const editor = useClientConfig({
   read: clientConfigApi.getCodexSettings,
-  draft: () => [provider.value, baseUrl.value, setActive.value, apiKey.value, apiKeyAction.value],
+  draft: () => [
+    provider.value,
+    baseUrl.value,
+    setActive.value,
+    apiKey.value,
+    apiKeyAction.value,
+    runtime.daemonAutoStart,
+    runtime.statsigGates,
+    runtime.analyticsEnabled,
+    runtime.feedbackEnabled,
+    runtime.otelEnabled,
+    runtime.updateCheckEnabled
+  ],
   otherBusy: () => connecting.value || catalogBusy.value,
   loadError: '加载 GPT 配置失败',
   apply(loaded) {
@@ -172,11 +242,38 @@ const editor = useClientConfig({
     provider.value = nextProvider
     baseUrl.value = loaded.providers.find(item => item.id === nextProvider)?.baseUrl ?? ''
     setActive.value = !loaded.activeProvider || (nextProvider !== '' && nextProvider === loaded.activeProvider)
+    Object.assign(runtime, DEFAULT_CODEX_RUNTIME_SETTINGS, loaded.runtime)
     loadAPIKey(loaded.apiKeyPresent, loaded.apiKeyMasked)
     preview()
   }
 })
 const { settings, busy: editorBusy, reloadRequired, refresh: refreshSettings, save } = editor
+
+const allRuntimeDisabled = computed(
+  () =>
+    !runtime.daemonAutoStart &&
+    !runtime.statsigGates &&
+    !runtime.analyticsEnabled &&
+    !runtime.feedbackEnabled &&
+    !runtime.otelEnabled &&
+    !runtime.updateCheckEnabled
+)
+
+const runtimeChanged = computed(() => {
+  const saved = settings.value?.runtime ?? DEFAULT_CODEX_RUNTIME_SETTINGS
+  return (
+    runtime.daemonAutoStart !== saved.daemonAutoStart ||
+    runtime.statsigGates !== saved.statsigGates ||
+    runtime.analyticsEnabled !== saved.analyticsEnabled ||
+    runtime.feedbackEnabled !== saved.feedbackEnabled ||
+    runtime.otelEnabled !== saved.otelEnabled ||
+    runtime.updateCheckEnabled !== saved.updateCheckEnabled
+  )
+})
+
+const disableAllRuntime = () => {
+  Object.assign(runtime, DISABLED_CODEX_RUNTIME_SETTINGS)
+}
 
 const providerOptions = computed(() =>
   (settings.value?.providers ?? []).map(item => ({
@@ -240,14 +337,15 @@ const applyDirectChannel = useDirectChannelFill(
 const saveSettings = () =>
   save(async () => {
     const providerID = (provider.value ?? '').trim()
-    if (!providerID) throw new Error('请选择或输入 Model Provider')
+    if (!providerID && !runtimeChanged.value) throw new Error('请选择或输入 Model Provider')
     const response = await clientConfigApi.saveCodexSettings({
       revision: connectionRevision,
       provider: providerID,
       baseUrl: baseUrl.value,
       apiKeyAction: apiKeyAction.value,
       apiKey: apiKey.value,
-      setActive: setActive.value
+      setActive: setActive.value,
+      runtime: { ...runtime }
     })
     return `GPT 配置已保存到 ${response.configPath}`
   })

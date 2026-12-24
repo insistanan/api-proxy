@@ -49,6 +49,10 @@
         :saving="activeWrite?.type === 'setDefault'"
         @save="writeDefault"
       />
+      <UiAlert v-if="missingConfiguredModel" type="info" class="mb-4">
+        当前 config.toml 中的默认模型
+        <strong>{{ missingConfiguredModel }}</strong> 不在可选列表中，可将其新增到模型目录或改选上方模型。
+      </UiAlert>
 
       <template v-if="models.length">
         <div class="mb-3 flex flex-wrap items-center gap-3">
@@ -60,11 +64,7 @@
           >
             <UiIcon size="16">{{ modelsExpanded ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</UiIcon>
             模型列表
-            <span class="font-normal"
-              >（{{
-                filteredModels.length === models.length ? models.length : `${filteredModels.length} / ${models.length}`
-              }}）</span
-            >
+            <span class="font-normal">（{{ modelListSummary }}）</span>
           </button>
           <UiInput
             v-if="modelsExpanded"
@@ -200,7 +200,7 @@
           </tbody>
         </UiTable>
       </template>
-      <UiAlert v-else type="info">尚未登记自定义模型。</UiAlert>
+      <UiAlert v-else type="info">暂无可展示的模型，可新增自定义模型或检查 Codex CLI 安装状态。</UiAlert>
 
       <CodexModelEditor ref="editor" :settings="settings" :saving="activeWrite?.type === 'upsert'" @save="saveModel" />
     </div>
@@ -228,6 +228,7 @@ import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import {
   PERSISTENT_EFFORT,
   formatContextWindow,
+  mergeCodexDisplayModels,
   type CodexDefaultSelection
 } from '@/features/clients/utils/codexCatalog'
 import CodexModelEditor from '@/features/clients/components/CodexModelEditor.vue'
@@ -242,7 +243,7 @@ const { askConfirm, dialog: confirmDialog } = useConfirm()
 const props = defineProps<{ settings: CodexSettings | null; blocked?: boolean }>()
 const emit = defineEmits<{ saved: []; busy: [busy: boolean] }>()
 
-const models = computed(() => props.settings?.catalogModels ?? [])
+const models = computed(() => mergeCodexDisplayModels(props.settings?.catalogModels, props.settings?.builtinModels))
 
 const isFastServiceTier = (tier?: string) => {
   const normalized = (tier ?? '').trim().toLowerCase()
@@ -289,6 +290,15 @@ const filteredModels = computed(() => {
   })
 })
 
+const modelListSummary = computed(() => {
+  const total = models.value.length
+  const shown = filteredModels.value.length
+  if (shown !== total) return `${shown} / ${total}`
+  const builtinCount = models.value.filter(model => model.builtin).length
+  const customCount = total - builtinCount
+  return `${total} · 内置 ${builtinCount} / 自定义 ${customCount}`
+})
+
 // 默认模型下拉数据源：内置（visibility=list）优先取 models.json 中的定制版本，自定义条目去重追加；
 // 内置清单不可用时退回 catalog 全量（含内置复制品），保证下拉可用。
 const selectableModels = computed<CodexCatalogModel[]>(() => {
@@ -301,6 +311,12 @@ const selectableModels = computed<CodexCatalogModel[]>(() => {
     ? models.value.filter(model => !model.builtin && !seen.has(model.slug))
     : models.value.filter(model => !seen.has(model.slug))
   return [...builtinList, ...extra].sort((a, b) => a.slug.localeCompare(b.slug))
+})
+
+const missingConfiguredModel = computed(() => {
+  const configured = props.settings?.model?.trim() ?? ''
+  if (!configured) return ''
+  return selectableModels.value.some(item => item.slug === configured) ? '' : configured
 })
 
 const savedDefault = computed<CodexDefaultSelection>(() => {

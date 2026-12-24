@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -85,17 +86,18 @@ func editCodexBool(raw []byte, path []string, value *bool) ([]byte, error) {
 func editCodexValue(raw []byte, path []string, value any) ([]byte, error) {
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	code := tomlCodeLines(lines)
+	tablePath := path[:len(path)-1]
+	inTable := len(tablePath) > 0
 	start, end := 0, len(lines)
-	providerField := len(path) > 1
-	if providerField {
+	if inTable {
 		start = -1
 	}
 	for index, line := range lines {
 		if !code[index] {
 			continue
 		}
-		if providerField {
-			if id, ok := parseCodexProviderHeader(line); ok && id == path[1] {
+		if inTable {
+			if parsed, ok := parseTOMLTablePath(line); ok && slices.Equal(parsed, tablePath) {
 				start = index + 1
 				continue
 			}
@@ -106,22 +108,20 @@ func editCodexValue(raw []byte, path []string, value any) ([]byte, error) {
 		}
 	}
 	key := path[len(path)-1]
-	literal := ""
-	switch typed := value.(type) {
-	case nil:
-	case string:
-		literal = quoteTOMLString(typed)
-		if providerField {
-			literal = strconv.Quote(typed)
-		}
-	case bool:
-		literal = strconv.FormatBool(typed)
-	default:
-		return nil, fmt.Errorf("不支持的 TOML 字段值类型 %T", value)
+	literal, err := formatTOMLValue(value, inTable)
+	if err != nil {
+		return nil, err
 	}
 	if start < 0 {
 		if value == nil {
-			return nil, fmt.Errorf("provider %q 不存在，Base URL 不能为空", path[1])
+			var validation map[string]interface{}
+			if err := toml.Unmarshal(raw, &validation); err != nil {
+				return nil, fmt.Errorf("解析 config.toml 失败: %w", err)
+			}
+			if err := verifyCodexEdit(raw, validation, path, value); err != nil {
+				return nil, err
+			}
+			return raw, nil
 		}
 		for len(lines) > 0 && lines[len(lines)-1] == "" {
 			lines = lines[:len(lines)-1]
@@ -129,11 +129,7 @@ func editCodexValue(raw []byte, path []string, value any) ([]byte, error) {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}
-		provider := path[1]
-		if !codexProviderID.MatchString(provider) {
-			provider = strconv.Quote(provider)
-		}
-		lines = append(lines, "[model_providers."+provider+"]", key+" = "+literal, "")
+		lines = append(lines, formatTOMLTableHeader(tablePath), key+" = "+literal, "")
 	} else {
 		pattern := regexp.MustCompile(`^(\s*)(?:` + regexp.QuoteMeta(key) + `|"` + regexp.QuoteMeta(key) + `"|'` + regexp.QuoteMeta(key) + `')\s*=`)
 		index, indent := -1, ""
@@ -173,6 +169,63 @@ func editCodexValue(raw []byte, path []string, value any) ([]byte, error) {
 	return result, nil
 }
 
+func formatTOMLValue(value any, inTable bool) (string, error) {
+	switch typed := value.(type) {
+	case nil:
+		return "", nil
+	case string:
+		if inTable {
+			return strconv.Quote(typed), nil
+		}
+		return quoteTOMLString(typed), nil
+	case bool:
+		return strconv.FormatBool(typed), nil
+	default:
+		return "", fmt.Errorf("不支持的 TOML 字段值类型 %T", value)
+	}
+}
+
+func formatTOMLTableHeader(tablePath []string) string {
+	parts := make([]string, len(tablePath))
+	for i, segment := range tablePath {
+		if codexProviderID.MatchString(segment) {
+			parts[i] = segment
+		} else {
+			parts[i] = strconv.Quote(segment)
+		}
+	}
+	return "[" + strings.Join(parts, ".") + "]"
+}
+
+func parseTOMLTablePath(line string) ([]string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "[[") {
+		return nil, false
+	}
+	var root map[string]interface{}
+	if err := toml.Unmarshal([]byte(trimmed+"\n"), &root); err != nil {
+		return nil, false
+	}
+	var path []string
+	current := root
+	for {
+		if len(current) != 1 {
+			return nil, false
+		}
+		for key, val := range current {
+			table, ok := val.(map[string]interface{})
+			if !ok {
+				return nil, false
+			}
+			path = append(path, key)
+			if len(table) == 0 {
+				return path, true
+			}
+			current = table
+		}
+	}
+}
+
 // verifyCodexEdit 比较完整语义树，保证文本补丁只改变指定字段。
 func verifyCodexEdit(previous []byte, actual map[string]interface{}, path []string, value any) error {
 	var expected map[string]interface{}
@@ -186,9 +239,14 @@ func verifyCodexEdit(previous []byte, actual map[string]interface{}, path []stri
 		actual = make(map[string]interface{})
 	}
 	object := expected
+	missingParent := false
 	for _, key := range path[:len(path)-1] {
 		child, exists := object[key]
 		if !exists {
+			if value == nil {
+				missingParent = true
+				break
+			}
 			child = make(map[string]interface{})
 			object[key] = child
 		}
@@ -198,11 +256,13 @@ func verifyCodexEdit(previous []byte, actual map[string]interface{}, path []stri
 			return fmt.Errorf("TOML 字段 %s 的父节点不是表", strings.Join(path, "."))
 		}
 	}
-	key := path[len(path)-1]
-	if value == nil {
-		delete(object, key)
-	} else {
-		object[key] = value
+	if !missingParent {
+		key := path[len(path)-1]
+		if value == nil {
+			delete(object, key)
+		} else {
+			object[key] = value
+		}
 	}
 	if !reflect.DeepEqual(expected, actual) {
 		return fmt.Errorf("无法无损修改 TOML 字段 %s，请检查该字段的表达形式", strings.Join(path, "."))

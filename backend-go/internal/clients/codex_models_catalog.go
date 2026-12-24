@@ -366,10 +366,19 @@ func (catalog *codexModelCatalog) upsertModel(input codexModelUpsertInput, built
 	if builtin == nil {
 		return fmt.Errorf("内置模型清单不可用，无法为新条目复制 model_messages")
 	}
-	// 新增内置同名条目时直接使用官方定义，避免自定义骨架覆盖内置模型。
-	if entry, ok := builtin.index[input.Slug]; ok {
-		catalog.entries = append(catalog.entries, entry)
-		return nil
+	// 首次定制尚未写入 models.json 的内置模型时，先同步官方基线与摘要，再应用用户修改，
+	// 保证该条目按“内置 · 已定制”落盘且后续可恢复官方版本。
+	if builtin.has(input.Slug) {
+		catalog.syncBuiltinEntries(builtin)
+		for index, entry := range catalog.entries {
+			meta, err := codexCatalogEntryMeta(entry)
+			if err != nil {
+				return err
+			}
+			if meta.Slug == input.Slug {
+				return catalog.updateModel(index, meta, input, builtin)
+			}
+		}
 	}
 	messages, err := builtin.modelMessages()
 	if err != nil {

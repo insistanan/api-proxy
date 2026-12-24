@@ -218,3 +218,191 @@ func TestCodexSettings_RepairsLegacyProviderAndSyncsAuthMode(t *testing.T) {
 	require.NotContains(t, auth, "OPENAI_API_KEY")
 	require.NotContains(t, auth, "auth_mode")
 }
+
+func TestCodexSettings_RuntimePrivacySettingsRoundTrip(t *testing.T) {
+	dir := setupCodexTestHome(t)
+	configPath := filepath.Join(dir, "config.toml")
+	initial := "# user comment\nmodel_provider = \"local\"\n\n[model_providers.local]\nname = \"local\"\nbase_url = \"http://localhost:8996/v1\"\n\n[tui]\nscreen_reader_detection_done = true\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(initial), 0600))
+
+	loaded, err := GetCodexSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, CodexRuntimeSettings{
+		DaemonAutoStart:    true,
+		StatsigGates:       true,
+		AnalyticsEnabled:   true,
+		FeedbackEnabled:    true,
+		OtelEnabled:        true,
+		UpdateCheckEnabled: true,
+	}, loaded.Runtime)
+
+	disabled := CodexRuntimeSettings{}
+	_, _, err = SaveCodexSettings(SaveCodexSettingsRequest{
+		Revision:     loaded.Revision,
+		Provider:     "local",
+		BaseURL:      "http://localhost:8996/v1",
+		APIKeyAction: "keep",
+		SetActive:    true,
+		Runtime:      &disabled,
+	})
+	require.NoError(t, err)
+
+	raw, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "# user comment")
+
+	doc := readCodexTOMLForTest(t, configPath)
+	require.Equal(t, false, doc["check_for_update_on_startup"])
+	require.Equal(t, false, doc["analytics"].(map[string]any)["enabled"])
+	require.Equal(t, false, doc["feedback"].(map[string]any)["enabled"])
+	otel := doc["otel"].(map[string]any)
+	require.Equal(t, "none", otel["exporter"])
+	require.Equal(t, "none", otel["trace_exporter"])
+	require.Equal(t, "none", otel["metrics_exporter"])
+	require.Equal(t, false, otel["log_user_prompt"])
+	features := doc["features"].(map[string]any)
+	require.Equal(t, false, features["daemon_auto_start"])
+	require.Equal(t, false, features["statsig_gates"])
+	require.Equal(t, false, features["in_app_updates"])
+	require.Equal(t, true, doc["tui"].(map[string]any)["screen_reader_detection_done"])
+
+	reloaded, err := GetCodexSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, disabled, reloaded.Runtime)
+
+	enabled := CodexRuntimeSettings{
+		DaemonAutoStart:    true,
+		StatsigGates:       true,
+		AnalyticsEnabled:   true,
+		FeedbackEnabled:    true,
+		OtelEnabled:        true,
+		UpdateCheckEnabled: true,
+	}
+	_, _, err = SaveCodexSettings(SaveCodexSettingsRequest{
+		Revision:     reloaded.Revision,
+		Provider:     "local",
+		BaseURL:      "http://localhost:8996/v1",
+		APIKeyAction: "keep",
+		SetActive:    true,
+		Runtime:      &enabled,
+	})
+	require.NoError(t, err)
+
+	doc = readCodexTOMLForTest(t, configPath)
+	require.Equal(t, true, doc["check_for_update_on_startup"])
+	require.Equal(t, true, doc["analytics"].(map[string]any)["enabled"])
+	require.Equal(t, true, doc["feedback"].(map[string]any)["enabled"])
+	otel = doc["otel"].(map[string]any)
+	require.NotContains(t, otel, "exporter")
+	require.NotContains(t, otel, "trace_exporter")
+	require.NotContains(t, otel, "metrics_exporter")
+	require.NotContains(t, otel, "log_user_prompt")
+	features = doc["features"].(map[string]any)
+	require.Equal(t, true, features["daemon_auto_start"])
+	require.Equal(t, true, features["statsig_gates"])
+	require.Equal(t, true, features["in_app_updates"])
+
+	finalLoaded, err := GetCodexSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, enabled, finalLoaded.Runtime)
+}
+
+func TestCodexSettings_SaveRuntimeWithoutProvider(t *testing.T) {
+	dir := setupCodexTestHome(t)
+	configPath := filepath.Join(dir, "config.toml")
+
+	loaded, err := GetCodexSettings(context.Background())
+	require.NoError(t, err)
+
+	runtime := CodexRuntimeSettings{
+		DaemonAutoStart:    false,
+		StatsigGates:       false,
+		AnalyticsEnabled:   false,
+		FeedbackEnabled:    false,
+		OtelEnabled:        false,
+		UpdateCheckEnabled: false,
+	}
+	_, _, err = SaveCodexSettings(SaveCodexSettingsRequest{
+		Revision:     loaded.Revision,
+		Provider:     "local",
+		BaseURL:      "",
+		APIKeyAction: "keep",
+		SetActive:    true,
+		Runtime:      &runtime,
+	})
+	require.NoError(t, err)
+
+	doc := readCodexTOMLForTest(t, configPath)
+	require.NotContains(t, doc, "model_provider")
+	require.NotContains(t, doc, "model_providers")
+	require.Equal(t, false, doc["features"].(map[string]any)["daemon_auto_start"])
+}
+
+func TestCodexModelCatalog_CustomizeBuiltinBeforeCatalogExists(t *testing.T) {
+	setupCodexTestHome(t)
+
+	builtinEntryA := json.RawMessage(`{"slug":"gpt-5.6-sol","display_name":"GPT-5.6 Sol","description":"Builtin A","input_modalities":["text","image"],"context_window":272000,"max_context_window":872000,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low","description":"Low"},{"effort":"medium","description":"Medium"},{"effort":"high","description":"High"}],"visibility":"list","priority":1,"model_messages":{"instructions_template":"builtin prompt"}}`)
+	builtinEntryB := json.RawMessage(`{"slug":"gpt-5.6-luna","display_name":"GPT-5.6 Luna","description":"Builtin B","input_modalities":["text"],"context_window":272000,"max_context_window":272000,"default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low","description":"Low"},{"effort":"high","description":"High"}],"visibility":"list","priority":2,"model_messages":{"instructions_template":"builtin prompt"}}`)
+	fetchCodexBuiltinCatalog = func(context.Context) (*codexBuiltinCatalog, error) {
+		return &codexBuiltinCatalog{
+			entries: []json.RawMessage{builtinEntryA, builtinEntryB},
+			index: map[string]json.RawMessage{
+				"gpt-5.6-sol":  builtinEntryA,
+				"gpt-5.6-luna": builtinEntryB,
+			},
+		}, nil
+	}
+
+	loaded, err := GetCodexSettings(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, loaded.CatalogModels)
+	require.Len(t, loaded.BuiltinModels, 2)
+
+	_, err = SaveCodexModelCatalog(context.Background(), SaveCodexModelCatalogRequest{
+		Revision:              loaded.CatalogRevision,
+		Action:                "upsert",
+		Slug:                  "gpt-5.6-sol",
+		DisplayName:           "Custom Sol",
+		Description:           "Customized",
+		SupportsImage:         true,
+		SupportsFast:          true,
+		ContextWindow:         500000,
+		DefaultReasoningLevel: "high",
+	})
+	require.NoError(t, err)
+
+	afterEdit, err := GetCodexSettings(context.Background())
+	require.NoError(t, err)
+	require.Len(t, afterEdit.CatalogModels, 2)
+	viewsBySlug := map[string]CodexModelView{}
+	for _, item := range afterEdit.CatalogModels {
+		viewsBySlug[item.Slug] = item
+	}
+	require.True(t, viewsBySlug["gpt-5.6-sol"].Builtin)
+	require.True(t, viewsBySlug["gpt-5.6-sol"].BuiltinModified)
+	require.Equal(t, int64(500000), viewsBySlug["gpt-5.6-sol"].ContextWindow)
+	require.Equal(t, "Custom Sol", viewsBySlug["gpt-5.6-sol"].DisplayName)
+	require.True(t, viewsBySlug["gpt-5.6-luna"].Builtin)
+	require.False(t, viewsBySlug["gpt-5.6-luna"].BuiltinModified)
+
+	_, err = SaveCodexModelCatalog(context.Background(), SaveCodexModelCatalogRequest{
+		Revision: afterEdit.CatalogRevision,
+		Action:   "resetBuiltin",
+		Slug:     "gpt-5.6-sol",
+	})
+	require.NoError(t, err)
+
+	afterReset, err := GetCodexSettings(context.Background())
+	require.NoError(t, err)
+	for _, item := range afterReset.CatalogModels {
+		if item.Slug == "gpt-5.6-sol" {
+			require.False(t, item.BuiltinModified)
+			require.Equal(t, int64(272000), item.ContextWindow)
+		}
+	}
+}
+
+func TestEnvWithOverride(t *testing.T) {
+	result := envWithOverride([]string{"PATH=/bin", "codex_home=/old", "HOME=/u"}, "CODEX_HOME", "/new")
+	require.Equal(t, []string{"PATH=/bin", "HOME=/u", "CODEX_HOME=/new"}, result)
+}

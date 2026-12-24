@@ -41,28 +41,39 @@ var (
 )
 
 type CodexSettingsResponse struct {
-	Revision             string              `json:"revision"`
-	CatalogRevision      string              `json:"catalogRevision"`
-	ConfigPath           string              `json:"configPath"`
-	ConfigExists         bool                `json:"configExists"`
-	AuthPath             string              `json:"authPath"`
-	AuthExists           bool                `json:"authExists"`
-	ModelsPath           string              `json:"modelsPath"`
-	ModelsExists         bool                `json:"modelsExists"`
-	ActiveProvider       string              `json:"activeProvider"`
-	SelectedProvider     string              `json:"selectedProvider"`
-	Providers            []CodexProviderView `json:"providers"`
-	APIKeyMasked         string              `json:"apiKeyMasked"`
-	APIKeyPresent        bool                `json:"apiKeyPresent"`
-	Model                string              `json:"model"`
-	ModelCatalogJSON     string              `json:"modelCatalogJson"`
-	ModelReasoningEffort string              `json:"modelReasoningEffort"`
-	ServiceTier          string              `json:"serviceTier"`
-	CatalogModels        []CodexModelView    `json:"catalogModels"`
-	BuiltinModels        []CodexModelView    `json:"builtinModels"`
-	BuiltinUpdateCount   int                 `json:"builtinUpdateCount"`
-	ModelsError          string              `json:"modelsError"`
-	BuiltinError         string              `json:"builtinError"`
+	Revision             string               `json:"revision"`
+	CatalogRevision      string               `json:"catalogRevision"`
+	ConfigPath           string               `json:"configPath"`
+	ConfigExists         bool                 `json:"configExists"`
+	AuthPath             string               `json:"authPath"`
+	AuthExists           bool                 `json:"authExists"`
+	ModelsPath           string               `json:"modelsPath"`
+	ModelsExists         bool                 `json:"modelsExists"`
+	ActiveProvider       string               `json:"activeProvider"`
+	SelectedProvider     string               `json:"selectedProvider"`
+	Providers            []CodexProviderView  `json:"providers"`
+	APIKeyMasked         string               `json:"apiKeyMasked"`
+	APIKeyPresent        bool                 `json:"apiKeyPresent"`
+	Runtime              CodexRuntimeSettings `json:"runtime"`
+	Model                string               `json:"model"`
+	ModelCatalogJSON     string               `json:"modelCatalogJson"`
+	ModelReasoningEffort string               `json:"modelReasoningEffort"`
+	ServiceTier          string               `json:"serviceTier"`
+	CatalogModels        []CodexModelView     `json:"catalogModels"`
+	BuiltinModels        []CodexModelView     `json:"builtinModels"`
+	BuiltinUpdateCount   int                  `json:"builtinUpdateCount"`
+	ModelsError          string               `json:"modelsError"`
+	BuiltinError         string               `json:"builtinError"`
+}
+
+// CodexRuntimeSettings 管理 Codex CLI 后台守护进程、遥测与更新检查开关。
+type CodexRuntimeSettings struct {
+	DaemonAutoStart    bool `json:"daemonAutoStart"`
+	StatsigGates       bool `json:"statsigGates"`
+	AnalyticsEnabled   bool `json:"analyticsEnabled"`
+	FeedbackEnabled    bool `json:"feedbackEnabled"`
+	OtelEnabled        bool `json:"otelEnabled"`
+	UpdateCheckEnabled bool `json:"updateCheckEnabled"`
 }
 
 type CodexProviderView struct {
@@ -72,21 +83,45 @@ type CodexProviderView struct {
 }
 
 type SaveCodexSettingsRequest struct {
-	Revision     string `json:"revision"`
-	Provider     string `json:"provider"`
-	BaseURL      string `json:"baseUrl"`
-	APIKeyAction string `json:"apiKeyAction"`
-	APIKey       string `json:"apiKey"`
-	SetActive    bool   `json:"setActive"`
+	Revision     string                `json:"revision"`
+	Provider     string                `json:"provider"`
+	BaseURL      string                `json:"baseUrl"`
+	APIKeyAction string                `json:"apiKeyAction"`
+	APIKey       string                `json:"apiKey"`
+	SetActive    bool                  `json:"setActive"`
+	Runtime      *CodexRuntimeSettings `json:"runtime,omitempty"`
 }
 
 type codexConfigDocument struct {
-	Model                string                         `toml:"model"`
-	ModelProvider        string                         `toml:"model_provider"`
-	ModelCatalogJSON     string                         `toml:"model_catalog_json"`
-	ModelReasoningEffort string                         `toml:"model_reasoning_effort"`
-	ServiceTier          string                         `toml:"service_tier"`
-	ModelProviders       map[string]codexProviderConfig `toml:"model_providers"`
+	Model                   string                         `toml:"model"`
+	ModelProvider           string                         `toml:"model_provider"`
+	ModelCatalogJSON        string                         `toml:"model_catalog_json"`
+	ModelReasoningEffort    string                         `toml:"model_reasoning_effort"`
+	ServiceTier             string                         `toml:"service_tier"`
+	CheckForUpdateOnStartup *bool                          `toml:"check_for_update_on_startup"`
+	Analytics               codexEnabledSection            `toml:"analytics"`
+	Feedback                codexEnabledSection            `toml:"feedback"`
+	Otel                    codexOtelSection               `toml:"otel"`
+	Features                codexFeaturesSection           `toml:"features"`
+	ModelProviders          map[string]codexProviderConfig `toml:"model_providers"`
+}
+
+type codexEnabledSection struct {
+	Enabled *bool `toml:"enabled"`
+}
+
+// codexOtelSection 的 exporter 字段允许字符串或嵌套表，避免用户自定义 OTLP 配置导致解析失败。
+type codexOtelSection struct {
+	Exporter        any   `toml:"exporter"`
+	TraceExporter   any   `toml:"trace_exporter"`
+	MetricsExporter any   `toml:"metrics_exporter"`
+	LogUserPrompt   *bool `toml:"log_user_prompt"`
+}
+
+type codexFeaturesSection struct {
+	DaemonAutoStart *bool `toml:"daemon_auto_start"`
+	StatsigGates    *bool `toml:"statsig_gates"`
+	InAppUpdates    *bool `toml:"in_app_updates"`
 }
 
 type codexProviderConfig struct {
@@ -160,6 +195,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 		Providers:            providers,
 		APIKeyMasked:         piagent.MaskSecret(apiKey),
 		APIKeyPresent:        apiKey != "",
+		Runtime:              extractCodexRuntimeSettings(config),
 		Model:                strings.TrimSpace(config.Model),
 		ModelCatalogJSON:     strings.TrimSpace(config.ModelCatalogJSON),
 		ModelReasoningEffort: strings.TrimSpace(config.ModelReasoningEffort),
@@ -260,13 +296,16 @@ func selectCodexProvider(active string, providers []CodexProviderView) string {
 func validateCodexRequest(req SaveCodexSettingsRequest) error {
 	provider := strings.TrimSpace(req.Provider)
 	if provider == "" {
-		return errors.New("请选择或输入 provider")
-	}
-	if !codexProviderID.MatchString(provider) {
-		return errors.New("provider 仅支持字母、数字、下划线和连字符")
-	}
-	if codexReservedProviders[provider] {
-		return fmt.Errorf("provider %q 为 Codex 内置保留名称，不能覆盖，请改用其他名称（如 local）", provider)
+		if req.Runtime == nil {
+			return errors.New("请选择或输入 provider")
+		}
+	} else {
+		if !codexProviderID.MatchString(provider) {
+			return errors.New("provider 仅支持字母、数字、下划线和连字符")
+		}
+		if codexReservedProviders[provider] {
+			return fmt.Errorf("provider %q 为 Codex 内置保留名称，不能覆盖，请改用其他名称（如 local）", provider)
+		}
 	}
 	if req.APIKeyAction != "" && req.APIKeyAction != "keep" && req.APIKeyAction != "replace" && req.APIKeyAction != "remove" {
 		return errors.New("API Key 操作无效")
@@ -331,7 +370,74 @@ func mergeCodexAPIKey(auth map[string]json.RawMessage, raw []byte, req SaveCodex
 	return updated, nil
 }
 
-func mergeCodexConfig(config codexConfigDocument, raw []byte, provider, baseURL string, setActive, willHaveAPIKey bool) ([]byte, error) {
+func codexBoolOrDefault(ptr *bool, fallback bool) bool {
+	if ptr == nil {
+		return fallback
+	}
+	return *ptr
+}
+
+func codexOtelExporterNone(value any) bool {
+	text, ok := value.(string)
+	return ok && strings.EqualFold(strings.TrimSpace(text), "none")
+}
+
+func extractCodexRuntimeSettings(config codexConfigDocument) CodexRuntimeSettings {
+	otelDisabled := codexOtelExporterNone(config.Otel.Exporter) &&
+		codexOtelExporterNone(config.Otel.TraceExporter) &&
+		codexOtelExporterNone(config.Otel.MetricsExporter) &&
+		!codexBoolOrDefault(config.Otel.LogUserPrompt, false)
+	updateCheckDisabled := !codexBoolOrDefault(config.CheckForUpdateOnStartup, true) &&
+		!codexBoolOrDefault(config.Features.InAppUpdates, true)
+	return CodexRuntimeSettings{
+		DaemonAutoStart:    codexBoolOrDefault(config.Features.DaemonAutoStart, true),
+		StatsigGates:       codexBoolOrDefault(config.Features.StatsigGates, true),
+		AnalyticsEnabled:   codexBoolOrDefault(config.Analytics.Enabled, true),
+		FeedbackEnabled:    codexBoolOrDefault(config.Feedback.Enabled, true),
+		OtelEnabled:        !otelDisabled,
+		UpdateCheckEnabled: !updateCheckDisabled,
+	}
+}
+
+func mergeCodexConfig(config codexConfigDocument, raw []byte, provider, baseURL string, setActive, willHaveAPIKey bool, runtime *CodexRuntimeSettings, apiKeyAction string) ([]byte, error) {
+	updated := raw
+	var err error
+	currentRuntime := extractCodexRuntimeSettings(config)
+	runtimeChanged := runtime != nil && *runtime != currentRuntime
+
+	skipProvider := false
+	if provider == "" {
+		if !runtimeChanged {
+			return nil, errors.New("请选择或输入 provider")
+		}
+		skipProvider = true
+	} else {
+		_, exists := config.ModelProviders[provider]
+		if !exists && baseURL == "" {
+			if runtimeChanged && (apiKeyAction == "" || apiKeyAction == "keep") {
+				skipProvider = true
+			} else {
+				return nil, fmt.Errorf("provider %q 不存在，Base URL 不能为空", provider)
+			}
+		}
+	}
+
+	if !skipProvider {
+		updated, err = mergeCodexProviderConfig(config, updated, provider, baseURL, setActive, willHaveAPIKey)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if runtimeChanged {
+		updated, err = mergeCodexRuntimeSettings(updated, currentRuntime, *runtime)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return updated, nil
+}
+
+func mergeCodexProviderConfig(config codexConfigDocument, raw []byte, provider, baseURL string, setActive, willHaveAPIKey bool) ([]byte, error) {
 	existing, exists := config.ModelProviders[provider]
 	if !exists && baseURL == "" {
 		return nil, fmt.Errorf("provider %q 不存在，Base URL 不能为空", provider)
@@ -382,6 +488,68 @@ func mergeCodexConfig(config codexConfigDocument, raw []byte, provider, baseURL 
 	return updated, nil
 }
 
+func mergeCodexRuntimeSettings(raw []byte, current, next CodexRuntimeSettings) ([]byte, error) {
+	updated := raw
+	var err error
+	if next.DaemonAutoStart != current.DaemonAutoStart {
+		value := next.DaemonAutoStart
+		if updated, err = editCodexBool(updated, []string{"features", "daemon_auto_start"}, &value); err != nil {
+			return nil, err
+		}
+	}
+	if next.StatsigGates != current.StatsigGates {
+		value := next.StatsigGates
+		if updated, err = editCodexBool(updated, []string{"features", "statsig_gates"}, &value); err != nil {
+			return nil, err
+		}
+	}
+	if next.AnalyticsEnabled != current.AnalyticsEnabled {
+		value := next.AnalyticsEnabled
+		if updated, err = editCodexBool(updated, []string{"analytics", "enabled"}, &value); err != nil {
+			return nil, err
+		}
+	}
+	if next.FeedbackEnabled != current.FeedbackEnabled {
+		value := next.FeedbackEnabled
+		if updated, err = editCodexBool(updated, []string{"feedback", "enabled"}, &value); err != nil {
+			return nil, err
+		}
+	}
+	if next.UpdateCheckEnabled != current.UpdateCheckEnabled {
+		value := next.UpdateCheckEnabled
+		if updated, err = editCodexBool(updated, []string{"check_for_update_on_startup"}, &value); err != nil {
+			return nil, err
+		}
+		if updated, err = editCodexBool(updated, []string{"features", "in_app_updates"}, &value); err != nil {
+			return nil, err
+		}
+	}
+	if next.OtelEnabled != current.OtelEnabled {
+		if !next.OtelEnabled {
+			none := "none"
+			logPrompt := false
+			for _, key := range []string{"exporter", "trace_exporter", "metrics_exporter"} {
+				if updated, err = editCodexString(updated, []string{"otel", key}, &none); err != nil {
+					return nil, err
+				}
+			}
+			if updated, err = editCodexBool(updated, []string{"otel", "log_user_prompt"}, &logPrompt); err != nil {
+				return nil, err
+			}
+		} else {
+			for _, key := range []string{"exporter", "trace_exporter", "metrics_exporter"} {
+				if updated, err = editCodexString(updated, []string{"otel", key}, nil); err != nil {
+					return nil, err
+				}
+			}
+			if updated, err = editCodexBool(updated, []string{"otel", "log_user_prompt"}, nil); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return updated, nil
+}
+
 func mergeCodexProviderBaseURL(raw []byte, provider, baseURL string) ([]byte, error) {
 	var value *string
 	if baseURL != "" {
@@ -390,27 +558,6 @@ func mergeCodexProviderBaseURL(raw []byte, provider, baseURL string) ([]byte, er
 	return editCodexString(raw, []string{"model_providers", provider, "base_url"}, value)
 }
 
-func parseCodexProviderHeader(line string) (string, bool) {
-	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "[[") {
-		return "", false
-	}
-	var root map[string]interface{}
-	if err := toml.Unmarshal([]byte(trimmed+"\n"), &root); err != nil {
-		return "", false
-	}
-	providers, ok := root["model_providers"].(map[string]interface{})
-	if !ok || len(providers) != 1 {
-		return "", false
-	}
-	for name, value := range providers {
-		table, ok := value.(map[string]interface{})
-		if ok && len(table) == 0 {
-			return name, true
-		}
-	}
-	return "", false
-}
 func isTOMLTableHeader(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	return strings.HasPrefix(trimmed, "[") && strings.Contains(trimmed, "]")

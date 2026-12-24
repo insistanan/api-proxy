@@ -31,7 +31,7 @@ func saveCodexConfiguration(req SaveCodexSettingsRequest) (string, string, error
 	}
 	provider := strings.TrimSpace(req.Provider)
 	baseURL := strings.TrimSpace(req.BaseURL)
-	updatedConfig, err := mergeCodexConfig(config, configRaw, provider, baseURL, req.SetActive, codexWillHaveAPIKey(auth, req))
+	updatedConfig, err := mergeCodexConfig(config, configRaw, provider, baseURL, req.SetActive, codexWillHaveAPIKey(auth, req), req.Runtime, req.APIKeyAction)
 	if err != nil {
 		return configPath, authPath, fmt.Errorf("%w: %w", errClientEdit, err)
 	}

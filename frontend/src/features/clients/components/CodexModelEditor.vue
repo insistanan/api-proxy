@@ -85,12 +85,12 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { PERSISTENT_EFFORT, formatContextWindow } from '@/features/clients/utils/codexCatalog'
+import { PERSISTENT_EFFORT, formatContextWindow, mergeCodexDisplayModels } from '@/features/clients/utils/codexCatalog'
 
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 const props = defineProps<{ settings: CodexSettings | null; saving: boolean }>()
 const emit = defineEmits<{ save: [payload: SaveCodexModelCatalog, message: string] }>()
-const models = computed(() => props.settings?.catalogModels ?? [])
+const models = computed(() => mergeCodexDisplayModels(props.settings?.catalogModels, props.settings?.builtinModels))
 
 // 新增模型时后端骨架固定支持的常规推理档位（与后端 codexDefaultReasoningLevels 一致）。
 const CREATE_REASONING_LEVELS = ['low', 'high', 'max']

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -110,8 +111,43 @@ func (b *codexBuiltinCatalog) builtinViews() []CodexModelView {
 	return views
 }
 
+// codexProbeConfigTOML 用于隔离探测 `codex debug models` 时的最小配置：
+// 显式关闭后台守护进程、Statsig 与各类遥测/更新检查，避免网络受限时卡在初始化超时。
+const codexProbeConfigTOML = `check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
+
+[otel]
+exporter = "none"
+trace_exporter = "none"
+metrics_exporter = "none"
+log_user_prompt = false
+
+[features]
+daemon_auto_start = false
+statsig_gates = false
+in_app_updates = false
+`
+
+// envWithOverride 替换或追加环境变量，避免 Windows 下重复键导致子进程读到旧值。
+func envWithOverride(environ []string, key, value string) []string {
+	prefix := key + "="
+	result := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		if len(entry) >= len(prefix) && strings.EqualFold(entry[:len(prefix)], prefix) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return append(result, prefix+value)
+}
+
 // fetchCodexBuiltinCatalog 在隔离的 CODEX_HOME 下执行 `codex debug models` 获取内置清单。
-// 必须用空目录隔离：model_catalog_json 是替换语义，用户已设置时直接执行会输出用户目录。
+// 必须用隔离目录：model_catalog_json 是替换语义，用户已设置时直接执行会输出用户目录。
 // 包级变量便于测试注入。
 var fetchCodexBuiltinCatalog = func(ctx context.Context) (*codexBuiltinCatalog, error) {
 	executable, err := exec.LookPath("codex")
@@ -123,9 +159,12 @@ var fetchCodexBuiltinCatalog = func(ctx context.Context) (*codexBuiltinCatalog, 
 		return nil, fmt.Errorf("创建临时 CODEX_HOME 失败: %w", err)
 	}
 	defer os.RemoveAll(home)
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(codexProbeConfigTOML), 0600); err != nil {
+		return nil, fmt.Errorf("写入临时 Codex 配置失败: %w", err)
+	}
 
 	cmd := localToolCommand(ctx, executable, "debug", "models")
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+home)
+	cmd.Env = envWithOverride(os.Environ(), "CODEX_HOME", home)
 	stdout, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
