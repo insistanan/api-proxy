@@ -24,7 +24,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	if err != nil {
 		return empty, rejected("skill", err.Error())
 	}
-	th, err := d.ensureThreadLoaded(ctx, srv, req.SessionID, req.Workspace)
+	th, err := d.ensureThreadLoaded(ctx, srv, req.SessionID, req.Workspace, skillPath)
 	if err != nil {
 		return empty, rejected("send", err.Error())
 	}
@@ -62,7 +62,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		actualModel = provider + "/" + slug
 	}
 	if effort == "" {
-		effort = currentLevel
+		effort = agentflow.DefaultThinkingLevel
 	}
 
 	inputs, err := d.buildTurnInputs(skillPath, req.Prompt, req.Images)
@@ -79,7 +79,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		if slug != "" {
 			params["model"] = slug
 		}
-		if effort != "" {
+		if effort != "" && effort != agentflow.DefaultThinkingLevel {
 			params["effort"] = effort
 		}
 	}
@@ -95,8 +95,6 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	th.SkillPath = skillPath
 	th.Turns[req.MessageID] = turn
 	th.ActiveMsgID = req.MessageID
-	th.Model = actualModel
-	th.ThinkingLevel = effort
 	d.stateMu.Unlock()
 
 	var resp struct {
@@ -120,7 +118,8 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	}
 	d.stateMu.Lock()
 	turn.Queued = true
-	if resp.Turn.ID != "" {
+	th.Model, th.ThinkingLevel = actualModel, effort
+	if resp.Turn.ID != "" && !turn.Ended {
 		turn.TurnID = resp.Turn.ID
 		th.ActiveTurnID = resp.Turn.ID
 	}

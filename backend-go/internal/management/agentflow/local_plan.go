@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // RunContext 只返回编排结构，不读取其他会话的聊天历史或任务正文。
@@ -76,6 +77,10 @@ func (s *Store) localPlan(ctx context.Context, source LocalSource, req localEnve
 	}
 	if req.Lookup {
 		return s.lookupAppend(ctx, source, run.Execution, body)
+	}
+	if run.Execution.Plan.Authorization.automaticRelay() &&
+		(strings.HasPrefix(source.MessageID, managedMessagePrefix) || !source.SelectedSkill && !explicitRelay(source.Prompt)) {
+		return LocalReceipt{}, fmt.Errorf("%w: 追加自然语言接力步骤请明确选择编排技能", ErrInvalid)
 	}
 	tasks := slices.Clone(body.Tasks)
 	for i := range tasks {
@@ -162,8 +167,10 @@ func nativeAppendInput(source LocalSource, e *Execution, body nativeAppend) (App
 		if task.Client != "" && task.Client != client {
 			return AppendInput{}, nil, fmt.Errorf("%w: 同一会话不能混用客户端", ErrInvalid)
 		}
-		input.Tasks = append(input.Tasks, TaskSpec{ID: task.ID, Session: task.Session, Input: task.Input,
-			Model: task.Model, ThinkingLevel: task.ThinkingLevel, Needs: task.Needs})
+		if task.UseOriginImages {
+			return AppendInput{}, nil, fmt.Errorf("%w: 追加任务不能读取首次输入的图片", ErrInvalid)
+		}
+		input.Tasks = append(input.Tasks, task.spec(e.Plan.Authorization.AutoResume))
 	}
 	agents := []InstalledAgent{source.Capabilities}
 	for client, agent := range source.ClientCapabilities {

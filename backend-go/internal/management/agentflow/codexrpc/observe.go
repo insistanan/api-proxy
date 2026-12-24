@@ -9,13 +9,41 @@ import (
 	"insistanan/api-proxy/internal/management/agentflow"
 )
 
+type turnError struct {
+	Message string          `json:"message"`
+	Info    json.RawMessage `json:"codexErrorInfo"`
+}
+
+func (e *turnError) transient() bool {
+	if e == nil {
+		return false
+	}
+	switch string(e.Info) {
+	case `"serverOverloaded"`, `"internalServerError"`:
+		return true
+	}
+	var causes map[string]struct {
+		Status *int `json:"httpStatusCode"`
+	}
+	if json.Unmarshal(e.Info, &causes) != nil || len(causes) != 1 {
+		return false
+	}
+	for code, cause := range causes {
+		switch code {
+		case "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected":
+			return cause.Status == nil || agentflow.TransientStatus(*cause.Status)
+		case "responseTooManyFailedAttempts":
+			return cause.Status != nil && agentflow.TransientStatus(*cause.Status)
+		}
+	}
+	return false
+}
+
 type historyTurn struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Error  *struct {
-		Message string `json:"message"`
-	} `json:"error"`
-	Items []struct {
+	ID     string     `json:"id"`
+	Status string     `json:"status"`
+	Error  *turnError `json:"error"`
+	Items  []struct {
 		Type     string `json:"type"`
 		ClientID string `json:"clientId"`
 	} `json:"items"`
@@ -30,12 +58,12 @@ func (d *Driver) handleNotification(method string, params json.RawMessage) {
 				ID string `json:"id"`
 			} `json:"turn"`
 		}
-		if json.Unmarshal(params, &n) != nil || n.ThreadID == "" {
+		if json.Unmarshal(params, &n) != nil || n.ThreadID == "" || n.Turn.ID == "" {
 			return
 		}
 		d.stateMu.Lock()
 		if th := d.threads[n.ThreadID]; th != nil {
-			if turn := th.findTurnLocked(n.Turn.ID); turn != nil {
+			if turn := th.findTurnLocked(n.Turn.ID); turn != nil && !turn.Ended {
 				turn.Delivered = true
 				if turn.TurnID == "" {
 					turn.TurnID = n.Turn.ID
@@ -48,19 +76,17 @@ func (d *Driver) handleNotification(method string, params json.RawMessage) {
 		var n struct {
 			ThreadID string `json:"threadId"`
 			Turn     struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-				Error  *struct {
-					Message string `json:"message"`
-				} `json:"error"`
+				ID     string     `json:"id"`
+				Status string     `json:"status"`
+				Error  *turnError `json:"error"`
 			} `json:"turn"`
 		}
-		if json.Unmarshal(params, &n) != nil || n.ThreadID == "" {
+		if json.Unmarshal(params, &n) != nil || n.ThreadID == "" || n.Turn.ID == "" {
 			return
 		}
 		d.stateMu.Lock()
 		if th := d.threads[n.ThreadID]; th != nil {
-			if turn := th.findTurnLocked(n.Turn.ID); turn != nil {
+			if turn := th.findTurnLocked(n.Turn.ID); turn != nil && !turn.Ended {
 				turn.Delivered = true
 				if turn.TurnID == "" {
 					turn.TurnID = n.Turn.ID
@@ -69,6 +95,12 @@ func (d *Driver) handleNotification(method string, params json.RawMessage) {
 				turn.EndIdle = codexEndIdle(turn.TurnID, turn.MessageID)
 				th.LastIdle = turn.EndIdle
 				turn.EndOutcome = mapTurnStatus(n.Turn.Status)
+				turn.Transient = !turn.Denied && n.Turn.Error.transient()
+				if turn.Denied {
+					turn.Reason = "Codex 有工具请求未获批准，请核对任务执行情况"
+				} else if turn.EndOutcome == agentflow.OutcomeSucceeded {
+					turn.Reason = ""
+				}
 				if n.Turn.Error != nil && strings.TrimSpace(n.Turn.Error.Message) != "" {
 					turn.Reason = strings.TrimSpace(n.Turn.Error.Message)
 				}
@@ -94,7 +126,7 @@ func (d *Driver) handleNotification(method string, params json.RawMessage) {
 		}
 		d.stateMu.Lock()
 		if th := d.threads[n.ThreadID]; th != nil {
-			if turn := th.findTurnLocked(n.TurnID); turn != nil && strings.TrimSpace(n.Error.Message) != "" {
+			if turn := th.findTurnLocked(n.TurnID); turn != nil && !turn.Ended && strings.TrimSpace(n.Error.Message) != "" {
 				turn.Reason = strings.TrimSpace(n.Error.Message)
 			}
 		}
@@ -130,6 +162,7 @@ func (d *Driver) Observe(ctx context.Context, req agentflow.ObserveRequest) (age
 		if memTurn.Ended {
 			res.State = agentflow.ObserveEnded
 			res.EndOutcome = memTurn.EndOutcome
+			res.Transient = memTurn.Transient
 			res.EndIdle = memTurn.EndIdle
 			d.stateMu.Unlock()
 			return res, nil
@@ -166,10 +199,14 @@ func (d *Driver) observeConfig(ctx context.Context, srv *appServer, req agentflo
 	if resp.Thread.ID != req.SessionID || !agentflow.SameWorkspace(resp.Thread.CWD, req.Workspace) {
 		return agentflow.ObserveResult{}, errors.New("Codex 会话身份或工作区不匹配")
 	}
+	model := reportedModel(resp.Thread.ModelProvider, resp.Thread.Model)
+	if model == "" {
+		return agentflow.ObserveResult{}, errors.New("无法确认 Codex 会话模型")
+	}
 	return agentflow.ObserveResult{
 		State:         agentflow.ObserveConfig,
-		Model:         firstNonEmpty(resp.Thread.ModelProvider, "openai") + "/" + strings.TrimSpace(resp.Thread.Model),
-		ThinkingLevel: firstNonEmpty(resp.Thread.ReasoningEffort, "medium"),
+		Model:         model,
+		ThinkingLevel: firstNonEmpty(resp.Thread.ReasoningEffort, agentflow.DefaultThinkingLevel),
 	}, nil
 }
 
@@ -190,8 +227,8 @@ func (d *Driver) observeFromHistory(ctx context.Context, srv *appServer, req age
 	if readResp.Thread.ID != req.SessionID || !agentflow.SameWorkspace(readResp.Thread.CWD, req.Workspace) {
 		return agentflow.ObserveResult{State: agentflow.ObserveUnknown, Reason: "Codex 会话标识或工作区不匹配"}, nil
 	}
-	model := firstNonEmpty(readResp.Thread.ModelProvider, "openai") + "/" + strings.TrimSpace(readResp.Thread.Model)
-	level := firstNonEmpty(readResp.Thread.ReasoningEffort, "medium")
+	model := reportedModel(readResp.Thread.ModelProvider, readResp.Thread.Model)
+	level := strings.TrimSpace(readResp.Thread.ReasoningEffort)
 
 	turns := readResp.Thread.Turns
 	if len(turns) == 0 {
@@ -237,6 +274,7 @@ func (d *Driver) observeFromHistory(ctx context.Context, srv *appServer, req age
 	case "completed", "failed", "interrupted":
 		res.State = agentflow.ObserveEnded
 		res.EndOutcome = mapTurnStatus(matched.Status)
+		res.Transient = matched.Error.transient()
 		res.EndIdle = codexEndIdle(matched.ID, req.MessageID)
 	default:
 		res.State = agentflow.ObserveUnknown

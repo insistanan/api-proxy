@@ -99,6 +99,7 @@
           :sources="sources"
           :live="live && !closed.has(group.key)"
           @locate="locate"
+          @history="openHistory"
         >
           <div v-if="step.decision" class="space-y-2 rounded-control border border-warning/40 bg-warning/5 p-3">
             <UiBadge color="warning" prepend-icon="mdi-help-circle">决策请求</UiBadge>
@@ -216,6 +217,22 @@
         <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       </div>
     </AppDialog>
+    <TaskSessionDialog
+      v-if="historyStep?.sessionId"
+      :key="`${historyStep.nodeId}:${historyStep.sessionId}`"
+      :step="historyStep"
+      :title="historyTitle"
+      :busy="busy"
+      :locked="locked"
+      :error="error"
+      :notice="notice"
+      :command="command"
+      :eligible="eligible"
+      :submit="submit"
+      :reload-required="reloadRequired"
+      @refresh="refresh"
+      @close="historyNode = ''"
+    />
     <AppendTasksDialog
       v-if="appending"
       :plan="plan"
@@ -244,6 +261,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import ExecutionTask from '@/features/agentflow/components/ExecutionTask.vue'
+import TaskSessionDialog from '@/features/agentflow/components/TaskSessionDialog.vue'
 import AppendTasksDialog from '@/features/agentflow/components/AppendTasksDialog.vue'
 import { executionGroups, statusTone, type MonitorTask } from '@/features/agentflow/utils/execution'
 import { modelThinkingLevelOptions } from '@/features/agentflow/utils/graph'
@@ -263,6 +281,16 @@ const groups = computed(() => executionGroups(props.plan.steps, props.run.graph?
 const { busy, locked, notice, error, reloadRequired, pendingAppend, command, eligible, submit, append, refresh } =
   useRunControl(props)
 const appending = ref(false)
+const historyNode = ref('')
+const historyTitle = ref('')
+const historyStep = computed(() => props.plan.steps.find(step => step.nodeId === historyNode.value))
+
+function openHistory(task: MonitorTask) {
+  historyNode.value = task.step.nodeId
+  historyTitle.value = task.title
+  notice.value = ''
+  if (!reloadRequired.value) error.value = ''
+}
 
 type EditMode = 'answer' | 'instruction' | 'model'
 const editor = ref<{
@@ -318,7 +346,7 @@ watch(
 function edit(step: AgentStep, mode: EditMode, reply?: string) {
   if (locked.value) return
   error.value = ''
-  const input = reply ?? drafts.get(draftKey(step)) ?? step.input ?? ''
+  const input = reply ?? drafts.get(draftKey(step)) ?? (step.queuedMessage ? '' : step.input) ?? ''
   editor.value = { step, mode, cmd: command('resume', step), input, model: '', level: '' }
 }
 
@@ -336,7 +364,10 @@ async function resume() {
   const e = editor.value
   if (!e || !canSubmit.value) return
   const cmd = { ...e.cmd }
-  if (e.input.trim()) cmd.input = e.input
+  if (e.input.trim()) {
+    cmd.input = e.input
+    if (!e.step.queuedMessage) cmd.images = e.step.inputImages
+  }
   if (changeModel.value) {
     cmd.model = e.model
     cmd.thinkingLevel = e.level

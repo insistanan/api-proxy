@@ -209,13 +209,11 @@ func (s *rpcSession) finishTurnLocked(turn *turnRecord, ev rpcEvent) {
 	switch {
 	case ev.Aborted || s.aborted:
 		turn.EndOutcome = agentflow.OutcomeInterrupted
-	case ev.Error != "" || turn.Reason != "":
-		turn.EndOutcome = agentflow.OutcomeFailed
-		if turn.Reason == "" {
-			turn.Reason = ev.Error
-		}
+	case ev.Error != "":
+		turn.EndOutcome, turn.Reason = agentflow.OutcomeFailed, ev.Error
 	default:
-		turn.EndOutcome = agentflow.OutcomeSucceeded
+		// 原生重试期间的错误不覆盖最终 agent_settled。
+		turn.EndOutcome, turn.Reason = agentflow.OutcomeSucceeded, ""
 	}
 	s.aborted = false
 	s.activeMsgID = ""

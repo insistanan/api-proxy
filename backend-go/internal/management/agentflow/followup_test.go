@@ -36,19 +36,19 @@ func TestNativePlan_FreeTextSupportsProposalAndRequiresSkillOrPrefix(t *testing.
 	f := newFlowFixture(t)
 	source := f.native(t, nil)
 	source.Prompt, source.SelectedSkill = "先分析，完成后让 provider/second 实施，再由 provider/check 检查，最后回到本会话验收，不提交", true
-	e, err := compileNativePlan(source, "分析", "turn", relayPlan())
+	e, err := compileNativePlan(t.Context(), source, "分析", "turn", relayPlan())
 	if err != nil || len(e.Steps) != 5 || len(e.Sessions) != 3 || !e.Steps[0].InFlight {
 		t.Fatalf("自然语言未能生成完整接力计划：%+v，%v", e, err)
 	}
-	single, err := compileNativePlan(source, "分析", "turn", nil)
+	single, err := compileNativePlan(t.Context(), source, "分析", "turn", nil)
 	if err != nil || len(single.Steps) != 1 || single.Plan.Tasks[0].Input != source.Prompt || !single.Steps[0].InFlight {
 		t.Fatalf("没有原样登记当前输入：%+v，%v", single, err)
 	}
 	source.SelectedSkill = false
-	if _, err := compileNativePlan(source, "分析", "turn", nil); !errors.Is(err, ErrInvalid) {
+	if _, err := compileNativePlan(t.Context(), source, "分析", "turn", nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("未选择技能仍被接入：%q", source.Prompt)
 	}
-	if _, err := compileNativePlan(source, "分析", "turn", relayPlan()); !errors.Is(err, ErrInvalid) {
+	if _, err := compileNativePlan(t.Context(), source, "分析", "turn", relayPlan()); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("未选择技能的自由文本仍生成计划：%q", source.Prompt)
 	}
 }
@@ -62,7 +62,7 @@ func TestNativePlan_DefaultsOriginConfigAndNewSessionThinkingLevel(t *testing.T)
 		{ID: "audit", Session: "review", Input: "分析代码", Model: "provider/second", Needs: []string{"scope"}},
 		{ID: "score", Session: "origin", Input: "汇总评分", Needs: []string{"audit"}},
 	}}
-	e, err := compileNativePlan(source, "代码评估", "turn", p)
+	e, err := compileNativePlan(t.Context(), source, "代码评估", "turn", p)
 	if err != nil {
 		t.Fatalf("省略默认配置时应自动继承：%v", err)
 	}
@@ -91,7 +91,7 @@ func TestNativePlan_CrossClientPiDispatch(t *testing.T) {
 		{ID: "fix", Session: "pi-fix", Client: "pi", Input: "执行修复", Model: "local-m/deepseek", ThinkingLevel: "high", Needs: []string{"plan"}},
 		{ID: "accept", Session: "origin", Input: "验收修改", Needs: []string{"fix"}},
 	}}
-	e, err := compileNativePlan(source, "跨端修复", "turn", p)
+	e, err := compileNativePlan(t.Context(), source, "跨端修复", "turn", p)
 	if err != nil {
 		t.Fatalf("跨客户端派发 Pi 失败：%v", err)
 	}
@@ -114,7 +114,7 @@ func TestNativePlan_RequiresExactProposalAndCapabilities(t *testing.T) {
 	} {
 		p := relayPlan()
 		change(p)
-		if _, err := compileNativePlan(source, "接力", "turn", p); !errors.Is(err, ErrInvalid) {
+		if _, err := compileNativePlan(t.Context(), source, "接力", "turn", p); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s 未拒绝：%v", name, err)
 		}
 	}
@@ -135,11 +135,11 @@ func TestNativePlan_RequiresExactProposalAndCapabilities(t *testing.T) {
 	} {
 		p := relayPlan()
 		change(p)
-		if _, err := compileNativePlan(f.native(t, p), "接力", "turn", p); !errors.Is(err, ErrInvalid) {
+		if _, err := compileNativePlan(t.Context(), f.native(t, p), "接力", "turn", p); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s 未拒绝：%v", name, err)
 		}
 	}
-	e, err := compileNativePlan(source, "接力", "turn", relayPlan())
+	e, err := compileNativePlan(t.Context(), source, "接力", "turn", relayPlan())
 	if err != nil {
 		t.Fatal(err)
 	}

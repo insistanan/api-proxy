@@ -2,6 +2,7 @@ package codexrpc
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,23 @@ var allowedFlowActions = map[string]bool{
 	"decision": true,
 	"finish":   true,
 	"fail":     true,
+}
+
+func (d *Driver) noteDeniedRequest(params json.RawMessage) {
+	var req struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+	}
+	if json.Unmarshal(params, &req) != nil || req.ThreadID == "" {
+		return
+	}
+	d.stateMu.Lock()
+	defer d.stateMu.Unlock()
+	if thread := d.threads[req.ThreadID]; thread != nil {
+		if turn := thread.findTurnLocked(req.TurnID); turn != nil && !turn.Ended {
+			turn.Denied = true
+		}
+	}
 }
 
 // isTrustedFlowApproval 仅在审批请求明确对应当前受管会话的纯内置 flow.py 调用时返回 true。
@@ -318,6 +336,16 @@ func splitQuotedArgs(raw string, posixEscape, rejectUnquotedMeta bool) ([]string
 		args = append(args, cur.String())
 	}
 	return args, len(args) > 0
+}
+
+// managedFlowInstructions 为受管 Codex 会话生成开发者指引，让内置 flow.py
+// 在受限沙箱下直接走单条沙箱外调用并由白名单自动放行，避免先触发沙箱拦截再误走 --lookup 停机。
+func managedFlowInstructions(skillPath string) string {
+	if strings.TrimSpace(skillPath) == "" {
+		return ""
+	}
+	flowPy := filepath.Join(filepath.Dir(skillPath), "scripts", "flow.py")
+	return fmt.Sprintf("受管编排：单独写好请求文件后，单独执行已核验脚本「%s」，exec_command 使用 sandbox_permissions=\"require_escalated\"。不与其他命令拼接；按 agent-orchestration 的回执规则处理失败。", flowPy)
 }
 
 func normalizeApprovalPath(raw string) string {

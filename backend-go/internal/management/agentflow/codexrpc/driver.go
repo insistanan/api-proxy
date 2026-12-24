@@ -38,6 +38,8 @@ type turnState struct {
 	Delivered     bool
 	Ended         bool
 	EndOutcome    string
+	Transient     bool
+	Denied        bool
 	EndIdle       string
 	Reason        string
 }
@@ -62,8 +64,9 @@ func (th *threadState) findTurnLocked(turnID string) *turnState {
 			}
 		}
 	}
-	if th.ActiveMsgID != "" {
-		return th.Turns[th.ActiveMsgID]
+	// turn/start 返回前通知可能先到；已有原生 ID 时不能把其他轮次的终态归给当前消息。
+	if active := th.Turns[th.ActiveMsgID]; active != nil && (active.TurnID == "" || turnID == "") {
+		return active
 	}
 	return nil
 }
@@ -197,18 +200,15 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	if err != nil {
 		return empty, rejected("model", err.Error())
 	}
-	params := map[string]any{
-		"cwd":           workspace,
-		"model":         slug,
-		"modelProvider": provider,
-		"config": map[string]any{
-			"model_reasoning_effort": effort,
-			"shell_environment_policy": map[string]any{
-				"set": map[string]string{
-					"API_PROXY_FLOW_CLIENT": "codex",
-				},
-			},
-		},
+	config := map[string]any{"shell_environment_policy": map[string]any{
+		"set": map[string]string{"API_PROXY_FLOW_CLIENT": "codex"},
+	}}
+	if effort != "" && effort != agentflow.DefaultThinkingLevel {
+		config["model_reasoning_effort"] = effort
+	}
+	params := map[string]any{"cwd": workspace, "model": slug, "modelProvider": provider, "config": config}
+	if inst := managedFlowInstructions(skillPath); inst != "" {
+		params["developerInstructions"] = inst
 	}
 	var resp struct {
 		Model           string `json:"model"`
@@ -230,9 +230,8 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	if threadID == "" {
 		return empty, uncertain("create", "Codex 未返回会话标识")
 	}
-	actualProvider := firstNonEmpty(resp.ModelProvider, provider)
-	actualModel := actualProvider + "/" + firstNonEmpty(resp.Model, slug)
-	actualEffort := firstNonEmpty(resp.ReasoningEffort, effort)
+	actualModel := reportedModel(resp.ModelProvider, resp.Model)
+	actualEffort := firstNonEmpty(resp.ReasoningEffort, agentflow.DefaultThinkingLevel)
 
 	d.stateMu.Lock()
 	d.threads[threadID] = &threadState{
@@ -259,7 +258,7 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	return identity, nil
 }
 
-func (d *Driver) ensureThreadLoaded(ctx context.Context, srv *appServer, sessionID, workspace string) (*threadState, error) {
+func (d *Driver) ensureThreadLoaded(ctx context.Context, srv *appServer, sessionID, workspace, skillPath string) (*threadState, error) {
 	d.stateMu.Lock()
 	th := d.threads[sessionID]
 	d.stateMu.Unlock()
@@ -291,7 +290,7 @@ func (d *Driver) ensureThreadLoaded(ctx context.Context, srv *appServer, session
 			ID string `json:"id"`
 		} `json:"thread"`
 	}
-	gotResp, err := srv.call(ctx, "thread/resume", map[string]any{
+	resumeParams := map[string]any{
 		"threadId":     sessionID,
 		"excludeTurns": true,
 		"config": map[string]any{
@@ -302,7 +301,11 @@ func (d *Driver) ensureThreadLoaded(ctx context.Context, srv *appServer, session
 				},
 			},
 		},
-	}, &resp)
+	}
+	if inst := managedFlowInstructions(skillPath); inst != "" {
+		resumeParams["developerInstructions"] = inst
+	}
+	gotResp, err := srv.call(ctx, "thread/resume", resumeParams, &resp)
 	if err != nil {
 		if gotResp {
 			return nil, fmt.Errorf("恢复 Codex 会话失败：%w", err)
@@ -312,11 +315,16 @@ func (d *Driver) ensureThreadLoaded(ctx context.Context, srv *appServer, session
 	if strings.TrimSpace(resp.Thread.ID) != sessionID || !agentflow.SameWorkspace(resp.CWD, workspace) {
 		return nil, errors.New("Codex 会话标识或工作区不匹配")
 	}
+	model := reportedModel(resp.ModelProvider, resp.Model)
+	if model == "" {
+		return nil, errors.New("无法确认 Codex 恢复后的模型")
+	}
 	th = &threadState{
 		ID:            sessionID,
 		Workspace:     filepath.Clean(resp.CWD),
-		Model:         firstNonEmpty(resp.ModelProvider, "openai") + "/" + strings.TrimSpace(resp.Model),
-		ThinkingLevel: firstNonEmpty(resp.ReasoningEffort, "medium"),
+		SkillPath:     skillPath,
+		Model:         model,
+		ThinkingLevel: firstNonEmpty(resp.ReasoningEffort, agentflow.DefaultThinkingLevel),
 		Turns:         make(map[string]*turnState),
 	}
 	d.stateMu.Lock()
@@ -378,6 +386,14 @@ func mapTurnStatus(status string) string {
 	default:
 		return agentflow.OutcomeFailed
 	}
+}
+
+func reportedModel(provider, model string) string {
+	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
+	if provider == "" || model == "" {
+		return ""
+	}
+	return provider + "/" + model
 }
 
 func splitModel(raw string) (provider, slug string, ok bool) {

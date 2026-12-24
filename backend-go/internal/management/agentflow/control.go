@@ -10,16 +10,17 @@ import (
 )
 
 type Control struct {
-	CommandID       string `json:"commandId"`
-	ControlRevision int64  `json:"controlRevision"`
-	TaskRevision    int64  `json:"taskRevision,omitempty"`
-	Turn            string `json:"turn,omitempty"`
-	DecisionID      string `json:"decisionId,omitempty"`
-	NodeID          string `json:"nodeId,omitempty"`
-	Action          string `json:"action"`
-	Input           string `json:"input,omitempty"`
-	Model           string `json:"model,omitempty"`
-	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
+	CommandID       string   `json:"commandId"`
+	ControlRevision int64    `json:"controlRevision"`
+	TaskRevision    int64    `json:"taskRevision,omitempty"`
+	Turn            string   `json:"turn,omitempty"`
+	DecisionID      string   `json:"decisionId,omitempty"`
+	NodeID          string   `json:"nodeId,omitempty"`
+	Action          string   `json:"action"`
+	Input           string   `json:"input,omitempty"`
+	Images          []string `json:"images,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	ThinkingLevel   string   `json:"thinkingLevel,omitempty"`
 }
 
 // ControlReceipt 只确认命令已受理，不代表原生中断已完成。重复提交返回同一笔回执。
@@ -40,9 +41,22 @@ func (s *Store) Control(ctx context.Context, id string, cmd Control) (ControlRec
 		cmd.ThinkingLevel != "" && validateThinkingSpec(cmd.ThinkingLevel) != nil {
 		return ControlReceipt{}, fmt.Errorf("%w: 请核对任务指令、模型标识和思考等级", ErrInvalid)
 	}
-	if cmd.Action != "resume" || cmd.NodeID == "" {
-		if cmd.Input != "" || cmd.Model != "" || cmd.ThinkingLevel != "" || cmd.DecisionID != "" {
-			return ControlReceipt{}, fmt.Errorf("%w: 补充指令和模型配置仅适用于继续单个任务", ErrInvalid)
+	if cmd.Action == "message" && (cmd.NodeID == "" || cmd.Input == "") {
+		return ControlReceipt{}, fmt.Errorf("%w: 请指定任务并填写补充消息", ErrInvalid)
+	}
+	resumeTask := cmd.Action == "resume" && cmd.NodeID != ""
+	if !resumeTask && (cmd.Model != "" || cmd.ThinkingLevel != "" || cmd.DecisionID != "" ||
+		cmd.Action != "message" && (cmd.Input != "" || len(cmd.Images) > 0)) {
+		return ControlReceipt{}, fmt.Errorf("%w: 指令、回答或模型配置与操作不符", ErrInvalid)
+	}
+	if len(cmd.Images) > 0 {
+		if err := validateTask(TaskSpec{Input: cmd.Input, Images: cmd.Images}); err != nil {
+			return ControlReceipt{}, err
+		}
+		for _, id := range cmd.Images {
+			if _, err := s.Image(id); err != nil {
+				return ControlReceipt{}, fmt.Errorf("%w: 补充图片缺失或损坏，请重新添加", ErrInvalid)
+			}
 		}
 	}
 	digest, err := digestOf(cmd)
@@ -101,6 +115,9 @@ func (e *Execution) actions(step *Step) []string {
 	if step.InFlight && step.SessionID != "" && (step.Phase == TurnQueued || step.Phase == TurnDelivered || step.Phase == TurnUnknown || step.ModelCheck) {
 		out = append(out, "check")
 	}
+	if e.Control == "" && step.Status == RunStatusRunning && step.Phase == TurnDelivered && step.Intent == "" && step.Input == "" && step.Reason == "" {
+		out = append(out, "message")
+	}
 	retryControl := step.InFlight && (step.Status == "unknown" || step.IntentRevision == 0) && !step.ModelCheck
 	if step.Intent != "stop" || retryControl {
 		out = append(out, "stop")
@@ -120,15 +137,15 @@ func (e *Execution) actions(step *Step) []string {
 
 // 普通进展、说明文字与观察时间不参与控制资格，其他分支的进展不会使当前回答过期。
 type controlKey struct {
-	turn, status, intent, phase, decision   string
-	model, level, requested, requestedLevel string
-	inFlight, groupPaused, modelCheck       bool
-	intentRevision                          int64
+	turn, status, intent, phase, decision     string
+	model, level, requested, requestedLevel   string
+	inFlight, groupPaused, modelCheck, queued bool
+	intentRevision                            int64
 }
 
 func (s *Step) controlKey() controlKey {
 	return controlKey{s.Turn, s.Status, s.Intent, s.Phase, s.DecisionID, s.Model, s.ThinkingLevel, s.RequestedModel,
-		s.RequestedLevel, s.InFlight, s.GroupPaused, s.ModelCheck, s.IntentRevision}
+		s.RequestedLevel, s.InFlight, s.GroupPaused, s.ModelCheck, s.QueuedMessage, s.IntentRevision}
 }
 
 func (e *Execution) refreshControls(before map[string]controlKey, previous string, completed bool) {
@@ -171,6 +188,9 @@ func (u *update) control(ctx context.Context, tx *sql.Tx, cmd Control) error {
 				return err
 			}
 			return u.requestObservation(ctx, tx, t, step, true)
+		case "message":
+			step.Input, step.InputImages, step.QueuedMessage = cmd.Input, slices.Clone(cmd.Images), true
+			return nil
 		case "resume":
 			if cmd.DecisionID != step.DecisionID {
 				return ErrConflict
@@ -181,7 +201,18 @@ func (u *update) control(ctx context.Context, tx *sql.Tx, cmd Control) error {
 			if !step.Sent && cmd.Input != "" {
 				return fmt.Errorf("%w: 任务尚未下发，不能发送补充指令", ErrInvalid)
 			}
-			step.RequestedModel, step.RequestedLevel, step.Input = cmd.Model, cmd.ThinkingLevel, cmd.Input
+			if step.QueuedMessage && cmd.Input != "" {
+				cmd.Input = step.Input + "\n\n" + cmd.Input
+				cmd.Images = append(slices.Clone(step.InputImages), cmd.Images...)
+				if err := validateTask(TaskSpec{Input: cmd.Input, Images: cmd.Images}); err != nil {
+					return err
+				}
+			}
+			if cmd.Input != "" {
+				step.Input, step.InputImages = cmd.Input, slices.Clone(cmd.Images)
+			}
+			step.QueuedMessage = false
+			step.RequestedModel, step.RequestedLevel = cmd.Model, cmd.ThinkingLevel
 			step.Status, step.Intent, step.GroupPaused, step.RetryAt = "pending", "", false, 0
 			return nil
 		default:
@@ -232,7 +263,8 @@ func (u *update) freeze(ctx context.Context, tx *sql.Tx, step *Step, action stri
 	if !step.InFlight {
 		step.Status = "paused"
 		if action == "stop" {
-			step.Status, step.Decision, step.DecisionID, step.Input = RunStatusCancelled, nil, "", ""
+			step.Status, step.Decision, step.DecisionID = RunStatusCancelled, nil, ""
+			step.Input, step.InputImages, step.QueuedMessage = "", nil, false
 			step.GroupPaused = false
 		}
 		return nil

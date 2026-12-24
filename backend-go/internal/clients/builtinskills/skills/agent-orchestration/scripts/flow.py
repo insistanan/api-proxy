@@ -18,6 +18,12 @@ LIMIT = 512 * 1024
 FEEDBACK = ('progress', 'decision', 'finish', 'fail')
 
 
+class SubmissionError(RuntimeError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 class Unavailable(Exception):
     """The local endpoint was absent before a request could be sent."""
 
@@ -318,18 +324,21 @@ def main():
         result = submit(source, request)
     except Unavailable:
         if args.action not in FEEDBACK or args.lookup:
-            raise RuntimeError('无法连接网关，本次未取得登记或反馈回执')
-        result = stage(source, request)
+            raise SubmissionError('not_sent', '无法连接网关，本次请求未发出。请保留原文件，恢复连接后重试原命令。')
+        try:
+            result = stage(source, request)
+        except OSError as exc:
+            raise SubmissionError('not_sent', f'请求未发出，暂存失败，请保留原文件。{exc}') from exc
     except (EOFError, OSError, ValueError) as exc:
         if args.action == 'context':
             raise RuntimeError(f'未能读取编排上下文。{exc}') from exc
-        raise RuntimeError(f'结果未确认。保留 {key}={body[key]}，使用 --lookup 核对原请求。{exc}') from exc
+        raise SubmissionError('unknown', f'结果未确认。保留 {key}={body[key]}，使用 --lookup 核对原请求。{exc}') from exc
     print(encode(result).decode('utf-8'))
     if args.remove_input and result['status'] != 'pending':
         try:
             args.input_file.unlink()
         except OSError as exc:
-            raise RuntimeError(f'操作已确认，但清理临时请求文件失败：{args.input_file}。{exc}') from exc
+            raise SubmissionError('confirmed_cleanup_failed', f'操作已确认，但清理临时请求文件失败：{args.input_file}。{exc}') from exc
     return 2 if result['status'] == 'pending' else 0
 
 
@@ -337,5 +346,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
-        print(f'智能体编排失败。{exc}', file=sys.stderr)
+        print(encode({'status': getattr(exc, 'status', 'error'), 'message': str(exc)}).decode('utf-8'), file=sys.stderr)
         sys.exit(1)

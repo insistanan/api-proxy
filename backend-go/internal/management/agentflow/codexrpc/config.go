@@ -139,7 +139,7 @@ func (d *Driver) resolveModelAndEffort(ctx context.Context, srv *appServer, requ
 			slug = firstNonEmpty(entry.Model, entry.ID)
 			break
 		}
-		if entry.Model == slug || entry.ID == slug {
+		if slug != "" && (entry.Model == slug || entry.ID == slug) {
 			matched = entry
 			slug = firstNonEmpty(entry.Model, entry.ID)
 			break
@@ -159,14 +159,7 @@ func (d *Driver) resolveModelAndEffort(ctx context.Context, srv *appServer, requ
 	}
 	level := strings.TrimSpace(requestedLevel)
 	if level == "" || level == agentflow.DefaultThinkingLevel {
-		effort = firstNonEmpty(defaultEffort, matched.DefaultReasoningEffort)
-		if effort == "" && len(supported) > 0 {
-			effort = supported[0]
-		}
-		if effort == "" {
-			effort = "medium"
-		}
-		return provider, slug, effort, nil
+		return provider, slug, firstNonEmpty(defaultEffort, matched.DefaultReasoningEffort), nil
 	}
 	if len(supported) > 0 && !slices.Contains(supported, level) {
 		return "", "", "", fmt.Errorf("Codex 模型 %s/%s 不支持思考等级 %s，可用等级：%v", provider, slug, level, supported)
@@ -221,11 +214,15 @@ func (d *Driver) handleServerRequest(id json.RawMessage, method string, params j
 	if srv == nil {
 		return
 	}
+	accepted := method == "item/commandExecution/requestApproval" && d.isTrustedFlowApproval(params)
+	if !accepted {
+		d.noteDeniedRequest(params)
+	}
 	var err error
 	switch method {
 	case "item/commandExecution/requestApproval":
 		decision := "decline"
-		if d.isTrustedFlowApproval(params) {
+		if accepted {
 			decision = "accept"
 		}
 		err = srv.reply(id, map[string]any{"decision": decision}, nil)

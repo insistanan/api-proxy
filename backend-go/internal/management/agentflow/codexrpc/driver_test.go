@@ -25,6 +25,7 @@ type mockCodexStore struct {
 	provider     string
 	model        string
 	effort       string
+	lastDevInst  string
 	creates      int
 	sends        int
 	interrupts   int
@@ -187,13 +188,15 @@ func (m *mockCodexStore) handleCall(method string, params json.RawMessage) (any,
 		}, nil
 	case "thread/start":
 		var p struct {
-			CWD           string         `json:"cwd"`
-			Model         string         `json:"model"`
-			ModelProvider string         `json:"modelProvider"`
-			Config        map[string]any `json:"config"`
+			CWD                   string         `json:"cwd"`
+			Model                 string         `json:"model"`
+			ModelProvider         string         `json:"modelProvider"`
+			DeveloperInstructions string         `json:"developerInstructions"`
+			Config                map[string]any `json:"config"`
 		}
 		_ = json.Unmarshal(params, &p)
 		m.creates++
+		m.lastDevInst = p.DeveloperInstructions
 		id := fmt.Sprintf("11111111-2222-4333-8444-%012d", m.creates)
 		effort, _ := p.Config["model_reasoning_effort"].(string)
 		th := &mockThread{ID: id, CWD: p.CWD, Provider: p.ModelProvider, Model: p.Model, Effort: effort}
@@ -408,6 +411,12 @@ func TestCodexApprovalFlowCommandWhitelist(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Create 失败：%v", err)
+	}
+	store.mu.Lock()
+	devInst := store.lastDevInst
+	store.mu.Unlock()
+	if !strings.Contains(devInst, flowPy) || !strings.Contains(devInst, "require_escalated") {
+		t.Fatalf("thread/start 未注入受管编排开发者指引：%q", devInst)
 	}
 	srv, err := d.ensureServer(t.Context())
 	if err != nil {

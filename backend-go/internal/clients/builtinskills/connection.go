@@ -308,7 +308,9 @@ func Save(id string, local Local, cfg *config.ConfigManager, input Edit) (Edit, 
 	if connErr != nil && !filetxn.Committed(connErr) {
 		return Edit{}, connErr
 	}
-	updated, cfgErr := cfg.UpdateOfficialSkillsSettings(previous, p.business())
+	next := p.business()
+	next.AgentFlow = previous.AgentFlow
+	updated, cfgErr := cfg.UpdateOfficialSkillsSettings(previous, next)
 	if err := errors.Join(connErr, cfgErr); err != nil {
 		var files []string
 		if !bytes.Equal(raw, nextRaw) {

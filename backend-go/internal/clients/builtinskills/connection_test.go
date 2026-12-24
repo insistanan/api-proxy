@@ -70,6 +70,22 @@ func TestEnsureLocalConnection_RejectIncompleteMigration(t *testing.T) {
 	}
 }
 
+func TestSave_PreservesRelayPolicy(t *testing.T) {
+	local, _, cfg := skillWorkspace(t)
+	require.NoError(t, EnsureLocalConnection(local, cfg))
+	previous := cfg.GetOfficialSkillsSettings()
+	next := previous
+	next.AgentFlow = config.AgentFlowSkillSettings{AutoResume: true, ShareImages: true}
+	_, err := cfg.UpdateOfficialSkillsSettings(previous, next)
+	require.NoError(t, err)
+	input, err := View("generate-image", local, cfg)
+	require.NoError(t, err)
+	input.Model = "another-model"
+	_, err = Save("generate-image", local, cfg, input)
+	require.NoError(t, err)
+	require.Equal(t, next.AgentFlow, cfg.GetOfficialSkillsSettings().AgentFlow)
+}
+
 func TestSave_OnlyReportChangedFilesOnBusinessFailure(t *testing.T) {
 	local, dir, cfg := skillWorkspace(t)
 	require.NoError(t, EnsureLocalConnection(local, cfg))

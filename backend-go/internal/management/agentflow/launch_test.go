@@ -146,7 +146,7 @@ func TestConnect_PreviewsOnlyOnOriginalInput(t *testing.T) {
 func TestPlan_EquivalentSessionQueuesAndDependencies(t *testing.T) {
 	f := newFlowFixture(t)
 	p := relayPlan()
-	native, err := compileNativePlan(f.native(t, p), "接力", "turn", p)
+	native, err := compileNativePlan(t.Context(), f.native(t, p), "接力", "turn", p)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -87,6 +87,9 @@ func (s *Store) continueNative(ctx context.Context, source nativeInput, req conn
 		if !old.Delivered && old.Phase != TurnUnsent {
 			return false, fmt.Errorf("%w: 上一次网关输入的投递结果未知，请先核对", ErrConflict)
 		}
+		if step.Input != "" && old.Delivered {
+			return false, fmt.Errorf("%w: 已有补充消息等待发送，请先在运行监控核对", ErrConflict)
+		}
 		// 只结束旧的跟踪轮次，不宣称业务完成；新输入已经在原生会话执行，不能再次发送。
 		if !old.Ended {
 			old.Phase, old.Ended, old.EndOutcome, old.ObserveAt = TurnEnded, true, OutcomeSuperseded, 0
@@ -105,7 +108,7 @@ func (s *Store) continueNative(ctx context.Context, source nativeInput, req conn
 		if err := insertRegistration(ctx, tx, req.ID, reg, receipt); err != nil {
 			return false, err
 		}
-		step.Turn, step.ModelCheck = t.ID, false
+		step.Turn, step.ModelCheck, step.Recovery, step.RetryAt = t.ID, false, "", 0
 		step.MissingImages = receipt.MissingImages
 		return true, u.record(ctx, tx, t)
 	})

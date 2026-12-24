@@ -76,6 +76,11 @@ func (s *Store) acceptObservation(ctx context.Context, op operation, result Obse
 				break
 			}
 			t.Phase, t.Ended, t.EndIdle, t.EndOutcome, t.ObserveAt = TurnEnded, true, result.EndIdle, outcome, 0
+			if u.Source == RunSourceSkill {
+				if err := classifyRecovery(ctx, tx, t, step, result.Transient); err != nil {
+					return false, err
+				}
+			}
 		default:
 			t.Phase, t.Reason = TurnUnknown, firstValue(result.Reason, "无法确认目标原生轮次，正在核对")
 		}

@@ -146,10 +146,14 @@ class OpenCodeTest(unittest.TestCase):
         receipt = {'version': 1, 'status': 'registered', 'requestId': request_id,
                    'runId': 'skill-' + request_id, 'turn': 'turn_sample'}
         self.endpoint.return_value = {'receipt': receipt}
-        with self.assertRaisesRegex(RuntimeError, '--lookup'):
+        with self.assertRaisesRegex(flow.SubmissionError, '--lookup') as failure:
             self.invoke(args, b'')
+        self.assertEqual(failure.exception.status, 'unknown')
         self.assertEqual(json.loads(path.read_bytes())['id'], request_id)
         receipt['registrationOnly'] = True
+        with patch.object(Path, 'unlink', side_effect=PermissionError()), self.assertRaises(flow.SubmissionError) as failure:
+            self.invoke([*args, '--lookup'], b'')
+        self.assertEqual(failure.exception.status, 'confirmed_cleanup_failed')
         self.assertEqual(self.invoke([*args, '--lookup'], b''), (0, receipt))
         self.assertFalse(path.exists())
 
@@ -282,6 +286,13 @@ class OpenCodeTest(unittest.TestCase):
         }):
             bound = flow.binding()
             self.assertEqual((bound['client'], bound['sessionId']), ('codex', tid))
+
+    def test_stage_oserror_reports_unsent_instead_of_unknown_result(self):
+        self.endpoint.side_effect = flow.Unavailable
+        with patch.object(flow, 'stage', side_effect=PermissionError('sandbox denied')):
+            with self.assertRaisesRegex(RuntimeError, '请求未发出') as ctx:
+                self.invoke(['finish'], {**self.body, 'text': '完成分析'})
+            self.assertNotIn('结果未确认', str(ctx.exception))
 
 
 if __name__ == '__main__':

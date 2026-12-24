@@ -43,17 +43,20 @@ type sdkInitResponse struct {
 }
 
 type turnRecord struct {
-	MessageID     string
-	PreviousIdle  string
-	Model         string
-	ThinkingLevel string
-	Prompt        string
-	Queued        bool
-	Delivered     bool
-	Ended         bool
-	EndOutcome    string
-	EndIdle       string
-	Reason        string
+	MessageID      string
+	PreviousIdle   string
+	Model          string
+	ThinkingLevel  string
+	Prompt         string
+	Queued         bool
+	Delivered      bool
+	Ended          bool
+	EndOutcome     string
+	Transient      bool
+	AssistantError string
+	EndIdle        string
+	Reason         string
+	Registration   agentflow.LocalReceipt
 }
 
 type claudeSession struct {
@@ -62,6 +65,7 @@ type claudeSession struct {
 	cmd         *exec.Cmd
 	stdin       io.WriteCloser
 	writeMu     sync.Mutex
+	replies     sync.WaitGroup
 	mu          sync.Mutex
 	pending     map[string]chan controlResponsePayload
 	nextReq     atomic.Int64
@@ -76,10 +80,12 @@ type claudeSession struct {
 	lastIdle    string
 	turns       map[string]*turnRecord
 	wireToMsg   map[string]string
+	flow        *flowBridge
 }
 
-func newClaudeSession(id, workspace string, cmd *exec.Cmd, stdin io.WriteCloser, stdout io.Reader) *claudeSession {
+func newClaudeSession(id, workspace string, cmd *exec.Cmd, stdin io.WriteCloser, stdout io.Reader, flow *flowBridge) *claudeSession {
 	s := &claudeSession{
+		flow:      flow,
 		id:        id,
 		workspace: workspace,
 		cmd:       cmd,
@@ -118,9 +124,8 @@ func (s *claudeSession) readLoop(r io.Reader) {
 				s.deliverControlResponse(resp)
 			}
 		case "control_request":
-			// 拒绝未由用户授权的工具权限请求，不得默认放行。
 			if header.RequestID != "" {
-				s.denyControlRequest(header.RequestID)
+				s.replyControl(header.RequestID, []byte(line))
 			}
 		case "user":
 			s.handleUserReplay([]byte(line))
@@ -132,7 +137,7 @@ func (s *claudeSession) readLoop(r io.Reader) {
 			s.handleSystem([]byte(line))
 		}
 	}
-	s.markClosed(nil)
+	s.markClosed(scanner.Err())
 }
 
 func (s *claudeSession) waitLoop() {
@@ -147,6 +152,9 @@ func (s *claudeSession) markClosed(err error) {
 		return
 	}
 	s.closed = true
+	if s.flow != nil {
+		s.flow.cancel()
+	}
 	s.exitErr = err
 	for id, ch := range s.pending {
 		close(ch)
@@ -167,20 +175,41 @@ func (s *claudeSession) deliverControlResponse(resp controlResponsePayload) {
 	}
 }
 
-func (s *claudeSession) denyControlRequest(requestID string) {
+func (s *claudeSession) replyControl(requestID string, raw []byte) {
+	var msg struct {
+		Request struct {
+			Subtype string     `json:"subtype"`
+			Server  string     `json:"server_name"`
+			Message mcpMessage `json:"message"`
+		} `json:"request"`
+	}
+	valid := json.Unmarshal(raw, &msg) == nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	// 读循环内绑定本轮，但不能在这里等待数据库或写管道：对端也可能正写入控制响应。
+	turn := s.turns[s.activeMsgID]
+	if valid && msg.Request.Subtype == "can_use_tool" && turn != nil {
+		turn.Reason = "Claude Code 有工具权限未获批准，请核对任务执行情况"
+	}
+	s.replies.Go(func() {
+		if valid && msg.Request.Subtype == "mcp_message" && msg.Request.Server == flowServer && s.flow != nil {
+			s.writeControl(requestID, map[string]any{"mcp_response": s.handleMCP(msg.Request.Message, turn)})
+			return
+		}
+		s.writeControl(requestID, map[string]any{"behavior": "deny", "message": "受管编排模式不自动放行未授权工具请求"})
+	})
+}
+
+func (s *claudeSession) writeControl(requestID string, response map[string]any) {
 	payload := map[string]any{
-		"type": "control_response",
-		"response": map[string]any{
-			"subtype":    "success",
-			"request_id": requestID,
-			"response": map[string]any{
-				"behavior": "deny",
-				"message":  "受管编排模式不支持自动放行未授权工具请求",
-			},
-		},
+		"type":     "control_response",
+		"response": map[string]any{"subtype": "success", "request_id": requestID, "response": response},
 	}
 	if err := s.writeJSON(payload); err != nil {
-		log.Printf("[AgentFlow][ClaudeSDK] 拒绝控制请求 %s 写回失败: %v", requestID, err)
+		log.Printf("[AgentFlow-ClaudeSDK] 控制响应写回失败: %v", err)
 	}
 }
 
@@ -218,17 +247,18 @@ func (s *claudeSession) handleUserReplay(raw []byte) {
 
 func (s *claudeSession) handleAssistant(raw []byte) {
 	var msg struct {
-		Message struct {
-			Model string `json:"model"`
-		} `json:"message"`
+		Error           string `json:"error"`
+		ParentToolUseID string `json:"parent_tool_use_id"`
 	}
-	if json.Unmarshal(raw, &msg) != nil {
+	if json.Unmarshal(raw, &msg) != nil || msg.ParentToolUseID != "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if turn := s.turns[s.activeMsgID]; turn != nil {
 		turn.Delivered = true
+		// 中间错误不是终态，下一条成功消息会清除它。
+		turn.AssistantError = msg.Error
 	}
 }
 
@@ -249,13 +279,15 @@ func (s *claudeSession) handleSystem(raw []byte) {
 
 func (s *claudeSession) handleResult(raw []byte) {
 	var res struct {
-		Subtype          string   `json:"subtype"`
-		IsError          bool     `json:"is_error"`
-		Result           string   `json:"result"`
-		Errors           []string `json:"errors"`
-		UUID             string   `json:"uuid"`
-		UserMessageUUID  string   `json:"user_message_uuid"`
-		UserMessageUUIDs []string `json:"user_message_uuids"`
+		Subtype           string            `json:"subtype"`
+		IsError           bool              `json:"is_error"`
+		APIErrorStatus    int               `json:"api_error_status"`
+		PermissionDenials []json.RawMessage `json:"permission_denials"`
+		Result            string            `json:"result"`
+		Errors            []string          `json:"errors"`
+		UUID              string            `json:"uuid"`
+		UserMessageUUID   string            `json:"user_message_uuid"`
+		UserMessageUUIDs  []string          `json:"user_message_uuids"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
 		return
@@ -300,10 +332,12 @@ func (s *claudeSession) handleResult(raw []byte) {
 	s.lastIdle = turn.EndIdle
 
 	switch {
-	case s.aborted || res.Subtype == "interrupted" || res.Subtype == "error_during_execution" && s.aborted:
+	case s.aborted || res.Subtype == "interrupted":
 		turn.EndOutcome = agentflow.OutcomeInterrupted
 	case res.IsError || (res.Subtype != "" && res.Subtype != "success"):
 		turn.EndOutcome = agentflow.OutcomeFailed
+		serviceError := agentflow.TransientStatus(res.APIErrorStatus) || res.APIErrorStatus == 0 && turn.AssistantError == "server_error"
+		turn.Transient = serviceError && turn.Reason == "" && len(res.PermissionDenials) == 0 && (res.Subtype == "success" || res.Subtype == "error_during_execution")
 		if len(res.Errors) > 0 {
 			turn.Reason = strings.Join(res.Errors, "; ")
 		} else if strings.TrimSpace(res.Result) != "" {
@@ -311,6 +345,9 @@ func (s *claudeSession) handleResult(raw []byte) {
 		}
 	default:
 		turn.EndOutcome = agentflow.OutcomeSucceeded
+	}
+	if len(res.PermissionDenials) > 0 && turn.Reason == "" {
+		turn.Reason = "Claude Code 有工具权限未获批准，请核对任务执行情况"
 	}
 	s.aborted = false
 	if s.activeMsgID == turn.MessageID {
@@ -380,15 +417,14 @@ func (s *claudeSession) control(ctx context.Context, request map[string]any) (co
 }
 
 func (s *claudeSession) close() {
-	s.writeMu.Lock()
-	if s.stdin != nil {
-		_ = s.stdin.Close()
-	}
-	s.writeMu.Unlock()
+	s.markClosed(nil)
 	if s.cmd != nil && s.cmd.Process != nil {
 		if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			log.Printf("[AgentFlow][ClaudeSDK] 结束子进程失败: %v", err)
 		}
 	}
-	s.markClosed(nil)
+	if s.stdin != nil {
+		_ = s.stdin.Close()
+	}
+	s.replies.Wait()
 }

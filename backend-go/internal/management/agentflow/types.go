@@ -157,6 +157,7 @@ type SendRequest struct {
 	Prompt            string   `json:"prompt"`
 	Images            []string `json:"images,omitempty"`
 	KeepModel         bool     `json:"keepModel,omitempty"`
+	Automatic         bool     `json:"automatic,omitempty"`
 }
 
 // SendReceipt 是原生发送接口的入队回执；它不等于已投递证据。
@@ -206,6 +207,7 @@ type ObserveResult struct {
 	State         string `json:"state"`
 	Delivered     bool   `json:"delivered,omitempty"`
 	EndOutcome    string `json:"endOutcome,omitempty"`
+	Transient     bool   `json:"transient,omitempty"`
 	EndIdle       string `json:"endIdle,omitempty"`
 	Model         string `json:"model,omitempty"`
 	ThinkingLevel string `json:"thinkingLevel,omitempty"`

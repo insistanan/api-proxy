@@ -47,6 +47,6 @@ func (a *app) setupExperienceAPI(apiGroup common.Router) {
 
 func (a *app) setupLibraryAPI(apiGroup common.Router) {
 	adminprompts.Register(apiGroup.With(a.management.library.AfterWrite("提示词")), a.management.promptLibrary)
-	adminagentflow.RegisterAdmin(apiGroup, a.management.agentFlowStore, a.listInstalledAgents)
+	adminagentflow.RegisterAdmin(apiGroup, a.management.agentFlowStore, a.listInstalledAgents, a.infra.cfgManager)
 	adminmemo.Register(apiGroup.With(a.management.library.AfterWrite("备忘录")), a.management.memoStore)
 }

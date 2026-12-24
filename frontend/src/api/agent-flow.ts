@@ -7,6 +7,7 @@ import type {
   AgentControlReceipt,
   AgentFlow,
   AgentFlowInput,
+  AgentRelayPolicy,
   AgentRunDetail,
   AgentRunStreamMessage,
   InstalledAgent
@@ -15,6 +16,11 @@ import type {
 const BASE = '/agent-flows'
 
 export const agentFlowApi = {
+  relayPolicy: (signal: AbortSignal) => apiRequest<AgentRelayPolicy>(`${BASE}/relay-policy`, { signal }),
+
+  setRelayPolicy: (previous: AgentRelayPolicy, field: keyof AgentRelayPolicy, enabled: boolean, signal: AbortSignal) =>
+    apiJSON<AgentRelayPolicy>(`${BASE}/relay-policy`, 'PUT', { previous, field, enabled }, { signal }),
+
   listAgents: (force = false, signal?: AbortSignal) =>
     apiRequest<InstalledAgent[]>(`${BASE}/agents${force ? '?force=1' : ''}`, { signal }),
 

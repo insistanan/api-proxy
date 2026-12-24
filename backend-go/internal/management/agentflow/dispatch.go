@@ -196,7 +196,7 @@ func (s *Store) sendTurn(ctx context.Context, op operation, driver AgentDriver) 
 	req := SendRequest{TurnID: t.ID, RunID: t.RunID, Title: snap.title, Client: t.Client,
 		Workspace: session.Workspace, SessionID: t.NativeSession, MessageID: t.MessageID,
 		PreviousMessageID: session.MessageID, PreviousIdle: snap.boundary.PreviousIdle,
-		Model: t.Model, ThinkingLevel: t.ThinkingLevel, Prompt: t.Input, Images: t.Images}
+		Model: t.Model, ThinkingLevel: t.ThinkingLevel, Prompt: t.Input, Images: t.Images, Automatic: t.InputKind == "recovery"}
 	var send bool
 	_, err = s.mutateTurn(ctx, op.runID, op.turnID, func(u *update, current *turnRecord, step *Step) (bool, error) {
 		if current.Phase != t.Phase || current.NativeSession != t.NativeSession || current.MessageID != t.MessageID || current.ObserveAt <= u.now {

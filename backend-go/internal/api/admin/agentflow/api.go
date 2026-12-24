@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/api/common"
+	"insistanan/api-proxy/internal/infra/config"
 	domain "insistanan/api-proxy/internal/management/agentflow"
 )
 
@@ -28,8 +29,12 @@ type flowSavePayload struct {
 }
 
 // RegisterAdmin 注册管理台使用的智能体编排接口（挂载于 /api 组，走管理鉴权）。
-func RegisterAdmin(group common.Router, store *domain.Store, catalog AgentCatalogFunc) {
+func RegisterAdmin(group common.Router, store *domain.Store, catalog AgentCatalogFunc, cfg *config.ConfigManager) {
 	routes := group.With(common.NoStoreMiddleware, common.RequireService(store != nil, "智能体编排不可用，请查看网关运行日志"))
+	routes.Get("/agent-flows/relay-policy", common.Handle(func(c *common.Context) {
+		c.JSON(http.StatusOK, cfg.GetOfficialSkillsSettings().AgentFlow)
+	}))
+	routes.Put("/agent-flows/relay-policy", saveRelayPolicy(cfg))
 	routes.Get("/agent-flows/agents", common.Handle(func(c *common.Context) {
 		if catalog == nil {
 			c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "智能体目录不可用"})
@@ -101,6 +106,43 @@ func RegisterAdmin(group common.Router, store *domain.Store, catalog AgentCatalo
 		}
 		common.WriteJSON(c, http.StatusNoContent, nil, err, respondError)
 	}))
+}
+
+func saveRelayPolicy(cfg *config.ConfigManager) http.HandlerFunc {
+	return common.Handle(func(c *common.Context) {
+		var edit struct {
+			Previous *config.AgentFlowSkillSettings `json:"previous"`
+			Field    string                         `json:"field"`
+			Enabled  *bool                          `json:"enabled"`
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
+		if err != nil || domain.DecodeRequest(raw, &edit) != nil || edit.Previous == nil || edit.Enabled == nil {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "接力设置格式无效"})
+			return
+		}
+		previous := cfg.GetOfficialSkillsSettings()
+		if *edit.Previous != previous.AgentFlow {
+			common.WriteSaveError(c, "接力设置已变化，请重新读取", config.ErrConfigConflict)
+			return
+		}
+		next := previous
+		switch edit.Field {
+		case "naturalRelay":
+			next.AgentFlow.NaturalRelay = *edit.Enabled
+		case "autoResume":
+			next.AgentFlow.AutoResume = *edit.Enabled
+		case "shareImages":
+			next.AgentFlow.ShareImages = *edit.Enabled
+		default:
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "未知的接力设置"})
+			return
+		}
+		if _, err := cfg.UpdateOfficialSkillsSettings(previous, next); err != nil {
+			common.WriteSaveError(c, "无法保存接力设置", err)
+			return
+		}
+		c.JSON(http.StatusOK, next.AgentFlow)
+	})
 }
 
 func bindJSON(invalid string) func(*common.Context, any) bool {

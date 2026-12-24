@@ -210,6 +210,9 @@ func (d *Driver) Observe(ctx context.Context, r agentflow.ObserveRequest) (agent
 	// 中断仍在 Interrupt 中单独核对目标，避免误中断其他在途输入。
 	if b.end.ID != "" {
 		result.State, result.EndIdle, result.EndOutcome = agentflow.ObserveEnded, b.end.ID, b.end.Outcome
+		if b.extra || len(queue) > 0 {
+			result.Reason = "原生会话有其他输入，请核对后继续"
+		}
 		return result, nil
 	}
 	waiting, err := d.pending(ctx, s.ID)

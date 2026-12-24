@@ -17,6 +17,14 @@ var officialImageSizePattern = regexp.MustCompile(`^(?i)(auto|[124]K|[1-9]\d*[xX
 type OfficialSkillsSettings struct {
 	GenerateImage GenerateImageSkillSettings `json:"generateImage"`
 	WebResearch   WebResearchSkillSettings   `json:"webResearch"`
+	AgentFlow     AgentFlowSkillSettings     `json:"agentFlow,omitzero"`
+}
+
+// AgentFlowSkillSettings 仅用于新建的原生接力，不改变已有运行或画布的授权。
+type AgentFlowSkillSettings struct {
+	NaturalRelay bool `json:"naturalRelay"`
+	AutoResume   bool `json:"autoResume"`
+	ShareImages  bool `json:"shareImages"`
 }
 
 // GenerateImageSkillSettings 保存图片生成内置技能的默认生成参数。
@@ -110,14 +118,15 @@ func (settings *OfficialSkillsSettings) UnmarshalJSON(data []byte) error {
 	input := struct {
 		GenerateImage *GenerateImageSkillSettings `json:"generateImage"`
 		WebResearch   *WebResearchSkillSettings   `json:"webResearch"`
-	}{&next.GenerateImage, &next.WebResearch}
+		AgentFlow     *AgentFlowSkillSettings     `json:"agentFlow"`
+	}{&next.GenerateImage, &next.WebResearch, &next.AgentFlow}
 	if err := decodeStrictConfigJSON(data, &input); err != nil {
 		return err
 	}
-	if input.GenerateImage == nil || input.WebResearch == nil {
+	if input.GenerateImage == nil || input.WebResearch == nil || input.AgentFlow == nil {
 		return fmt.Errorf("内置技能设置分组不能为 null")
 	}
-	*settings = OfficialSkillsSettings{GenerateImage: *input.GenerateImage, WebResearch: *input.WebResearch}
+	*settings = next
 	return nil
 }
 
@@ -182,7 +191,7 @@ func ValidateOfficialSkillsSettings(settings OfficialSkillsSettings) error {
 }
 
 func officialSkillsSettingsEqual(a, b OfficialSkillsSettings) bool {
-	return a.GenerateImage == b.GenerateImage && a.WebResearch.equal(b.WebResearch)
+	return a.GenerateImage == b.GenerateImage && a.WebResearch.equal(b.WebResearch) && a.AgentFlow == b.AgentFlow
 }
 
 // 未设置和空的允许渠道列表表示同一配置。

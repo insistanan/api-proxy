@@ -16,8 +16,14 @@ export type AgentRunStatus =
   | 'retrying'
   | 'blocked'
 
-export type AgentAction = 'pause' | 'stop' | 'resume' | 'check'
+export type AgentAction = 'pause' | 'stop' | 'resume' | 'check' | 'message'
 export type AgentRunSource = 'skill' | 'web'
+
+export interface AgentRelayPolicy {
+  naturalRelay: boolean
+  autoResume: boolean
+  shareImages: boolean
+}
 
 export interface AgentStep {
   nodeId: string
@@ -29,6 +35,8 @@ export interface AgentStep {
   requestedModel?: string
   requestedLevel?: string
   input?: string
+  inputImages?: string[]
+  queuedMessage?: boolean
   client: string
   agent: string
   model: string
@@ -119,6 +127,7 @@ export interface AgentControl {
   model?: string
   thinkingLevel?: string
   input?: string
+  images?: string[]
 }
 
 export interface AgentAppendInput {

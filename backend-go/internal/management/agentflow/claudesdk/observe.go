@@ -25,14 +25,18 @@ func (d *Driver) Observe(ctx context.Context, req agentflow.ObserveRequest) (age
 	}
 	if req.ConfigOnly {
 		s.mu.Lock()
-		model, level, closed := s.curModel, s.curLevel, s.closed
+		closed := s.closed
 		s.mu.Unlock()
 		if closed {
 			return d.observeConfigFromTranscript(req)
 		}
-		if refreshedModel, refreshedLevel, err := d.readEffectiveConfig(ctx, s, nil); err == nil {
-			model, level = refreshedModel, refreshedLevel
+		model, level, err := s.readEffectiveConfig(ctx)
+		if err != nil {
+			return agentflow.ObserveResult{}, err
 		}
+		s.mu.Lock()
+		s.curModel, s.curLevel = model, level
+		s.mu.Unlock()
 		return agentflow.ObserveResult{State: agentflow.ObserveConfig, Model: model, ThinkingLevel: level}, nil
 	}
 	s.mu.Lock()
@@ -48,6 +52,7 @@ func (d *Driver) Observe(ctx context.Context, req agentflow.ObserveRequest) (age
 		if turn.Ended {
 			res.State = agentflow.ObserveEnded
 			res.EndOutcome = turn.EndOutcome
+			res.Transient = turn.Transient
 			res.EndIdle = turn.EndIdle
 			s.mu.Unlock()
 			return res, nil
@@ -131,18 +136,21 @@ func (d *Driver) Current(_ context.Context, sessionID, workspace string) (agentf
 	if turn == nil {
 		return agentflow.LocalSource{}, fmt.Errorf("Claude Code 会话当前没有活跃轮次")
 	}
+	return s.sourceLocked(d.Scope(), turn), nil
+}
+
+func (s *claudeSession) sourceLocked(scope string, turn *turnRecord) agentflow.LocalSource {
 	return agentflow.LocalSource{
-		Client:        d.ID(),
-		Scope:         d.Scope(),
+		Client:        "claude",
+		Scope:         scope,
 		Workspace:     s.workspace,
-		SessionID:     sessionID,
+		SessionID:     s.id,
 		MessageID:     turn.MessageID,
 		PreviousIdle:  turn.PreviousIdle,
 		Model:         turn.Model,
 		ThinkingLevel: turn.ThinkingLevel,
 		Prompt:        turn.Prompt,
-		SelectedSkill: true,
-	}, nil
+	}
 }
 
 type transcriptEntry struct {
@@ -225,22 +233,6 @@ func isToolResultUser(msg json.RawMessage) bool {
 	return false
 }
 
-func isInterruptNoticeUser(msg json.RawMessage) bool {
-	if len(msg) == 0 {
-		return false
-	}
-	var payload struct {
-		Content any `json:"content"`
-	}
-	if json.Unmarshal(msg, &payload) != nil {
-		return false
-	}
-	if text, ok := payload.Content.(string); ok {
-		return strings.Contains(text, "[Request interrupted by user")
-	}
-	return false
-}
-
 func (d *Driver) observeConfigFromTranscript(req agentflow.ObserveRequest) (agentflow.ObserveResult, error) {
 	path := d.findTranscriptFile(req.SessionID)
 	if path == "" {
@@ -311,10 +303,6 @@ func (d *Driver) observeFromTranscript(req agentflow.ObserveRequest) agentflow.O
 			continue
 		}
 		if item.Type == "user" && !item.IsMeta && !isToolResultUser(item.Message) {
-			if isInterruptNoticeUser(item.Message) {
-				interrupted = true
-				continue
-			}
 			break
 		}
 		if item.Type == "assistant" {
@@ -324,14 +312,14 @@ func (d *Driver) observeFromTranscript(req agentflow.ObserveRequest) agentflow.O
 			if e := firstNonEmpty(item.PerTurnEffort, item.Effort); e != "" {
 				level = e
 			}
-			if item.IsAPIErrorMessage {
-				failed = true
-			}
+			failed = item.IsAPIErrorMessage
 		}
 		if item.Type == "system" && item.Subtype == "turn_duration" {
 			ended = true
 			endUUID = item.UUID
 			switch item.Outcome {
+			case agentflow.OutcomeSucceeded:
+				failed = false
 			case agentflow.OutcomeInterrupted:
 				interrupted = true
 			case agentflow.OutcomeFailed:

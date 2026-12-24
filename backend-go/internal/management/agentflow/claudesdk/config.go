@@ -44,77 +44,57 @@ func (d *Driver) initAndVerify(ctx context.Context, s *claudeSession, requestedM
 	s.hasSkill = hasSkill
 	s.mu.Unlock()
 
-	actualModel, actualLevel, err := d.readEffectiveConfig(ctx, s, initData.Models)
+	actualModel, actualLevel, err := s.readEffectiveConfig(ctx)
 	if err != nil {
 		return empty, err
 	}
 
-	if requestedModel != "" || (requestedLevel != "" && requestedLevel != agentflow.DefaultThinkingLevel) {
-		actualModel, actualLevel, err = s.configure(ctx, requestedModel, requestedLevel, false)
-		if err != nil {
-			return agentflow.SessionIdentity{SessionID: s.id, Model: actualModel, ThinkingLevel: actualLevel}, err
-		}
-	}
 	s.mu.Lock()
-	s.curModel = actualModel
-	s.curLevel = actualLevel
+	s.curModel, s.curLevel = actualModel, actualLevel
 	s.mu.Unlock()
-	return agentflow.SessionIdentity{SessionID: s.id, Model: actualModel, ThinkingLevel: actualLevel}, nil
+	actualModel, actualLevel, err = s.configure(ctx, requestedModel, requestedLevel, false)
+	return agentflow.SessionIdentity{SessionID: s.id, Model: actualModel, ThinkingLevel: actualLevel}, err
 }
 
-func (d *Driver) readEffectiveConfig(ctx context.Context, s *claudeSession, models []sdkModelInfo) (model, level string, err error) {
-	if resp, err := s.control(ctx, map[string]any{"subtype": "get_context_usage"}); err == nil && len(resp.Response) > 0 {
-		var usage struct {
-			Model string `json:"model"`
-		}
-		if json.Unmarshal(resp.Response, &usage) == nil && strings.TrimSpace(usage.Model) != "" {
-			model = qualifyModel(usage.Model)
-		}
+func (s *claudeSession) readEffectiveConfig(ctx context.Context) (string, string, error) {
+	resp, err := s.control(ctx, map[string]any{"subtype": "get_context_usage"})
+	if err != nil {
+		return "", "", fmt.Errorf("核对 Claude Code 当前模型失败：%w", err)
 	}
-	if model == "" {
-		for _, m := range models {
-			if m.Value == "default" && strings.TrimSpace(m.ResolvedModel) != "" {
-				model = qualifyModel(m.ResolvedModel)
-				break
-			}
-		}
+	var usage struct {
+		Model string `json:"model"`
 	}
-	if resp, err := s.control(ctx, map[string]any{"subtype": "get_settings"}); err == nil && len(resp.Response) > 0 {
-		var settings struct {
-			Effective struct {
-				EffortLevel string `json:"effortLevel"`
-			} `json:"effective"`
-		}
-		if json.Unmarshal(resp.Response, &settings) == nil && strings.TrimSpace(settings.Effective.EffortLevel) != "" {
-			level = strings.TrimSpace(settings.Effective.EffortLevel)
-		}
-	}
-	if model == "" {
+	if json.Unmarshal(resp.Response, &usage) != nil || strings.TrimSpace(usage.Model) == "" {
 		return "", "", errors.New("无法确认 Claude Code 当前模型配置")
 	}
-	if level == "" {
-		level = agentflow.DefaultThinkingLevel
+	level, err := s.effectiveEffort(ctx)
+	return qualifyModel(usage.Model), level, err
+}
+
+func (s *claudeSession) effectiveEffort(ctx context.Context) (string, error) {
+	resp, err := s.control(ctx, map[string]any{"subtype": "get_settings"})
+	if err != nil {
+		return "", fmt.Errorf("核对 Claude Code 思考等级失败：%w", err)
 	}
-	return model, level, nil
+	var settings struct {
+		Effective *struct {
+			EffortLevel string `json:"effortLevel"`
+		} `json:"effective"`
+	}
+	if json.Unmarshal(resp.Response, &settings) != nil || settings.Effective == nil {
+		return "", errors.New("无法确认 Claude Code 生效设置")
+	}
+	return firstNonEmpty(settings.Effective.EffortLevel, agentflow.DefaultThinkingLevel), nil
 }
 
 func (s *claudeSession) supportedEffortsLocked(rawModel string) []string {
 	stripped := stripProvider(rawModel)
-	var fallback []string
 	for _, m := range s.models {
-		if m.Value == "default" && len(m.SupportedEffortLevels) > 0 {
-			fallback = m.SupportedEffortLevels
-		}
 		if m.ResolvedModel == stripped || m.Value == stripped {
-			if len(m.SupportedEffortLevels) > 0 {
-				return m.SupportedEffortLevels
-			}
+			return m.SupportedEffortLevels
 		}
 	}
-	if len(fallback) > 0 {
-		return fallback
-	}
-	return []string{"low", "medium", "high", "xhigh", "max"}
+	return nil
 }
 
 func (s *claudeSession) configure(ctx context.Context, requestedModel, requestedLevel string, keep bool) (string, string, error) {
@@ -130,19 +110,14 @@ func (s *claudeSession) configure(ctx context.Context, requestedModel, requested
 	}
 	if targetModel != "" && targetModel != curModel {
 		rawTarget := stripProvider(targetModel)
-		resp, err := s.control(ctx, map[string]any{"subtype": "set_model", "model": rawTarget})
-		if err != nil {
+		if _, err := s.control(ctx, map[string]any{"subtype": "set_model", "model": rawTarget}); err != nil {
 			return curModel, curLevel, fmt.Errorf("切换 Claude Code 模型失败：%w", err)
 		}
-		var data struct {
-			Model string `json:"model"`
+		actual, level, err := s.readEffectiveConfig(ctx)
+		if err != nil {
+			return "", "", err
 		}
-		if len(resp.Response) > 0 {
-			if err := json.Unmarshal(resp.Response, &data); err != nil {
-				return curModel, curLevel, fmt.Errorf("解析 Claude Code 模型切换响应失败：%w", err)
-			}
-		}
-		actual := qualifyModel(firstNonEmpty(data.Model, rawTarget))
+		curLevel = level
 		if actual != targetModel {
 			return actual, curLevel, fmt.Errorf("Claude Code 切换后实际模型为 %s，输入未发送", actual)
 		}
@@ -170,20 +145,11 @@ func (s *claudeSession) configure(ctx context.Context, requestedModel, requested
 		}); err != nil {
 			return curModel, curLevel, fmt.Errorf("设置 Claude Code 思考等级失败：%w", err)
 		}
-		if resp, err := s.control(ctx, map[string]any{"subtype": "get_settings"}); err == nil && len(resp.Response) > 0 {
-			var settings struct {
-				Effective struct {
-					EffortLevel string `json:"effortLevel"`
-				} `json:"effective"`
-			}
-			if json.Unmarshal(resp.Response, &settings) == nil && strings.TrimSpace(settings.Effective.EffortLevel) != "" {
-				curLevel = strings.TrimSpace(settings.Effective.EffortLevel)
-			} else {
-				curLevel = targetLevel
-			}
-		} else {
-			curLevel = targetLevel
+		actual, err := s.effectiveEffort(ctx)
+		if err != nil {
+			return curModel, "", err
 		}
+		curLevel = actual
 		if curLevel != targetLevel {
 			return curModel, curLevel, fmt.Errorf("Claude Code 实际思考等级为 %s，输入未发送", curLevel)
 		}

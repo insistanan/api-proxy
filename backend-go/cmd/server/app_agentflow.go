@@ -62,7 +62,7 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 	var claudeDriver *claudesdk.Driver
 	claudeDir, claudeInitErr := agentpaths.Root("claude")
 	if claudeInitErr == nil {
-		claudeDriver, claudeInitErr = claudesdk.New(claudeDir, a.skillPathsFor("claude"), a.management.agentFlowStore.Image)
+		claudeDriver, claudeInitErr = claudesdk.New(claudeDir, a.skillPathsFor("claude"), a.management.agentFlowStore.Image, a.management.agentFlowStore.HandleLocal)
 	}
 	if claudeDriver != nil {
 		a.registerCleanup("Claude Code 受管会话", claudeDriver.Close)
@@ -113,11 +113,12 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 				return empty, fmt.Errorf("%w: 无法确认本轮原生输入，请核对当前会话、工作区和编排技能", agentflow.ErrInvalid)
 			}
 			ocCap := agentflow.InstalledAgent{ID: driver.ID(), Installed: true, Managed: true}
+			policy := a.infra.cfgManager.GetOfficialSkillsSettings().AgentFlow
 			return agentflow.LocalSource{
 				Client: driver.ID(), Scope: driver.Scope(), Workspace: filepath.Clean(input.Workspace),
 				SessionID: input.SessionID, MessageID: input.MessageID, PreviousIdle: input.PreviousIdle,
 				Model: input.Model, ThinkingLevel: input.ThinkingLevel, Prompt: input.Prompt, SelectedSkill: input.SelectedSkill,
-				Capabilities: ocCap, LoadCapabilities: load,
+				Policy: agentflow.RelayPolicy(policy), Capabilities: ocCap, LoadCapabilities: load,
 				Images: input.Images, MissingImages: input.MissingImages,
 			}, nil
 		case "pi":

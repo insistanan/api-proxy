@@ -2,6 +2,7 @@ package agentflow
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -18,13 +19,14 @@ type nativeProposal struct {
 }
 
 type nativeTask struct {
-	ID            string   `json:"id"`
-	Session       string   `json:"session"`
-	Client        string   `json:"client,omitempty"`
-	Input         string   `json:"input"`
-	Model         string   `json:"model"`
-	ThinkingLevel string   `json:"thinkingLevel"`
-	Needs         []string `json:"needs"`
+	ID              string   `json:"id"`
+	Session         string   `json:"session"`
+	Client          string   `json:"client,omitempty"`
+	Input           string   `json:"input"`
+	Model           string   `json:"model"`
+	ThinkingLevel   string   `json:"thinkingLevel"`
+	Needs           []string `json:"needs"`
+	UseOriginImages bool     `json:"useOriginImages,omitempty"`
 }
 
 // DecodeRequest 拒绝未知字段、重复键和多段 JSON。encoding/json 默认会合并重复字段。
@@ -89,26 +91,20 @@ func checkKeys(dec *json.Decoder, depth int) error {
 	return err
 }
 
-func nativeBody(prompt string, selected bool) (string, error) {
-	text := strings.TrimSpace(prompt)
-	if rest, ok := strings.CutPrefix(text, "@agent-orchestration"); ok && (rest == "" || strings.ContainsAny(rest[:1], " \r\n\t")) {
-		text = strings.TrimSpace(rest)
-	} else if !selected {
-		return "", fmt.Errorf("%w: 当前输入未明确选择智能体编排", ErrInvalid)
-	}
-	if err := validateTaskInput(text); err != nil {
-		return "", err
-	}
-	return text, nil
-}
-
 // 允许自然语言由智能体生成结构化计划，也兼容用户直接给出完整 JSON 计划并逐项核对。
 func verifyProposal(source nativeInput, proposal *nativeProposal) error {
-	body, err := nativeBody(source.Prompt, source.SelectedSkill)
-	if err != nil {
+	body := strings.TrimSpace(source.Prompt)
+	if explicitRelay(body) {
+		body = strings.TrimSpace(strings.TrimPrefix(body, "@agent-orchestration"))
+	} else if !source.SelectedSkill && !naturalRelay(source, proposal) {
+		return fmt.Errorf("%w: 本条输入未授权该接力计划，请选择编排技能或使用 @agent-orchestration", ErrInvalid)
+	}
+	if err := validateTaskInput(body); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(body, "{") {
+	// 只有完整的计划对象进入逐项核对；粘贴报错 JSON 后附自然语言仍是普通任务。
+	var envelope struct{ Tasks, Sessions json.RawMessage }
+	if json.Unmarshal([]byte(body), &envelope) != nil || envelope.Tasks == nil && envelope.Sessions == nil {
 		if proposal == nil {
 			return nil
 		}
@@ -129,7 +125,7 @@ func verifyProposal(source nativeInput, proposal *nativeProposal) error {
 	for i, task := range proposal.Tasks {
 		want := authorized.Tasks[i]
 		if task.ID != want.ID || task.Session != want.Session || task.Client != want.Client || task.Model != want.Model || task.ThinkingLevel != want.ThinkingLevel ||
-			task.Input != want.Input || !slices.Equal(task.Needs, want.Needs) {
+			task.Input != want.Input || task.UseOriginImages != want.UseOriginImages || !slices.Equal(task.Needs, want.Needs) {
 			return fmt.Errorf("%w: 第 %d 项与本条输入授权的任务不符", ErrInvalid, i+1)
 		}
 	}
@@ -137,16 +133,21 @@ func verifyProposal(source nativeInput, proposal *nativeProposal) error {
 }
 
 // compileNativePlan 从已核对的本条输入生成计划，首项的轮次事实不由提案填写。
-func compileNativePlan(source nativeInput, title, turnID string, proposal *nativeProposal) (*Execution, error) {
+func compileNativePlan(ctx context.Context, source nativeInput, title, turnID string, proposal *nativeProposal) (*Execution, error) {
 	if err := verifyProposal(source, proposal); err != nil {
 		return nil, err
+	}
+	if proposal != nil && len(proposal.Tasks) > 1 {
+		if err := source.loadTaskCapabilities(ctx, proposal.Tasks[1:]); err != nil {
+			return nil, err
+		}
 	}
 	origin := SessionSpec{ID: "origin", Kind: SessionKindCurrent, Client: source.Client, Workspace: source.Workspace,
 		Model: source.Model, ThinkingLevel: source.ThinkingLevel}
 	plan := &Plan{
 		Version: PlanVersion, Title: title, Origin: origin.ID, Sessions: []SessionSpec{origin},
 		Authorization: Authorization{Source: AuthSourceNative, Prompt: source.Prompt, SelectedSkill: source.SelectedSkill,
-			InputSessionID: source.SessionID, InputMessageID: source.MessageID},
+			InputSessionID: source.SessionID, InputMessageID: source.MessageID, AutoResume: source.Policy.AutoResume},
 	}
 	if proposal == nil {
 		plan.Tasks = []TaskSpec{{ID: "task-1", Session: origin.ID, Input: source.Prompt, Model: source.Model, ThinkingLevel: source.ThinkingLevel}}
@@ -242,8 +243,11 @@ func addNativeTasks(plan *Plan, source nativeInput, proposal *nativeProposal) er
 				return fmt.Errorf("任务 %s：%w", task.ID, err)
 			}
 		}
-		plan.Tasks = append(plan.Tasks, TaskSpec{ID: task.ID, Session: task.Session, Input: task.Input,
-			Model: model, ThinkingLevel: level, Needs: slices.Clone(task.Needs)})
+		if err := checkImageHandoff(task, proposal.Tasks[0]); err != nil {
+			return err
+		}
+		task.Model, task.ThinkingLevel = model, level
+		plan.Tasks = append(plan.Tasks, task.spec(i > 0 && plan.Authorization.AutoResume))
 	}
 	return nil
 }

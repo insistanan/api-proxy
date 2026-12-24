@@ -58,6 +58,7 @@ type Authorization struct {
 	InputSessionID string `json:"inputSessionId,omitempty"`
 	InputMessageID string `json:"inputMessageId,omitempty"`
 	SelectedSkill  bool   `json:"selectedSkill,omitempty"`
+	AutoResume     bool   `json:"autoResume,omitempty"`
 }
 
 // Plan 是当前已提交的计划修订；Tasks 按稳定拓扑序排列。
@@ -91,39 +92,43 @@ type Session struct {
 
 // Step 的 Sent 表示本任务曾投递；本次尝试的投递证据只读对应轮次。
 type Step struct {
-	NodeID          string           `json:"nodeId"`
-	SessionKey      string           `json:"session"`
-	Agent           string           `json:"agent"`
-	Client          string           `json:"client"`
-	Model           string           `json:"model"`
-	ThinkingLevel   string           `json:"thinkingLevel"`
-	Workspace       string           `json:"workspace"`
-	Needs           []string         `json:"needs,omitempty"`
-	SessionID       string           `json:"sessionId,omitempty"`
-	MessageID       string           `json:"messageId,omitempty"`
-	Takeover        string           `json:"takeover,omitempty"`
-	Turn            string           `json:"turn,omitempty"`
-	Status          string           `json:"status"`
-	Intent          string           `json:"intent,omitempty"`
-	Progress        string           `json:"progress,omitempty"`
-	Reason          string           `json:"reason,omitempty"`
-	Delivery        string           `json:"delivery,omitempty"`
-	MissingImages   int              `json:"missingImages,omitempty"`
-	Decision        *DecisionPayload `json:"decision,omitempty"`
-	ControlRevision int64            `json:"controlRevision"`
-	DecisionID      string           `json:"decisionId,omitempty"`
-	Phase           string           `json:"phase,omitempty"`
-	Actions         []string         `json:"actions"`
-	ModelCheck      bool             `json:"modelCheck,omitempty"`
-	Retries         int              `json:"retries"`
-	RetryAt         int64            `json:"retryAt,omitempty"`
-	Input           string           `json:"input,omitempty"`
-	Sent            bool             `json:"sent"`
-	RequestedModel  string           `json:"requestedModel,omitempty"`
-	RequestedLevel  string           `json:"requestedLevel,omitempty"`
-	InFlight        bool             `json:"inFlight,omitempty"`
-	GroupPaused     bool             `json:"groupPaused,omitempty"`
-	IntentRevision  int64            `json:"intentRevision,omitempty"`
+	NodeID           string           `json:"nodeId"`
+	SessionKey       string           `json:"session"`
+	Agent            string           `json:"agent"`
+	Client           string           `json:"client"`
+	Model            string           `json:"model"`
+	ThinkingLevel    string           `json:"thinkingLevel"`
+	Workspace        string           `json:"workspace"`
+	Needs            []string         `json:"needs,omitempty"`
+	SessionID        string           `json:"sessionId,omitempty"`
+	MessageID        string           `json:"messageId,omitempty"`
+	Takeover         string           `json:"takeover,omitempty"`
+	Turn             string           `json:"turn,omitempty"`
+	Status           string           `json:"status"`
+	Intent           string           `json:"intent,omitempty"`
+	Progress         string           `json:"progress,omitempty"`
+	Reason           string           `json:"reason,omitempty"`
+	Delivery         string           `json:"delivery,omitempty"`
+	MissingImages    int              `json:"missingImages,omitempty"`
+	Decision         *DecisionPayload `json:"decision,omitempty"`
+	ControlRevision  int64            `json:"controlRevision"`
+	DecisionID       string           `json:"decisionId,omitempty"`
+	Phase            string           `json:"phase,omitempty"`
+	Actions          []string         `json:"actions"`
+	ModelCheck       bool             `json:"modelCheck,omitempty"`
+	Retries          int              `json:"retries"`
+	RetryAt          int64            `json:"retryAt,omitempty"`
+	Recovery         string           `json:"recovery,omitempty"`
+	DeliveryReminded bool             `json:"deliveryReminded,omitempty"`
+	Input            string           `json:"input,omitempty"`
+	InputImages      []string         `json:"inputImages,omitempty"`
+	QueuedMessage    bool             `json:"queuedMessage,omitempty"`
+	Sent             bool             `json:"sent"`
+	RequestedModel   string           `json:"requestedModel,omitempty"`
+	RequestedLevel   string           `json:"requestedLevel,omitempty"`
+	InFlight         bool             `json:"inFlight,omitempty"`
+	GroupPaused      bool             `json:"groupPaused,omitempty"`
+	IntentRevision   int64            `json:"intentRevision,omitempty"`
 }
 
 // Execution 的索引随快照装载一次，派发不反查画布或历史任务。

@@ -56,7 +56,7 @@ func TestConnect_RegistrationOnlyWaitsForNativeEnd(t *testing.T) {
 		t.Fatal("请求策略与实际派发配置混淆")
 	}
 	proposal.RegistrationOnly = false
-	if _, err := compileNativePlan(source, "分析", "turn", proposal); !errors.Is(err, ErrInvalid) {
+	if _, err := compileNativePlan(t.Context(), source, "分析", "turn", proposal); !errors.Is(err, ErrInvalid) {
 		t.Fatal("未核对用户提供的登记模式")
 	}
 }

@@ -250,6 +250,17 @@ func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.S
 			return empty, rejected("model", "切换后未能确认模型、等级或会话边界，任务尚未投递")
 		}
 	}
+	if r.Automatic {
+		// 自动恢复等待期间，用户可能已经自行继续。人工继续仍沿用原生排队行为。
+		queue, err := d.inbox(ctx, s.ID)
+		if err != nil || len(queue) > 0 || active(s) {
+			return empty, rejected("session", "无法确认原生会话空闲，已取消自动继续")
+		}
+		b, err := d.locate(ctx, s.ID, r.PreviousMessageID)
+		if err != nil || b.extra || b.end.ID == "" || b.end.ID != r.PreviousIdle {
+			return empty, rejected("session", "无法确认上轮结束边界，已取消自动继续")
+		}
+	}
 	body := map[string]any{"id": r.MessageID, "text": r.Prompt, "delivery": "queue", "resume": true,
 		"files": files, "skills": []map[string]string{{"id": skillID}}}
 	var response struct {

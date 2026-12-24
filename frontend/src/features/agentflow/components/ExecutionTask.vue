@@ -29,7 +29,18 @@
         <span class="number font-mono text-sm font-semibold">{{ task.number }}</span>
         <div class="min-w-0 flex-1 space-y-1.5">
           <div class="flex flex-wrap items-center justify-between gap-1.5">
-            <h4 class="font-semibold leading-5">{{ task.title }}</h4>
+            <h4 class="font-semibold leading-5">
+              <button
+                v-if="step.sessionId"
+                type="button"
+                class="inline-flex items-center gap-1.5 text-left hover:text-primary"
+                :aria-label="`查看${task.title}的本机会话`"
+                @click="emit('history', task)"
+              >
+                {{ task.title }} <UiIcon icon="mdi-chat-outline" :size="16" class="text-primary" />
+              </button>
+              <template v-else>{{ task.title }}</template>
+            </h4>
             <UiBadge :color="status.color" :prepend-icon="status.icon">{{ status.label }}</UiBadge>
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -95,12 +106,23 @@
         </h5>
         <p class="max-h-52 overflow-auto whitespace-pre-wrap leading-6">{{ step.delivery }}</p>
       </div>
+      <p v-if="step.queuedMessage" class="flex items-center gap-1 text-xs text-primary" role="status">
+        <UiIcon icon="mdi-clock-outline" :size="15" /> 有一条补充消息待发送
+      </p>
       <slot :step="step" />
       <footer v-if="step.sessionId" class="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
         <UiIcon icon="mdi-link-variant" :size="14" class="text-muted-foreground" />
         <code class="min-w-0 flex-1 truncate text-xs text-muted-foreground" :title="step.sessionId">{{
           step.sessionId
         }}</code>
+        <UiButton
+          variant="tonal"
+          color="primary"
+          size="x-small"
+          prepend-icon="mdi-chat-outline"
+          @click="emit('history', task)"
+          >查看会话</UiButton
+        >
         <UiButton
           variant="text"
           size="x-small"
@@ -126,7 +148,7 @@ import { formatShortDateTime } from '@/shared/utils/datetime'
 import type { AgentStep } from '@/types/agent-flow'
 
 const props = defineProps<{ task: MonitorTask; sources: RelaySource[]; live: boolean }>()
-const emit = defineEmits<{ locate: [source: MonitorTask] }>()
+const emit = defineEmits<{ locate: [source: MonitorTask]; history: [task: MonitorTask] }>()
 defineSlots<{ default(props: { step: AgentStep }): unknown }>()
 const { copyText } = useClipboard()
 const expanded = ref(true)

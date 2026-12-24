@@ -40,6 +40,7 @@ type Driver struct {
 	scope      string
 	skillPaths SkillPathsFunc
 	readImage  ImageReader
+	submit     SubmitFunc
 	spawn      spawnSessionFunc
 
 	mu       sync.Mutex
@@ -47,7 +48,10 @@ type Driver struct {
 }
 
 // New 创建 Claude Code 受管驱动；若本机未找到 claude 命令则返回错误。
-func New(configDir string, skillPaths SkillPathsFunc, readImage ImageReader) (*Driver, error) {
+func New(configDir string, skillPaths SkillPathsFunc, readImage ImageReader, submit SubmitFunc) (*Driver, error) {
+	if submit == nil {
+		return nil, errors.New("Claude Code 编排反馈通道不可用")
+	}
 	binary, err := exec.LookPath("claude")
 	if err != nil {
 		return nil, fmt.Errorf("未检测到本机 claude 命令，请先安装 Claude Code CLI")
@@ -63,6 +67,7 @@ func New(configDir string, skillPaths SkillPathsFunc, readImage ImageReader) (*D
 		scope:      "claude-sdk:" + hex.EncodeToString(sum[:12]),
 		skillPaths: skillPaths,
 		readImage:  readImage,
+		submit:     submit,
 		sessions:   make(map[string]*claudeSession),
 	}
 	d.spawn = d.startProcess
@@ -94,6 +99,9 @@ func (d *Driver) startProcess(ctx context.Context, sessionID, workspace, model, 
 		"--verbose",
 		"--replay-user-messages",
 		"--permission-prompts", "host",
+		"--mcp-config", flowMCPConfig,
+		"--allowedTools", flowToolName,
+		"--append-system-prompt", flowInstructions,
 	}
 	if resume {
 		args = append(args, "--resume", sessionID)
@@ -130,7 +138,7 @@ func (d *Driver) startProcess(ctx context.Context, sessionID, workspace, model, 
 		_ = stdin.Close()
 		return nil, err
 	}
-	return newClaudeSession(sessionID, workspace, cmd, stdin, stdout), nil
+	return newClaudeSession(sessionID, workspace, cmd, stdin, stdout, newFlowBridge(d.scope, d.submit)), nil
 }
 
 func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest) (agentflow.SessionIdentity, error) {
@@ -257,6 +265,10 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		Queued:        true,
 	}
 	s.mu.Lock()
+	if s.activeMsgID != "" || s.closed {
+		s.mu.Unlock()
+		return empty, rejected("send", "Claude Code 会话已关闭或有其他在途轮次")
+	}
 	s.turns[req.MessageID] = turn
 	s.wireToMsg[wireID] = req.MessageID
 	s.activeMsgID = req.MessageID
@@ -270,15 +282,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		"message":    map[string]any{"role": "user", "content": content},
 	}
 	if err := s.writeJSON(userMsg); err != nil {
-		s.mu.Lock()
-		if !turn.Delivered {
-			s.activeMsgID = ""
-			delete(s.turns, req.MessageID)
-			delete(s.wireToMsg, wireID)
-			s.mu.Unlock()
-			return empty, rejected("send", "写入 Claude Code 输入失败："+err.Error())
-		}
-		s.mu.Unlock()
+		// 写入失败不能证明子进程未收到输入；保留映射，以便回放或落盘记录对账。
 		return empty, uncertain("send", "Claude Code 发送结果未确认："+err.Error())
 	}
 	return agentflow.SendReceipt{

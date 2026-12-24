@@ -174,22 +174,11 @@ func (s *Store) connect(ctx context.Context, source nativeInput, req connectRequ
 }
 
 func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req connectRequest, reg registration) (connectReceipt, error) {
-	if !source.SelectedSkill {
-		registered, err := s.sessionRegistered(ctx, source.Client, source.Scope, source.SessionID)
-		if err != nil {
-			return connectReceipt{}, err
-		}
-		if registered {
-			source.SelectedSkill = true
-		}
-	}
-	if req.Plan != nil && len(req.Plan.Tasks) > 1 {
-		if err := source.loadTaskCapabilities(ctx, req.Plan.Tasks[1:]); err != nil {
-			return connectReceipt{}, err
-		}
+	if req.NewRun && !source.SelectedSkill && !explicitRelay(source.Prompt) {
+		return connectReceipt{}, fmt.Errorf("%w: 新建独立编排请明确选择编排技能", ErrInvalid)
 	}
 	id, turnID := "skill-"+req.ID, rand.Text()
-	plan, err := compileNativePlan(source, req.Title, turnID, req.Plan)
+	plan, err := compileNativePlan(ctx, source, req.Title, turnID, req.Plan)
 	if err != nil {
 		return connectReceipt{}, err
 	}
@@ -202,6 +191,14 @@ func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req conn
 	images, missing := s.nativePreviews(source.Images)
 	plan.Steps[0].MissingImages = missing + source.MissingImages
 	plan.Plan.Tasks[0].Images = images
+	if req.Plan != nil && source.Policy.ShareImages {
+		for i, task := range req.Plan.Tasks {
+			if task.UseOriginImages {
+				plan.Plan.Tasks[i].Images = slices.Clone(images)
+				plan.Steps[i].MissingImages = plan.Steps[0].MissingImages
+			}
+		}
+	}
 	plan.ConfirmedDigest, err = digestOf(plan.Plan)
 	if err != nil {
 		return connectReceipt{}, err
@@ -213,13 +210,6 @@ func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req conn
 		return connectReceipt{}, err
 	}
 	return connectReceipt{id, turnID, plan.Steps[0].MissingImages}, nil
-}
-
-func (s *Store) sessionRegistered(ctx context.Context, client, scope, sessionID string) (bool, error) {
-	var exists bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_turns WHERE client=? AND scope=? AND native_session=?)`,
-		client, scope, sessionID).Scan(&exists)
-	return exists, err
 }
 
 func (s *Store) registration(ctx context.Context, id string, reg registration) (connectReceipt, error) {

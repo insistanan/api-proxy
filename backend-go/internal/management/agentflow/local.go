@@ -36,6 +36,7 @@ type LocalSource struct {
 	PreviousIdle, Prompt     string
 	Model, ThinkingLevel     string
 	SelectedSkill            bool
+	Policy                   RelayPolicy
 	Capabilities             InstalledAgent
 	ClientCapabilities       map[string]InstalledAgent
 	LoadCapabilities         func(ctx context.Context, client string, models bool) (InstalledAgent, error)
@@ -127,8 +128,7 @@ func (s *Store) HandleLocal(ctx context.Context, source LocalSource, raw []byte)
 		if err != nil {
 			return empty, err
 		}
-		return LocalReceipt{Version: LocalProtocol, Status: "registered", RunID: receipt.RunID, Turn: receipt.Turn,
-			RequestID: body.ID, MissingImages: receipt.MissingImages, RegistrationOnly: body.Plan != nil && body.Plan.RegistrationOnly}, nil
+		return registrationReceipt(body, receipt), nil
 	}
 	f, err := req.feedback()
 	if err != nil {
@@ -200,9 +200,13 @@ func (s *Store) LookupRegistration(ctx context.Context, client, session, workspa
 	if err != nil {
 		return empty, LocalSource{}, err
 	}
-	return LocalReceipt{Version: LocalProtocol, Status: "registered", RunID: receipt.RunID, Turn: receipt.Turn,
-		RequestID: body.ID, MissingImages: receipt.MissingImages, RegistrationOnly: body.Plan != nil && body.Plan.RegistrationOnly}, LocalSource{Client: client, SessionID: session,
+	return registrationReceipt(body, receipt), LocalSource{Client: client, SessionID: session,
 		Workspace: workspace, Scope: source.Scope, MessageID: source.MessageID}, nil
+}
+
+func registrationReceipt(body connectRequest, receipt connectReceipt) LocalReceipt {
+	return LocalReceipt{Version: LocalProtocol, Status: "registered", RunID: receipt.RunID, Turn: receipt.Turn,
+		RequestID: body.ID, MissingImages: receipt.MissingImages, RegistrationOnly: body.Plan != nil && body.Plan.RegistrationOnly}
 }
 
 func (s *Store) lookupFeedback(ctx context.Context, source nativeInput, f TurnFeedback) error {

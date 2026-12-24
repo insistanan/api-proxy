@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"insistanan/api-proxy/internal/management/agentflow"
 	"insistanan/api-proxy/internal/management/agentflow/drivertest"
@@ -32,12 +33,13 @@ type mockClaudeWorld struct {
 	lastEffort   string
 	emit         func(any)
 	activeSess   *claudeSession
-	deniedCount  int
+	denied       chan string
 }
 
 func newMockClaudeWorld(t *testing.T, ws string) *mockClaudeWorld {
 	t.Helper()
 	return &mockClaudeWorld{
+		denied:    make(chan string, 1),
 		configDir: filepath.Join(t.TempDir(), "claude-home"),
 		workspace: ws,
 		skillPath: filepath.Join(t.TempDir(), "agent-orchestration", "SKILL.md"),
@@ -206,9 +208,7 @@ func (w *mockClaudeWorld) spawnMock(sessionID, workspace, model, effort string, 
 				resp, _ := msg["response"].(map[string]any)
 				inner, _ := resp["response"].(map[string]any)
 				if inner["behavior"] == "deny" {
-					w.mu.Lock()
-					w.deniedCount++
-					w.mu.Unlock()
+					w.denied <- fmt.Sprint(resp["request_id"])
 				}
 			case "user":
 				uuid, _ := msg["uuid"].(string)
@@ -229,7 +229,7 @@ func (w *mockClaudeWorld) spawnMock(sessionID, workspace, model, effort string, 
 			}
 		}
 	}()
-	sess := newClaudeSession(sessionID, workspace, nil, c2sW, s2cR)
+	sess := newClaudeSession(sessionID, workspace, nil, c2sW, s2cR, nil)
 	w.mu.Lock()
 	w.activeSess = sess
 	w.mu.Unlock()
@@ -380,15 +380,21 @@ func TestClaudeControlRequestDenied(t *testing.T) {
 	emit := world.emit
 	world.mu.Unlock()
 	emit(map[string]any{"type": "control_request", "request_id": "perm-1", "request": map[string]any{"subtype": "can_use_tool"}})
-	// 用一次同步控制请求确保响应已冲刷到 mock
+	// 配置查询与权限回执可以交错，不能用前者代替后者的确认。
 	d.mu.Lock()
 	s := d.sessions[id.SessionID]
 	d.mu.Unlock()
-	_, _ = s.control(t.Context(), map[string]any{"subtype": "get_settings"})
-
-	world.mu.Lock()
-	defer world.mu.Unlock()
-	if world.deniedCount != 1 {
-		t.Fatalf("未拒绝未授权工具请求：deniedCount=%d", world.deniedCount)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := s.control(ctx, map[string]any{"subtype": "get_settings"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-world.denied:
+		if got != "perm-1" {
+			t.Fatalf("拒绝了错误的工具请求：%s", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("未拒绝未授权工具请求")
 	}
 }

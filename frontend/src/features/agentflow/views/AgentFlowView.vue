@@ -54,6 +54,7 @@
           </div>
         </details>
       </template>
+      <RelayPolicy v-if="auth.isAuthenticated" :key="auth.generation" />
     </div>
 
     <UiAlert v-if="editorError" type="error">
@@ -367,6 +368,7 @@ import { apiErrorText } from '@/shared/services/http'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 import AgentFlowCanvas from '@/features/agentflow/components/AgentFlowCanvas.vue'
 import ExecutionPanel from '@/features/agentflow/components/ExecutionPanel.vue'
+import RelayPolicy from '@/features/agentflow/components/RelayPolicy.vue'
 import LaunchFlow from '@/features/agentflow/components/LaunchFlow.vue'
 import FlowTransfer from '@/features/agentflow/components/FlowTransfer.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
