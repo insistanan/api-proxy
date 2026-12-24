@@ -32,6 +32,7 @@ func (s *Store) driver(ctx context.Context, client, scope string) (AgentDriver, 
 var (
 	openCodeSession = regexp.MustCompile(`^ses_[a-zA-Z0-9_-]+$`)
 	piSession       = regexp.MustCompile(`^pi_[a-zA-Z0-9_-]+$`)
+	uuidSession     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 )
 
 // takeoverCommand 仅返回可复制的原生接管命令，不在网关执行。
@@ -44,6 +45,14 @@ func takeoverCommand(client, session string) string {
 	case "pi":
 		if piSession.MatchString(session) {
 			return "pi --session " + session
+		}
+	case "codex":
+		if uuidSession.MatchString(session) {
+			return "codex resume " + session
+		}
+	case "claude":
+		if uuidSession.MatchString(session) {
+			return "claude --resume " + session
 		}
 	}
 	return ""

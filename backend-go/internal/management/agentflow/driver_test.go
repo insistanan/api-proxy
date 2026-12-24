@@ -101,3 +101,19 @@ func TestDriver_ConfirmedReconnectWinsOverLateSendRejection(t *testing.T) {
 	}
 	f.counts(t, 1, 1, 0)
 }
+
+func TestTakeoverCommand_CodexAndClaude(t *testing.T) {
+	const id = "11111111-2222-4333-8444-555555555555"
+	if got := takeoverCommand("codex", id); got != "codex resume "+id {
+		t.Fatalf("Codex 接管命令不符：%q", got)
+	}
+	if got := takeoverCommand("claude", id); got != "claude --resume "+id {
+		t.Fatalf("Claude Code 接管命令不符：%q", got)
+	}
+	if got := takeoverCommand("codex", "bad id; rm -rf /"); got != "" {
+		t.Fatalf("无效 Codex 会话不应生成接管命令：%q", got)
+	}
+	if got := takeoverCommand("claude", "not-a-uuid"); got != "" {
+		t.Fatalf("无效 Claude Code 会话不应生成接管命令：%q", got)
+	}
+}

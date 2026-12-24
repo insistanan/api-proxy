@@ -42,10 +42,19 @@ def binding():
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', flow_client) or not re.fullmatch(r'[A-Za-z0-9_-]{1,512}', flow_session):
             raise ValueError('受管会话环境变量无效')
         return {'client': flow_client, 'sessionId': flow_session, 'workspace': os.getcwd()}
+    codex_thread = os.environ.get('CODEX_THREAD_ID', '').strip()
+    if flow_client == 'codex' and codex_thread:
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,512}', codex_thread):
+            raise ValueError('Codex 会话环境变量无效')
+        return {'client': 'codex', 'sessionId': codex_thread, 'workspace': os.getcwd()}
     session = os.environ.get('OPENCODE_SESSION_ID', '')
-    if not re.fullmatch(r'ses[A-Za-z0-9_-]{1,509}', session):
-        raise ValueError('请在当前 OpenCode 或受管 Pi 会话中调用编排技能')
-    return {'client': 'opencode', 'sessionId': session, 'workspace': os.getcwd()}
+    if re.fullmatch(r'ses[A-Za-z0-9_-]{1,509}', session):
+        return {'client': 'opencode', 'sessionId': session, 'workspace': os.getcwd()}
+    if codex_thread:
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,512}', codex_thread):
+            raise ValueError('Codex 会话环境变量无效')
+        return {'client': 'codex', 'sessionId': codex_thread, 'workspace': os.getcwd()}
+    raise ValueError('请在当前 OpenCode 或受管 Codex / Claude Code / Pi 会话中调用编排技能')
 
 
 def read_exact(stream, size):

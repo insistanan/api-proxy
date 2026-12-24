@@ -174,7 +174,21 @@ func populateCodexModels(ctx context.Context, entry *AgentCatalogEntry) {
 		entry.ConfigError = err.Error()
 		return
 	}
-	entry.DefaultModel = strings.TrimSpace(cfg.Model)
+	provider := strings.TrimSpace(cfg.ActiveProvider)
+	if provider == "" {
+		provider = strings.TrimSpace(cfg.SelectedProvider)
+	}
+	if provider == "" {
+		provider = "openai"
+	}
+	qualify := func(slug string) string {
+		slug = strings.TrimSpace(slug)
+		if slug == "" || strings.Contains(slug, "/") {
+			return slug
+		}
+		return provider + "/" + slug
+	}
+	entry.DefaultModel = qualify(cfg.Model)
 	entry.ThinkingLevels = []string{"low", "medium", "high", "xhigh"}
 	if effort := strings.TrimSpace(cfg.ModelReasoningEffort); effort != "" {
 		entry.DefaultThinkingLevel = effort
@@ -183,22 +197,29 @@ func populateCodexModels(ctx context.Context, entry *AgentCatalogEntry) {
 	addModels := func(items []CodexModelView) {
 		for _, item := range items {
 			slug := strings.TrimSpace(item.Slug)
-			if slug == "" || seen[slug] {
+			if slug == "" {
 				continue
 			}
-			seen[slug] = true
+			fullID := qualify(slug)
+			if seen[fullID] {
+				continue
+			}
+			seen[fullID] = true
 			name := strings.TrimSpace(item.DisplayName)
 			if name == "" {
-				name = slug
+				name = fullID
 			}
-			levels := make([]string, 0, len(item.ReasoningLevels))
-			for _, lvl := range item.ReasoningLevels {
-				if effort := strings.TrimSpace(lvl); effort != "" {
-					levels = append(levels, effort)
+			var levels []string
+			if len(item.ReasoningLevels) > 0 {
+				levels = make([]string, 0, len(item.ReasoningLevels))
+				for _, lvl := range item.ReasoningLevels {
+					if effort := strings.TrimSpace(lvl); effort != "" {
+						levels = append(levels, effort)
+					}
 				}
 			}
 			entry.Models = append(entry.Models, AgentModelCatalogEntry{
-				ID:             slug,
+				ID:             fullID,
 				Name:           name,
 				ThinkingLevels: levels,
 			})
@@ -217,23 +238,37 @@ func populateClaudeCodeModels(entry *AgentCatalogEntry) {
 		entry.ConfigError = err.Error()
 		return
 	}
-	entry.ThinkingLevels = []string{"low", "medium", "high", "max"}
+	entry.ThinkingLevels = []string{"low", "medium", "high", "xhigh", "max"}
+	qualify := func(modelID string) string {
+		modelID = strings.TrimSpace(modelID)
+		if modelID == "" || strings.Contains(modelID, "/") {
+			return modelID
+		}
+		return "anthropic/" + modelID
+	}
 	seen := make(map[string]bool)
 	for _, item := range cfg.ModelDefaults {
-		modelID := strings.TrimSpace(item.Model)
-		if modelID == "" || seen[modelID] {
+		rawModel := strings.TrimSpace(item.Model)
+		if rawModel == "" {
 			continue
 		}
-		seen[modelID] = true
-		if entry.DefaultModel == "" {
-			entry.DefaultModel = modelID
+		if item.Supports1M && !strings.HasSuffix(rawModel, claudeCode1MSuffix) {
+			rawModel += claudeCode1MSuffix
 		}
-		label := modelID
+		fullID := qualify(rawModel)
+		if seen[fullID] {
+			continue
+		}
+		seen[fullID] = true
+		if entry.DefaultModel == "" {
+			entry.DefaultModel = fullID
+		}
+		label := fullID
 		if strings.TrimSpace(item.Family) != "" {
-			label = item.Family + " · " + modelID
+			label = item.Family + " · " + rawModel
 		}
 		entry.Models = append(entry.Models, AgentModelCatalogEntry{
-			ID:   modelID,
+			ID:   fullID,
 			Name: label,
 		})
 	}

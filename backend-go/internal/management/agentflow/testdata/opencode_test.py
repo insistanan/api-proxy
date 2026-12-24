@@ -260,9 +260,28 @@ class OpenCodeTest(unittest.TestCase):
                            (['connect', '--lookup'], {'title': '缺少编号'})):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.invoke(args, body)
-        with patch.dict(os.environ, OPENCODE_SESSION_ID=''), self.assertRaises(ValueError):
+        with patch.dict(os.environ, OPENCODE_SESSION_ID='', CODEX_THREAD_ID='', API_PROXY_FLOW_CLIENT='', API_PROXY_FLOW_SESSION_ID=''), self.assertRaises(ValueError):
             self.invoke(['connect'], {'title': '缺少会话'})
         self.endpoint.assert_not_called()
+
+    def test_codex_thread_id_binding(self):
+        tid = '01a2a616-f442-7bb3-ab1c-06e4255a8398'
+        with patch.dict(os.environ, {
+            'API_PROXY_FLOW_CLIENT': 'codex',
+            'API_PROXY_FLOW_SESSION_ID': '',
+            'CODEX_THREAD_ID': tid,
+            'OPENCODE_SESSION_ID': 'ses_outer',
+        }):
+            bound = flow.binding()
+            self.assertEqual((bound['client'], bound['sessionId']), ('codex', tid))
+        with patch.dict(os.environ, {
+            'API_PROXY_FLOW_CLIENT': '',
+            'API_PROXY_FLOW_SESSION_ID': '',
+            'CODEX_THREAD_ID': tid,
+            'OPENCODE_SESSION_ID': '',
+        }):
+            bound = flow.binding()
+            self.assertEqual((bound['client'], bound['sessionId']), ('codex', tid))
 
 
 if __name__ == '__main__':

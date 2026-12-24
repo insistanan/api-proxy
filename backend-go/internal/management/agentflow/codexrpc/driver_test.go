@@ -1,0 +1,389 @@
+package codexrpc
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"insistanan/api-proxy/internal/management/agentflow"
+	"insistanan/api-proxy/internal/management/agentflow/drivertest"
+)
+
+type mockCodexStore struct {
+	mu           sync.Mutex
+	workspace    string
+	skillPath    string
+	provider     string
+	model        string
+	effort       string
+	creates      int
+	sends        int
+	interrupts   int
+	threads      map[string]*mockThread
+	activeNotify func(method string, params any)
+	notified     chan struct{}
+	lastThreadID string
+	lastTurnID   string
+	lastMsgID    string
+	declined     []string
+}
+
+type mockThread struct {
+	ID       string
+	CWD      string
+	Provider string
+	Model    string
+	Effort   string
+	Turns    []historyTurn
+}
+
+func newMockCodexStore(workspace, skillPath string) *mockCodexStore {
+	return &mockCodexStore{
+		workspace: workspace,
+		skillPath: skillPath,
+		provider:  "local",
+		model:     "gpt-6.3-astra",
+		effort:    "high",
+		threads:   make(map[string]*mockThread),
+	}
+}
+
+func (m *mockCodexStore) newDriver(t *testing.T) *Driver {
+	t.Helper()
+	img := makeTestPNG(t)
+	d := &Driver{
+		binary:    "codex",
+		codexHome: filepath.Join(t.TempDir(), "codex-home"),
+		scope:     "codex-app:test-scope",
+		skillPaths: func(context.Context) ([]string, error) {
+			return []string{m.skillPath}, nil
+		},
+		readImage: func(id string) ([]byte, error) {
+			if id == "img_test_01" {
+				return img, nil
+			}
+			return nil, fmt.Errorf("missing image %s", id)
+		},
+		threads: make(map[string]*threadState),
+	}
+	d.spawn = func(_ context.Context, onNotify func(string, json.RawMessage), onServerReq func(json.RawMessage, string, json.RawMessage)) (*appServer, error) {
+		return m.attach(onNotify, onServerReq), nil
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	return d
+}
+
+func (m *mockCodexStore) attach(onNotify func(string, json.RawMessage), onServerReq func(json.RawMessage, string, json.RawMessage)) *appServer {
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	var writeMu sync.Mutex
+	sendJSON := func(v any) {
+		raw, _ := json.Marshal(v)
+		writeMu.Lock()
+		_, _ = s2cW.Write(append(raw, '\n'))
+		writeMu.Unlock()
+	}
+	notified := make(chan struct{}, 8)
+	m.mu.Lock()
+	m.notified = notified
+	m.activeNotify = func(method string, params any) {
+		sendJSON(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+		<-notified
+	}
+	m.mu.Unlock()
+	wrappedNotify := func(method string, params json.RawMessage) {
+		onNotify(method, params)
+		notified <- struct{}{}
+	}
+
+	go func() {
+		defer s2cW.Close()
+		scanner := bufio.NewScanner(c2sR)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			var req rpcEnvelope
+			if json.Unmarshal(scanner.Bytes(), &req) != nil {
+				continue
+			}
+			if req.Method == "" {
+				// 客户端对服务端审批请求的回复
+				var reply struct {
+					Decision string `json:"decision"`
+				}
+				if json.Unmarshal(req.Result, &reply) == nil && reply.Decision != "" {
+					m.mu.Lock()
+					m.declined = append(m.declined, reply.Decision)
+					m.mu.Unlock()
+				}
+				continue
+			}
+			if len(req.ID) == 0 || string(req.ID) == "null" {
+				continue
+			}
+			result, rpcErr := m.handleCall(req.Method, req.Params)
+			resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
+			if rpcErr != nil {
+				resp["error"] = rpcErr
+			} else {
+				resp["result"] = result
+			}
+			sendJSON(resp)
+		}
+	}()
+	return newAppServer(nil, c2sW, s2cR, wrappedNotify, onServerReq)
+}
+
+func (m *mockCodexStore) handleCall(method string, params json.RawMessage) (any, *rpcError) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch method {
+	case "initialize":
+		return map[string]any{"userAgent": "codex-test", "codexHome": "/tmp/codex"}, nil
+	case "config/read":
+		return map[string]any{
+			"config": map[string]any{
+				"model":                  m.model,
+				"model_provider":         m.provider,
+				"model_reasoning_effort": m.effort,
+				"model_providers":        map[string]any{m.provider: map[string]any{}},
+			},
+		}, nil
+	case "model/list":
+		return map[string]any{
+			"data": []map[string]any{
+				{
+					"id":                     m.model,
+					"model":                  m.model,
+					"displayName":            m.model,
+					"isDefault":              true,
+					"defaultReasoningEffort": "medium",
+					"inputModalities":        []string{"text", "image"},
+					"supportedReasoningEfforts": []map[string]string{
+						{"reasoningEffort": "low"},
+						{"reasoningEffort": "medium"},
+						{"reasoningEffort": "high"},
+					},
+				},
+			},
+		}, nil
+	case "skills/list":
+		return map[string]any{
+			"data": []map[string]any{
+				{
+					"skills": []map[string]any{
+						{"name": skillName, "path": m.skillPath, "enabled": true},
+					},
+				},
+			},
+		}, nil
+	case "thread/start":
+		var p struct {
+			CWD           string         `json:"cwd"`
+			Model         string         `json:"model"`
+			ModelProvider string         `json:"modelProvider"`
+			Config        map[string]any `json:"config"`
+		}
+		_ = json.Unmarshal(params, &p)
+		m.creates++
+		id := fmt.Sprintf("11111111-2222-4333-8444-%012d", m.creates)
+		effort, _ := p.Config["model_reasoning_effort"].(string)
+		th := &mockThread{ID: id, CWD: p.CWD, Provider: p.ModelProvider, Model: p.Model, Effort: effort}
+		m.threads[id] = th
+		m.lastThreadID = id
+		return map[string]any{
+			"thread":          map[string]any{"id": id},
+			"cwd":             th.CWD,
+			"model":           th.Model,
+			"modelProvider":   th.Provider,
+			"reasoningEffort": th.Effort,
+		}, nil
+	case "thread/resume":
+		var p struct {
+			ThreadID string `json:"threadId"`
+		}
+		_ = json.Unmarshal(params, &p)
+		th := m.threads[p.ThreadID]
+		if th == nil {
+			return nil, &rpcError{Code: -32000, Message: "thread not found"}
+		}
+		// 模拟真实 Codex 行为：首轮未落盘前不存在 rollout 文件，此时 thread/resume 会报错。
+		if len(th.Turns) == 0 {
+			return nil, &rpcError{Code: -32600, Message: "no rollout found for thread id " + p.ThreadID}
+		}
+		return map[string]any{
+			"thread":          map[string]any{"id": th.ID},
+			"cwd":             th.CWD,
+			"model":           th.Model,
+			"modelProvider":   th.Provider,
+			"reasoningEffort": th.Effort,
+		}, nil
+	case "thread/read":
+		var p struct {
+			ThreadID     string `json:"threadId"`
+			IncludeTurns bool   `json:"includeTurns"`
+		}
+		_ = json.Unmarshal(params, &p)
+		th := m.threads[p.ThreadID]
+		if th == nil {
+			return nil, &rpcError{Code: -32000, Message: "thread not found"}
+		}
+		var turns []historyTurn
+		if p.IncludeTurns {
+			turns = append(turns, th.Turns...)
+		}
+		return map[string]any{
+			"thread": map[string]any{
+				"id":              th.ID,
+				"cwd":             th.CWD,
+				"model":           th.Model,
+				"modelProvider":   th.Provider,
+				"reasoningEffort": th.Effort,
+				"turns":           turns,
+			},
+		}, nil
+	case "turn/start":
+		var p struct {
+			ThreadID            string `json:"threadId"`
+			ClientUserMessageID string `json:"clientUserMessageId"`
+			Model               string `json:"model"`
+			Effort              string `json:"effort"`
+		}
+		_ = json.Unmarshal(params, &p)
+		th := m.threads[p.ThreadID]
+		if th == nil {
+			return nil, &rpcError{Code: -32000, Message: "thread not found"}
+		}
+		m.sends++
+		turnID := fmt.Sprintf("turn-%d", m.sends)
+		if p.Model != "" {
+			th.Model = p.Model
+		}
+		if p.Effort != "" {
+			th.Effort = p.Effort
+		}
+		th.Turns = append(th.Turns, historyTurn{
+			ID:     turnID,
+			Status: "inProgress",
+			Items: []struct {
+				Type     string `json:"type"`
+				ClientID string `json:"clientId"`
+			}{{Type: "userMessage", ClientID: p.ClientUserMessageID}},
+		})
+		m.lastThreadID, m.lastTurnID, m.lastMsgID = th.ID, turnID, p.ClientUserMessageID
+		return map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress"}}, nil
+	case "turn/interrupt":
+		var p struct {
+			ThreadID string `json:"threadId"`
+			TurnID   string `json:"turnId"`
+		}
+		_ = json.Unmarshal(params, &p)
+		m.interrupts++
+		return map[string]any{}, nil
+	default:
+		return nil, &rpcError{Code: -32601, Message: "method not found"}
+	}
+}
+
+func (m *mockCodexStore) advance(state string) {
+	m.mu.Lock()
+	th := m.threads[m.lastThreadID]
+	notify := m.activeNotify
+	turnID := m.lastTurnID
+	if th != nil && len(th.Turns) > 0 {
+		last := &th.Turns[len(th.Turns)-1]
+		switch state {
+		case "running":
+			m.mu.Unlock()
+			if notify != nil {
+				notify("turn/started", map[string]any{
+					"threadId": th.ID,
+					"turn":     map[string]any{"id": turnID, "status": "inProgress"},
+				})
+			}
+			return
+		case "succeeded":
+			last.Status = "completed"
+			m.mu.Unlock()
+			if notify != nil {
+				notify("turn/completed", map[string]any{
+					"threadId": th.ID,
+					"turn":     map[string]any{"id": turnID, "status": "completed"},
+				})
+			}
+			return
+		case "interrupted":
+			last.Status = "interrupted"
+			m.mu.Unlock()
+			if notify != nil {
+				notify("turn/completed", map[string]any{
+					"threadId": th.ID,
+					"turn":     map[string]any{"id": turnID, "status": "interrupted"},
+				})
+			}
+			return
+		case "takeover":
+			th.Turns = append(th.Turns, historyTurn{ID: "turn-takeover", Status: "completed"})
+			m.mu.Unlock()
+			return
+		}
+	}
+	m.mu.Unlock()
+}
+
+func makeTestPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestCodexDriverContract(t *testing.T) {
+	ws := t.TempDir()
+	skillPath := filepath.Join(t.TempDir(), "agent-orchestration", "SKILL.md")
+	store := newMockCodexStore(ws, skillPath)
+	drivertest.Run(t, drivertest.Fixture{
+		Driver:    store.newDriver(t),
+		Workspace: ws,
+		Model:     "local/gpt-6.3-astra",
+		Level:     "high",
+		ImageID:   "img_test_01",
+		Advance:   store.advance,
+		Restart:   func() agentflow.AgentDriver { return store.newDriver(t) },
+		Writes: func() (int, int, int) {
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			return store.creates, store.sends, store.interrupts
+		},
+	})
+}
+
+func TestCodexApprovalRequestDeclined(t *testing.T) {
+	ws := t.TempDir()
+	skillPath := filepath.Join(t.TempDir(), "agent-orchestration", "SKILL.md")
+	store := newMockCodexStore(ws, skillPath)
+	d := store.newDriver(t)
+
+	srv, err := d.ensureServer(t.Context())
+	if err != nil {
+		t.Fatalf("ensureServer 失败：%v", err)
+	}
+	d.handleServerRequest(json.RawMessage(`99`), "item/commandExecution/requestApproval", json.RawMessage(`{}`))
+	// 通过同步调用确保管道已冲刷
+	_, _ = srv.call(t.Context(), "config/read", map[string]any{}, nil)
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.declined) != 1 || store.declined[0] != "decline" {
+		t.Fatalf("未拒绝服务端审批请求：%v", store.declined)
+	}
+}

@@ -6,8 +6,11 @@ import (
 	"path/filepath"
 
 	"insistanan/api-proxy/internal/clients"
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/piagent"
 	"insistanan/api-proxy/internal/management/agentflow"
+	"insistanan/api-proxy/internal/management/agentflow/claudesdk"
+	"insistanan/api-proxy/internal/management/agentflow/codexrpc"
 	"insistanan/api-proxy/internal/management/agentflow/localipc"
 	"insistanan/api-proxy/internal/management/agentflow/opencodev2"
 	"insistanan/api-proxy/internal/management/agentflow/pirpc"
@@ -17,8 +20,9 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 	var discovery opencodev2.Discovery
 	a.registerCleanup("OpenCode 本机连接", discovery.Close)
 	resolveOpenCode := func(ctx context.Context) (*opencodev2.Driver, error) {
-		return discovery.Resolve(ctx, a.openCodeSkillPath, a.management.agentFlowStore.Image)
+		return discovery.Resolve(ctx, a.skillPathsFor("opencode"), a.management.agentFlowStore.Image)
 	}
+
 	var piDriver *pirpc.Driver
 	piDir, piInitErr := piagent.ResolveConfigDir()
 	if piInitErr == nil {
@@ -36,9 +40,48 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 		}
 		return piDriver, nil
 	}
+
+	var codexDriver *codexrpc.Driver
+	codexDir, codexInitErr := agentpaths.Root("codex")
+	if codexInitErr == nil {
+		codexDriver, codexInitErr = codexrpc.New(codexDir, a.skillPathsFor("codex"), a.management.agentFlowStore.Image)
+	}
+	if codexDriver != nil {
+		a.registerCleanup("Codex 受管会话", codexDriver.Close)
+	}
+	resolveCodex := func(_ context.Context) (*codexrpc.Driver, error) {
+		if codexDriver == nil {
+			if codexInitErr != nil {
+				return nil, codexInitErr
+			}
+			return nil, fmt.Errorf("未检测到本机 codex 命令，请先安装 Codex CLI")
+		}
+		return codexDriver, nil
+	}
+
+	var claudeDriver *claudesdk.Driver
+	claudeDir, claudeInitErr := agentpaths.Root("claude")
+	if claudeInitErr == nil {
+		claudeDriver, claudeInitErr = claudesdk.New(claudeDir, a.skillPathsFor("claude"), a.management.agentFlowStore.Image)
+	}
+	if claudeDriver != nil {
+		a.registerCleanup("Claude Code 受管会话", claudeDriver.Close)
+	}
+	resolveClaude := func(_ context.Context) (*claudesdk.Driver, error) {
+		if claudeDriver == nil {
+			if claudeInitErr != nil {
+				return nil, claudeInitErr
+			}
+			return nil, fmt.Errorf("未检测到本机 claude 命令，请先安装 Claude Code CLI")
+		}
+		return claudeDriver, nil
+	}
+
 	a.management.agentDrivers = map[string]func(context.Context) (agentflow.AgentDriver, error){
 		"opencode": func(ctx context.Context) (agentflow.AgentDriver, error) { return resolveOpenCode(ctx) },
 		"pi":       func(ctx context.Context) (agentflow.AgentDriver, error) { return resolvePi(ctx) },
+		"codex":    func(ctx context.Context) (agentflow.AgentDriver, error) { return resolveCodex(ctx) },
+		"claude":   func(ctx context.Context) (agentflow.AgentDriver, error) { return resolveClaude(ctx) },
 	}
 	gateway, err := localipc.NewGateway(a.management.agentFlowStore, func(ctx context.Context, binding localipc.Binding) (agentflow.LocalSource, error) {
 		var empty agentflow.LocalSource
@@ -89,6 +132,30 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 			src.Capabilities = agentflow.InstalledAgent{ID: "pi", Installed: true, Managed: true}
 			src.LoadCapabilities = load
 			return src, nil
+		case "codex":
+			driver, err := resolveCodex(ctx)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认 Codex 受管会话", agentflow.ErrInvalid)
+			}
+			src, err := driver.Current(ctx, binding.SessionID, binding.Workspace)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认 Codex 受管轮次：%v", agentflow.ErrInvalid, err)
+			}
+			src.Capabilities = agentflow.InstalledAgent{ID: "codex", Installed: true, Managed: true}
+			src.LoadCapabilities = load
+			return src, nil
+		case "claude":
+			driver, err := resolveClaude(ctx)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认 Claude Code 受管会话", agentflow.ErrInvalid)
+			}
+			src, err := driver.Current(ctx, binding.SessionID, binding.Workspace)
+			if err != nil {
+				return empty, fmt.Errorf("%w: 无法确认 Claude Code 受管轮次：%v", agentflow.ErrInvalid, err)
+			}
+			src.Capabilities = agentflow.InstalledAgent{ID: "claude", Installed: true, Managed: true}
+			src.LoadCapabilities = load
+			return src, nil
 		default:
 			return empty, fmt.Errorf("%w: 当前客户端尚未支持原生接入", agentflow.ErrInvalid)
 		}
@@ -104,20 +171,22 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 	return nil
 }
 
-func (a *app) openCodeSkillPath(ctx context.Context) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+func (a *app) skillPathsFor(client string) func(context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		scripts, err := a.clients.skillsAPI.AgentSkillScripts(client)
+		if err != nil {
+			return nil, err
+		}
+		// 每个启用副本都已核对内置包，实际加载哪个由工作区返回的清单路径决定。
+		paths := make([]string, len(scripts))
+		for i, script := range scripts {
+			paths[i] = filepath.Join(filepath.Dir(filepath.Dir(script)), "SKILL.md")
+		}
+		return paths, nil
 	}
-	scripts, err := a.clients.skillsAPI.AgentSkillScripts("opencode")
-	if err != nil {
-		return nil, err
-	}
-	// 每个启用副本都已核对内置包，实际加载哪个由工作区返回的清单路径决定。
-	paths := make([]string, len(scripts))
-	for i, script := range scripts {
-		paths[i] = filepath.Join(filepath.Dir(filepath.Dir(script)), "SKILL.md")
-	}
-	return paths, nil
 }
 
 func (a *app) piSkillDirs(ctx context.Context) ([]string, error) {

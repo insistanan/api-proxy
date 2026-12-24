@@ -89,7 +89,8 @@
           <UiIcon icon="mdi-robot-outline" :size="30" class="mb-2 text-muted-foreground/60" />
           <p class="text-sm font-medium text-foreground">暂无正在运行的编排任务</p>
           <p class="mt-1 text-xs leading-5 text-muted-foreground">
-            为「通用」或 OpenCode 启用「智能体编排」后，可从画布启动，或在 OpenCode 对话中调用 @agent-orchestration。
+            为「通用」或对应客户端（OpenCode / Codex / Claude Code / Pi）启用「智能体编排」后，可从画布启动，或在
+            OpenCode 对话中调用 @agent-orchestration。
           </p>
         </div>
         <ul v-else class="flex-1 divide-y divide-border/70 overflow-y-auto">

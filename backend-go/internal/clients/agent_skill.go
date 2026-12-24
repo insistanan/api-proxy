@@ -27,6 +27,13 @@ func (s *SkillsAPI) AgentSkillScripts(client string) ([]string, error) {
 	return s.enabledAgentScripts(client)
 }
 
+func skillLocationKeyForClient(client string) string {
+	if client == "claude" {
+		return "claude-code"
+	}
+	return client
+}
+
 func (s *SkillsAPI) enabledAgentScripts(client string) ([]string, error) {
 	const name = "agent-orchestration"
 	s.mu.Lock()
@@ -35,7 +42,8 @@ func (s *SkillsAPI) enabledAgentScripts(client string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !skills.IsManagedAgentKey(client) {
+	key := skillLocationKeyForClient(client)
+	if !skills.IsManagedAgentKey(key) {
 		return nil, errors.New("暂不支持此客户端的 Skill 目录")
 	}
 	manifest, err := skills.ReadManifest(opts.ProjectDir)
@@ -60,10 +68,10 @@ func (s *SkillsAPI) enabledAgentScripts(client string) ([]string, error) {
 		return nil, fmt.Errorf("请将编排 Skill 更新至 %s", pkg.Version)
 	}
 	enabled := manifest.Skills[name]
-	keys := []string{client}
-	if client == "opencode" && slices.Contains(enabled, "agents") {
-		if slices.Contains(state.ExistingTargets, client) && !slices.Contains(enabled, client) {
-			return nil, errors.New("OpenCode 同名副本覆盖了通用 Skill，请先核对并启用该副本")
+	keys := []string{key}
+	if (client == "opencode" || client == "codex") && slices.Contains(enabled, "agents") {
+		if slices.Contains(state.ExistingTargets, key) && !slices.Contains(enabled, key) {
+			return nil, fmt.Errorf("%s 同名副本覆盖了通用 Skill，请先核对并启用该副本", locations[key].Agent)
 		}
 		keys = append(keys, "agents")
 	}
@@ -72,11 +80,11 @@ func (s *SkillsAPI) enabledAgentScripts(client string) ([]string, error) {
 		return nil, err
 	}
 	var scripts []string
-	for _, key := range keys {
-		if !slices.Contains(enabled, key) || !slices.Contains(state.ExistingTargets, key) {
+	for _, target := range keys {
+		if !slices.Contains(enabled, target) || !slices.Contains(state.ExistingTargets, target) {
 			continue
 		}
-		loc := locations[key]
+		loc := locations[target]
 		script, err := verifyAgentScript(loc.Path, name, state.Revision, files)
 		if err != nil {
 			return nil, fmt.Errorf("%s：%w", loc.Agent, err)
@@ -84,7 +92,7 @@ func (s *SkillsAPI) enabledAgentScripts(client string) ([]string, error) {
 		scripts = append(scripts, script)
 	}
 	if len(scripts) == 0 {
-		if slices.Contains(enabled, client) || slices.Contains(enabled, "agents") {
+		if slices.Contains(enabled, key) || ((client == "opencode" || client == "codex") && slices.Contains(enabled, "agents")) {
 			return nil, errors.New("编排 Skill 副本缺失，请重新同步")
 		}
 		return nil, errors.New("请在 SKILLS 启用通用或客户端专属的智能体编排 Skill")
