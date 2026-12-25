@@ -5,7 +5,7 @@ import { formatShortDateTime } from '@/shared/utils/datetime'
 export type ConversationStatusFilter = 'all' | 'active' | 'idle'
 export type ConversationOrderMode = 'created' | 'status'
 
-export const timestampOf = (value?: string): number => {
+const timestampOf = (value?: string): number => {
   if (!value) return 0
   const timestamp = new Date(value).getTime()
   return Number.isFinite(timestamp) ? timestamp : 0
@@ -29,7 +29,7 @@ export const normalizeConversationPrompts = (item?: ConversationEntry | null): s
 export const displayConversationName = (item: ConversationEntry): string =>
   item.name || item.firstPrompt || normalizeConversationPrompts(item)[0] || '未命名对话'
 
-export const fallbackModelLabel = (kind: ConversationKind): string => {
+const fallbackModelLabel = (kind: ConversationKind): string => {
   if (kind === 'messages') return 'claude'
   if (kind === 'responses' || kind === 'chat' || kind === 'images' || kind === 'embeddings' || kind === 'decisions')
     return 'GPT'

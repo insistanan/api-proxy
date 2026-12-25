@@ -8,7 +8,7 @@ const CACHE_DURATION = 30 * 60 * 1000 // 30分钟缓存
 const ERROR_CACHE_DURATION = 5 * 60 * 1000 // 错误状态缓存5分钟，避免频繁请求
 const GITHUB_API_TIMEOUT = 10000 // 10秒超时
 
-export interface GitHubRelease {
+interface GitHubRelease {
   tag_name: string
   html_url: string
   published_at: string

@@ -158,7 +158,7 @@ func (s *Store) Build(ctx context.Context, source Source, force bool, progress f
 		return nil
 	})
 }
-func (s *Store) HasVectorIndex(ctx context.Context, scope string, source Source) (bool, error) {
+func (s *Store) hasVectorIndex(ctx context.Context, scope string, source Source) (bool, error) {
 	var exists bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vectors JOIN docs ON doc=docs.id WHERE key=? AND scope=?)`, source.Key(), scope).Scan(&exists)
 	return exists, err
@@ -166,7 +166,7 @@ func (s *Store) HasVectorIndex(ctx context.Context, scope string, source Source)
 
 func (s *Store) nearest(ctx context.Context, scope, q string, source Source) (map[int64]float64, error) {
 	key := source.Key()
-	has, err := s.HasVectorIndex(ctx, scope, source)
+	has, err := s.hasVectorIndex(ctx, scope, source)
 	if err != nil {
 		return nil, err
 	}

@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
@@ -42,7 +43,7 @@ export function useQuickTestTask(
         if (generation === auth.generation) apply(result)
       },
       cause => {
-        if (generation === auth.generation) error.value = cause instanceof Error ? cause.message : String(cause)
+        if (generation === auth.generation) error.value = errorMessage(cause)
       }
     )
   }

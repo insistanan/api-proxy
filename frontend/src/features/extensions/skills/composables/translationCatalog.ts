@@ -5,7 +5,7 @@ import type { ApiTab, AvailabilityCounts, Channel, ModelAvailabilityRow, SkillLa
 import { CONVERSATION_PROTOCOLS, getModelAvailability } from '@/features/channels'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 
-export type TranslationApiTab = Extract<ApiTab, 'messages' | 'responses' | 'gemini' | 'chat'>
+type TranslationApiTab = Extract<ApiTab, 'messages' | 'responses' | 'gemini' | 'chat'>
 type TranslationChannel = { protocol: TranslationApiTab; channel: Channel; key: string }
 type TranslationAvailability = { protocol: TranslationApiTab; row: ModelAvailabilityRow }
 
@@ -25,7 +25,7 @@ export type TranslationState = {
   modelsError: string
 }
 
-export const TRANSLATION_PROTOCOLS: readonly TranslationApiTab[] = CONVERSATION_PROTOCOLS
+const TRANSLATION_PROTOCOLS: readonly TranslationApiTab[] = CONVERSATION_PROTOCOLS
 export const TRANSLATION_PROTOCOL_LABELS: Record<TranslationApiTab, string> = {
   messages: 'Messages',
   responses: 'Responses',

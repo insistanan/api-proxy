@@ -83,42 +83,32 @@ import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
-import type { TrendOptions, TrendBand } from '@/shared/utils/trendChart'
+import type { TrendOptions } from '@/shared/utils/trendChart'
 import { channelApiByType } from '@/api/channels'
-import type { ChannelKeyMetricsHistoryResponse, KeyHistoryDataPoint } from '@/types'
-import { isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'
+import type { ChannelKeyMetricsHistoryResponse } from '@/types'
+import { isConversationProtocol, type ApiTab } from '@/types/channel'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
-import { useChartPreference, type ChartDuration } from '@/shared/composables/useChartPreference'
+import { useChartPreference } from '@/shared/composables/useChartPreference'
 import { useToast } from '@/shared/composables/useToast'
 import { apiErrorText } from '@/shared/services/http'
 import { useChartColors } from '@/shared/theme'
 import { formatShortDateTime } from '@/shared/utils/datetime'
-import { formatNumber, formatTokenCount } from '@/shared/utils/format'
+import { formatNumber } from '@/shared/utils/format'
 import { TrendChart } from '@/shared/utils/lazyChart'
-import { resolveInputTotalTokens } from '@/shared/utils/tokens'
+import {
+  AGGREGATION_INTERVALS,
+  dualTooltip,
+  failureBands,
+  formatChartValue,
+  trafficTooltip,
+  trendMetrics,
+  type ViewMode
+} from '@/features/channels/utils/keyTrendChart'
 
 const props = defineProps<{
   channelId: number
   channelType: ApiTab
 }>()
-
-const trendMetrics = {
-  traffic: [{ label: '', value: (point: KeyHistoryDataPoint) => point.requestCount }],
-  // 输入曲线使用后端逐条归一后的输入总量：原始 inputTokens 在不同上游口径下
-  // 有的含缓存、有的只是未缓存余量，混在同一桶里无法比较；旧记录缺总量时按单条明细回退。
-  tokens: [
-    {
-      label: 'Input',
-      value: (point: KeyHistoryDataPoint) => resolveInputTotalTokens(point) ?? 0
-    },
-    { label: 'Output', value: (point: KeyHistoryDataPoint) => point.outputTokens }
-  ],
-  cache: [
-    { label: 'Cache Read', value: (point: KeyHistoryDataPoint) => point.cacheReadTokens },
-    { label: 'Cache Write', value: (point: KeyHistoryDataPoint) => point.cacheCreationTokens }
-  ]
-} as const
-type ViewMode = keyof typeof trendMetrics
 
 const chartColors = useChartColors()
 const { showToast } = useToast()
@@ -139,20 +129,7 @@ let refreshRequestId = 0
 
 const { start: startAutoRefresh, stop: stopAutoRefresh } = useAutoRefresh(() => refreshData(true), isRefreshing, 2000)
 
-// 调色板 — 低饱和的十色环，与 Instrument Deck 主题同调；
-// 明暗主题共用一套中间明度值，切主题时不需要重算系列色
 const keyColors = computed(() => chartColors.value.series)
-
-const FAILURE_RATE_THRESHOLD = 0.1
-
-const AGGREGATION_INTERVALS: Record<ChartDuration, number> = {
-  '1h': 60000,
-  '6h': 300000,
-  '24h': 900000,
-  today: 300000
-}
-
-const alignToBucket = (timestamp: number, interval: number): number => Math.floor(timestamp / interval) * interval
 
 const hasData = computed(() => {
   if (!historyData.value) return false
@@ -163,61 +140,11 @@ const hasData = computed(() => {
   )
 })
 
-// 失败率色带
-const timePointFailureRates = computed(() => {
-  if (!historyData.value?.keys?.length) return []
-  const interval = AGGREGATION_INTERVALS[selectedDuration.value]
-  const timeMap = new Map<number, { totalRequests: number; totalFailures: number }>()
-  historyData.value.keys.forEach(keyData => {
-    keyData.dataPoints?.forEach(dp => {
-      const rawTs = new Date(dp.timestamp).getTime()
-      const alignedTs = alignToBucket(rawTs, interval)
-      const existing = timeMap.get(alignedTs) || { totalRequests: 0, totalFailures: 0 }
-      existing.totalRequests += dp.requestCount
-      existing.totalFailures += dp.failureCount
-      timeMap.set(alignedTs, existing)
-    })
-  })
-  return Array.from(timeMap.entries())
-    .map(([timestamp, data]) => ({
-      timestamp,
-      failureRate: data.totalRequests > 0 ? data.totalFailures / data.totalRequests : 0
-    }))
-    .sort((a, b) => a.timestamp - b.timestamp)
-})
-
-const getFailureOpacity = (failureRate: number): number => {
-  const minOpacity = 0.08
-  const maxOpacity = 0.65
-  const normalizedRate = Math.min((failureRate - FAILURE_RATE_THRESHOLD) / (1 - FAILURE_RATE_THRESHOLD), 1)
-  return minOpacity + normalizedRate * (maxOpacity - minOpacity)
-}
-
-const failureAnnotations = computed(() => {
-  if (selectedView.value !== 'traffic') return []
-  const rates = timePointFailureRates.value
-  if (rates.length === 0) return []
-  const DEFAULT_INTERVAL = AGGREGATION_INTERVALS[selectedDuration.value]
-  const MAX_INTERVAL = DEFAULT_INTERVAL * 2
-  const annotations: TrendBand[] = []
-  rates.forEach((point, index) => {
-    if (point.failureRate >= FAILURE_RATE_THRESHOLD) {
-      let interval = DEFAULT_INTERVAL
-      if (rates.length > 1) {
-        if (index > 0) interval = point.timestamp - rates[index - 1].timestamp
-        else if (index < rates.length - 1) interval = rates[index + 1].timestamp - point.timestamp
-      }
-      interval = Math.min(interval, MAX_INTERVAL)
-      annotations.push({
-        x: point.timestamp - interval / 2,
-        x2: point.timestamp + interval / 2,
-        fillColor: chartColors.value.danger,
-        opacity: getFailureOpacity(point.failureRate)
-      })
-    }
-  })
-  return annotations
-})
+const failureAnnotations = computed(() =>
+  selectedView.value === 'traffic' && historyData.value
+    ? failureBands(historyData.value, selectedDuration.value, chartColors.value.danger)
+    : []
+)
 
 const getChartColors = (): string[] => {
   const keyCount = historyData.value?.keys?.length || 0
@@ -227,130 +154,16 @@ const getChartColors = (): string[] => {
   )
 }
 
-const formatChartValue = (val: number, mode: ViewMode, tooltip = false): string => {
-  switch (mode) {
-    case 'traffic':
-      return `${Math.round(val)}${tooltip ? ' 请求' : ''}`
-    case 'tokens':
-    case 'cache':
-      return formatTokenCount(Math.abs(val))
-    default:
-      return val.toString()
-  }
-}
-
-// 自定义 tooltip
-const escapeHtml = (str: string): string =>
-  str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-
-const tooltipKeyStats = (timestamp: number) => {
-  const interval = AGGREGATION_INTERVALS[selectedDuration.value]
-  const bucket = alignToBucket(timestamp, interval)
-  return (historyData.value?.keys ?? []).flatMap((key, index) => {
-    const points =
-      key.dataPoints?.filter(point => alignToBucket(new Date(point.timestamp).getTime(), interval) === bucket) ?? []
-    if (!points.length) return []
-    const stats = points.reduce(
-      (sum, point) => {
-        sum.success += point.successCount
-        sum.failure += point.failureCount
-        sum.total += point.requestCount
-        sum.tokens[0] += trendMetrics.tokens[0].value(point)
-        sum.tokens[1] += point.outputTokens
-        sum.cache[0] += point.cacheReadTokens
-        sum.cache[1] += point.cacheCreationTokens
-        return sum
-      },
-      { success: 0, failure: 0, total: 0, tokens: [0, 0] as [number, number], cache: [0, 0] as [number, number] }
-    )
-    return [
-      {
-        ...stats,
-        keyMask: escapeHtml(key.keyMask),
-        color: keyColors.value[index % keyColors.value.length],
-        model: escapeHtml(
-          [...new Set(points.flatMap(point => point.model?.split(', ') ?? []))].filter(Boolean).join(', ')
-        ),
-        cacheHitRate: stats.tokens[0] > 0 ? (stats.cache[0] / stats.tokens[0]) * 100 : undefined
-      }
-    ]
-  })
-}
-
 const buildTrafficTooltip = (timestamp: number): string => {
-  if (!historyData.value?.keys) return ''
-  const timeStr = formatShortDateTime(timestamp)
-  const keyStats = tooltipKeyStats(timestamp).filter(stat => stat.total > 0)
-  if (keyStats.length === 0) return ''
-  const grandTotal = keyStats.reduce((total, stat) => total + stat.total, 0)
-  const grandFailure = keyStats.reduce((total, stat) => total + stat.failure, 0)
-
-  const grandFailureRate = grandTotal > 0 ? ((grandFailure / grandTotal) * 100).toFixed(1) : '0'
-  const hasFailure = grandFailure > 0
-
-  let html = `<div style="padding: 10px 14px; font-size: 12px; min-width: 220px;">`
-  html += `<div style="font-weight: 600; margin-bottom: 8px; color: ${hasFailure ? chartColors.value.danger : 'inherit'}; border-bottom: 1px solid var(--border); padding-bottom: 6px;">${timeStr}</div>`
-  keyStats.forEach(stat => {
-    const failureRate = stat.total > 0 ? ((stat.failure / stat.total) * 100).toFixed(0) : '0'
-    const hasKeyFailure = stat.failure > 0
-    html += `<div style="display: flex; align-items: center; margin: 5px 0; gap: 6px;">`
-    html += `<span style="width: 8px; height: 8px; border-radius: 50%; background: ${stat.color}; flex-shrink: 0;"></span>`
-    html += `<span style="flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${stat.keyMask}${stat.model ? ` <span style="font-size: 10px; color: var(--muted-foreground);">(${stat.model})</span>` : ''}</span>`
-    html += `<span style="font-weight: 600;">${stat.total}</span>`
-    if (hasKeyFailure) {
-      html += `<span style="color: ${chartColors.value.danger}; font-size: 11px; margin-left: 4px;">${stat.failure}失(${failureRate}%)</span>`
-    }
-    html += `</div>`
-  })
-  if (keyStats.length > 1) {
-    html += `<div style="border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; font-weight: 600; display: flex; justify-content: space-between;">`
-    html += `<span>合计: ${grandTotal} 请求</span>`
-    if (hasFailure)
-      html += `<span style="color: ${chartColors.value.danger};">${grandFailure} 失败 (${grandFailureRate}%)</span>`
-    html += `</div>`
-  }
-  html += `</div>`
-  return html
+  const history = historyData.value
+  if (!history?.keys) return ''
+  return trafficTooltip(history, timestamp, selectedDuration.value, keyColors.value, chartColors.value.danger)
 }
 
 const buildDualTooltip = (timestamp: number): string => {
-  if (!historyData.value?.keys) return ''
-  const timeStr = formatShortDateTime(timestamp)
-  const mode = selectedView.value
-  const [first, second] = mode === 'tokens' ? trendMetrics.tokens : trendMetrics.cache
-  const keyStats = tooltipKeyStats(timestamp)
-    .map(stat => {
-      const [val1, val2] = mode === 'tokens' ? stat.tokens : stat.cache
-      return { ...stat, val1, val2, cacheHitRate: mode === 'cache' ? stat.cacheHitRate : undefined }
-    })
-    .filter(stat => stat.val1 > 0 || stat.val2 > 0)
-  if (keyStats.length === 0) return ''
-
-  let html = `<div style="padding: 10px 14px; font-size: 12px; min-width: 240px;">`
-  html += `<div style="font-weight: 600; margin-bottom: 8px; border-bottom: 1px solid var(--border); padding-bottom: 6px;">${timeStr}</div>`
-  keyStats.forEach(stat => {
-    html += `<div style="margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px dashed var(--border-soft);">`
-    html += `<div style="display: flex; align-items: center; gap: 6px; font-weight: 500; margin-bottom: 3px;">`
-    html += `<span style="width: 8px; height: 8px; border-radius: 50%; background: ${stat.color}; flex-shrink: 0;"></span>`
-    html += `<span style="flex: 1;">${stat.keyMask}${stat.model ? ` <span style="font-size: 10px; color: var(--muted-foreground); font-weight: normal;">(${stat.model})</span>` : ''}</span>`
-    html += `</div>`
-    html += `<div style="padding-left: 14px; display: flex; gap: 16px; font-size: 11px; color: var(--muted-foreground);">`
-    html += `<span>${first.label}: <b style="color: var(--foreground);">${formatTokenCount(stat.val1)}</b></span>`
-    html += `<span>${second.label}: <b style="color: var(--foreground);">${formatTokenCount(stat.val2)}</b></span>`
-    html += `</div>`
-    if (stat.cacheHitRate !== undefined) {
-      const hitColor =
-        stat.cacheHitRate >= 50
-          ? chartColors.value.jade
-          : stat.cacheHitRate >= 20
-            ? chartColors.value.indigo
-            : chartColors.value.copper
-      html += `<div style="padding-left: 14px; font-size: 11px; color: ${hitColor}; margin-top: 2px;">缓存命中率: <b>${stat.cacheHitRate.toFixed(1)}%</b></div>`
-    }
-    html += `</div>`
-  })
-  html += `</div>`
-  return html
+  const history = historyData.value
+  if (!history?.keys || selectedView.value === 'traffic') return ''
+  return dualTooltip(history, timestamp, selectedDuration.value, selectedView.value, keyColors.value, chartColors.value)
 }
 
 const chartOptions = computed<TrendOptions>(() => {

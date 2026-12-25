@@ -26,11 +26,12 @@ func newPostResponseHookForTest(t *testing.T, safety config.ContentSafetyConfig)
 
 func TestHookPipelineRejectsInvalidExecution(t *testing.T) {
 	pipeline := NewPipeline()
-	if _, err := pipeline.Run(context.Background(), HookStage("invalid"), HookContext{}, HookResult{}); err == nil {
-		t.Fatal("无效阶段应返回错误")
+	//nolint:staticcheck // 显式验证 nil Context 会被拒绝
+	if _, err := pipeline.RunPreRequest(nil, HookContext{}, HookResult{}); err == nil {
+		t.Fatal("空执行上下文应返回错误")
 	}
 	//nolint:staticcheck // 显式验证 nil Context 会被拒绝
-	if _, err := pipeline.Run(nil, HookStagePreRequest, HookContext{}, HookResult{}); err == nil {
+	if _, err := pipeline.RunPostResponse(nil, HookContext{}, HookResult{}); err == nil {
 		t.Fatal("空执行上下文应返回错误")
 	}
 	var missing *Pipeline
@@ -44,17 +45,18 @@ func TestHookPipelineCancellationPreservesInputAndErrorCause(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, test := range []struct {
-		stage HookStage
+		stage string
 		name  string
+		run   func(context.Context, HookContext, HookResult) (HookResult, error)
 	}{
-		{HookStagePreRequest, "content-safety"},
-		{HookStagePostResponse, "response-content-safety"},
+		{"pre_request", "content-safety", pipeline.RunPreRequest},
+		{"post_response", "response-content-safety", pipeline.RunPostResponse},
 	} {
 		initial := HookResult{RequestBody: []byte("request"), ResponseBody: []byte("response")}
-		result, err := pipeline.Run(ctx, test.stage, HookContext{}, initial)
-		var executionErr *HookExecutionError
+		result, err := test.run(ctx, HookContext{}, initial)
+		var executionErr *hookExecutionError
 		require.Falsef(t, !errors.Is(err, context.Canceled) || !errors.As(err, &executionErr) ||
-			executionErr.Stage != test.stage || executionErr.Hook != test.name, "取消原因及处理阶段应保留: stage=%s err=%v", test.stage, err)
+			executionErr.stage != test.stage || executionErr.hook != test.name, "取消原因及处理阶段应保留: stage=%s err=%v", test.stage, err)
 		require.False(t, string(result.RequestBody) != "request" || string(result.ResponseBody) != "response", "失败不应替换输入: %+v", result)
 	}
 }

@@ -1,27 +1,27 @@
 import type { ApiTab } from '@/types'
 
 export type ProbeKind = 'vision' | 'tools' | 'thinking'
-export interface ProbeTool {
+interface ProbeTool {
   name: string
   description: string
   parameters: Record<string, unknown>
 }
 /** 视觉题：比较 A、B 两组圆点，正确答案为圆点更多的一组。 */
-export interface VisionProbe {
+interface VisionProbe {
   kind: 'vision'
   prompt: string
   expected: 'A' | 'B'
   image: string
 }
 /** 工具题：按随机工单号与优先级校验结构化调用。 */
-export interface ToolsProbe {
+interface ToolsProbe {
   kind: 'tools'
   prompt: string
   tool: ProbeTool
   expected: Record<string, string | number>
 }
 /** 思考题：已知乘加结果反推原数。 */
-export interface ThinkingProbe {
+interface ThinkingProbe {
   kind: 'thinking'
   prompt: string
   expected: string

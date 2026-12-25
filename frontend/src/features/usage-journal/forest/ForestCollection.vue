@@ -203,6 +203,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, ref, watch } from 'vue'
 import { ApiError } from '@/shared/services/http'
 import { useRoute, useRouter } from 'vue-router'
@@ -289,10 +290,10 @@ async function buy() {
       await forest.load()
       selectedItem.value = world.value?.ornaments.find(item => item.id === id)
     } catch (cause) {
-      purchaseError.value = `已兑换，刷新失败：${cause instanceof Error ? cause.message : String(cause)}`
+      purchaseError.value = `已兑换，刷新失败：${errorMessage(cause)}`
     }
   } catch (cause) {
-    purchaseError.value = cause instanceof Error ? cause.message : String(cause)
+    purchaseError.value = errorMessage(cause)
   } finally {
     buying.value = false
   }
@@ -303,7 +304,7 @@ async function goForest() {
     await router.replace({ query: { ...route.query, tab: 'forest', equip } })
     selectedItem.value = undefined
   } catch (cause) {
-    purchaseError.value = cause instanceof Error ? cause.message : String(cause)
+    purchaseError.value = errorMessage(cause)
   }
 }
 </script>

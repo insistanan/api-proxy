@@ -15,7 +15,7 @@ import { useJsonViewerDrawer } from '@/shared/composables/useJsonViewerDrawer'
 import { closeAllMenus } from '@/shared/ui/overlay/context'
 import { useLoginSetup } from '@/app/useLoginSetup'
 
-export const MAX_AUTH_ATTEMPTS = 5
+const MAX_AUTH_ATTEMPTS = 5
 
 export function useAuthFlow(notify: (message: string, type: 'success' | 'error' | 'warning' | 'info') => void) {
   const authStore = useAuthStore()

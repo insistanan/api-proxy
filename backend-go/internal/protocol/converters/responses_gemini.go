@@ -184,11 +184,7 @@ func responsesToolsToGeminiTools(definitions []map[string]any) ([]types.GeminiTo
 }
 
 func responsesToolChoiceToGemini(raw interface{}) (_ *types.GeminiToolConfig, err error) {
-	defer func() {
-		if err != nil && !types.IsUnsupportedProtocol(err) {
-			err = &types.InvalidRequestError{Err: err}
-		}
-	}()
+	defer func() { err = contract.InvalidRequest(err) }()
 	if raw == nil {
 		return nil, nil
 	}

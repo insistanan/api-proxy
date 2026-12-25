@@ -30,14 +30,11 @@ func registerChat(group common.Router, manager *config.ConfigManager, store *ins
 				*target = n
 			}
 		}
-		if raw := c.Query("limit"); raw != "" {
-			n, err := strconv.Atoi(raw)
-			if err != nil {
-				c.JSON(http.StatusBadRequest, map[string]any{"error": "limit 无效"})
-				return
-			}
-			q.Limit = n
+		limit, ok := queryLimit(c, 50)
+		if !ok {
+			return
 		}
+		q.Limit = limit
 		messages, err := store.Messages(c.Request.Context(), q, time.Now())
 		if err != nil {
 			writeInsightsError(c, err)

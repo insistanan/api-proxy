@@ -66,6 +66,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import { useTheme } from '@/shared/theme'
@@ -187,7 +188,7 @@ function draw(now: number) {
     })
     if (active || entering) requestDraw()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = errorMessage(cause)
   }
 }
 function local(event: PointerEvent): ForestPoint {
@@ -465,7 +466,7 @@ onMounted(async () => {
       requestDraw()
     }
   } catch (cause) {
-    if (!disposed) error.value = cause instanceof Error ? cause.message : String(cause)
+    if (!disposed) error.value = errorMessage(cause)
   }
 })
 onUnmounted(() => {

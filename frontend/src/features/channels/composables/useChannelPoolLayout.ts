@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, ref, watch, onScopeDispose } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { ApiError } from '@/shared/services/http'
@@ -8,7 +9,6 @@ import { channelsApi } from '@/api/channels'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import type { PoolView } from '@/features/channels/composables/useChannelPoolDisplay'
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isActiveOrSuspended = (channel: Channel) => channel.status === 'active' || channel.status === 'suspended'
 
 function groupChannels(channels: Channel[]) {

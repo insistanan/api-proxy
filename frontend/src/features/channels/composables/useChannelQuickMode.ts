@@ -1,10 +1,10 @@
 // 快速输入模式编排：粘贴草稿解析、快速/详细模式往返、渠道商预设与快速提交。
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
-import { API_TAB_LABELS } from '@/features/channels/services/channel-api'
+import { API_TAB_LABELS } from '@/types/channel'
 import type { Channel } from '@/types'
 import { isImagesServiceType, validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { supportsChannelClientIdentity, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-import { channelEditorOptions } from '@/features/channels/composables/useChannelModalOptions'
+import { channelEditorOptions } from '@/features/channels/utils/channelEditorOptions'
 import { splitChannelBaseUrls } from '@/features/channels/composables/useChannelFormValidation'
 import { useQuickChannelDraft } from '@/features/channels/composables/useQuickChannelDraft'
 import {

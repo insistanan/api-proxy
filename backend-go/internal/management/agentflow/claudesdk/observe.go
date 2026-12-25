@@ -94,13 +94,13 @@ func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) 
 		}); disk.State == agentflow.ObserveEnded {
 			return agentflow.InterruptResult{Status: agentflow.InterruptAlreadyEnded}, nil
 		}
-		return agentflow.InterruptResult{}, uncertain("interrupt", "未找到运行中的 Claude Code 会话")
+		return agentflow.InterruptResult{}, agentflow.UnknownError("interrupt", "未找到运行中的 Claude Code 会话")
 	}
 	s.mu.Lock()
 	turn := s.turns[req.MessageID]
 	if turn == nil {
 		s.mu.Unlock()
-		return agentflow.InterruptResult{}, rejected("interrupt", "目标 Claude Code 轮次不存在")
+		return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "目标 Claude Code 轮次不存在")
 	}
 	if turn.Ended {
 		s.mu.Unlock()
@@ -108,13 +108,13 @@ func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) 
 	}
 	if s.activeMsgID != req.MessageID {
 		s.mu.Unlock()
-		return agentflow.InterruptResult{}, rejected("interrupt", "目标轮次已非当前活跃轮次")
+		return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "目标轮次已非当前活跃轮次")
 	}
 	s.aborted = true
 	s.mu.Unlock()
 
 	if _, err := s.control(ctx, map[string]any{"subtype": "interrupt"}); err != nil {
-		return agentflow.InterruptResult{}, uncertain("interrupt", "中断 Claude Code 会话失败："+err.Error())
+		return agentflow.InterruptResult{}, agentflow.UnknownError("interrupt", "中断 Claude Code 会话失败："+err.Error())
 	}
 	return agentflow.InterruptResult{Status: agentflow.InterruptInterrupted}, nil
 }
@@ -158,7 +158,6 @@ type transcriptEntry struct {
 	Subtype           string          `json:"subtype"`
 	UUID              string          `json:"uuid"`
 	CWD               string          `json:"cwd"`
-	SessionID         string          `json:"sessionId"`
 	IsSidechain       bool            `json:"isSidechain"`
 	IsMeta            bool            `json:"isMeta"`
 	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
@@ -255,7 +254,7 @@ func (d *Driver) observeConfigFromTranscript(req agentflow.ObserveRequest) (agen
 			if m := assistantModel(item); m != "" {
 				model = qualifyModel(m)
 			}
-			if e := firstNonEmpty(item.PerTurnEffort, item.Effort); e != "" {
+			if e := agentflow.FirstNonEmpty(item.PerTurnEffort, item.Effort); e != "" {
 				level = e
 			}
 		}
@@ -309,7 +308,7 @@ func (d *Driver) observeFromTranscript(req agentflow.ObserveRequest) agentflow.O
 			if m := assistantModel(item); m != "" {
 				model = qualifyModel(m)
 			}
-			if e := firstNonEmpty(item.PerTurnEffort, item.Effort); e != "" {
+			if e := agentflow.FirstNonEmpty(item.PerTurnEffort, item.Effort); e != "" {
 				level = e
 			}
 			failed = item.IsAPIErrorMessage
@@ -342,7 +341,7 @@ func (d *Driver) observeFromTranscript(req agentflow.ObserveRequest) agentflow.O
 		return res
 	}
 	res.State = agentflow.ObserveEnded
-	res.EndIdle = "claude-idle-" + firstNonEmpty(endUUID, req.MessageID)
+	res.EndIdle = "claude-idle-" + agentflow.FirstNonEmpty(endUUID, req.MessageID)
 	switch {
 	case interrupted:
 		res.EndOutcome = agentflow.OutcomeInterrupted

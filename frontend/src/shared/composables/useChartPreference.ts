@@ -1,6 +1,6 @@
 import { shallowRef, watch } from 'vue'
 
-export const CHART_DURATIONS = ['1h', '6h', '24h', 'today'] as const
+const CHART_DURATIONS = ['1h', '6h', '24h', 'today'] as const
 export type ChartDuration = (typeof CHART_DURATIONS)[number]
 
 const storageAvailable = (): boolean => {

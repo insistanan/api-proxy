@@ -22,6 +22,18 @@ func writeInsightsError(c *common.Context, err error) {
 	}
 	c.JSON(status, map[string]any{"error": err.Error()})
 }
+func queryLimit(c *common.Context, fallback int) (int, bool) {
+	raw := c.Query("limit")
+	if raw == "" {
+		return fallback, true
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "limit 无效"})
+		return 0, false
+	}
+	return value, true
+}
 func sessionKey(c *common.Context) (string, bool) {
 	data, err := base64.RawURLEncoding.DecodeString(c.Param("key"))
 	if err != nil || len(data) == 0 {
@@ -33,14 +45,9 @@ func sessionKey(c *common.Context) (string, bool) {
 func registerReviews(group common.Router, store *insights.Store, service *insights.Service) {
 	routes := group.With(common.NoStoreMiddleware)
 	routes.Get("/insights/sessions", common.Handle(func(c *common.Context) {
-		limit := 30
-		if raw := c.Query("limit"); raw != "" {
-			parsed, err := strconv.Atoi(raw)
-			if err != nil {
-				c.JSON(http.StatusBadRequest, map[string]any{"error": "limit 无效"})
-				return
-			}
-			limit = parsed
+		limit, ok := queryLimit(c, 30)
+		if !ok {
+			return
 		}
 		page, err := store.Sessions(c.Request.Context(), insights.SessionQuery{Cursor: c.Query("cursor"), Search: c.Query("search"), Filter: c.Query("filter"), Limit: limit})
 		common.WriteJSON(c, http.StatusOK, page, err, writeInsightsError)

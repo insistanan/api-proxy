@@ -96,6 +96,20 @@ func contentChunk(parts []types.GeminiPart) types.GeminiStreamChunk {
 	return types.GeminiStreamChunk{Candidates: []types.GeminiCandidate{{Content: &types.GeminiContent{Role: "model", Parts: parts}}}}
 }
 
+func appendUsageChunk(chunks []types.GeminiStreamChunk, usage *types.GeminiUsageMetadata) []types.GeminiStreamChunk {
+	if usage != nil {
+		chunks = append(chunks, types.GeminiStreamChunk{UsageMetadata: usage})
+	}
+	return chunks
+}
+
+func appendContentChunk(chunks []types.GeminiStreamChunk, parts []types.GeminiPart) []types.GeminiStreamChunk {
+	if len(parts) > 0 {
+		chunks = append(chunks, contentChunk(parts))
+	}
+	return chunks
+}
+
 func (s *Stream) updateUsage(raw gjson.Result) (*types.GeminiUsageMetadata, error) {
 	if !raw.Exists() || raw.Type == gjson.Null {
 		return nil, nil

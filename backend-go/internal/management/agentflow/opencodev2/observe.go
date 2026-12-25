@@ -222,7 +222,7 @@ func (d *Driver) Observe(ctx context.Context, r agentflow.ObserveRequest) (agent
 	switch {
 	case waiting:
 		result.State, result.Reason = agentflow.ObservePending, "等待原生客户端处理权限或表单"
-	case s.Time.Busy != nil && (s.Time.Idle == nil || *s.Time.Busy > *s.Time.Idle):
+	case active(s):
 		result.State = agentflow.ObserveRunning
 	default:
 		result.State, result.Reason = agentflow.ObserveUnknown, "尚未找到本轮结束标记"

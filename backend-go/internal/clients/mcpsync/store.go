@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
@@ -52,10 +50,7 @@ func (s *Store) ReadRaw() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解析 MCP 列表路径失败: %w", err)
 	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	raw, err := filetxn.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取 MCP 列表失败: %w", err)
 	}

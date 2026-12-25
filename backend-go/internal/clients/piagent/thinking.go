@@ -24,14 +24,14 @@ func ConfiguredThinkingLevels(model ModelConfig, raw json.RawMessage) ([]string,
 			model.ThinkingLevelMap = merged
 		}
 	}
-	return SupportedThinkingLevels(model), nil
+	return supportedThinkingLevels(model), nil
 }
 
 // ThinkingLevels 是 Pi 的等级顺序；default 属于编排策略，不是 Pi 等级。
 var ThinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 
-// SupportedThinkingLevels 与 Pi 1.10 的模型能力规则一致。扩展等级必须显式启用。
-func SupportedThinkingLevels(model ModelConfig) []string {
+// supportedThinkingLevels 与 Pi 1.10 的模型能力规则一致。扩展等级必须显式启用。
+func supportedThinkingLevels(model ModelConfig) []string {
 	if model.Reasoning == nil || !*model.Reasoning {
 		return []string{"off"}
 	}

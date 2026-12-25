@@ -87,7 +87,7 @@
           color="warning"
           :loading="isLoadingModels"
           :disabled="modalBusy"
-          @click="loadModels"
+          @click="refreshModels()"
           >重新获取</UiButton
         >
       </UiAlert>
@@ -199,13 +199,13 @@
   </AppDialog>
 </template>
 <script setup lang="ts">
+import { ref, computed, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { ref, computed, watch, onUnmounted } from 'vue'
 import SpecialTestResultView from '@/features/channels/components/dashboard/SpecialTestResult.vue'
 import {
   specialTestDefaults,
@@ -214,12 +214,12 @@ import {
   parseSpecialTestResult,
   type SpecialTestResult
 } from '@/features/channels/services/channel-special-test'
-import type { Channel } from '@/types'
 import { prepareQuickTestInput } from '@/features/channels/services/quick-tests'
 import { useQuickTestTask } from '@/features/channels/composables/useQuickTestTask'
-import { channelsApi } from '@/api/channels'
-
-import { API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
+import { configuredQuickTestModels, useQuickTestModels } from '@/features/channels/composables/useQuickTestModels'
+import { errorMessage } from '@/shared/utils/errors'
+import { API_TAB_LABELS, type ApiTab } from '@/types/channel'
+import type { Channel } from '@/types'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import ModelFingerprintPanel from '@/features/channels/components/dashboard/ModelFingerprintPanel.vue'
 import CandyReasoningPanel from '@/features/channels/components/dashboard/CandyReasoningPanel.vue'
@@ -242,7 +242,6 @@ const isOpen = computed({
   set: value => emit('update:modelValue', value)
 })
 
-const modelOptions = ref<Array<{ title: string; value: string }>>([])
 const testModes = [
   { value: 'message', label: '消息测试', icon: 'mdi-chat-outline' },
   { value: 'capabilities', label: '能力测试', icon: 'mdi-test-tube' },
@@ -267,8 +266,6 @@ const availableModes = computed(() =>
   )
 )
 const selectedModel = ref<string | null>(null)
-const isLoadingModels = ref(false)
-const modelLoadError = ref('')
 const selectedThinking = ref('')
 const defaultMessage = () =>
   props.apiType in specialTestDefaults
@@ -307,7 +304,16 @@ const inputHint = computed(() =>
 const responseText = ref('')
 const responseError = ref<string | null>(null)
 const telemetry = ref<Telemetry | null>(null)
-let modelLoadRequestId = 0
+const {
+  modelOptions,
+  isLoadingModels,
+  modelLoadError,
+  loadModels,
+  cancel: cancelModelLoad
+} = useQuickTestModels(
+  () => props.channel,
+  () => props.apiType
+)
 const messageJobs = useQuickTestTask(
   () => props.channel?.id,
   () => props.apiType,
@@ -352,7 +358,7 @@ watch([messageJobs.task, messageJobs.error], ([task, error]) => {
     try {
       specialResult.value = parseSpecialTestResult(task.plan.protocol, result.raw, view)
     } catch (cause) {
-      responseError.value = cause instanceof Error ? cause.message : String(cause)
+      responseError.value = errorMessage(cause)
     }
   }
 })
@@ -374,77 +380,13 @@ const modalBusy = computed(
 )
 
 const close = () => {
-  modelLoadRequestId++
+  cancelModelLoad()
   isOpen.value = false
 }
 
 function restoreTarget(target: { model: string; effort: string }) {
   selectedModel.value = target.model
   selectedThinking.value = target.effort
-}
-
-function mappedModels(channel: Channel) {
-  return Object.entries(channel.modelMapping || {}).flatMap(([source, targets]) =>
-    targets.filter(target => !channel.modelMappingChannels?.[source]?.[target])
-  )
-}
-
-const loadModels = async () => {
-  const channel = props.channel
-  const requestId = ++modelLoadRequestId
-  if (!channel) return
-
-  const baseUrls = (channel.baseUrls?.length ? channel.baseUrls : [channel.baseUrl]).filter(
-    url => url.trim() && !channel.disabledBaseUrls?.includes(url)
-  )
-  const keys = channel.apiKeys.filter(key => !channel.disabledApiKeys?.includes(key))
-  const baseUrl = baseUrls[0] || ''
-  if (!keys.length && !channel.builtinProvider) {
-    modelLoadError.value = '没有启用的 API 密钥，请先在渠道设置中启用。'
-    return
-  }
-  if (!baseUrl) {
-    modelLoadError.value = '渠道未配置有效的上游地址，无法获取模型列表。'
-    return
-  }
-
-  isLoadingModels.value = true
-  modelLoadError.value = ''
-
-  try {
-    const response = await channelsApi.discoverUpstreamModels({
-      baseUrl,
-      baseUrls,
-      apiKey: keys[0] || '',
-      serviceType: channel.serviceType,
-      channelType: props.apiType,
-      clientIdentityMode: channel.clientIdentityMode,
-      insecureSkipVerify: channel.insecureSkipVerify,
-      proxyMode: channel.proxyMode,
-      proxyUrl: channel.proxyUrl
-    })
-    if (requestId !== modelLoadRequestId) return
-
-    const defaultModel = channel.defaultModel?.trim() || ''
-    const discoveredModels = response.data.map(item => item.id?.trim()).filter((model): model is string => !!model)
-    const models = Array.from(new Set([defaultModel, ...mappedModels(channel), ...discoveredModels].filter(Boolean)))
-
-    modelOptions.value = models.map(model => ({ title: model, value: model }))
-    if (!selectedModel.value && models.length > 0) {
-      selectedModel.value = models[0]
-    }
-    if (discoveredModels.length === 0) {
-      modelLoadError.value = '上游未返回可用模型，请直接输入模型名称。'
-    }
-  } catch (error) {
-    if (requestId !== modelLoadRequestId) return
-    const message = error instanceof Error ? error.message : '未知错误'
-    modelLoadError.value = `获取模型列表失败：${message}。仍可直接输入模型名称。`
-  } finally {
-    if (requestId === modelLoadRequestId) {
-      isLoadingModels.value = false
-    }
-  }
 }
 
 const sendTest = async (kind: 'message' | 'speed' = 'message') => {
@@ -467,7 +409,7 @@ const sendTest = async (kind: 'message' | 'speed' = 'message') => {
     })
     await messageJobs.start(selectedModel.value, [input])
   } catch (cause) {
-    responseError.value = cause instanceof Error ? cause.message : String(cause)
+    responseError.value = errorMessage(cause)
   }
 }
 
@@ -476,6 +418,11 @@ function sendSpeedTest() {
   testMessage.value = '请从 1 数到 200，按顺序输出每个整数，以空格分隔，不要省略、解释或使用代码块。'
   void sendTest('speed')
 }
+
+const refreshModels = () =>
+  loadModels(model => {
+    if (!selectedModel.value) selectedModel.value = model
+  })
 
 // 监听弹窗打开或渠道切换，自动加载对应渠道的模型。
 watch(
@@ -492,28 +439,20 @@ watch(
       reasoningBusy.value = false
       capabilityBusy.value = false
       // 重置状态
-      modelLoadRequestId++
       responseText.value = ''
       responseError.value = null
       testMessage.value = defaultMessage()
       decisionQuestion.value = defaultDecisionQuestion
       decisionOptions.value = defaultDecisionCriteria
-      const channel = props.channel
-      const configuredModels = [channel.defaultModel, ...mappedModels(channel)].filter(
-        (model): model is string => !!model?.trim()
-      )
+      const configuredModels = configuredQuickTestModels(props.channel)
       selectedModel.value = configuredModels[0] || null
       modelOptions.value = [...new Set(configuredModels)].map(model => ({ title: model, value: model }))
       selectedThinking.value = ''
       modelLoadError.value = ''
-      void loadModels()
+      void refreshModels()
     } else {
-      modelLoadRequestId++
-      isLoadingModels.value = false
+      cancelModelLoad()
     }
   }
 )
-onUnmounted(() => {
-  modelLoadRequestId++
-})
 </script>

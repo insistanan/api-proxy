@@ -14,6 +14,7 @@ import (
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
@@ -246,23 +247,14 @@ func responsesAssistantOutputFingerprint(items []types.ResponsesItem) (string, e
 			}
 		case "function_call":
 			flushText()
-			callID := item.CallID
-			if callID == "" {
-				callID = strings.TrimPrefix(item.ID, "fc_")
-				if callID == item.ID {
-					callID = strings.TrimPrefix(item.ID, "ctc_")
-				}
-			}
+			callID := contract.ToolCallID(item.CallID, item.ID)
 			visibleItems = append(visibleItems, types.ResponsesItem{
 				Type: "function_call", CallID: callID,
 				Name: item.Name, Arguments: item.Arguments,
 			})
 		case "custom_tool_call":
 			flushText()
-			callID := item.CallID
-			if callID == "" {
-				callID = strings.TrimPrefix(item.ID, "ctc_")
-			}
+			callID := contract.ToolCallID(item.CallID, item.ID, "ctc_")
 			args := codec.MustMarshal(map[string]interface{}{"input": responsesToolOutput(item.Content)})
 			visibleItems = append(visibleItems, types.ResponsesItem{
 				Type: "function_call", CallID: callID,

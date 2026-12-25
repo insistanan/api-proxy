@@ -17,7 +17,7 @@ import {
   type SkillBatchTranslation
 } from '@/features/extensions/skills/composables/skillBatchTranslation'
 
-export type SkillsPage = {
+type SkillsPage = {
   channels: TranslationCatalog
   catalog: SkillsCatalog
   translation: SkillTranslation

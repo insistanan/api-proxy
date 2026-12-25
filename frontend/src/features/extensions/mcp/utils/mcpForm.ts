@@ -73,7 +73,7 @@ export const parseArgs = (text: string): string[] => {
   return text.split(/\r?\n/).filter(line => line.length > 0)
 }
 
-export const validateHttpUrl = (value: string): void => {
+const validateHttpUrl = (value: string): void => {
   let parsed: URL
   try {
     parsed = new URL(value)

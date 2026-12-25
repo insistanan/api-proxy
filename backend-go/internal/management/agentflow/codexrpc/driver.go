@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,13 +44,11 @@ type turnState struct {
 }
 
 type threadState struct {
-	ID            string
 	Workspace     string
 	SkillPath     string
 	Model         string
 	ThinkingLevel string
 	ActiveMsgID   string
-	ActiveTurnID  string
 	LastIdle      string
 	Turns         map[string]*turnState
 }
@@ -127,23 +124,13 @@ func (d *Driver) spawnProcess(ctx context.Context, onNotify func(string, json.Ra
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	cmd, err := rpcCommand(d.binary, []string{"app-server", "--stdio"})
+	cmd, err := agentflow.RPCCommand(d.binary, []string{"app-server", "--stdio"}, "Codex")
 	if err != nil {
 		return nil, err
 	}
 	cmd.Env = append(os.Environ(), "CODEX_HOME="+d.codexHome)
-	stdin, err := cmd.StdinPipe()
+	stdin, stdout, err := agentflow.StartProcess(cmd)
 	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
 		return nil, err
 	}
 	return newAppServer(cmd, stdin, stdout, onNotify, onServerReq), nil
@@ -181,24 +168,24 @@ func (d *Driver) ensureServer(ctx context.Context) (*appServer, error) {
 func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest) (agentflow.SessionIdentity, error) {
 	var empty agentflow.SessionIdentity
 	if req.Client != d.ID() || req.TurnID == "" {
-		return empty, rejected("create", "创建 Codex 会话的轮次身份无效")
+		return empty, agentflow.RejectedError("create", "创建 Codex 会话的轮次身份无效")
 	}
 	workspace := filepath.Clean(strings.TrimSpace(req.Workspace))
 	info, err := os.Stat(workspace)
 	if err != nil || !info.IsDir() {
-		return empty, rejected("create", "工作区目录不存在或不可访问")
+		return empty, agentflow.RejectedError("create", "工作区目录不存在或不可访问")
 	}
 	srv, err := d.ensureServer(ctx)
 	if err != nil {
-		return empty, rejected("create", err.Error())
+		return empty, agentflow.RejectedError("create", err.Error())
 	}
 	skillPath, err := d.loadedSkill(ctx, srv, workspace)
 	if err != nil {
-		return empty, rejected("skill", err.Error())
+		return empty, agentflow.RejectedError("skill", err.Error())
 	}
 	provider, slug, effort, err := d.resolveModelAndEffort(ctx, srv, req.Model, req.ThinkingLevel, false)
 	if err != nil {
-		return empty, rejected("model", err.Error())
+		return empty, agentflow.RejectedError("model", err.Error())
 	}
 	config := map[string]any{"shell_environment_policy": map[string]any{
 		"set": map[string]string{"API_PROXY_FLOW_CLIENT": "codex"},
@@ -222,20 +209,19 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	gotResp, err := srv.call(ctx, "thread/start", params, &resp)
 	if err != nil {
 		if gotResp {
-			return empty, rejected("create", "Codex 创建会话失败："+err.Error())
+			return empty, agentflow.RejectedError("create", "Codex 创建会话失败："+err.Error())
 		}
-		return empty, uncertain("create", "Codex 创建会话结果未知："+err.Error())
+		return empty, agentflow.UnknownError("create", "Codex 创建会话结果未知："+err.Error())
 	}
 	threadID := strings.TrimSpace(resp.Thread.ID)
 	if threadID == "" {
-		return empty, uncertain("create", "Codex 未返回会话标识")
+		return empty, agentflow.UnknownError("create", "Codex 未返回会话标识")
 	}
 	actualModel := reportedModel(resp.ModelProvider, resp.Model)
-	actualEffort := firstNonEmpty(resp.ReasoningEffort, agentflow.DefaultThinkingLevel)
+	actualEffort := agentflow.FirstNonEmpty(resp.ReasoningEffort, agentflow.DefaultThinkingLevel)
 
 	d.stateMu.Lock()
 	d.threads[threadID] = &threadState{
-		ID:            threadID,
 		Workspace:     workspace,
 		SkillPath:     skillPath,
 		Model:         actualModel,
@@ -250,10 +236,10 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 		ThinkingLevel: actualEffort,
 	}
 	if !agentflow.SameWorkspace(resp.CWD, workspace) {
-		return identity, rejected("create", "Codex 新会话工作区不符，输入未发送")
+		return identity, agentflow.RejectedError("create", "Codex 新会话工作区不符，输入未发送")
 	}
 	if actualModel != provider+"/"+slug || (req.ThinkingLevel != "" && req.ThinkingLevel != agentflow.DefaultThinkingLevel && actualEffort != effort) {
-		return identity, rejected("model", "Codex 新会话配置与请求不符，输入未发送")
+		return identity, agentflow.RejectedError("model", "Codex 新会话配置与请求不符，输入未发送")
 	}
 	return identity, nil
 }
@@ -320,11 +306,10 @@ func (d *Driver) ensureThreadLoaded(ctx context.Context, srv *appServer, session
 		return nil, errors.New("无法确认 Codex 恢复后的模型")
 	}
 	th = &threadState{
-		ID:            sessionID,
 		Workspace:     filepath.Clean(resp.CWD),
 		SkillPath:     skillPath,
 		Model:         model,
-		ThinkingLevel: firstNonEmpty(resp.ReasoningEffort, agentflow.DefaultThinkingLevel),
+		ThinkingLevel: agentflow.FirstNonEmpty(resp.ReasoningEffort, agentflow.DefaultThinkingLevel),
 		Turns:         make(map[string]*turnState),
 	}
 	d.stateMu.Lock()
@@ -362,14 +347,6 @@ func (d *Driver) Current(_ context.Context, sessionID, workspace string) (agentf
 	}, nil
 }
 
-func rejected(stage, reason string) error {
-	return &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: stage, Reason: reason}
-}
-
-func uncertain(stage, reason string) error {
-	return &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: stage, Reason: reason}
-}
-
 func codexEndIdle(turnID, messageID string) string {
 	if id := strings.TrimSpace(turnID); id != "" {
 		return "codex-idle-" + id
@@ -394,22 +371,4 @@ func reportedModel(provider, model string) string {
 		return ""
 	}
 	return provider + "/" + model
-}
-
-func splitModel(raw string) (provider, slug string, ok bool) {
-	provider, slug, ok = strings.Cut(strings.TrimSpace(raw), "/")
-	provider, slug = strings.TrimSpace(provider), strings.TrimSpace(slug)
-	if !ok || provider == "" || slug == "" {
-		return "", "", false
-	}
-	return provider, slug, true
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
 }

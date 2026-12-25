@@ -89,7 +89,7 @@ func (d *Driver) ModelOptions(ctx context.Context) ([]agentflow.AgentModelOption
 	}
 	options := make([]agentflow.AgentModelOption, 0, len(entries))
 	for _, entry := range entries {
-		slug := firstNonEmpty(entry.Model, entry.ID)
+		slug := agentflow.FirstNonEmpty(entry.Model, entry.ID)
 		if slug == "" {
 			continue
 		}
@@ -99,7 +99,7 @@ func (d *Driver) ModelOptions(ctx context.Context) ([]agentflow.AgentModelOption
 				levels = append(levels, effort)
 			}
 		}
-		name := firstNonEmpty(entry.DisplayName, provider+"/"+slug)
+		name := agentflow.FirstNonEmpty(entry.DisplayName, provider+"/"+slug)
 		options = append(options, agentflow.AgentModelOption{
 			ID:             provider + "/" + slug,
 			Name:           name,
@@ -121,7 +121,7 @@ func (d *Driver) resolveModelAndEffort(ctx context.Context, srv *appServer, requ
 	provider = defaultProvider
 	slug = defaultModel
 	if strings.TrimSpace(requestedModel) != "" {
-		reqProvider, reqSlug, ok := splitModel(requestedModel)
+		reqProvider, reqSlug, ok := agentflow.SplitModel(requestedModel)
 		if !ok {
 			return "", "", "", errors.New("Codex 模型须使用 provider/model 格式")
 		}
@@ -136,12 +136,12 @@ func (d *Driver) resolveModelAndEffort(ctx context.Context, srv *appServer, requ
 		entry := &entries[i]
 		if slug == "" && entry.IsDefault {
 			matched = entry
-			slug = firstNonEmpty(entry.Model, entry.ID)
+			slug = agentflow.FirstNonEmpty(entry.Model, entry.ID)
 			break
 		}
 		if slug != "" && (entry.Model == slug || entry.ID == slug) {
 			matched = entry
-			slug = firstNonEmpty(entry.Model, entry.ID)
+			slug = agentflow.FirstNonEmpty(entry.Model, entry.ID)
 			break
 		}
 	}
@@ -159,7 +159,7 @@ func (d *Driver) resolveModelAndEffort(ctx context.Context, srv *appServer, requ
 	}
 	level := strings.TrimSpace(requestedLevel)
 	if level == "" || level == agentflow.DefaultThinkingLevel {
-		return provider, slug, firstNonEmpty(defaultEffort, matched.DefaultReasoningEffort), nil
+		return provider, slug, agentflow.FirstNonEmpty(defaultEffort, matched.DefaultReasoningEffort), nil
 	}
 	if len(supported) > 0 && !slices.Contains(supported, level) {
 		return "", "", "", fmt.Errorf("Codex 模型 %s/%s 不支持思考等级 %s，可用等级：%v", provider, slug, level, supported)

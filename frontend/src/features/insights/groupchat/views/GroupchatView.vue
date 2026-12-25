@@ -182,8 +182,7 @@ import { useAuthStore } from '@/shared/stores/auth'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 import { useVisiblePolling } from '@/shared/composables/useVisiblePolling'
-import { runWithBusy } from '@/shared/composables/runWithBusy'
-import { apiErrorText } from '@/shared/services/http'
+import { useAuthAction } from '@/shared/composables/useAuthAction'
 import type { ChatMessage } from '@/types/insights'
 
 const POLL_INTERVAL_MS = 10000
@@ -277,23 +276,18 @@ function openMember(key: string) {
   membersOpen.value = false
   selectedMemberKey.value = key
 }
-async function act(run: () => Promise<unknown>) {
-  if (acting.value) return
-  actionError.value = ''
-  const generation = auth.generation
-  return runWithBusy(
-    acting,
-    async () => {
-      await run()
-      if (generation === auth.generation) await store.refresh()
-    },
-    err => {
-      if (generation === auth.generation) actionError.value = apiErrorText(err)
-    }
+const act = useAuthAction(acting, actionError)
+const clearChatAction = useAuthAction(clearing, actionError)
+const talk = () =>
+  act(
+    () => groupchat.round(),
+    () => store.refresh()
   )
-}
-const talk = () => act(() => groupchat.round())
-const retry = (id: string) => act(() => groupchat.retry(id))
+const retry = (id: string) =>
+  act(
+    () => groupchat.retry(id),
+    () => store.refresh()
+  )
 function cleared() {
   resetReading()
   store.reset()
@@ -310,19 +304,12 @@ function requestClear() {
     action: clearChat
   })
 }
-async function clearChat() {
-  actionError.value = ''
-  const generation = auth.generation
-  return runWithBusy(
-    clearing,
-    async () => {
-      await insightsSettings.clear('chat', '清空群聊')
-      if (generation !== auth.generation) return
+function clearChat() {
+  return clearChatAction(
+    () => insightsSettings.clear('chat', '清空群聊'),
+    () => {
       cleared()
       showToast('群聊记录已清理', 'success')
-    },
-    err => {
-      if (generation === auth.generation) actionError.value = apiErrorText(err)
     }
   )
 }

@@ -44,7 +44,7 @@ const UPSTREAM_ENDPOINTS = [
 
 type DetectedServiceType = (typeof UPSTREAM_ENDPOINTS)[number][1] | null
 
-export const isValidApiKey = (token: string): boolean => {
+const isValidApiKey = (token: string): boolean => {
   if (looksLikeConfigKey(token)) return false
   if (PLATFORM_KEY_PATTERNS.some(pattern => pattern.test(token))) return true
 
@@ -78,7 +78,7 @@ export const isValidApiKey = (token: string): boolean => {
  * - 必须包含有效域名（域名段不能以横线开头或结尾）
  * - 支持末尾 # 标记（用于跳过自动添加 /v1）
  */
-export const isValidUrl = (token: string): boolean => {
+const isValidUrl = (token: string): boolean => {
   // 域名段不能以横线开头或结尾，支持末尾 # 或 / 或直接结束
   return /^https?:\/\/[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*(:\d+)?(\/|#|$)/i.test(
     token

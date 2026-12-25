@@ -3,6 +3,7 @@ package insights
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -291,18 +292,16 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 	if persona == "" || utf8.RuneCountInString(persona) > 600 {
 		return fmt.Errorf("人设为空或超过 600 字")
 	}
-	tx, err := s.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	now := time.Now().UnixMilli()
-	resultSQL, err := tx.ExecContext(ctx, `UPDATE members SET persona=?,persona_summary_count=?,persona_updated_at=?,joined_at=CASE WHEN joined_at=0 THEN ? ELSE joined_at END
-		WHERE member_key=? AND persona_locked=0 AND persona_updated_at=?`, persona, member.SummaryCount, now, now, member.Key, member.PersonaUpdatedAt)
-	if err := requireAffectedRow(resultSQL, err, ErrConflict); err != nil {
-		return err
-	}
-	if member.JoinedAt == 0 {
+	err = sqlitedb.WithWriteTx(ctx, s.store.db, "Insights", func(tx *sql.Tx) error {
+		now := time.Now().UnixMilli()
+		resultSQL, err := tx.ExecContext(ctx, `UPDATE members SET persona=?,persona_summary_count=?,persona_updated_at=?,joined_at=CASE WHEN joined_at=0 THEN ? ELSE joined_at END
+			WHERE member_key=? AND persona_locked=0 AND persona_updated_at=?`, persona, member.SummaryCount, now, now, member.Key, member.PersonaUpdatedAt)
+		if err := requireAffectedRow(resultSQL, err, ErrConflict); err != nil {
+			return err
+		}
+		if member.JoinedAt != 0 {
+			return nil
+		}
 		name := member.Nickname
 		if name == "" {
 			name = member.DisplayName
@@ -319,8 +318,9 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 				return err
 			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	if member.JoinedAt == 0 {

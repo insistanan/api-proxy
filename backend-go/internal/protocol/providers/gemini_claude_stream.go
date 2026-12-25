@@ -29,11 +29,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// parseGeminiSSEDataLine 提取一行 SSE 的 data JSON 载荷；非 data 行返回 false。
-func parseGeminiSSEDataLine(line string) (string, bool) {
-	return codec.SSEDataJSON(strings.TrimSpace(line))
-}
-
 // geminiToClaudeStreamState 聚合一次 Gemini 上游流的全部转换状态。
 // 单 goroutine 顺序使用，不加锁。
 type geminiToClaudeStreamState struct {
@@ -71,42 +66,11 @@ type geminiUsageState struct {
 	usageSeen                                                               bool
 }
 
-// captureUsage last-wins 覆盖，不能改成"首个非空生效"：thinking 模型的早期
+// captureUsageGJSON last-wins 覆盖，不能改成"首个非空生效"：thinking 模型的早期
 // chunk 会给出只含 promptTokenCount/thoughtsTokenCount 的 usageMetadata（没有
 // candidatesTokenCount），first-wins 会把 output_tokens 永久锁在 0。
-func (s *geminiUsageState) captureUsage(chunk map[string]interface{}) {
-	meta, ok := chunk["usageMetadata"].(map[string]interface{})
-	if !ok {
-		return
-	}
-	s.usageSeen = true
-	if v, ok := meta["cachedContentTokenCount"].(float64); ok {
-		s.usageCacheRead = int(v)
-	}
-	if v, ok := meta["promptTokenCount"].(float64); ok {
-		// promptTokenCount 含 cachedContentTokenCount，扣除后才是新增输入。
-		// 扣减口径收敛在 tokenusage.UncachedInputTokens（与非流式 ConvertResponse、
-		// api/gemini、converters responses_stream 同一出处），含 <0 钳制防上游异常回包污染指标。
-		s.usageInput = tokenusage.UncachedInputTokens(int(v), s.usageCacheRead)
-		s.usageInputTotal = int(v)
-	}
-	if v, ok := meta["thoughtsTokenCount"].(float64); ok {
-		s.usageThoughts = int(v)
-	}
-	// candidatesTokenCount 不含 thoughtsTokenCount，而 Anthropic 的 output_tokens
-	// 含 thinking，合并口径收敛在 tokenusage.GeminiOutputTokens；不加就把 thinking
-	// 模型的输出系统性低报（reasoning 重的场景缺口可达 86%），官方证据见
-	// types.ClaudeOutputTokensDetails。
-	//
-	// thoughts 必须先于 candidates 赋值：同一个 meta 内相加要用本轮的 thoughts。
-	// 只报 thoughts 不报 candidates 的早期 chunk，output 就等于 thoughts。
-	if v, ok := meta["candidatesTokenCount"].(float64); ok {
-		s.usageOutput = tokenusage.GeminiOutputTokens(int(v), s.usageThoughts)
-	} else if s.usageThoughts > 0 {
-		s.usageOutput = s.usageThoughts
-	}
-}
-
+// promptTokenCount 含 cachedContentTokenCount，扣除口径收敛在 tokenusage.UncachedInputTokens；
+// candidatesTokenCount 不含 thoughtsTokenCount，合并口径收敛在 tokenusage.GeminiOutputTokens。
 func (s *geminiUsageState) captureUsageGJSON(meta gjson.Result) {
 	if !meta.IsObject() {
 		return
@@ -268,13 +232,7 @@ func (s *geminiToClaudeStreamState) decodeChunk(jsonStr string) (gjson.Result, g
 	var firstCandidate gjson.Result
 	candidateCount := 0
 	if candidates := root.Get("candidates"); candidates.IsArray() {
-		candidates.ForEach(func(_, v gjson.Result) bool {
-			if candidateCount == 0 {
-				firstCandidate = v
-			}
-			candidateCount++
-			return candidateCount < 2
-		})
+		firstCandidate, candidateCount = contract.FirstArrayItem(candidates)
 		if candidateCount > 1 {
 			s.streamError = fmt.Errorf("%w：Gemini 转 Messages 不支持多个 candidate", codec.ErrResponseConversion)
 			return gjson.Result{}, gjson.Result{}, false, false

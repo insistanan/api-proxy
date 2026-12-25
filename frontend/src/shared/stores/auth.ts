@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { defineStore } from 'pinia'
 import { ref, shallowRef, computed } from 'vue'
 
@@ -108,7 +109,7 @@ export const useAuthStore = defineStore('auth', () => {
       authKeyInput.value = apiKey.value ?? ''
     } catch (error) {
       apiKey.value = null
-      authError.value = '恢复认证状态失败：' + (error instanceof Error ? error.message : String(error))
+      authError.value = '恢复认证状态失败：' + errorMessage(error)
     }
   }
   function handleStorageChange(event: StorageEvent) {
@@ -125,7 +126,7 @@ export const useAuthStore = defineStore('auth', () => {
       authError.value = '认证状态已在其他标签页更改，请重新验证'
     } catch (error) {
       setApiKey(null)
-      authError.value = error instanceof Error ? error.message : String(error)
+      authError.value = errorMessage(error)
     }
     authLoading.value = false
     isAutoAuthenticating.value = false

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { shallowRef } from 'vue'
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import type { ApiTab } from '@/types/channel'
 import type { ModelAvailabilityResponse } from '@/types/model-availability'
 
 // 观测快照按协议隔离；刷新与取消由面板持有，不纳入渠道页的 2 秒轮询。

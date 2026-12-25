@@ -1,4 +1,4 @@
-export interface SnakeCell {
+interface SnakeCell {
   column: number
   row: number
   index: number

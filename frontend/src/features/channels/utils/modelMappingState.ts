@@ -1,7 +1,7 @@
 // 渠道模型映射草稿状态与原子编辑操作。
 // 统一维护 modelMapping、modelMappingOrder 和 modelMappingChannels 三份关联数据，
 // 并严格区分“未指定显式顺序（空数组，沿用默认规则匹配）”与“用户已显式指定顺序”。
-import { isConversationProtocol } from '@/features/channels/services/channel-api'
+import { isConversationProtocol } from '@/types/channel'
 import type { ApiTab, Channel } from '@/types/channel'
 
 export interface ModelMappingDraft {
@@ -11,7 +11,7 @@ export interface ModelMappingDraft {
   modelMappingChannels: Record<string, Record<string, string>>
 }
 
-export interface CopiedModelMappingResult extends ModelMappingDraft {
+interface CopiedModelMappingResult extends ModelMappingDraft {
   defaultModel: string
 }
 

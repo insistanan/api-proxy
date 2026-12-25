@@ -165,10 +165,6 @@ type Turn struct {
 	end        sync.Once
 }
 
-func (m *Manager) Begin(key string) *Turn {
-	return m.BeginAt(key, time.Now())
-}
-
 func (m *Manager) BeginAt(key string, startedAt time.Time) *Turn {
 	if m == nil || key == "" {
 		return nil

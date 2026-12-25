@@ -207,15 +207,6 @@ func (s *Session) bind(step *Step) {
 	step.SessionID, step.Takeover = s.NativeID, s.Takeover
 }
 
-func firstValue(values ...string) string {
-	for _, value := range values {
-		if text := strings.TrimSpace(value); text != "" {
-			return text
-		}
-	}
-	return ""
-}
-
 func digestOf(value any) (string, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -420,8 +411,8 @@ func validatePlan(plan *Plan, native bool) error {
 			return fmt.Errorf("任务 %s：%w", task.ID, err)
 		}
 		if !used[spec.ID] {
-			spec.Model = firstValue(task.Model, spec.Model)
-			spec.ThinkingLevel = firstValue(task.ThinkingLevel, spec.ThinkingLevel, "default")
+			spec.Model = FirstNonEmpty(task.Model, spec.Model)
+			spec.ThinkingLevel = FirstNonEmpty(task.ThinkingLevel, spec.ThinkingLevel, "default")
 			if (spec.Model != "" && validateModelID(spec.Model) != nil) || validateThinkingSpec(spec.ThinkingLevel) != nil {
 				return fmt.Errorf("%w: 任务 %s 缺少有效的起始模型或思考等级", ErrInvalid, task.ID)
 			}
@@ -457,9 +448,9 @@ func newExecution(plan *Plan, native bool) (*Execution, error) {
 		spec := e.sessionSpec(task.Session)
 		step := &e.Steps[i]
 		session.bind(step)
-		step.Agent = firstValue(spec.Agent, spec.ID)
-		step.Model = firstValue(task.Model, spec.Model)
-		step.ThinkingLevel = firstValue(task.ThinkingLevel, DefaultThinkingLevel)
+		step.Agent = FirstNonEmpty(spec.Agent, spec.ID)
+		step.Model = FirstNonEmpty(task.Model, spec.Model)
+		step.ThinkingLevel = FirstNonEmpty(task.ThinkingLevel, DefaultThinkingLevel)
 		if session.queue[0] == i {
 			step.ThinkingLevel = spec.ThinkingLevel
 		}
@@ -508,7 +499,7 @@ func compileCanvasPlan(g FlowInput, agents []InstalledAgent) (*Execution, error)
 		}
 		agent := catalog[a.AgentID]
 		if !agent.Installed || !agent.Managed || agent.SkillError != "" || agent.ConfigError != "" {
-			return nil, fmt.Errorf("%w: 任务 %s：%s", ErrInvalid, task.ID, firstValue(agent.SkillError, agent.ConfigError, "客户端未安装或不可调度"))
+			return nil, fmt.Errorf("%w: 任务 %s：%s", ErrInvalid, task.ID, FirstNonEmpty(agent.SkillError, agent.ConfigError, "客户端未安装或不可调度"))
 		}
 		space, bound := spaces[task.ID]
 		if !bound {
@@ -552,7 +543,7 @@ func compileCanvasPlan(g FlowInput, agents []InstalledAgent) (*Execution, error)
 		model := exec.sessionSpec(session.ID).Model
 		for position, i := range session.queue {
 			step := &exec.Steps[i]
-			model = firstValue(plan.Tasks[i].Model, model)
+			model = FirstNonEmpty(plan.Tasks[i].Model, model)
 			step.Model = model
 			requested := plan.Tasks[i].Model
 			if position == 0 {

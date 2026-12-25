@@ -13,11 +13,10 @@ import (
 
 // Turn 在上游调用前固定历史版本。租约保护在途历史，Close 由请求入口负责。
 type Turn struct {
-	Snapshot      *Session
-	manager       *SessionManager
-	independent   bool
-	once          sync.Once
-	snapshotBytes int
+	Snapshot    *Session
+	manager     *SessionManager
+	independent bool
+	once        sync.Once
 }
 
 func (sm *SessionManager) BindRegistry(registry *conversation.Registry) error {
@@ -57,22 +56,21 @@ func (sm *SessionManager) BeginIndependentTurn(ctx context.Context, conversation
 }
 
 func (sm *SessionManager) beginTurn(ctx context.Context, previous, conversationID string, independent bool) (*Turn, error) {
-	current, size, err := sm.snapshot(ctx, previous, conversationID, true, independent)
+	current, err := sm.snapshot(ctx, previous, conversationID, true, independent)
 	if err != nil {
 		return nil, err
 	}
-	return &Turn{Snapshot: current, manager: sm, independent: independent, snapshotBytes: size}, nil
+	return &Turn{Snapshot: current, manager: sm, independent: independent}, nil
 }
 
 func (t *Turn) Close() {
 	if t != nil {
-		t.once.Do(func() { t.manager.release(t.Snapshot.ID, t.snapshotBytes) })
+		t.once.Do(func() { t.manager.release(t.Snapshot.ID) })
 	}
 }
-func (sm *SessionManager) release(id string, snapshotBytes int) {
+func (sm *SessionManager) release(id string) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	sm.activeSnapshotBytes -= snapshotBytes
 	sm.active[id]--
 	if sm.active[id] <= 0 {
 		delete(sm.active, id)

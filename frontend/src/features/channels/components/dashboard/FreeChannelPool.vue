@@ -182,6 +182,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
@@ -193,7 +194,7 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { ApiError } from '@/shared/services/http'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { useChannelStore } from '@/features/channels/stores/channel'
-import { CONVERSATION_PROTOCOLS } from '@/features/channels/services/channel-api'
+import { CONVERSATION_PROTOCOLS } from '@/types/channel'
 import { useToast } from '@/shared/composables/useToast'
 import { useClipboard } from '@/shared/composables/useClipboard'
 
@@ -258,7 +259,7 @@ async function saveOrder(models: string[], automatic = false) {
     savingOrder.value = false
   }
 }
-const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
+const message = errorMessage
 
 async function load() {
   loading.value = true

@@ -223,40 +223,13 @@
 
           <!-- 展开的图表区域 -->
           <Transition name="ui-expand">
-            <div v-if="expandedChannelId === element.id" class="channel-chart-wrapper">
-              <div class="flex items-center justify-between px-3 py-1">
-                <span class="truncate text-sm font-medium">{{ element.name }} · 密钥趋势</span>
-                <UiButton size="small" variant="text" @click="closeTrend(element)">返回渠道</UiButton>
-              </div>
-              <details v-if="getChannelActivity(element.index)?.segments.length" class="mx-3 mb-2 text-xs">
-                <summary>最近 15 分钟请求明细</summary>
-                <div class="max-h-52 overflow-auto">
-                  <table class="w-full text-right tabular-nums">
-                    <thead>
-                      <tr>
-                        <th>时间段（从旧到新，每段 6 秒）</th>
-                        <th>请求</th>
-                        <th>成功</th>
-                        <th>失败</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="(point, i) in getChannelActivity(element.index)?.segments" :key="i">
-                        <th>{{ i + 1 }}</th>
-                        <td>{{ point.requestCount }}</td>
-                        <td>{{ point.successCount }}</td>
-                        <td>{{ point.failureCount }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-              <KeyTrendChart
-                :key="`chart-${channelType}-${element.id}-${element.index}`"
-                :channel-id="element.index"
-                :channel-type="channelType"
-              />
-            </div>
+            <ChannelTrendPanel
+              v-if="expandedChannelId === element.id"
+              :channel="element"
+              :channel-type="channelType"
+              :activity="getChannelActivity(element.index)"
+              @close="closeTrend(element)"
+            />
           </Transition>
         </div>
       </template>
@@ -301,7 +274,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { isConversationProtocol } from '@/features/channels/services/channel-api'
+import { isConversationProtocol } from '@/types/channel'
 import type { ApiTab, Channel, ChannelMetrics, ChannelRecentActivity, VisionChannel } from '@/types'
 import { useChannelActivity } from '@/features/channels/composables/useChannelActivity'
 import { useChannelStatusActions } from '@/features/channels/composables/useChannelStatusActions'
@@ -309,7 +282,6 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
-import { defineLazyChart } from '@/shared/utils/lazyChart'
 import { channelAnchorId } from '@/features/channels/utils/channelSearch'
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import type { ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
@@ -323,6 +295,7 @@ import ChannelStatusBadge from '@/features/channels/components/dashboard/Channel
 import ChannelWebsiteLink from '@/features/channels/components/dashboard/ChannelWebsiteLink.vue'
 import ChannelActivityChart from '@/features/channels/components/dashboard/ChannelActivityChart.vue'
 import ChannelPoolGrid from '@/features/channels/components/dashboard/ChannelPoolGrid.vue'
+import ChannelTrendPanel from '@/features/channels/components/dashboard/ChannelTrendPanel.vue'
 import ChannelQuickMenu, { type ChannelMenuAction } from '@/features/channels/components/dashboard/ChannelQuickMenu.vue'
 import ChannelMappingBlock from '@/features/channels/components/dashboard/ChannelMappingBlock.vue'
 import QuickTestModal from '@/features/channels/components/dashboard/QuickTestModal.vue'
@@ -334,8 +307,6 @@ import ChannelConcurrency from '@/features/channels/components/dashboard/Channel
 import ChannelKeepaliveIndicator from '@/features/channels/components/dashboard/ChannelKeepaliveIndicator.vue'
 import { useChannelLogs } from '@/features/channels/composables/useChannelLogs'
 import { useChannelPromotion } from '@/features/channels/composables/useChannelPromotion'
-
-const KeyTrendChart = defineLazyChart(() => import('@/features/channels/components/dashboard/KeyTrendChart.vue'))
 
 const props = defineProps<{
   channels: Channel[]

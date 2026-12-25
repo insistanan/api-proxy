@@ -11,7 +11,7 @@ import { splitChannelBaseUrls } from '@/features/channels/composables/useChannel
 import type { QuickTransferValues } from '@/features/channels/composables/useChannelQuickMode'
 import type { ChannelDetailedSections, ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
 
-export interface ChannelModalDraftOptions {
+interface ChannelModalDraftOptions {
   serviceTypeOptions: ComputedRef<Array<{ title: string; value: string }>>
 }
 
@@ -25,7 +25,7 @@ export interface ChannelModalDraftQuickState {
   getDefaultServiceTypeValue: () => Channel['serviceType']
 }
 
-export interface UseChannelModalDraftsDeps {
+interface UseChannelModalDraftsDeps {
   props: ChannelModalProps
   form: ChannelFormState
   detailedSections: ChannelDetailedSections

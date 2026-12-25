@@ -81,33 +81,28 @@ func MarkUnavailable(path string, now time.Time) error {
 }
 
 func Open(path string) (_ *Store, err error) {
-	db, err := sqlitedb.Open(path)
+	db, readDB, err := sqlitedb.OpenWithReadPool(path, func(db *sql.DB) error {
+		schemaCtx, cancelSchema := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelSchema()
+		if _, err := db.ExecContext(schemaCtx, schema); err != nil {
+			return fmt.Errorf("初始化用量账本: %w", err)
+		}
+		// 初次升级要把全部事实与分桶重算一遍，与建表分开超时；完成后只读版本号。
+		migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancelMigrate()
+		if err := migrate(migrateCtx, db); err != nil {
+			return fmt.Errorf("升级用量账本: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	var readDB *sql.DB
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, sqlitedb.ClosePools(db, readDB))
 		}
 	}()
-	schemaCtx, cancelSchema := context.WithTimeout(context.Background(), 5*time.Second)
-	_, err = db.ExecContext(schemaCtx, schema)
-	cancelSchema()
-	if err != nil {
-		return nil, fmt.Errorf("初始化用量账本: %w", err)
-	}
-	// 初次升级要把全部事实与分桶重算一遍，与建表分开超时；完成后只读版本号。
-	migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), 2*time.Minute)
-	err = migrate(migrateCtx, db)
-	cancelMigrate()
-	if err != nil {
-		return nil, fmt.Errorf("升级用量账本: %w", err)
-	}
-	readDB, err = sqlitedb.OpenReadPool(path, db)
-	if err != nil {
-		return nil, err
-	}
 	s := &Store{db: db, readDB: readDB, queue: make(chan tokenusage.Fact, 2048), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), losses: make(map[string]struct{})}
 	marker := path + unavailableSuffix
 	var unavailableSince int64

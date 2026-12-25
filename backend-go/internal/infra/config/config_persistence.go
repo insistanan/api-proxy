@@ -1,14 +1,18 @@
 package config
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
 
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
@@ -49,7 +53,6 @@ func (cm *ConfigManager) prepareExportSnapshot() Config {
 	snapshot := cm.readSnapshot().config
 	stripAllowlist := cm.allowlistReady && cm.allowlistStore != nil
 	cm.mu.RUnlock()
-	snapshot.AllowlistCommitID = ""
 	stripRuntimeChannelFields(&snapshot, false)
 	if stripAllowlist {
 		clearAllowlistEntriesForDisk(&snapshot)
@@ -99,17 +102,21 @@ type preparedSave struct {
 	stripHistoricalKeys bool
 	stripAllowlist      bool
 	allowlistChanged    bool
+	deferAllowlistWrite bool
 	previousAllowlist   AllowlistEntrySnapshot
 }
 
 type configWriteItem struct {
-	splitName string // 空串表示主 config.json
-	path      string
-	prefix    string
-	data      []byte
-	digest    string
+	splitName      string // 空串表示主 config.json
+	path           string
+	prefix         string
+	data           []byte
+	digest         string
+	expectedDigest string
 }
 
+// 放行条目与配置文件同时变化时先写 SQLite，再以主配置文件原子替换为提交点。
+// 主文件替换前失败会尽力把 SQLite 恢复为旧规则；恢复失败则保留新规则并报告已提交。
 func (cm *ConfigManager) saveConfigRevisionWithOptionsLocked(
 	config Config,
 	expectedDigest string,
@@ -125,13 +132,10 @@ func (cm *ConfigManager) saveConfigRevisionWithOptionsLocked(
 	if err := cm.checkAllRevisionsLocked(expectedDigest, expectedSplitDigests); err != nil {
 		return err
 	}
-	if err := cm.resolveAllowlistLocked(); err != nil {
-		return err
-	}
 
 	// 仅修改放行条目时，SQLite 事务就是提交点。迁移或导入必须回写磁盘，即使条目没有变化。
 	allow := prepared.candidate.Settings.ContentSafety.Allowlist
-	if prepared.allowlistChanged && stored == nil && !prepared.candidate.HistoricalKeysPending && !forceWriteAll {
+	if prepared.allowlistChanged && !cm.allowlistConfigDrift && stored == nil && !prepared.candidate.HistoricalKeysPending && !forceWriteAll {
 		onlyEntries, err := onlyAllowlistChanged(cm.config, prepared.candidate)
 		if err != nil {
 			return err
@@ -144,9 +148,6 @@ func (cm *ConfigManager) saveConfigRevisionWithOptionsLocked(
 			return nil
 		}
 	}
-	if prepared.allowlistChanged {
-		prepared.candidate.AllowlistCommitID = rand.Text()
-	}
 
 	items, err := cm.planConfigWritesLocked(prepared, expectedDigest, expectedSplitDigests, stored != nil, forceWriteAll)
 	if err != nil {
@@ -156,16 +157,11 @@ func (cm *ConfigManager) saveConfigRevisionWithOptionsLocked(
 		return err
 	}
 	if prepared.allowlistChanged {
-		next := AllowlistEntrySnapshot{Entries: allow.Entries, Patterns: allow.Patterns}
-		if err := cm.allowlistStore.PrepareAllowlist(prepared.candidate.AllowlistCommitID, prepared.previousAllowlist, next); err != nil {
-			return fmt.Errorf("准备 SQLite 放行列表失败: %w", err)
+		if allowlistNeedsDisableBeforeWrite(cm.config.Settings.ContentSafety, prepared.candidate.Settings.ContentSafety) {
+			prepared.deferAllowlistWrite = true
+		} else if err := cm.replaceAllowlistLocked(allow); err != nil {
+			return err
 		}
-		cm.allowlistRecoveryPending = true
-	}
-
-	// 写入前再次核对外部编辑，避免 SQLite / 备份期间被外部改写。
-	if err := cm.checkAllRevisionsLocked(expectedDigest, expectedSplitDigests); err != nil {
-		return cm.rollbackAllowlistOnFailureLocked(err)
 	}
 	return cm.commitPlannedWritesLocked(items, prepared, expectedDigest, expectedSplitDigests)
 }
@@ -242,11 +238,12 @@ func (cm *ConfigManager) planConfigWritesLocked(
 		}
 		if forceWriteAll || expDigest == "" || digest != expDigest {
 			dirtySplits = append(dirtySplits, configWriteItem{
-				splitName: name,
-				path:      cm.splitFilePath(name),
-				prefix:    "." + strings.TrimSuffix(name, ".json") + "-",
-				data:      data,
-				digest:    digest,
+				splitName:      name,
+				path:           cm.splitFilePath(name),
+				prefix:         "." + strings.TrimSuffix(name, ".json") + "-",
+				data:           data,
+				digest:         digest,
+				expectedDigest: expDigest,
 			})
 		}
 	}
@@ -256,10 +253,11 @@ func (cm *ConfigManager) planConfigWritesLocked(
 	// 运行时次数促销也需要发布，但文件内容未变时不备份、不替换。
 
 	mainItem := configWriteItem{
-		path:   cm.configFile,
-		prefix: ".config-",
-		data:   coreData,
-		digest: coreDigest,
+		path:           cm.configFile,
+		prefix:         ".config-",
+		data:           coreData,
+		digest:         coreDigest,
+		expectedDigest: expectedDigest,
 	}
 	items := make([]configWriteItem, 0, len(dirtySplits)+1)
 	// 旧单文件迁移到拆分目录时（补齐缺失的 settings/*.json 且无放行混合事务），
@@ -312,15 +310,27 @@ func (cm *ConfigManager) commitPlannedWritesLocked(
 	committed := false
 	wroteSplit := false
 	var commitErr error
+	if len(items) > 1 {
+		if err := cm.checkAllRevisionsLocked(expectedDigest, expectedSplitDigests); err != nil {
+			return cm.failPlannedWritesBeforeCommitLocked(prepared, err)
+		}
+	}
 
 	for _, item := range items {
+		expected := item.expectedDigest
+		checkRevision := func() error { return cm.checkDiskRevisionLocked(expected) }
+		if item.splitName != "" {
+			name := item.splitName
+			checkRevision = func() error { return cm.checkSplitRevisionLocked(name, expected) }
+		}
 		wErr := atomicfile.Write(item.path, item.data, atomicfile.Options{
-			TempPrefix: item.prefix,
-			Mode:       0o600,
+			TempPrefix:    item.prefix,
+			Mode:          0o600,
+			BeforeReplace: checkRevision,
 		})
 		if wErr != nil && !atomicfile.IsCommitted(wErr) {
 			if !committed {
-				return cm.rollbackAllowlistOnFailureLocked(wErr)
+				return cm.failPlannedWritesBeforeCommitLocked(prepared, wErr)
 			}
 			commitErr = errors.Join(commitErr, &atomicfile.CommittedError{Phase: "split_settings", Err: wErr})
 			break
@@ -329,6 +339,7 @@ func (cm *ConfigManager) commitPlannedWritesLocked(
 		written[item.splitName] = true
 		if item.splitName == "" {
 			cm.persistedDigest = item.digest
+			cm.allowlistConfigDrift = false
 		} else {
 			cm.splitPersistedDigest[item.splitName] = item.digest
 			wroteSplit = true
@@ -348,13 +359,18 @@ func (cm *ConfigManager) commitPlannedWritesLocked(
 		}
 	}
 
+	if prepared.deferAllowlistWrite && written[""] {
+		if allowErr := cm.replaceAllowlistLocked(prepared.candidate.Settings.ContentSafety.Allowlist); allowErr != nil {
+			prepared.candidate.Settings.ContentSafety.Allowlist.Entries = slices.Clone(prepared.previousAllowlist.Entries)
+			prepared.candidate.Settings.ContentSafety.Allowlist.Patterns = slices.Clone(prepared.previousAllowlist.Patterns)
+			commitErr = errors.Join(commitErr, &atomicfile.CommittedError{Phase: "allowlist", Err: allowErr})
+		}
+	}
+
 	// 只发布实际已提交的域，确保内存快照与磁盘文件及持久化摘要保持一致。
 	cm.publishConfigLocked(buildCommittedSnapshot(cm.config, prepared.candidate, written))
 	if wroteSplit {
 		cm.ensureSettingsDirWatched()
-	}
-	if resolveErr := cm.resolveAllowlistLocked(); resolveErr != nil {
-		return errors.Join(commitErr, &atomicfile.CommittedError{Phase: "allowlist", Err: resolveErr})
 	}
 	if prepared.stripHistoricalKeys && prepared.candidate.HistoricalKeysPending && written[""] {
 		if syncErr := cm.finishHistoricalKeysLocked(); syncErr != nil {
@@ -388,14 +404,52 @@ func (cm *ConfigManager) checkAllRevisionsLocked(expectedDigest string, expected
 	if err := cm.checkDiskRevisionLocked(expectedDigest); err != nil {
 		return err
 	}
-	return cm.checkSplitRevisionsLocked(expectedSplitDigests, splitFileNames)
+	return cm.checkSplitRevisionsLocked(expectedSplitDigests)
 }
 
-func (cm *ConfigManager) rollbackAllowlistOnFailureLocked(cause error) error {
-	if rollbackErr := cm.resolveAllowlistLocked(); rollbackErr != nil {
-		return errors.Join(cause, fmt.Errorf("回滚 SQLite 放行列表失败: %w", rollbackErr))
+// 当前配置启用着放行校验、且候选关闭开关并写入未通过启用态校验的草稿时，
+// 先提交主配置文件关闭开关再写 SQLite，防止两次写入间进程退出导致重启校验失败。
+func allowlistNeedsDisableBeforeWrite(current, candidate ContentSafetyConfig) bool {
+	if !current.Enabled || (candidate.Enabled && candidate.Allowlist.Enabled) {
+		return false
+	}
+	check := candidate.Allowlist
+	check.Enabled = true
+	return validateAllowlistConfig(check) != nil
+}
+
+// 混合写入在配置替换前失败时恢复 SQLite 旧规则；恢复失败说明新规则已留在数据库，按已提交报告并发布实际规则。
+func (cm *ConfigManager) failPlannedWritesBeforeCommitLocked(prepared preparedSave, cause error) error {
+	if !prepared.allowlistChanged || prepared.deferAllowlistWrite {
+		return cause
+	}
+	previous := prepared.previousAllowlist
+	if rollbackErr := cm.allowlistStore.ReplaceAllowlist(previous.Entries, previous.Patterns); rollbackErr != nil {
+		cm.publishAllowlistAfterRollbackFailureLocked(prepared.candidate.Settings.ContentSafety)
+		return errors.Join(cause,
+			fmt.Errorf("回滚 SQLite 放行列表失败，请核对数据库中的规则: %w", rollbackErr),
+			&atomicfile.CommittedError{Phase: "allowlist", Err: rollbackErr})
 	}
 	return cause
+}
+
+// 数据库留下新规则但配置文件未提交时，同步数据库中的实际规则。
+// 不把未落盘的启用开关或关闭内容安全总开关写入内存；仅在候选关闭开关时保守停用内存放行列表，避免旧开关启用新草稿。
+func (cm *ConfigManager) publishAllowlistAfterRollbackFailureLocked(candidate ContentSafetyConfig) {
+	published := cloneConfig(cm.config)
+	enabled := published.Settings.ContentSafety.Allowlist.Enabled
+	if !candidate.Enabled || !candidate.Allowlist.Enabled {
+		enabled = false
+	}
+	if enabled != published.Settings.ContentSafety.Allowlist.Enabled {
+		cm.allowlistConfigDrift = true
+	}
+	published.Settings.ContentSafety.Allowlist = AllowlistConfig{
+		Enabled:  enabled,
+		Entries:  slices.Clone(candidate.Allowlist.Entries),
+		Patterns: slices.Clone(candidate.Allowlist.Patterns),
+	}
+	cm.publishConfigLocked(published)
 }
 
 // 外部编辑不受进程锁约束，发现磁盘已变化时拒绝用旧快照覆盖。
@@ -440,4 +494,233 @@ func (cm *ConfigManager) backupConfig() error {
 	}
 	backupDir := filepath.Join(filepath.Dir(cm.configFile), "backups")
 	return writeBackupFile(backupDir, "config-", data)
+}
+
+// reloadDebounce 合并外部保存产生的多个文件事件；有上限，不会无限推迟。
+const reloadDebounce = 100 * time.Millisecond
+
+type ConfigReloadStatus struct {
+	Revision    string    `json:"revision"`
+	LastAttempt time.Time `json:"lastAttempt"`
+	LastSuccess time.Time `json:"lastSuccess"`
+	Error       string    `json:"error,omitempty"`
+}
+
+func (cm *ConfigManager) GetReloadStatus() ConfigReloadStatus {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+	status := cm.reloadStatus
+	status.Revision = combinedConfigDigest(cm.persistedDigest, cm.splitPersistedDigest)
+	return status
+}
+
+// reloadFromDisk 热重载（watcher 触发）：在临时候选中解码与校验，
+// 成功才发布；任何失败保留最后一次有效快照并记录明确错误。
+// 运行期间目标文件短暂缺失或内容不完整时同样保留有效快照；
+// 后续有效文件出现时自然恢复（事件会再次触发重载）。
+func (cm *ConfigManager) reloadFromDisk() (reloadErr error) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	cm.reloadStatus.LastAttempt = time.Now().UTC()
+	defer func() {
+		if reloadErr != nil {
+			cm.reloadStatus.Error = reloadErr.Error()
+		} else {
+			cm.reloadStatus.Error = ""
+			cm.reloadStatus.LastSuccess = cm.reloadStatus.LastAttempt
+		}
+	}()
+	data, err := os.ReadFile(cm.configFile)
+	if os.IsNotExist(err) {
+		log.Printf("[Config-Watcher] 警告: 配置文件暂时缺失，保留当前有效快照: %v", err)
+		return fmt.Errorf("配置文件暂时缺失，保留当前有效快照: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	splitFiles, splitDigests, err := cm.readSplitFilesFromDisk(true)
+	if err != nil {
+		log.Printf("[Config-Watcher] 警告: %v", err)
+		return err
+	}
+	published, err := cm.applyConfigWithSplitLocked(data, splitFiles, splitDigests)
+	if err != nil {
+		return err
+	}
+	// 每分钟 resync 会重复读到同一份配置；摘要未变时 applyConfigWithSplitLocked
+	// 不会发布新快照，此时不能再报"配置已重载"，否则日志被空重载淹没。
+	if published {
+		log.Printf("[Config-Watcher] 配置已重载")
+	}
+	return nil
+}
+
+// watcherTargetPath 目标配置文件的规范化绝对路径（事件过滤基准）。
+func (cm *ConfigManager) watcherTargetPath() string {
+	abs, err := filepath.Abs(cm.configFile)
+	if err != nil {
+		return filepath.Clean(cm.configFile)
+	}
+	return filepath.Clean(abs)
+}
+
+func (cm *ConfigManager) watcherSettingsDirPath() string {
+	return filepath.Join(filepath.Dir(cm.watcherTargetPath()), settingsSubdirName)
+}
+
+func sameWatcherPath(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
+// ensureSettingsDirWatched 若 .config/settings 目录存在且 watcher 运行中，确保其加入监听。
+func (cm *ConfigManager) ensureSettingsDirWatched() {
+	cm.watcherMu.Lock()
+	defer cm.watcherMu.Unlock()
+	if cm.watcher == nil {
+		return
+	}
+	dir := cm.watcherSettingsDirPath()
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	if err := cm.watcher.Add(dir); err != nil {
+		log.Printf("[Config-Watcher] 警告: 监听拆分配置目录失败: %v", err)
+	}
+}
+
+// isRelevantWatcherEvent 判断事件是否指向主配置文件、拆分配置目录或拆分配置文件：
+// 按规范化后的路径比较（Windows 大小写不敏感），忽略临时文件与备份。
+// 原子替换会以 Create + Rename 组合出现，外部编辑器以 Write/Create 出现，
+// 短暂删除以 Remove 出现（后续文件恢复时 Create 再触发）。
+func (cm *ConfigManager) isRelevantWatcherEvent(eventPath string) bool {
+	abs, err := filepath.Abs(eventPath)
+	if err != nil {
+		abs = eventPath
+	}
+	abs = filepath.Clean(abs)
+	if sameWatcherPath(abs, cm.watcherTargetPath()) {
+		return true
+	}
+	settingsDir := cm.watcherSettingsDirPath()
+	if sameWatcherPath(abs, settingsDir) {
+		cm.ensureSettingsDirWatched()
+		return true
+	}
+	for _, name := range splitFileNames {
+		if sameWatcherPath(abs, filepath.Join(settingsDir, name)) {
+			return true
+		}
+	}
+	return false
+}
+
+// startWatcher 监听配置所在目录及 settings 子目录（而非目标文件本身——原子替换会改变文件
+// 对象，监听文件的句柄会失效），按目标路径过滤事件，合并短时间事件后重载。
+func (cm *ConfigManager) startWatcher() error {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return err
+	}
+
+	cm.watcherMu.Lock()
+	cm.watcher = watcher
+	cm.watcherMu.Unlock()
+
+	if err := watcher.Add(filepath.Dir(cm.watcherTargetPath())); err != nil {
+		cm.watcherMu.Lock()
+		_ = watcher.Close()
+		cm.watcher = nil
+		cm.watcherMu.Unlock()
+		return err
+	}
+	cm.ensureSettingsDirWatched()
+
+	cm.workers.Add(1)
+	go cm.watchLoop(watcher.Events, watcher.Errors)
+	return nil
+}
+
+// watchLoop 是 watcher 事件主循环：事件合并（防抖）后重载目标文件。
+func (cm *ConfigManager) watchLoop(events <-chan fsnotify.Event, watcherErrors <-chan error) {
+	defer cm.workers.Done()
+	var debounce *time.Timer
+	var debounceC <-chan time.Time
+	resync := time.NewTicker(time.Minute)
+	defer resync.Stop()
+	reload := func() {
+		if err := cm.reloadFromDisk(); err != nil {
+			log.Printf("[Config-Watcher] 警告: 配置重载失败: %v", err)
+		}
+	}
+	defer func() {
+		if debounce != nil {
+			debounce.Stop()
+		}
+	}()
+
+	for {
+		select {
+		case <-cm.stopChan:
+			return
+		case <-debounceC:
+			debounceC = nil
+			// 防抖重载归 watcher 自己执行，Close 能等待它完成，不遗留 AfterFunc 回调。
+			log.Printf("[Config-Watcher] 检测到配置文件变化，重载配置...")
+			reload()
+		case <-resync.C:
+			reload()
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+				reload()
+				continue
+			}
+			// 只关心目标文件的变化（Write/Create/Rename/Remove）。
+			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) == 0 {
+				continue
+			}
+			if !cm.isRelevantWatcherEvent(event.Name) {
+				continue
+			}
+			// 首个事件启动固定合并窗口，持续写入不会无限推迟重载。
+			if debounceC != nil {
+				continue
+			}
+			if debounce == nil {
+				debounce = time.NewTimer(reloadDebounce)
+			} else {
+				debounce.Reset(reloadDebounce)
+			}
+			debounceC = debounce.C
+		case err, ok := <-watcherErrors:
+			if !ok {
+				watcherErrors = nil
+				continue
+			}
+			log.Printf("[Config-Watcher] 警告: 文件监听错误: %v", err)
+			reload()
+		}
+	}
+}
+
+// Close 关闭 ConfigManager 并释放资源（幂等，可安全多次调用）。
+// watcher 与生命周期工作先于下游资源退出。
+func (cm *ConfigManager) Close() error {
+	cm.closeOnce.Do(func() {
+		// 通知所有 goroutine 停止
+		if cm.stopChan != nil {
+			close(cm.stopChan)
+		}
+
+		// 关闭文件监听器
+		cm.watcherMu.Lock()
+		if cm.watcher != nil {
+			cm.closeErr = cm.watcher.Close()
+			cm.watcher = nil
+		}
+		cm.watcherMu.Unlock()
+		cm.workers.Wait()
+	})
+	return cm.closeErr
 }

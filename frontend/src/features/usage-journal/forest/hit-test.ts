@@ -1,13 +1,13 @@
 import type { ForestExclusion, ForestPoint, ForestScene, ForestTree } from '@/types/forest'
 
-export function segmentDistance(p: ForestPoint, a: ForestPoint, b: ForestPoint) {
+function segmentDistance(p: ForestPoint, a: ForestPoint, b: ForestPoint) {
   const dx = b.x - a.x,
     dy = b.y - a.y
   const t =
     dx * dx + dy * dy === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)))
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
 }
-export function inExclusion(p: ForestPoint, zone: ForestExclusion) {
+function inExclusion(p: ForestPoint, zone: ForestExclusion) {
   return (
     (zone.kind === 'circle' ? Math.hypot(p.x - zone.a.x, p.y - zone.a.y) : segmentDistance(p, zone.a, zone.b)) <
     zone.radius

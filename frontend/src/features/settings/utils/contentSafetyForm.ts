@@ -99,7 +99,7 @@ const ALLOWLIST_MAX_ENTRY_RUNES = 256
 const ALLOWLIST_MAX_TOTAL_ITEMS = 1000
 
 /** 与后端 ValidateAllowlistItem 保持一致的单条放行规则校验。 */
-export function validateAllowlistItem(entry: string, mode: 'exact' | 'wildcard'): string | null {
+function validateAllowlistItem(entry: string, mode: 'exact' | 'wildcard'): string | null {
   if (!entry.trim()) return '放行条目不能为空或纯空白'
   if (Array.from(entry).length > ALLOWLIST_MAX_ENTRY_RUNES) {
     return `单条放行条目不能超过 ${ALLOWLIST_MAX_ENTRY_RUNES} 个字符`
@@ -112,7 +112,7 @@ export function validateAllowlistItem(entry: string, mode: 'exact' | 'wildcard')
 }
 
 /** 整表校验：单条入口与整表保存共用同一套规则，报错按条目位置定位且不回显重复值。 */
-export function validateAllowlistForSave(allowlist: ContentSafetySettings['allowlist']): string | null {
+function validateAllowlistForSave(allowlist: ContentSafetySettings['allowlist']): string | null {
   if (!allowlist.enabled) return null
   const entries = allowlist.entries ?? []
   const patterns = allowlist.patterns ?? []

@@ -42,21 +42,19 @@
 </template>
 
 <script lang="ts">
-export const channelMenuActions = [
-  'edit',
-  'duplicate',
-  'toggleVision',
-  'copyConfig',
-  'quickTest',
-  'ping',
-  'logs',
-  'promotion',
-  'resume',
-  'suspend',
-  'disable',
-  'deprecate'
-] as const
-export type ChannelMenuAction = (typeof channelMenuActions)[number]
+export type ChannelMenuAction =
+  | 'edit'
+  | 'duplicate'
+  | 'toggleVision'
+  | 'copyConfig'
+  | 'quickTest'
+  | 'ping'
+  | 'logs'
+  | 'promotion'
+  | 'resume'
+  | 'suspend'
+  | 'disable'
+  | 'deprecate'
 </script>
 
 <script setup lang="ts">

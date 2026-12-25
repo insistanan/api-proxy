@@ -73,6 +73,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiAccordion from '@/shared/ui/disclosure/Accordion.vue'
@@ -128,7 +129,7 @@ const loadPage = async (nextPage: number) => {
       page.value = response.page
     },
     cause => {
-      error.value = cause instanceof Error ? cause.message : '读取命令安全记录失败'
+      error.value = errorMessage(cause, '读取命令安全记录失败')
     }
   )
 }

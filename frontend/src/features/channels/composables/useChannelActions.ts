@@ -2,6 +2,7 @@
 // 已保存的渠道数据由 channelStore 管理，修改也通过 store 提交。
 // committed 错误表示配置已提交，但后续处理失败；此处统一提示用户刷新
 // 并查看实际状态，不自动重试，避免重复提交。
+import { errorMessage } from '@/shared/utils/errors'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { ApiError } from '@/shared/services/http'
@@ -20,7 +21,7 @@ export function useChannelActions(notify: ToastFn) {
     if (error instanceof ApiError && error.status === 401) {
       authStore.setAuthError('访问密钥无效或已过期，请重新输入')
     } else {
-      notify(`操作失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
+      notify(`操作失败: ${errorMessage(error, '未知错误')}`, 'error')
     }
   }
 
@@ -35,7 +36,7 @@ export function useChannelActions(notify: ToastFn) {
 
   const reportError = (error: unknown, onAuthError?: (error: unknown) => void) => {
     if (onAuthError) onAuthError(error)
-    else notify(error instanceof Error ? error.message : '渠道操作失败', 'error')
+    else notify(errorMessage(error, '渠道操作失败'), 'error')
   }
 
   // 写操作已提交，刷新失败只能影响显示，不能被包装成写入失败诱导重试。
@@ -44,10 +45,7 @@ export function useChannelActions(notify: ToastFn) {
       await channelStore.refreshChannels(tab)
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onAuthError?.(error)
-      notify(
-        `变更已写入，但刷新渠道失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态`,
-        'warning'
-      )
+      notify(`变更已写入，但刷新渠道失败: ${errorMessage(error, '未知错误')}。请刷新查看实际状态`, 'warning')
     }
   }
 
@@ -131,7 +129,7 @@ export function useChannelActions(notify: ToastFn) {
       if (result.success && tab && tab !== channelStore.activeTab)
         notify(`${tab} 渠道延迟 ${result.latency} ms`, 'info')
     } catch (error) {
-      notify(`延迟测试失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
+      notify(`延迟测试失败: ${errorMessage(error, '未知错误')}`, 'error')
     }
   }
 
@@ -139,7 +137,7 @@ export function useChannelActions(notify: ToastFn) {
     try {
       await channelStore.pingAllChannels()
     } catch (error) {
-      notify(`批量延迟测试失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
+      notify(`批量延迟测试失败: ${errorMessage(error, '未知错误')}`, 'error')
     }
   }
 

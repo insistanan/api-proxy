@@ -1,4 +1,5 @@
 // 渠道促销编辑：保持恢复熔断、写入状态、设置促销及部分提交错误的顺序。
+import { errorMessage } from '@/shared/utils/errors'
 import { ref } from 'vue'
 import { ApiError } from '@/shared/services/http'
 import { channelApiByType } from '@/api/channels'
@@ -81,29 +82,26 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
       showPromotionDialog.value = false
       promotionChannel.value = null
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : '未知错误'
+      const message = errorMessage(error, '未知错误')
       if (error instanceof ApiError && error.committed) {
         changed = true
         if (settingPromotion) {
           showPromotionDialog.value = false
           promotionChannel.value = null
-          emit('error', `促销已保存，但后续同步失败: ${errorMessage}。请刷新查看实际状态，请勿重复提交`)
+          emit('error', `促销已保存，但后续同步失败: ${message}。请刷新查看实际状态，请勿重复提交`)
         } else {
           channel.status = 'active'
-          promotionError.value = `渠道已恢复，但后续同步失败: ${errorMessage}。促销尚未设置`
+          promotionError.value = `渠道已恢复，但后续同步失败: ${message}。促销尚未设置`
         }
       } else {
-        promotionError.value = `${changed ? '渠道已恢复，但促销设置失败' : '设置促销失败'}: ${errorMessage}`
+        promotionError.value = `${changed ? '渠道已恢复，但促销设置失败' : '设置促销失败'}: ${message}`
       }
     } finally {
       if (changed) {
         try {
           await channelStore.refreshChannels(tab)
         } catch (error) {
-          emit(
-            'error',
-            `变更已写入，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态`
-          )
+          emit('error', `变更已写入，但刷新失败: ${errorMessage(error, '未知错误')}。请刷新查看实际状态`)
         }
       }
       isSavingPromotion.value = false

@@ -4,14 +4,14 @@
 // 文件按职责划分，阅读时可以从以下入口开始：
 //
 //   - 入口/分派：protocol.go（RunProxyRequest + ProtocolSpec）
-//   - 请求处理：request_body / request_send / request_channel /
-//     request_prompts / request_sanitize
-//   - 单次上游尝试：upstream_attempt.go 定义调用契约；同前缀的 _keys 处理重试循环，
-//     _prepare/_read/_compatibility/_response 负责准备候选、读取、兼容重试与响应交付，
-//     _state/_error/_log 管理状态、错误与日志，_builder 构造请求
-//   - 故障转移：failover_classify（重试分类）、failover_error（全部失败时的错误响应）、
-//     failover_compat（上游兼容性探测）、content_policy_retry（审核兼容重试）、
-//     upstream_failover（候选模型映射）、multi_channel_failover（多渠道循环）
+//   - 请求处理：request.go（渠道/提示词/签名清理、发送与网络追踪）、
+//     request_log.go（入站日志采集）
+//   - 单次上游尝试：upstream_attempt.go 定义调用契约、状态、错误分类与观测；
+//     同前缀的 _keys 处理候选准备与重试循环，_outcomes 负责结果归类与兼容重试，
+//     _mapped 负责显式目标渠道、响应读取与交付收尾，_image_compress 负责历史图片压缩
+//   - 故障转移：failover_classify（重试分类、兼容探测与审核重试）、
+//     failover_error（全部失败时的错误响应）、upstream_failover（候选模型映射）、
+//     multi_channel_failover（多渠道循环）
 //   - 会话观测：conversation.go（注册表读写）、conversation_identity.go
 //     （身份/指纹解析）
 //

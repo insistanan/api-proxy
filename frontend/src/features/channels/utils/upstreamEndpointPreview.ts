@@ -3,7 +3,7 @@ import type { ApiTab } from '@/types/channel'
 
 const VERSION_SUFFIX_PATTERN = /\/v\d+[a-z]*$/
 
-export interface UpstreamEndpointRule {
+interface UpstreamEndpointRule {
   /** 自动补全时插入的版本前缀，例如 /v1、/v1beta。 */
   versionPrefix: string
   /** 版本前缀之后的接口路径。 */
@@ -14,7 +14,7 @@ export interface UpstreamEndpointRule {
  * 入口协议在未选择上游服务类型时的默认协议，用于新建渠道的地址预览。
  * 与 useChannelModal 的默认服务类型保持一致。
  */
-export function defaultUpstreamServiceType(channelType: ApiTab | string): string {
+function defaultUpstreamServiceType(channelType: ApiTab | string): string {
   if (channelType === 'messages') return 'claude'
   if (channelType === 'responses') return 'responses'
   if (channelType === 'gemini') return 'gemini'
@@ -26,7 +26,7 @@ export function defaultUpstreamServiceType(channelType: ApiTab | string): string
  * 规则与后端各协议 handler 一致：Claude 走 /messages，OpenAI 兼容走 /chat/completions，
  * Responses 走 /responses，Gemini 走 /models/{model}:generateContent。
  */
-export function resolveUpstreamEndpoint(
+function resolveUpstreamEndpoint(
   channelType: ApiTab | string,
   serviceType: string,
   model?: string
@@ -62,12 +62,7 @@ export function resolveUpstreamEndpoint(
  * - BaseURL 已带版本号段（/v1、/v1beta 等）时直接追加接口路径；
  * - 其余情况在接口路径前插入版本前缀。
  */
-export function buildUpstreamPreviewUrl(
-  baseUrl: string,
-  versionPrefix: string,
-  endpoint: string,
-  useFullUrl = false
-): string {
+function buildUpstreamPreviewUrl(baseUrl: string, versionPrefix: string, endpoint: string, useFullUrl = false): string {
   if (useFullUrl) return baseUrl
   const skipVersionPrefix = baseUrl.endsWith('#')
   let url = skipVersionPrefix ? baseUrl.slice(0, -1) : baseUrl
@@ -77,7 +72,7 @@ export function buildUpstreamPreviewUrl(
   return `${url}${versionPrefix}${path}`
 }
 
-export interface EndpointPreviewOptions {
+interface EndpointPreviewOptions {
   baseUrls: string[]
   channelType: ApiTab | string
   serviceType: string

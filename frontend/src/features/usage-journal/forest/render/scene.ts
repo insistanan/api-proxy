@@ -9,7 +9,7 @@ import { drawTree, drawCareMarker } from '@/features/usage-journal/forest/render
 import { drawCompanion, isGroundCompanion } from '@/features/usage-journal/forest/render/companions'
 import { drawNight, drawGlow } from '@/features/usage-journal/forest/render/night'
 
-export interface RenderOptions {
+interface RenderOptions {
   dark: boolean
   selected: number
   hover: number
@@ -88,14 +88,48 @@ export class SceneRenderer {
   }
   private paintFar = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
     const trees = this.index.visible(x - 90, y - 10, x + 1024 + 90, y + 1024 + 150)
-    drawTerrain(ctx, this.atlas, this.scene.terrain, 2)
+    this.drawScene(ctx, trees, this.objects(trees), 2, { dark: false, selected: -1, hover: -1 })
+  }
+  private drawScene(
+    ctx: CanvasRenderingContext2D,
+    trees: ForestTree[],
+    objects: SceneDrawable[],
+    lod: number,
+    options: Pick<RenderOptions, 'dark' | 'selected' | 'hover'> & { now?: number; entrants?: Map<number, number> }
+  ): boolean {
+    const { dark, selected, hover, entrants } = options
+    const height = this.scene.bounds.treeHeight
+    let animating = false
+    drawTerrain(ctx, this.atlas, this.scene.terrain, lod)
     for (const tree of trees)
       for (const c of this.companions.get(tree.id) ?? [])
-        if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, 2, false, this.scene.bounds.treeHeight)
-    for (const object of this.objects(trees)) {
-      if ('landmark' in object) drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, 2)
-      else drawTree(ctx, this.atlas, object.tree, 2, false, this.scene.bounds.treeHeight)
+        if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, dark, height)
+    for (const object of objects) {
+      if ('landmark' in object) {
+        drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, lod)
+        continue
+      }
+      const tree = object.tree
+      const started = entrants?.get(tree.id)
+      const isEntering = started !== undefined && options.now !== undefined
+      if (isEntering) {
+        ctx.save()
+        const progress = Math.max(0, Math.min(1, (options.now! - started) / 420))
+        animating = true
+        const scale = 0.6 + 0.4 * (1 - (1 - progress) ** 3)
+        ctx.globalAlpha = progress
+        ctx.translate(tree.x, tree.y)
+        ctx.scale(scale, scale)
+        ctx.translate(-tree.x, -tree.y)
+      }
+      drawTree(ctx, this.atlas, tree, lod, tree.id === selected || tree.id === hover, height)
+      if (lod === 0) {
+        for (const c of this.companions.get(tree.id) ?? [])
+          if (!isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, dark, height)
+      }
+      if (isEntering) ctx.restore()
     }
+    return animating
   }
   /** Build far tiles during scene loading; ordinary camera frames reuse them. */
   prepare(camera: Camera, size: ViewSize) {
@@ -126,41 +160,13 @@ export class SceneRenderer {
           ctx.stroke()
         }
     } else {
-      drawTerrain(ctx, this.atlas, this.scene.terrain, lod)
-      for (const tree of trees)
-        for (const c of this.companions.get(tree.id) ?? [])
-          if (isGroundCompanion(c.type))
-            drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
-      for (const object of view.objects) {
-        if ('landmark' in object) {
-          drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, lod)
-          continue
-        }
-        const tree = object.tree
-        const started = this.entrants.get(tree.id)
-        ctx.save()
-        if (started !== undefined) {
-          const progress = Math.max(0, Math.min(1, (options.now - started) / 420))
-          animating = true
-          const scale = 0.6 + 0.4 * (1 - (1 - progress) ** 3)
-          ctx.globalAlpha = progress
-          ctx.translate(tree.x, tree.y)
-          ctx.scale(scale, scale)
-          ctx.translate(-tree.x, -tree.y)
-        }
-        drawTree(
-          ctx,
-          this.atlas,
-          tree,
-          lod,
-          tree.id === options.selected || tree.id === options.hover,
-          this.scene.bounds.treeHeight
-        )
-        for (const c of this.companions.get(tree.id) ?? [])
-          if (!isGroundCompanion(c.type))
-            drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
-        ctx.restore()
-      }
+      animating = this.drawScene(ctx, trees, view.objects, lod, {
+        dark: options.dark,
+        selected: options.selected,
+        hover: options.hover,
+        now: options.now,
+        entrants: this.entrants
+      })
     }
     for (const tree of trees)
       if (tree.condition !== 'healthy' && lod < 2)

@@ -121,7 +121,7 @@ const ACCEPTORS: Record<Protocol, Acceptor> = {
 }
 
 /** 翻译只接受完整文本终态；长度上限、工具调用和拒绝不能发布为译文。 */
-export async function readTranslation(
+async function readTranslation(
   response: Response,
   protocol: Protocol,
   onUpdate: (text: string) => void,

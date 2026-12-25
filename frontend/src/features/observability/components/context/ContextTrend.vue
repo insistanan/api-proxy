@@ -137,6 +137,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiTable from '@/shared/ui/data/Table.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -264,7 +265,7 @@ async function load() {
     failure => {
       if (failure instanceof ApiError && failure.status === 404)
         overview.value = { calls: 0, knownCalls: 0, bucketSize: 1, points: [] }
-      else error.value = failure instanceof Error ? failure.message : '读取上下文趋势失败'
+      else error.value = errorMessage(failure, '读取上下文趋势失败')
     }
   )
 }

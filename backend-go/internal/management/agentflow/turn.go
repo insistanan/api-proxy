@@ -216,18 +216,18 @@ func (u *update) settle(step *Step, t *turnRecord) {
 		case t.EndOutcome == OutcomeSucceeded && t.Reason == "" && u.Execution.Control == "":
 			step.Status, step.Reason = "pending", ""
 		default:
-			step.Status, step.Reason = "interrupted", firstValue(t.Reason, "补充消息尚未发送，请核对后继续")
+			step.Status, step.Reason = "interrupted", FirstNonEmpty(t.Reason, "补充消息尚未发送，请核对后继续")
 		}
 	case t.Delivered && t.Ended && t.Delivery != "" && t.EndOutcome == OutcomeSucceeded:
 		step.Status, step.Reason = RunStatusCompleted, ""
 	case t.Decision != "":
 		step.Status = RunStatusWaitingDecision
 	case t.Delivery != "":
-		step.Status, step.Reason = "interrupted", firstValue(t.Reason, "已收到交付，但原生轮次未正常结束，请核对后继续")
+		step.Status, step.Reason = "interrupted", FirstNonEmpty(t.Reason, "已收到交付，但原生轮次未正常结束，请核对后继续")
 	case t.Intent == "pause":
 		step.Status = "paused"
 	case t.Phase == TurnUnsent:
-		step.Status, step.Reason = "interrupted", firstValue(t.Reason, "输入未投递，请确认后继续")
+		step.Status, step.Reason = "interrupted", FirstNonEmpty(t.Reason, "输入未投递，请确认后继续")
 	case u.canRetry(step, t):
 		step.Status, step.Reason = "retrying", "轮次已结束但尚未收到交付，等待自动继续"
 		if step.Recovery == recoverTransient {
@@ -235,7 +235,7 @@ func (u *update) settle(step *Step, t *turnRecord) {
 		}
 		step.RetryAt = u.now + int64(u.Execution.taskSpec(step.NodeID).RetrySeconds)*1000
 	default:
-		step.Status, step.Reason = "interrupted", firstValue(t.Reason, "原生轮次未正常交付，请核对后继续")
+		step.Status, step.Reason = "interrupted", FirstNonEmpty(t.Reason, "原生轮次未正常交付，请核对后继续")
 	}
 	if step.Status != "paused" {
 		step.GroupPaused = false
@@ -317,13 +317,13 @@ func (u *update) reserveTurn(ctx context.Context, tx *sql.Tx, step *Step) error 
 	task := u.Execution.taskSpec(step.NodeID)
 	model, level := step.Model, step.ThinkingLevel
 	if !step.Sent {
-		model = firstValue(task.Model, session.Model, step.Model, u.Execution.sessionSpec(session.ID).Model)
+		model = FirstNonEmpty(task.Model, session.Model, step.Model, u.Execution.sessionSpec(session.ID).Model)
 		if session.MessageID != "" && task.Model == "" && task.ThinkingLevel != "" {
 			// 后续任务只指定等级时也不恢复旧模型，由驱动读取当前会话。
 			model = ""
 		}
 	}
-	model, level = firstValue(step.RequestedModel, model), firstValue(step.RequestedLevel, level)
+	model, level = FirstNonEmpty(step.RequestedModel, model), FirstNonEmpty(step.RequestedLevel, level)
 	if session.MessageID != "" && step.RequestedModel == "" && step.RequestedLevel != "" {
 		model = ""
 	}
@@ -331,10 +331,10 @@ func (u *update) reserveTurn(ctx context.Context, tx *sql.Tx, step *Step) error 
 		return fmt.Errorf("%w: 上一轮次缺少已确认的结束边界", ErrConflict)
 	}
 	if step.Sent && step.RequestedModel == "" && step.RequestedLevel == "" {
-		model = firstValue(session.ObservedModel, session.Model, model)
+		model = FirstNonEmpty(session.ObservedModel, session.Model, model)
 	}
 	if step.Sent && step.RequestedLevel == "" {
-		level = firstValue(session.ObservedThinkingLevel, session.ThinkingLevel, level)
+		level = FirstNonEmpty(session.ObservedThinkingLevel, session.ThinkingLevel, level)
 	}
 	turnID := rand.Text()
 	t := &turnRecord{

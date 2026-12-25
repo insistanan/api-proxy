@@ -36,6 +36,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, ref, watch } from 'vue'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -78,7 +79,7 @@ watch(purgeDialog, open => {
       }
     },
     err => {
-      purgeError.value = err instanceof Error ? err.message : '加载可清理日期失败'
+      purgeError.value = errorMessage(err, '加载可清理日期失败')
     }
   )
 })
@@ -95,7 +96,7 @@ const confirmPurge = async () => {
     purgeDate.value = ''
     emit('purged', total)
   } catch (err) {
-    purgeError.value = err instanceof Error ? err.message : '清理日志失败'
+    purgeError.value = errorMessage(err, '清理日志失败')
   }
 }
 </script>

@@ -1,8 +1,9 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { defineStore } from 'pinia'
 import { ref, shallowRef, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '@/shared/services/http'
-import { API_TABS } from '@/features/channels/services/channel-api'
+import { API_TABS } from '@/types/channel'
 import { channelApiByType, channelsApi } from '@/api/channels'
 import { LATENCY_VALID_DURATION } from '@/features/channels/utils/channelMetricsFormat'
 import type {
@@ -116,7 +117,7 @@ async function saveChannelWith(
       quickAddMessage: `渠道 ${channel.name} 已设置促销（5分钟内优先使用，仍受健康检查与熔断限制）`
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : '未知错误'
+    const message = errorMessage(err, '未知错误')
     const detail = err instanceof ApiError && err.committed ? '促销已保存，但后续处理失败' : '促销设置失败'
     return { ...result, warning: `${detail}: ${message}。渠道已创建，请勿重复添加` }
   }
@@ -390,8 +391,7 @@ export const useChannelStore = defineStore('channel', () => {
           applyDashboardSnapshot(tab, dashboard, channelsDataMap, dashboardCache)
           refreshState.value[tab] = { loaded: true, error: '' }
         } catch (error) {
-          if (generation === lifetime)
-            refreshState.value[tab].error = error instanceof Error ? error.message : String(error)
+          if (generation === lifetime) refreshState.value[tab].error = errorMessage(error)
           throw error
         }
       }

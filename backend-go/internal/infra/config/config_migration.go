@@ -103,6 +103,7 @@ func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 		CurrentUpstream           *int              `json:"currentUpstream"`
 		CurrentResponsesUpstream  *int              `json:"currentResponsesUpstream"`
 		IntentRouting             json.RawMessage   `json:"intentRouting"`
+		AllowlistCommitID         json.RawMessage   `json:"allowlistCommitId"`
 		ClaudeCodeDisguiseEnabled *bool             `json:"claudeCodeDisguiseEnabled"`
 		CodexDisguiseEnabled      *bool             `json:"codexDisguiseEnabled"`
 		Settings                  struct {
@@ -205,7 +206,7 @@ func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 		channelsChanged = true
 	}
 	disguiseChanged := migrateClientDisguise(candidate, stored.ClaudeCodeDisguiseEnabled, stored.CodexDisguiseEnabled)
-	return channelsChanged || disguiseChanged || inline || defaults || managed || safety || stored.IntentRouting != nil, nil
+	return channelsChanged || disguiseChanged || inline || defaults || managed || safety || stored.IntentRouting != nil || stored.AllowlistCommitID != nil, nil
 }
 
 // 启动、重载与导入共用同一读取边界。单文件配置等同于没有附带拆分文件。

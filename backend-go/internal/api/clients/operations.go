@@ -15,8 +15,9 @@ import (
 func respondClientOperationError(c *common.Context, err error) {
 	var operation *clients.ClientOperationError
 	var fileError *clients.ClientFileError
+	var revisionError *clients.ClientRevisionError
 	var inputError *clients.ClientInputError
-	if errors.As(err, &fileError) || filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) || errors.Is(err, filetxn.ErrRevisionRequired) {
+	if errors.As(err, &fileError) || errors.As(err, &revisionError) || filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) || errors.Is(err, filetxn.ErrRevisionRequired) {
 		respondClientFileError(c, err)
 		return
 	}

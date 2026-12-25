@@ -1,6 +1,6 @@
 import { readonly, ref, shallowRef } from 'vue'
 
-export interface JsonViewerSource {
+interface JsonViewerSource {
   data: unknown
   title?: string
   meta?: string

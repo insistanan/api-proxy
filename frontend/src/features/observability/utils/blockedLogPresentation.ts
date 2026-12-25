@@ -5,7 +5,7 @@
 import type { BlockedLogEntry } from '@/types/logs'
 import type { BlockedLogType, ContentSafetyAPIType } from '@/types'
 
-export interface BlockedLogSnippet {
+interface BlockedLogSnippet {
   mode: string
   content: string
   source?: string

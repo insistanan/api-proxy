@@ -25,7 +25,7 @@ func TestControl_PauseWaitsForSessionPreparation(t *testing.T) {
 			return SessionIdentity{}, err
 		}
 		pending = detail.Run
-		return SessionIdentity{SessionID: "ses_created", Model: firstValue(r.Model, "provider/first"), ThinkingLevel: r.ThinkingLevel}, nil
+		return SessionIdentity{SessionID: "ses_created", Model: FirstNonEmpty(r.Model, "provider/first"), ThinkingLevel: r.ThinkingLevel}, nil
 	}
 	run := f.start(t)
 	f.counts(t, 1, 0, 0)

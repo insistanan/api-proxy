@@ -3,7 +3,6 @@ package sensitive
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -48,12 +47,9 @@ func (s *AllowlistStore) initSchema() error {
 			created_at TEXT NOT NULL,
 			UNIQUE(mode, value)
 		)`,
-		`CREATE TABLE IF NOT EXISTS safety_allowlist_recovery (
-			slot INTEGER PRIMARY KEY CHECK(slot = 1),
-			commit_id TEXT NOT NULL,
-			previous BLOB NOT NULL
-		)`,
 		`CREATE INDEX IF NOT EXISTS idx_safety_allowlist_mode_pos ON safety_allowlist_entries(mode, position ASC, id ASC)`,
+		// 旧版本的两阶段恢复表已退役；清理残留记录，避免旧库继续保留历史规则快照。
+		`DROP TABLE IF EXISTS safety_allowlist_recovery`,
 	)
 }
 
@@ -98,56 +94,6 @@ func (s *AllowlistStore) ReplaceAllowlist(entries, patterns []string) error {
 	defer cancel()
 	return sqlitedb.WithWriteTx(ctx, s.db, "SafetyAllowlist", func(tx *sql.Tx) error {
 		return replaceAllowlistRows(ctx, tx, entries, patterns)
-	})
-}
-
-// PrepareAllowlist 将旧快照和新规则一起提交，未完成的事务不能被另一笔混合保存覆盖。
-func (s *AllowlistStore) PrepareAllowlist(commitID string, before, after config.AllowlistEntrySnapshot) error {
-	if err := s.ensureOpen(); err != nil {
-		return err
-	}
-	previous, err := json.Marshal(before)
-	if err != nil {
-		return fmt.Errorf("编码放行列表恢复快照失败: %w", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return sqlitedb.WithWriteTx(ctx, s.db, "SafetyAllowlist", func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO safety_allowlist_recovery (slot, commit_id, previous) VALUES (1, ?, ?)`, commitID, previous); err != nil {
-			return fmt.Errorf("保存放行列表恢复快照失败: %w", err)
-		}
-		return replaceAllowlistRows(ctx, tx, after.Entries, after.Patterns)
-	})
-}
-
-// ResolveAllowlist 以配置文件的原子替换为提交点。恢复和清理同事务，可在重启时重复执行。
-func (s *AllowlistStore) ResolveAllowlist(commitID string) error {
-	if err := s.ensureOpen(); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return sqlitedb.WithWriteTx(ctx, s.db, "SafetyAllowlist", func(tx *sql.Tx) error {
-		var pending string
-		var previous []byte
-		err := tx.QueryRowContext(ctx, `SELECT commit_id, previous FROM safety_allowlist_recovery WHERE slot = 1`).Scan(&pending, &previous)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("读取放行列表恢复快照失败: %w", err)
-		}
-		if pending != commitID {
-			var before config.AllowlistEntrySnapshot
-			if err := json.Unmarshal(previous, &before); err != nil {
-				return fmt.Errorf("解析放行列表恢复快照失败: %w", err)
-			}
-			if err := replaceAllowlistRows(ctx, tx, before.Entries, before.Patterns); err != nil {
-				return err
-			}
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM safety_allowlist_recovery WHERE slot = 1`)
-		return err
 	})
 }
 

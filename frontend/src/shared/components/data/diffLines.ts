@@ -1,10 +1,10 @@
-export interface DiffLine {
+interface DiffLine {
   text: string
   kind: 'context' | 'add' | 'remove' | 'header' | 'hunk'
   old?: number
   next?: number
 }
-export interface DiffView {
+interface DiffView {
   lines: DiffLine[]
   added: number
   removed: number

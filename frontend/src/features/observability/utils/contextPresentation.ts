@@ -1,6 +1,6 @@
 import { formatNumber } from '@/shared/utils/format'
 
-export const contextKinds: Record<string, { label: string; color: string }> = {
+const contextKinds: Record<string, { label: string; color: string }> = {
   system: { label: '系统与开发者指令', color: '#a694d6' },
   tools: { label: '工具定义', color: '#cfad78' },
   user: { label: '用户消息', color: '#7d9dc4' },

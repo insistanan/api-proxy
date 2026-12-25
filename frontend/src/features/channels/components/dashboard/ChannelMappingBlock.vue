@@ -40,6 +40,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import { computed } from 'vue'
 import type { ApiTab, Channel } from '@/types'
+import { normalizeModelMappingEntries, preferredMappingEntry } from '@/shared/utils/modelMapping'
 
 const props = withDefaults(
   defineProps<{
@@ -54,15 +55,7 @@ const props = withDefaults(
 const emit = defineEmits<{ (_e: 'edit'): void }>()
 
 /** modelMapping 是 source → targets[]，摊平成 [source, target] 对，丢掉空值。 */
-const entries = computed<Array<readonly [string, string]>>(() =>
-  Object.entries(props.channel.modelMapping || {}).flatMap(([source, targets]) => {
-    const cleanSource = source.trim()
-    const targetList = Array.isArray(targets) ? targets : [targets]
-    return targetList
-      .map(target => [cleanSource, String(target || '').trim()] as const)
-      .filter(([mappedSource, target]) => mappedSource && target)
-  })
-)
+const entries = computed(() => normalizeModelMappingEntries(props.channel.modelMapping))
 
 const entryCount = computed(() => entries.value.length)
 
@@ -79,29 +72,10 @@ const truncateModel = (text: string, maxLength: number): string => {
   return `${text.slice(0, maxLength - 3)}...`
 }
 
-/**
- * 多条映射时挑一条最有代表性的来展示：按渠道协议/服务类型猜用户最关心的模型族，
- * 都没命中就取字典序第一条，保证同一渠道每次渲染选的是同一条。
- */
-const preferredEntry = computed<readonly [string, string] | undefined>(() => {
-  const lowerService = props.channel.serviceType.toLowerCase()
-  const preferredTerms =
-    props.channelType === 'messages' || lowerService === 'claude'
-      ? ['opus', 'sonnet', 'claude']
-      : props.channelType === 'responses' ||
-          props.channelType === 'images' ||
-          lowerService === 'responses' ||
-          lowerService === 'openai' ||
-          lowerService === 'chat'
-        ? ['gpt', 'codex']
-        : ['gemini']
-
-  for (const term of preferredTerms) {
-    const match = entries.value.find(([source]) => source.toLowerCase().includes(term))
-    if (match) return match
-  }
-  return [...entries.value].sort((left, right) => left[0].localeCompare(right[0]))[0]
-})
+/** 多条映射时挑一条最有代表性的来展示：按渠道协议/服务类型猜用户最关心的模型族。 */
+const preferredEntry = computed(() =>
+  preferredMappingEntry(entries.value, props.channelType, props.channel.serviceType)
+)
 
 const preview = computed(() => {
   // 只有兜底模型、没有映射规则

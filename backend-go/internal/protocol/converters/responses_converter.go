@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -97,23 +98,25 @@ func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID stri
 
 	// 提取 usage（使用统一入口自动检测格式）
 	usage := ExtractUsageMetrics(claudeResp["usage"])
-	status := "completed"
-	if stopReason, _ := claudeResp["stop_reason"].(string); stopReason != "" {
-		status = OpenAIFinishReasonToResponses(AnthropicStopReasonToOpenAI(stopReason))
+	stopReason, _ := claudeResp["stop_reason"].(string)
+	completion, err := contract.Finish("claude", stopReason)
+	if err != nil {
+		return nil, err
 	}
 
 	// 生成 response ID
 	responseID := generateResponseID()
 
-	return &types.ResponsesResponse{
+	resp := &types.ResponsesResponse{
 		ID:         responseID,
 		Object:     "response",
 		Model:      model,
 		Output:     output,
-		Status:     status,
 		PreviousID: "", // 将在外部设置
 		Usage:      usage,
-	}, nil
+	}
+	applyResponseCompletion(resp, completion)
+	return resp, nil
 }
 
 // Responses → OpenAI Chat

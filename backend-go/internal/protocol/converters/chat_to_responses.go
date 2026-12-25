@@ -132,16 +132,7 @@ func (st *chatToResponsesState) applyChatChunk(root gjson.Result, originalReques
 	if !choices.Exists() || !choices.IsArray() {
 		return out
 	}
-	choiceCount := 0
-	var firstChoice gjson.Result
-	choices.ForEach(func(_, choice gjson.Result) bool {
-		choiceCount++
-		if choiceCount == 1 {
-			firstChoice = choice
-			return true
-		}
-		return false
-	})
+	firstChoice, choiceCount := contract.FirstArrayItem(choices)
 	if choiceCount > 1 {
 		st.Err = fmt.Errorf("chat → Responses 不支持多个候选")
 		return nil

@@ -2,7 +2,7 @@ import { computed, effectScope, reactive, ref, type EffectScope } from 'vue'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { Channel } from '@/types'
 import { useChannelEditor } from '@/features/channels/composables/useChannelEditor'
-import { channelEditorOptions } from '@/features/channels/composables/useChannelModalOptions'
+import { channelEditorOptions } from '@/features/channels/utils/channelEditorOptions'
 import { DEFAULT_CLOSED_SECTIONS, type ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
 import {
   useChannelModalDrafts,

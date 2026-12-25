@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { ToastType } from '@/shared/composables/useToast'
@@ -37,7 +38,7 @@ function showInCenter(item: AppNotification) {
   )
 }
 
-const describeError = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const describeError = errorMessage
 
 function isValidNotificationRow(item: unknown): item is AppNotification {
   if (!item || typeof item !== 'object') return false

@@ -215,3 +215,70 @@ func validateSettings(settings SettingsConfig) error {
 	}
 	return ValidateExtensionsSettings(settings.Extensions)
 }
+
+// ValidateDecisionsUpstream 校验决策渠道。该协议按请求原样透传到
+// {baseUrl}/v1/decisions，上游采用 Bearer 鉴权的 JSON 接口（openai 渠道类型）。
+func ValidateDecisionsUpstream(upstream *UpstreamConfig) error {
+	if upstream == nil {
+		return &ConfigError{Message: "Decisions 渠道配置不能为空"}
+	}
+	return validateOpenAIServiceType(upstream, "Decisions 渠道的上游协议仅支持 OpenAI 兼容 JSON 接口（openai）")
+}
+
+const DefaultBranchConcurrency = 3
+
+func validateBranchConcurrency(value int) error {
+	if value < 1 || int64(value) > 9007199254740991 {
+		return fmt.Errorf("maxBranchConcurrency 必须是大于零的安全整数")
+	}
+	return nil
+}
+
+func validateChannelInferenceModes(kind string, up *UpstreamConfig) error {
+	for _, field := range []struct{ name, protocol, mode string }{
+		{"GPT Fast", "responses", up.GPTFastMode},
+		{"GPT Persistent", "responses", up.PersistentMode},
+		{"Claude Fast", "claude", up.ClaudeFastMode},
+	} {
+		switch field.mode {
+		case "", "inherit":
+			continue
+		case "on", "off":
+			if !IsConversationChannelKind(kind) || up.ServiceType != field.protocol {
+				return proxyConfigErrorf("%s 仅适用于 %s 对话上游", field.name, field.protocol)
+			}
+		default:
+			return proxyConfigErrorf("无效的 %s 模式 %q", field.name, field.mode)
+		}
+	}
+	return nil
+}
+
+// ResolveStreamMode 不修改客户端请求，只选择本次上游的传输方式。
+func (u *UpstreamConfig) ResolveStreamMode(requested bool) bool {
+	if u == nil {
+		return requested
+	}
+	switch u.StreamMode {
+	case "stream":
+		return true
+	case "non_stream":
+		return false
+	default:
+		return requested
+	}
+}
+
+func validateChannelStreamMode(kind string, upstream *UpstreamConfig) error {
+	switch upstream.StreamMode {
+	case "", "inherit":
+		return nil
+	case "stream", "non_stream":
+		if IsConversationChannelKind(kind) {
+			return nil
+		}
+		return proxyConfigErrorf("%s 渠道不支持对话流式模式", kind)
+	default:
+		return proxyConfigErrorf("无效的上游响应方式 %q", upstream.StreamMode)
+	}
+}

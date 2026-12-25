@@ -11,14 +11,6 @@ import (
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
-// HookStage 表示代理请求生命周期中的 Hook 执行阶段。
-type HookStage string
-
-const (
-	HookStagePreRequest   HookStage = "pre_request"
-	HookStagePostResponse HookStage = "post_response"
-)
-
 // HookContext 是一次管道执行期间保持不变的请求元数据。
 type HookContext struct {
 	APIType            string
@@ -124,19 +116,18 @@ type blockedLogConversationAssigner interface {
 	AssignConversation(context.Context, string, string) error
 }
 
-// HookExecutionError 标识具体阶段和 Hook 的执行失败。
-type HookExecutionError struct {
-	Stage HookStage
-	Hook  string
-	Err   error
+type hookExecutionError struct {
+	stage string
+	hook  string
+	err   error
 }
 
-func (e *HookExecutionError) Error() string {
-	return fmt.Sprintf("%s 阶段 Hook %q 执行失败: %v", e.Stage, e.Hook, e.Err)
+func (e *hookExecutionError) Error() string {
+	return fmt.Sprintf("%s 阶段 Hook %q 执行失败: %v", e.stage, e.hook, e.err)
 }
 
-func (e *HookExecutionError) Unwrap() error {
-	return e.Err
+func (e *hookExecutionError) Unwrap() error {
+	return e.err
 }
 
 // Pipeline 在构造时装配请求前和响应后两个内置处理器，供并发请求共享。
@@ -153,45 +144,38 @@ func NewPipeline() *Pipeline {
 	return &Pipeline{}
 }
 
-// Run 执行指定阶段的内置处理器；失败时保留输入并返回带阶段信息的错误。
-func (p *Pipeline) Run(ctx context.Context, stage HookStage, metadata HookContext, initial HookResult) (HookResult, error) {
+// RunPreRequest 执行内置请求前处理器；失败时保留输入并返回带阶段信息的错误。
+func (p *Pipeline) RunPreRequest(ctx context.Context, metadata HookContext, initial HookResult) (HookResult, error) {
 	if p == nil {
 		return initial, fmt.Errorf("Hook 管道不能为空")
 	}
 	if ctx == nil {
 		return initial, fmt.Errorf("Hook 执行上下文不能为空")
 	}
-	var (
-		result HookResult
-		name   string
-		err    error
-	)
-	switch stage {
-	case HookStagePreRequest:
-		if p.preRequest == nil {
-			return initial, nil
-		}
-		name = "content-safety"
-		result, err = p.preRequest.Run(ctx, metadata, initial)
-	case HookStagePostResponse:
-		if p.postResponse == nil {
-			return initial, nil
-		}
-		name = "response-content-safety"
-		result, err = p.postResponse.Run(ctx, metadata, initial)
-	default:
-		return initial, fmt.Errorf("无效 Hook 阶段 %q", stage)
+	if p.preRequest == nil {
+		return initial, nil
 	}
+	result, err := p.preRequest.Run(ctx, metadata, initial)
 	if err != nil {
-		return initial, &HookExecutionError{Stage: stage, Hook: name, Err: err}
+		return initial, &hookExecutionError{stage: "pre_request", hook: "content-safety", err: err}
 	}
 	return result, nil
 }
 
-func (p *Pipeline) RunPreRequest(ctx context.Context, metadata HookContext, initial HookResult) (HookResult, error) {
-	return p.Run(ctx, HookStagePreRequest, metadata, initial)
-}
-
+// RunPostResponse 执行内置响应后处理器；失败时保留输入并返回带阶段信息的错误。
 func (p *Pipeline) RunPostResponse(ctx context.Context, metadata HookContext, initial HookResult) (HookResult, error) {
-	return p.Run(ctx, HookStagePostResponse, metadata, initial)
+	if p == nil {
+		return initial, fmt.Errorf("Hook 管道不能为空")
+	}
+	if ctx == nil {
+		return initial, fmt.Errorf("Hook 执行上下文不能为空")
+	}
+	if p.postResponse == nil {
+		return initial, nil
+	}
+	result, err := p.postResponse.Run(ctx, metadata, initial)
+	if err != nil {
+		return initial, &hookExecutionError{stage: "post_response", hook: "response-content-safety", err: err}
+	}
+	return result, nil
 }

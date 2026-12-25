@@ -55,12 +55,5 @@ func respondAgentPromptError(c *common.Context, err error) {
 		c.JSON(500, map[string]any{"error": err.Error(), "detail": writeErr.Detail})
 		return
 	}
-	var inputErr *clients.ClientInputError
-	var revisionErr *clients.ClientRevisionError
-	var fileErr *clients.ClientFileError
-	if errors.As(err, &inputErr) || errors.As(err, &revisionErr) || errors.As(err, &fileErr) {
-		respondClientFileError(c, err)
-		return
-	}
-	c.JSON(500, map[string]any{"error": err.Error()})
+	respondClientOperationError(c, err)
 }

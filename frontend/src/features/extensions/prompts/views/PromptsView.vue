@@ -174,6 +174,7 @@
 </template>
 <script setup lang="ts">
 import { useSearchReturn } from '@/shared/composables/useSearchReturn'
+import { usePagination } from '@/shared/composables/usePagination'
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import ResourceToolbar from '@/shared/components/layout/ResourceToolbar.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
@@ -228,9 +229,7 @@ function selectVisible() {
 }
 const { askConfirm, cancelConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
-const page = ref(1)
-const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / 24)))
-const pageEntries = computed(() => filtered.value.slice((page.value - 1) * 24, page.value * 24))
+const { page, pageCount, pageItems: pageEntries, resetPage } = usePagination(filtered, 24)
 const columnCount = ref(typeof window === 'undefined' ? 1 : getColumnCount())
 function getColumnCount() {
   return window.innerWidth >= 1536 ? 3 : window.innerWidth >= 1024 ? 2 : 1
@@ -245,24 +244,15 @@ const cardLanes = computed(() =>
     pageEntries.value.filter((_, index) => index % columnCount.value === column)
   )
 )
-watch(
-  [search, tag],
-  () => {
-    page.value = 1
-  },
-  { flush: 'sync' }
-)
+watch([search, tag], resetPage, { flush: 'sync' })
 useSearchReturn(aiSelectedIds, () => {
   const previousPage = page.value
   const previousTop = window.scrollY
-  page.value = 1
+  resetPage()
   return () => {
     page.value = previousPage
     void nextTick(() => window.scrollTo({ top: previousTop, behavior: 'instant' }))
   }
-})
-watch(pageCount, count => {
-  page.value = Math.min(page.value, count)
 })
 const editOpen = ref(false),
   shareOpen = ref(false),

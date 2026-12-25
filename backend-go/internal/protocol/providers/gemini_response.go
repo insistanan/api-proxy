@@ -100,7 +100,7 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	}
 
 	var usage geminiUsageState
-	usage.captureUsage(geminiResp)
+	usage.captureUsageGJSON(root.Get("usageMetadata"))
 	if usage.usageSeen {
 		claudeResp.Usage = &types.Usage{
 			InputTokens: usage.usageInput, InputTotalTokens: usage.usageInputTotal,
@@ -154,19 +154,20 @@ func preserveGeminiToolArgumentsResult(root gjson.Result, parts []interface{}) e
 
 // Gemini 的 MAX_TOKENS 必须在工具交付前判断，流式与非流式共用同一映射。
 func geminiStopReasonFromFinish(finishReason string, hasToolCall bool) (string, error) {
-	switch strings.ToUpper(strings.TrimSpace(finishReason)) {
-	case "":
+	normalized := strings.ToUpper(strings.TrimSpace(finishReason))
+	if normalized == "" {
 		return "", nil
-	case "STOP":
-		if hasToolCall {
-			return "tool_use", nil
-		}
-		return "end_turn", nil
-	case "MAX_TOKENS", "LENGTH":
-		return "max_tokens", nil
-	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "MODEL_ARMOR":
-		return "refusal", nil
-	default:
+	}
+	if normalized == "LENGTH" {
+		normalized = "MAX_TOKENS"
+	}
+	completion, err := contract.Finish("gemini", normalized)
+	if err != nil {
+		// 保持非流式路径原有的错误分类，不把未知终态标成协议转换错误。
 		return "", fmt.Errorf("Gemini 响应未正常完成，finishReason=%q", finishReason)
 	}
+	if completion.Status == "completed" && hasToolCall {
+		return "tool_use", nil
+	}
+	return completion.ClaudeStopReason(false), nil
 }

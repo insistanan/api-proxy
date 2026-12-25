@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -101,14 +100,11 @@ func SHA256Hex(data []byte) string {
 
 // ReadRaw 读取文件原始内容。文件不存在时返回 (nil, false, nil)。
 func ReadRaw(path string) ([]byte, bool, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
-	}
+	raw, err := filetxn.Read(path)
 	if err != nil {
 		return nil, true, err
 	}
-	return raw, true, nil
+	return raw, raw != nil, nil
 }
 
 // ReadJSON 读取并解析 JSON 文件。文件不存在时返回空对象。

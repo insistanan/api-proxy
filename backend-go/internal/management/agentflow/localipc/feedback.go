@@ -151,6 +151,14 @@ func (g *Gateway) readSource(ctx context.Context, binding Binding) (agentflow.Lo
 	return source, err
 }
 
+// verifySource 核对原生读取结果仍属于本次绑定的会话和工作区，防止跨会话借用登记或反馈。
+func verifySource(source agentflow.LocalSource, binding Binding) error {
+	if source.Client != binding.Client || source.SessionID != binding.SessionID || !agentflow.SameWorkspace(source.Workspace, binding.Workspace) {
+		return agentflow.ErrConflict
+	}
+	return nil
+}
+
 func (g *Gateway) Handle(ctx context.Context, binding Binding, raw []byte) (agentflow.LocalReceipt, error) {
 	return g.handle(ctx, binding, raw, "")
 }
@@ -177,8 +185,8 @@ func (g *Gateway) handle(ctx context.Context, binding Binding, raw []byte, pendi
 		if err != nil {
 			return empty, err
 		}
-		if source.Client != binding.Client || source.SessionID != binding.SessionID || !agentflow.SameWorkspace(source.Workspace, binding.Workspace) {
-			return empty, agentflow.ErrConflict
+		if err := verifySource(source, binding); err != nil {
+			return empty, err
 		}
 		return g.store.HandleLocal(ctx, source, raw)
 	}
@@ -196,8 +204,8 @@ func (g *Gateway) handle(ctx context.Context, binding Binding, raw []byte, pendi
 			if err != nil {
 				return empty, err
 			}
-			if source.Client != binding.Client || source.SessionID != binding.SessionID || !agentflow.SameWorkspace(source.Workspace, binding.Workspace) {
-				return empty, agentflow.ErrConflict
+			if err := verifySource(source, binding); err != nil {
+				return empty, err
 			}
 			receipt, err = g.store.HandleLocal(ctx, source, raw)
 		}

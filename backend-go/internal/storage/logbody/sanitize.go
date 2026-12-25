@@ -1,13 +1,16 @@
+// 日志正文清洗与有界缓冲。
+
 package logbody
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"regexp"
 	"strings"
+
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 // MaxBodyBytes 日志正文的解析输入与最终输出上限。
@@ -309,3 +312,25 @@ func firstString(object map[string]interface{}, keys ...string) string {
 	}
 	return ""
 }
+
+// Buffer 仅用于日志正文；超过预算后继续记账，不再保存内容。
+type Buffer struct {
+	Limit         int
+	Truncated     bool
+	OriginalBytes int
+	data          strings.Builder
+}
+
+func (b *Buffer) WriteString(value string) (int, error) {
+	n := len(value)
+	b.OriginalBytes += n
+	remaining := max(0, b.Limit-b.data.Len())
+	if len(value) > remaining {
+		b.Truncated = true
+		value = value[:remaining]
+	}
+	b.data.WriteString(value)
+	return n, nil
+}
+func (b *Buffer) Len() int       { return b.data.Len() }
+func (b *Buffer) String() string { return b.data.String() }

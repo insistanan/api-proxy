@@ -1,4 +1,5 @@
 import { useSearchReturn } from '@/shared/composables/useSearchReturn'
+import { usePagination } from '@/shared/composables/usePagination'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 // 技能目录：列表与位置数据、筛选分页、显示语言切换及列表级操作（同步、导入、开关 Agent、复制、删除）。
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
@@ -208,28 +209,20 @@ function createSkillsView(sources: SkillsViewSources) {
   })
   const searchSession = ref(0)
   // 搜索覆盖全部技能，表格只挂载当前页，避免为每条记录同时创建多个浮层和按钮。
-  const skillsPage = ref(1)
   const skillsPageSize = 30
-  const skillsPageCount = computed(() => Math.max(1, Math.ceil(filteredSkills.value.length / skillsPageSize)))
-  const visibleSkills = computed(() =>
-    filteredSkills.value.slice((skillsPage.value - 1) * skillsPageSize, skillsPage.value * skillsPageSize)
-  )
-  watch(
-    [query, agentFilter, groupFilter, mergeCopies],
-    () => {
-      skillsPage.value = 1
-    },
-    { flush: 'sync' }
-  )
+  const {
+    page: skillsPage,
+    pageCount: skillsPageCount,
+    pageItems: visibleSkills,
+    resetPage
+  } = usePagination(filteredSkills, skillsPageSize)
+  watch([query, agentFilter, groupFilter, mergeCopies], resetPage, { flush: 'sync' })
   useSearchReturn(aiSelectedIds, () => {
     const previousPage = skillsPage.value
-    skillsPage.value = 1
+    resetPage()
     return () => {
       skillsPage.value = previousPage
     }
-  })
-  watch(skillsPageCount, count => {
-    skillsPage.value = Math.min(skillsPage.value, count)
   })
   const managedAgentItems = computed(() => {
     const keys = managedAgents.value.length > 0 ? managedAgents.value : Object.keys(AGENT_SHORT_LABELS)

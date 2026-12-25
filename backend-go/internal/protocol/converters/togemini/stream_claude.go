@@ -12,7 +12,6 @@ func (s *Stream) feedClaude(root gjson.Result) ([]types.GeminiStreamChunk, error
 	if err != nil {
 		return nil, err
 	}
-	var chunks []types.GeminiStreamChunk
 	usage := root.Get("usage")
 	switch root.Get("type").String() {
 	case "message_start":
@@ -39,20 +38,14 @@ func (s *Stream) feedClaude(root gjson.Result) ([]types.GeminiStreamChunk, error
 			if err != nil {
 				return nil, err
 			}
-			s.stopReason = geminiFinishFromCompletion(completion)
+			s.stopReason = completion.GeminiFinishReason()
 		}
 	case "message_stop":
 		s.terminated = true
-	}
-	if len(parts) > 0 {
-		chunks = append(chunks, contentChunk(parts))
 	}
 	metadata, err := s.updateUsage(usage)
 	if err != nil {
 		return nil, err
 	}
-	if metadata != nil {
-		chunks = append(chunks, types.GeminiStreamChunk{UsageMetadata: metadata})
-	}
-	return chunks, nil
+	return appendUsageChunk(appendContentChunk(nil, parts), metadata), nil
 }

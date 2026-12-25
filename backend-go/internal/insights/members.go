@@ -33,7 +33,7 @@ type Member struct {
 
 const memberColumns = `m.member_key,m.family,m.display_name,m.nickname,m.top_model,m.persona,m.persona_locked,m.persona_summary_count,m.persona_updated_at,m.avatar_media_id,m.joined_at,m.last_spoke_at,m.offline_reason,(SELECT count(*) FROM summaries s WHERE s.member_key=m.member_key AND s.status='completed'),COALESCE((SELECT max(updated_at) FROM summaries s WHERE s.member_key=m.member_key AND s.status='completed'),0),m.routing_protocol,m.routing_pool_id,m.routing_channel_id,m.routing_model`
 
-func scanMember(row interface{ Scan(...any) error }) (Member, error) {
+func scanMember(row sqlitedb.Scanner) (Member, error) {
 	var m Member
 	err := row.Scan(&m.Key, &m.Family, &m.DisplayName, &m.Nickname, &m.TopModel, &m.Persona, &m.PersonaLocked, &m.PersonaSummaryCount, &m.PersonaUpdatedAt, &m.AvatarMediaID, &m.JoinedAt, &m.LastSpokeAt, &m.OfflineReason, &m.SummaryCount, &m.LatestSummaryAt, &m.Routing.Protocol, &m.Routing.PoolID, &m.Routing.ChannelID, &m.Routing.Model)
 	return m, err

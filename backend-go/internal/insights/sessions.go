@@ -61,7 +61,7 @@ const sessionColumns = `s.session_key, s.api_type, s.conversation_id, s.client_f
 	EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=s.session_key), s.models_json, s.local_revision,
 	EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=s.session_key AND (r.source_revision<>s.local_revision OR r.turns_covered<s.user_turns))`
 
-func scanSession(row interface{ Scan(...any) error }) (Session, error) {
+func scanSession(row sqlitedb.Scanner) (Session, error) {
 	var s Session
 	var models string
 	err := row.Scan(&s.Key, &s.APIType, &s.ConversationID, &s.ClientFamily, &s.Title, &s.FirstAt, &s.LastAt,

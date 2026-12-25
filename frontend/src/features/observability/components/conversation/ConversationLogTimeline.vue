@@ -137,7 +137,7 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 // 轮次摘要可分页；仅展开轮次和它的前一轮需要正文，增量始终来自实际请求。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { conversationVersion, summaryVersion } from '@/features/observability/stores/logs'
+import { conversationVersion, summaryVersion } from '@/features/observability/utils/logSummary'
 import { useLogSession } from '@/features/observability/composables/useLogSession'
 import type { SystemLogSummary } from '@/types/logs'
 import {

@@ -109,6 +109,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
@@ -157,7 +158,7 @@ const parseResult = computed(() => {
     return {
       valid: false,
       value: undefined,
-      notice: `非合法 JSON，显示原文：${error instanceof Error ? error.message : String(error)}`
+      notice: `非合法 JSON，显示原文：${errorMessage(error)}`
     }
   }
 })
@@ -174,7 +175,7 @@ const formatted = computed(() => {
   } catch (error) {
     return {
       text: prepared.value.raw,
-      notice: `无法格式化，显示原文：${error instanceof Error ? error.message : String(error)}`
+      notice: `无法格式化，显示原文：${errorMessage(error)}`
     }
   }
 })
@@ -206,7 +207,7 @@ async function copyNode(value: unknown) {
   try {
     await copyText(JSON.stringify(value, null, 2), '已复制节点值')
   } catch (error) {
-    showToast(`节点无法序列化：${error instanceof Error ? error.message : String(error)}`, 'error')
+    showToast(`节点无法序列化：${errorMessage(error)}`, 'error')
   }
 }
 async function copyDocument() {
@@ -217,7 +218,7 @@ async function copyDocument() {
   try {
     await copyText(JSON.stringify(treeValue.value, null, 2), '已复制格式化 JSON')
   } catch (error) {
-    showToast(`JSON 无法格式化：${error instanceof Error ? error.message : String(error)}，可切换原文后复制。`, 'error')
+    showToast(`JSON 无法格式化：${errorMessage(error)}，可切换原文后复制。`, 'error')
   }
 }
 function onKeydown(event: KeyboardEvent) {
@@ -246,7 +247,7 @@ watch(
       prepared.value = {
         raw: '',
         bytes: 0,
-        error: `无法序列化 JSON：${error instanceof Error ? error.message : String(error)}`
+        error: `无法序列化 JSON：${errorMessage(error)}`
       }
     }
   },

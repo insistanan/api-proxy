@@ -134,7 +134,7 @@ func applyRequest(ctx context.Context, tx *sql.Tx, request ExtractedRequest) err
 		incomplete_reason=CASE WHEN ?<>'' AND (incomplete=0 OR incomplete_reason='') THEN ? ELSE incomplete_reason END,
 		user_turns=(SELECT count(*) FROM turns WHERE session_key=?) WHERE session_key=?`,
 		request.StartedAt, request.StartedAt, request.StartedAt, request.RequestID, request.Transcript.MessageCount,
-		title, subagent, subagent, boolNumber(reset), incomplete, reason, reason, request.SessionKey, request.SessionKey)
+		title, subagent, subagent, sqlitedb.BoolToInt(reset), incomplete, reason, reason, request.SessionKey, request.SessionKey)
 	return err
 }
 
@@ -274,7 +274,7 @@ func recordModelObservations(ctx context.Context, tx *sql.Tx, request ExtractedR
 		_, err := tx.ExecContext(ctx, `INSERT INTO session_models(session_key, kind, channel_id, resolved_model, requested_model, channel_name, success, failure)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_key, kind, channel_id, resolved_model, requested_model)
 			DO UPDATE SET channel_name=excluded.channel_name, success=success+excluded.success, failure=failure+excluded.failure`,
-			request.SessionKey, model.Kind, model.ChannelID, model.ResolvedModel, model.RequestedModel, model.ChannelName, boolNumber(model.Success), boolNumber(!model.Success))
+			request.SessionKey, model.Kind, model.ChannelID, model.ResolvedModel, model.RequestedModel, model.ChannelName, sqlitedb.BoolToInt(model.Success), sqlitedb.BoolToInt(!model.Success))
 		if err != nil {
 			return err
 		}
@@ -297,11 +297,4 @@ func recordModelObservations(ctx context.Context, tx *sql.Tx, request ExtractedR
 	_, err = tx.ExecContext(ctx, `UPDATE sessions SET top_model=?, member_key=?, models_json=(SELECT json_group_array(value) FROM (SELECT resolved_model AS value FROM session_models WHERE session_key=? AND success>0
 		UNION SELECT value FROM json_each(sessions.models_json) WHERE sessions.local_key<>'')) WHERE session_key=?`, top, family.Key, request.SessionKey, request.SessionKey)
 	return err
-}
-
-func boolNumber(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }

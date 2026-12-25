@@ -1,5 +1,5 @@
 // 顶部导航与页面说明共用一份配置，路由组件仍由 router/index.ts 懒加载。
-export interface NavigationItem {
+interface NavigationItem {
   label: string
   to: string
   description: string

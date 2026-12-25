@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onMounted, reactive, ref, shallowRef, toRefs, watch, type Ref } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
@@ -135,7 +136,7 @@ export function useRequestLogs(active: Ref<boolean>) {
         totalLogs.value = response.total ?? response.logs?.length ?? 0
       },
       cause => {
-        error.value = cause instanceof Error ? cause.message : '加载请求日志失败'
+        error.value = errorMessage(cause, '加载请求日志失败')
       }
     )
   }

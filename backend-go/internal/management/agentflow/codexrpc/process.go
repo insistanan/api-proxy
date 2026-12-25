@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"insistanan/api-proxy/internal/management/agentflow"
 )
 
 type rpcError struct {
@@ -228,11 +228,7 @@ func (s *appServer) close() {
 		_ = s.stdin.Close()
 	}
 	s.writeMu.Unlock()
-	if s.cmd != nil && s.cmd.Process != nil {
-		if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			log.Printf("[AgentFlow][CodexRPC] 结束子进程失败: %v", err)
-		}
-	}
+	agentflow.TerminateProcess(s.cmd, "CodexRPC")
 	s.markClosed(nil)
 }
 

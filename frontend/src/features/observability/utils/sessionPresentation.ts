@@ -1,19 +1,19 @@
 // 五协议正文的展示解析；不参与转发或会话身份判断。
 // 完整 JSON 按消息结构解析，Messages SSE 按内容块聚合，纯文本按文本轨迹展示，
 // 疑似截断的 JSON 只给一行说明，不再把 JSON.parse 的原始报错抛给界面。
-export interface ParsedToolCall {
+interface ParsedToolCall {
   id?: string
   name: string
   args: unknown
 }
 
-export interface ParsedToolResult {
+interface ParsedToolResult {
   toolUseId?: string
   content: string
   isError?: boolean
 }
 
-export interface ParsedItem {
+interface ParsedItem {
   role: string
   name?: string
   text?: string
@@ -22,17 +22,17 @@ export interface ParsedItem {
   toolResults?: ParsedToolResult[]
 }
 
-export type SessionBodyMode = 'json' | 'sse' | 'text' | 'invalid' | 'unknown' | 'empty'
+type SessionBodyMode = 'json' | 'sse' | 'text' | 'invalid' | 'unknown' | 'empty'
 
-export interface ParsedSessionBody {
+interface ParsedSessionBody {
   items: ParsedItem[]
   notice: string
   mode: SessionBodyMode
 }
 
-export type TraceBlockKind = 'user' | 'assistant' | 'reasoning' | 'tool_call' | 'tool_result' | 'system'
+type TraceBlockKind = 'user' | 'assistant' | 'reasoning' | 'tool_call' | 'tool_result' | 'system'
 
-export interface TraceBlock {
+interface TraceBlock {
   kind: TraceBlockKind
   label: string
   text: string

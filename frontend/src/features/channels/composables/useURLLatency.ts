@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import { probeURL, type URLProbeResult } from '@/api/channels'
@@ -58,7 +59,7 @@ export function useURLLatency(form: ChannelFormState, urls: Ref<string[]>, write
               reachable: false,
               latencyMs: 0,
               statusCode: 0,
-              error: error instanceof Error ? error.message : '测速请求失败'
+              error: errorMessage(error, '测速请求失败')
             }
         } finally {
           if (active === controller) pending.value = pending.value.filter(value => value !== url)

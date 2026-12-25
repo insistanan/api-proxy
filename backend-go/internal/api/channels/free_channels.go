@@ -1,7 +1,6 @@
 package channels
 
 import (
-	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -40,17 +39,12 @@ func writeFreeChannelsSnapshot(c *common.Context, cfg *config.ConfigManager) {
 
 func UpdateKiloFreeChannel(cfg *config.ConfigManager) http.HandlerFunc {
 	return common.Handle(func(c *common.Context) {
-		var body json.RawMessage
 		var input struct {
 			Enabled              *bool                   `json:"enabled"`
 			MaxBranchConcurrency json.RawMessage         `json:"maxBranchConcurrency"`
 			ModelOrder           *config.KiloOrderUpdate `json:"modelOrder"`
 		}
-		if err := common.BindJSON(c, &body); err != nil {
-			c.JSON(400, map[string]any{"error": err.Error()})
-			return
-		}
-		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder := json.NewDecoder(c.Request.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil {
 			c.JSON(400, map[string]any{"error": err.Error()})

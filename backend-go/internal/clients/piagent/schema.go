@@ -119,8 +119,8 @@ func encodeConfigObject(known any, extra map[string]json.RawMessage) ([]byte, er
 	return json.Marshal(fields)
 }
 
-// IsValidAPIProtocol 校验 pi-agent 支持的 API 协议名。
-func IsValidAPIProtocol(api string) bool {
+// isValidAPIProtocol 校验 pi-agent 支持的 API 协议名。
+func isValidAPIProtocol(api string) bool {
 	return slices.Contains([]string{"anthropic-messages", "openai-completions", "openai-responses", "google-generative-ai"}, api)
 }
 
@@ -171,7 +171,7 @@ func ValidateProvider(id string, provider ProviderConfig) error {
 	if strings.ContainsAny(id, `/\\`) {
 		return fmt.Errorf("provider ID 不能包含路径分隔符")
 	}
-	if provider.API != "" && !IsValidAPIProtocol(provider.API) {
+	if provider.API != "" && !isValidAPIProtocol(provider.API) {
 		return fmt.Errorf("provider %s 的 API 协议无效: %s", id, provider.API)
 	}
 	seenModels := make(map[string]struct{}, len(provider.Models))
@@ -183,7 +183,7 @@ func ValidateProvider(id string, provider ProviderConfig) error {
 		if _, exists := seenModels[modelID]; exists {
 			return fmt.Errorf("provider %s 的模型 ID 重复: %s", id, modelID)
 		}
-		if model.API != "" && !IsValidAPIProtocol(model.API) {
+		if model.API != "" && !isValidAPIProtocol(model.API) {
 			return fmt.Errorf("provider %s 的模型 %s API 协议无效: %s", id, modelID, model.API)
 		}
 		if (model.ContextWindow != nil && *model.ContextWindow < 0) || (model.MaxTokens != nil && *model.MaxTokens < 0) {

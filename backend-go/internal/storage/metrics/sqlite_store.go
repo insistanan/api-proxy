@@ -1,3 +1,5 @@
+// 指标持久化：SQLite 缓冲写入、历史加载、清理与历史 Key 注册表。
+
 package metrics
 
 import (
@@ -81,16 +83,14 @@ func NewSQLiteStore(cfg *SQLiteStoreConfig) (*SQLiteStore, error) {
 		cfg.RetentionDays = 30
 	}
 
-	db, err := sqlitedb.Open(cfg.DBPath)
+	db, readDB, err := sqlitedb.OpenWithReadPool(cfg.DBPath, func(db *sql.DB) error {
+		if err := initSchema(db); err != nil {
+			return fmt.Errorf("初始化数据库 schema 失败: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if err := initSchema(db); err != nil {
-		return nil, errors.Join(fmt.Errorf("初始化数据库 schema 失败: %w", err), db.Close())
-	}
-	readDB, err := sqlitedb.OpenReadPool(cfg.DBPath, db)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
 	}
 
 	store := &SQLiteStore{
@@ -285,37 +285,6 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 	})
 }
 
-// LoadRecords 加载指定时间范围内的记录
-func (s *SQLiteStore) LoadRecords(since time.Time, apiType string) ([]PersistentRecord, error) {
-	rows, err := s.readDB.Query(`
-		SELECT metrics_key, base_url, key_mask, timestamp, success,
-		       input_tokens, input_total_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, model
-		FROM request_records
-		WHERE timestamp >= ? AND api_type = ?
-		ORDER BY timestamp ASC
-	`, since.Unix(), apiType)
-	if err != nil {
-		return nil, err
-	}
-	return sqlitedb.CollectRows(rows, []PersistentRecord(nil), func(row sqlitedb.Scanner, r *PersistentRecord) error {
-		var ts int64
-		var success int
-
-		err := row.Scan(
-			&r.MetricsKey, &r.BaseURL, &r.KeyMask, &ts, &success,
-			&r.InputTokens, &r.InputTotalTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens, &r.Model,
-		)
-		if err != nil {
-			return err
-		}
-
-		r.Timestamp = time.Unix(ts, 0)
-		r.Success = success == 1
-		r.APIType = apiType
-		return nil
-	})
-}
-
 // CleanupOldRecords 清理过期数据（分批删除，避免大批量清理长时间占锁）
 func (s *SQLiteStore) CleanupOldRecords(before time.Time) (int64, error) {
 	const cleanupBatch = 10000
@@ -500,4 +469,178 @@ func (s *SQLiteStore) Close() error {
 		s.closeErr = errors.Join(s.flushErr, sqlitedb.ClosePools(s.db, s.readDB))
 	})
 	return s.closeErr
+}
+
+// QueueStatus 区分已接受待写数据与容量拒收，统计缺口不能显示成完整成功。
+type QueueStatus struct {
+	PendingRecords int    `json:"pendingRecords"`
+	PendingBytes   int    `json:"pendingBytes"`
+	DroppedRecords uint64 `json:"droppedRecords"`
+	LastError      string `json:"lastError,omitempty"`
+}
+
+func (s *SQLiteStore) QueueStatus() QueueStatus {
+	s.bufferMu.Lock()
+	defer s.bufferMu.Unlock()
+	return QueueStatus{s.pendingRecords, s.pendingBytes, s.droppedRecords, s.lastWriteError}
+}
+
+func persistentRecordBytes(record PersistentRecord) int {
+	// 包含结构体、切片槽及分配开销，避免只计字符串而低估待写内存。
+	return 256 + len(record.MetricsKey) + len(record.BaseURL) + len(record.KeyMask) + len(record.Model) + len(record.APIType)
+}
+
+func (s *SQLiteStore) loadKeyHistory(since time.Time, apiType string) (map[string]*KeyMetrics, error) {
+	ctx := context.Background()
+	keys := make(map[string]*KeyMetrics)
+	return sqlitedb.ReadSnapshot(ctx, s.readDB, "Metrics", keys, func(tx *sql.Tx) (map[string]*KeyMetrics, error) {
+		if err := loadKeyAggregates(tx, since.Unix(), apiType, keys); err != nil {
+			return nil, fmt.Errorf("读取指标汇总失败: %w", err)
+		}
+		if len(keys) > 0 {
+			if err := visitRecentRecordsPerKey(tx, since.Unix(), apiType, keys); err != nil {
+				return nil, fmt.Errorf("读取近期指标失败: %w", err)
+			}
+		}
+		return keys, nil
+	})
+}
+
+func loadKeyAggregates(tx *sql.Tx, since int64, apiType string, keys map[string]*KeyMetrics) error {
+	rows, err := tx.Query(`SELECT metrics_key, COUNT(*), COUNT(*) FILTER (WHERE success = 1),
+		MAX(timestamp) FILTER (WHERE success = 1), MAX(timestamp) FILTER (WHERE success != 1)
+		FROM request_records WHERE api_type = ? AND timestamp >= ? GROUP BY metrics_key`, apiType, since)
+	if err != nil {
+		return err
+	}
+	return sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		key := &KeyMetrics{}
+		var success, failure sql.NullInt64
+		if err := row.Scan(&key.MetricsKey, &key.RequestCount, &key.SuccessCount, &success, &failure); err != nil {
+			return err
+		}
+		key.FailureCount = key.RequestCount - key.SuccessCount
+		if success.Valid {
+			t := time.Unix(success.Int64, 0)
+			key.LastSuccessAt = &t
+		}
+		if failure.Valid {
+			t := time.Unix(failure.Int64, 0)
+			key.LastFailureAt = &t
+		}
+		key.requestHistory = make([]RequestRecord, 0, min(key.RequestCount, maxRequestHistoryPerKey))
+		keys[key.MetricsKey] = key
+		return nil
+	})
+}
+
+func visitRecentRecordsPerKey(tx *sql.Tx, since int64, apiType string, keys map[string]*KeyMetrics) error {
+	// 窗口只排名索引中的 ID，裁剪后再取明细。秒级时间戳相同时按写入顺序取尾部。
+	rows, err := tx.Query(`WITH ranked AS (
+		SELECT id, ROW_NUMBER() OVER (PARTITION BY metrics_key ORDER BY timestamp DESC, id DESC) AS position
+		FROM request_records WHERE api_type = ? AND timestamp >= ?
+	)
+	SELECT r.metrics_key, r.base_url, r.key_mask, r.timestamp, r.success, r.input_tokens,
+	       r.input_total_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.model
+	FROM ranked JOIN request_records r ON r.id = ranked.id
+	WHERE ranked.position <= ? ORDER BY r.metrics_key, r.timestamp, r.id`, apiType, since, maxRequestHistoryPerKey)
+	if err != nil {
+		return err
+	}
+	return sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var id, url, mask string
+		var stamp int64
+		var success int
+		var record RequestRecord
+		if err := row.Scan(&id, &url, &mask, &stamp, &success, &record.InputTokens, &record.InputTotalTokens,
+			&record.OutputTokens, &record.CacheCreationInputTokens, &record.CacheReadInputTokens, &record.Model); err != nil {
+			return err
+		}
+		record.Timestamp, record.Success = time.Unix(stamp, 0), success == 1
+		key := keys[id]
+		key.BaseURL, key.KeyMask = url, mask
+		key.requestHistory = append(key.requestHistory, record)
+		return nil
+	})
+}
+
+// 历史 API Key 注册表：换 Key 后仍需用旧 Key 聚合统计。
+// 稳态跟随指标库保存；配置层只在待同步提交中暂存完整快照，以便失败恢复。
+// 渠道身份使用稳定 ID，避免渠道重排或索引变化后错绑。
+
+// SaveHistoricalKeys 覆盖保存某渠道的历史 Key 集合。
+func (s *SQLiteStore) SaveHistoricalKeys(apiType string, channelID string, keys []string) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("保存历史 Key 失败: 指标库未初始化")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("开启历史 Key 事务失败: %w", err)
+	}
+	defer sqlitedb.Rollback(tx, "Metrics")
+
+	if _, err := tx.Exec(
+		`DELETE FROM channel_historical_keys WHERE api_type = ? AND channel_id = ?`,
+		apiType, channelID,
+	); err != nil {
+		return fmt.Errorf("清理历史 Key 失败: %w", err)
+	}
+
+	now := time.Now().UnixMilli()
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO channel_historical_keys (api_type, channel_id, api_key, added_at) VALUES (?, ?, ?, ?)`,
+			apiType, channelID, key, now,
+		); err != nil {
+			return fmt.Errorf("写入历史 Key 失败: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交历史 Key 失败: %w", err)
+	}
+	return nil
+}
+
+// LoadHistoricalKeys 按渠道 ID 读取某协议下的历史 Key。
+func (s *SQLiteStore) LoadHistoricalKeys(apiType string) (map[string][]string, error) {
+	result := make(map[string][]string)
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("读取历史 Key 失败: 指标库未初始化")
+	}
+	rows, err := s.readDB.Query(
+		`SELECT channel_id, api_key FROM channel_historical_keys WHERE api_type = ? ORDER BY added_at, rowid`,
+		apiType,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("读取历史 Key 失败: %w", err)
+	}
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var channelID, apiKey string
+		if err := row.Scan(&channelID, &apiKey); err != nil {
+			return fmt.Errorf("解析历史 Key 失败: %w", err)
+		}
+		result[channelID] = append(result[channelID], apiKey)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("遍历历史 Key 失败: %w", err)
+	}
+	return result, nil
+}
+
+// DeleteHistoricalKeys 删除某渠道的历史 Key。
+func (s *SQLiteStore) DeleteHistoricalKeys(apiType string, channelID string) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("删除历史 Key 失败: 指标库未初始化")
+	}
+	if _, err := s.db.Exec(
+		`DELETE FROM channel_historical_keys WHERE api_type = ? AND channel_id = ?`,
+		apiType, channelID,
+	); err != nil {
+		return fmt.Errorf("删除历史 Key 失败: %w", err)
+	}
+	return nil
 }

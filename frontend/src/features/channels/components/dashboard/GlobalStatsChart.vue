@@ -11,7 +11,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import { RequestStatsPanel } from '@/features/observability'
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import type { ApiTab } from '@/types/channel'
 import type { RequestStatsDrill } from '@/types/metrics'
 
 withDefaults(defineProps<{ apiType: ApiTab; compact?: boolean }>(), { compact: false })

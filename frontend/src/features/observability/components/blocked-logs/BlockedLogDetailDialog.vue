@@ -116,6 +116,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, ref, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
@@ -179,7 +180,7 @@ const reveal = () => {
     },
     error => {
       if (!open.value || id !== props.selectedLog?.id) return
-      revealError.value = error instanceof Error ? error.message : '查看原文失败'
+      revealError.value = errorMessage(error, '查看原文失败')
     }
   )
 }

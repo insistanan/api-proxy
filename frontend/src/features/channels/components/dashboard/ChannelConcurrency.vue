@@ -59,6 +59,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { channelApiByType, channelsApi } from '@/api/channels'
 import type { ApiTab, Channel } from '@/types'
@@ -206,7 +207,7 @@ async function save(explicit: boolean) {
     emit('refresh')
     emit('success', `分支并发上限已设为 ${value}`)
   } catch (cause) {
-    const message = cause instanceof Error ? cause.message : String(cause)
+    const message = errorMessage(cause)
     if (cause instanceof ApiError && cause.committed) {
       editing.value = false
       emit('refresh')

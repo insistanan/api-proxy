@@ -106,7 +106,6 @@ func (d *Driver) handleNotification(method string, params json.RawMessage) {
 				}
 				if th.ActiveMsgID == turn.MessageID {
 					th.ActiveMsgID = ""
-					th.ActiveTurnID = ""
 				}
 			}
 		}
@@ -206,7 +205,7 @@ func (d *Driver) observeConfig(ctx context.Context, srv *appServer, req agentflo
 	return agentflow.ObserveResult{
 		State:         agentflow.ObserveConfig,
 		Model:         model,
-		ThinkingLevel: firstNonEmpty(resp.Thread.ReasoningEffort, agentflow.DefaultThinkingLevel),
+		ThinkingLevel: agentflow.FirstNonEmpty(resp.Thread.ReasoningEffort, agentflow.DefaultThinkingLevel),
 	}, nil
 }
 
@@ -286,7 +285,7 @@ func (d *Driver) observeFromHistory(ctx context.Context, srv *appServer, req age
 func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) (agentflow.InterruptResult, error) {
 	srv, err := d.ensureServer(ctx)
 	if err != nil {
-		return agentflow.InterruptResult{}, uncertain("interrupt", err.Error())
+		return agentflow.InterruptResult{}, agentflow.UnknownError("interrupt", err.Error())
 	}
 	d.stateMu.Lock()
 	th := d.threads[req.SessionID]
@@ -307,13 +306,13 @@ func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) 
 			return agentflow.InterruptResult{Status: agentflow.InterruptAlreadyEnded}, nil
 		}
 		if !active {
-			return agentflow.InterruptResult{}, rejected("interrupt", "目标轮次已非当前活跃轮次")
+			return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "目标轮次已非当前活跃轮次")
 		}
 	} else {
 		// 进程重启后从历史中核对目标轮次是否存在且仍在进行中。
 		obs, turnID, found := d.findHistoryTurn(ctx, srv, req.SessionID, req.Workspace, req.MessageID)
 		if !found {
-			return agentflow.InterruptResult{}, rejected("interrupt", "未找到目标 Codex 轮次")
+			return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "未找到目标 Codex 轮次")
 		}
 		if obs != "inProgress" {
 			return agentflow.InterruptResult{Status: agentflow.InterruptAlreadyEnded}, nil
@@ -321,7 +320,7 @@ func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) 
 		targetTurnID = turnID
 	}
 	if targetTurnID == "" {
-		return agentflow.InterruptResult{}, rejected("interrupt", "Codex 轮次缺少服务端 turnId，无法执行目标中断")
+		return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "Codex 轮次缺少服务端 turnId，无法执行目标中断")
 	}
 	gotResp, err := srv.call(ctx, "turn/interrupt", map[string]any{
 		"threadId": req.SessionID,
@@ -329,9 +328,9 @@ func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) 
 	}, nil)
 	if err != nil {
 		if gotResp {
-			return agentflow.InterruptResult{}, rejected("interrupt", "Codex 中断轮次失败："+err.Error())
+			return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "Codex 中断轮次失败："+err.Error())
 		}
-		return agentflow.InterruptResult{}, uncertain("interrupt", "Codex 中断结果未知："+err.Error())
+		return agentflow.InterruptResult{}, agentflow.UnknownError("interrupt", "Codex 中断结果未知："+err.Error())
 	}
 	return agentflow.InterruptResult{Status: agentflow.InterruptInterrupted}, nil
 }

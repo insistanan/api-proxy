@@ -14,7 +14,7 @@ export function totalInputTokens(input?: number, cacheRead?: number, cacheCreati
     : Math.max(inputTokens, readTokens + creationTokens)
 }
 
-export interface InputTokenFields {
+interface InputTokenFields {
   inputTotalTokens?: number
   totalInputTokens?: number
   inputTokens?: number

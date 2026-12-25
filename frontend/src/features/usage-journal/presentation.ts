@@ -11,7 +11,7 @@ export const countTrees = (counts: Record<string, number>) =>
   Object.values(counts).reduce((sum, count) => sum + count, 0)
 
 export const inputTotal = (usage: JournalUsage) => usage.inputTotal
-export const allTokens = (usage: JournalUsage) => usage.inputTotal + usage.output
+const allTokens = (usage: JournalUsage) => usage.inputTotal + usage.output
 export const tokenShare = (part: number, total: number) => (total ? percent.format(part / total) : '—')
 
 /**
@@ -36,7 +36,7 @@ export function coverageText(day: JournalDay) {
   }
 }
 
-export function ticketVersion(detail: JournalDetail) {
+function ticketVersion(detail: JournalDetail) {
   return [`第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : '']
     .filter(Boolean)
     .join(' · ')

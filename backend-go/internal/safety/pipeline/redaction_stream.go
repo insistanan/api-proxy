@@ -36,11 +36,6 @@ func InspectAttachedSSEEvent(c requestContextGetter, event string, inspect func(
 	if err := AttachedStreamVetoError(c); err != nil {
 		return "", err
 	}
-	if inspect == nil {
-		if fastEvent, handled, fastErr := tryFastInspectSSEEvent(attached, event); handled {
-			return fastEvent, fastErr
-		}
-	}
 	parsed, err := parseSafetyEvent(event, inspect)
 	if err != nil {
 		return "", err

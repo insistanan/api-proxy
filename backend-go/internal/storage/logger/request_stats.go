@@ -1,3 +1,5 @@
+// 请求统计：筛选、聚合、分位与维度汇总。
+
 package logger
 
 import (
@@ -8,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -304,4 +308,509 @@ func sortedFacetKeys(set map[string]struct{}) []string {
 		return []string{}
 	}
 	return slices.Sorted(maps.Keys(set))
+}
+
+type summaryAccumulator struct {
+	summary           RequestStatsSummary
+	seenRequestIDs    map[string]struct{}
+	durationSum       float64
+	firstTokenSum     float64
+	tpsSum            float64
+	tpsCount          int64
+	durationSamples   []float64
+	firstTokenSamples []float64
+}
+
+func newSummaryAccumulator(from, to int64) summaryAccumulator {
+	return summaryAccumulator{
+		summary: RequestStatsSummary{
+			Duration: (time.Duration(max(to-from, 0)) * time.Millisecond).String(),
+		},
+		seenRequestIDs: make(map[string]struct{}, 64),
+	}
+}
+
+func (a *summaryAccumulator) add(requestID string, r *parsedRequestStatRow, normInput int64) {
+	a.summary.TotalRequests++
+	if requestID != "" {
+		a.seenRequestIDs[requestID] = struct{}{}
+	}
+	if r.success {
+		a.summary.TotalSuccess++
+	} else {
+		a.summary.TotalFailure++
+	}
+	if r.retried {
+		a.summary.TotalRetried++
+	}
+	a.summary.TotalInputTokens += normInput
+	a.summary.TotalOutputTokens += r.outputTokens
+	a.summary.TotalCacheCreationTokens += r.cacheCreationTokens
+	a.summary.TotalCacheReadTokens += r.cacheReadTokens
+	if r.durationMs > 0 {
+		a.summary.DurationSamples++
+		a.durationSum += r.durationMs
+		if r.durationMs > a.summary.MaxDurationMs {
+			a.summary.MaxDurationMs = r.durationMs
+		}
+		a.durationSamples = append(a.durationSamples, r.durationMs)
+	}
+	if r.firstTokenMs > 0 {
+		a.summary.FirstTokenSamples++
+		a.firstTokenSum += r.firstTokenMs
+		a.firstTokenSamples = append(a.firstTokenSamples, r.firstTokenMs)
+	}
+	if r.tps > 0 && r.tps <= 2000 && (!r.stream || r.firstTokenMs <= 0 || (r.durationMs-r.firstTokenMs) >= 200) {
+		a.tpsSum += r.tps
+		a.tpsCount++
+	}
+}
+
+func (a *summaryAccumulator) finalize() RequestStatsSummary {
+	s := a.summary
+	s.TotalCalls = int64(len(a.seenRequestIDs))
+	if s.TotalRequests > 0 {
+		s.AvgSuccessRate = float64(s.TotalSuccess) / float64(s.TotalRequests) * 100
+		s.RetryRate = float64(s.TotalRetried) / float64(s.TotalRequests) * 100
+	}
+	if s.TotalInputTokens > 0 {
+		s.CacheHitRate = float64(s.TotalCacheReadTokens) / float64(s.TotalInputTokens) * 100
+	}
+	if s.DurationSamples > 0 {
+		s.AvgDurationMs = a.durationSum / float64(s.DurationSamples)
+		s.P50DurationMs, s.P95DurationMs = computeStatsPercentiles(a.durationSamples)
+	}
+	if s.FirstTokenSamples > 0 {
+		s.AvgFirstTokenMs = a.firstTokenSum / float64(s.FirstTokenSamples)
+		s.P50FirstTokenMs, s.P95FirstTokenMs = computeStatsPercentiles(a.firstTokenSamples)
+	}
+	if a.tpsCount > 0 {
+		s.AvgTPS = a.tpsSum / float64(a.tpsCount)
+	}
+	return s
+}
+
+func computeStatsPercentiles(samples []float64) (float64, float64) {
+	n := len(samples)
+	if n == 0 {
+		return 0, 0
+	}
+	slices.Sort(samples)
+	p50Idx := (n+1)/2 - 1
+	p95Idx := (n*95+99)/100 - 1
+	if p50Idx < 0 {
+		p50Idx = 0
+	}
+	if p95Idx >= n {
+		p95Idx = n - 1
+	}
+	return samples[p50Idx], samples[p95Idx]
+}
+
+type pointAccumulator struct {
+	point           RequestStatsPoint
+	durationSum     float64
+	durationCount   int64
+	firstTokenSum   float64
+	firstTokenCount int64
+}
+
+func (pa *pointAccumulator) add(parsed *parsedRequestStatRow, normInput int64) {
+	pa.point.RequestCount++
+	if parsed.success {
+		pa.point.SuccessCount++
+	}
+	pa.point.InputTokens += normInput
+	pa.point.OutputTokens += parsed.outputTokens
+	pa.point.CacheCreationTokens += parsed.cacheCreationTokens
+	pa.point.CacheReadTokens += parsed.cacheReadTokens
+	if parsed.retried {
+		pa.point.RetriedCount++
+	}
+	if parsed.durationMs > 0 {
+		pa.durationSum += parsed.durationMs
+		pa.durationCount++
+	}
+	if parsed.firstTokenMs > 0 {
+		pa.firstTokenSum += parsed.firstTokenMs
+		pa.firstTokenCount++
+	}
+}
+
+func finalizeStatsPoints(pointAccs []pointAccumulator, from, intervalMs int64) []RequestStatsPoint {
+	points := make([]RequestStatsPoint, len(pointAccs))
+	for i := range pointAccs {
+		pa := &pointAccs[i]
+		p := pa.point
+		p.Timestamp = time.UnixMilli(from + int64(i)*intervalMs)
+		if p.RequestCount > 0 {
+			p.FailureCount = p.RequestCount - p.SuccessCount
+			p.SuccessRate = float64(p.SuccessCount) / float64(p.RequestCount) * 100
+		}
+		if p.InputTokens > 0 {
+			p.CacheHitRate = float64(p.CacheReadTokens) / float64(p.InputTokens) * 100
+		}
+		if pa.durationCount > 0 {
+			p.AvgDurationMs = pa.durationSum / float64(pa.durationCount)
+		}
+		if pa.firstTokenCount > 0 {
+			p.AvgFirstTokenMs = pa.firstTokenSum / float64(pa.firstTokenCount)
+		}
+		points[i] = p
+	}
+	return points
+}
+
+type dimAccumulator struct {
+	requestCount  int64
+	successCount  int64
+	inputTokens   int64
+	outputTokens  int64
+	durationSum   float64
+	durationCount int64
+}
+
+func addDimension(m map[string]*dimAccumulator, name string, r *parsedRequestStatRow, normInput int64) {
+	acc := m[name]
+	if acc == nil {
+		acc = &dimAccumulator{}
+		m[name] = acc
+	}
+	acc.requestCount++
+	if r.success {
+		acc.successCount++
+	}
+	acc.inputTokens += normInput
+	acc.outputTokens += r.outputTokens
+	if r.durationMs > 0 {
+		acc.durationSum += r.durationMs
+		acc.durationCount++
+	}
+}
+
+func finalizeDimensions(m map[string]*dimAccumulator, sortBy string) []RequestStatsDimension {
+	items := make([]RequestStatsDimension, 0, len(m))
+	for name, acc := range m {
+		d := RequestStatsDimension{
+			Name:         name,
+			RequestCount: acc.requestCount,
+			SuccessCount: acc.successCount,
+			FailureCount: acc.requestCount - acc.successCount,
+			InputTokens:  acc.inputTokens,
+			OutputTokens: acc.outputTokens,
+			TotalTokens:  acc.inputTokens + acc.outputTokens,
+		}
+		if acc.requestCount > 0 {
+			d.SuccessRate = float64(acc.successCount) / float64(acc.requestCount) * 100
+		}
+		if acc.durationCount > 0 {
+			d.AvgDurationMs = acc.durationSum / float64(acc.durationCount)
+		}
+		items = append(items, d)
+	}
+	slices.SortFunc(items, func(a, b RequestStatsDimension) int {
+		switch sortBy {
+		case "failures":
+			if a.FailureCount != b.FailureCount {
+				return cmpDescInt64(a.FailureCount, b.FailureCount)
+			}
+			if a.RequestCount != b.RequestCount {
+				return cmpDescInt64(a.RequestCount, b.RequestCount)
+			}
+		case "failureRate":
+			ar := 1.0 - float64(a.SuccessCount)/float64(max(a.RequestCount, 1))
+			br := 1.0 - float64(b.SuccessCount)/float64(max(b.RequestCount, 1))
+			if ar != br {
+				return cmpDescFloat64(ar, br)
+			}
+			if a.RequestCount != b.RequestCount {
+				return cmpDescInt64(a.RequestCount, b.RequestCount)
+			}
+		case "tokens":
+			if a.TotalTokens != b.TotalTokens {
+				return cmpDescInt64(a.TotalTokens, b.TotalTokens)
+			}
+		case "duration":
+			if a.AvgDurationMs != b.AvgDurationMs {
+				return cmpDescFloat64(a.AvgDurationMs, b.AvgDurationMs)
+			}
+		default:
+			if a.RequestCount != b.RequestCount {
+				return cmpDescInt64(a.RequestCount, b.RequestCount)
+			}
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return items
+}
+
+func cmpDescInt64(a, b int64) int {
+	if a > b {
+		return -1
+	}
+	if a < b {
+		return 1
+	}
+	return 0
+}
+
+func cmpDescFloat64(a, b float64) int {
+	if a > b {
+		return -1
+	}
+	if a < b {
+		return 1
+	}
+	return 0
+}
+
+type parsedRequestStatRow struct {
+	success             bool
+	retried             bool
+	stream              bool
+	hasInputTotal       bool
+	inputTotalTokens    int64
+	inputTokens         int64
+	outputTokens        int64
+	cacheCreationTokens int64
+	cacheReadTokens     int64
+	durationMs          float64
+	firstTokenMs        float64
+	tps                 float64
+	channelName         string
+	channelIndexRaw     string
+	hasChannelIndex     bool
+	model               string
+	resolvedModel       string
+	sentUpstreamModel   string
+	responseModel       string
+	status              string
+	errorType           string
+	errorMessage        string
+	baseURL             string
+	keyMask             string
+	attemptID           string
+	conversationID      string
+}
+
+func parseRequestStatPayload(payload string) parsedRequestStatRow {
+	var r parsedRequestStatRow
+	gjson.Parse(payload).ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "success":
+			r.success = value.Bool()
+		case "retried":
+			r.retried = value.Bool()
+		case "stream":
+			r.stream = value.Bool()
+		case "inputTotalTokens":
+			if value.Type != gjson.Null {
+				r.hasInputTotal = true
+				r.inputTotalTokens = value.Int()
+			}
+		case "inputTokens":
+			r.inputTokens = value.Int()
+		case "outputTokens":
+			r.outputTokens = value.Int()
+		case "cacheCreationTokens":
+			r.cacheCreationTokens = value.Int()
+		case "cacheReadTokens":
+			r.cacheReadTokens = value.Int()
+		case "durationMs":
+			r.durationMs = value.Float()
+		case "firstTokenMs":
+			r.firstTokenMs = value.Float()
+		case "tps":
+			r.tps = value.Float()
+		case "channelName":
+			if value.Type == gjson.String {
+				r.channelName = value.Str
+			}
+		case "channelIndex":
+			if value.Type != gjson.Null {
+				r.hasChannelIndex = true
+				r.channelIndexRaw = value.String()
+			}
+		case "model":
+			if value.Type == gjson.String {
+				r.model = value.Str
+			}
+		case "resolvedModel":
+			if value.Type == gjson.String {
+				r.resolvedModel = value.Str
+			}
+		case "sentUpstreamModel":
+			if value.Type == gjson.String {
+				r.sentUpstreamModel = value.Str
+			}
+		case "upstreamResponseModel":
+			if value.Type == gjson.String {
+				r.responseModel = value.Str
+			}
+		case "status":
+			if value.Type == gjson.String {
+				r.status = value.Str
+			}
+		case "errorType":
+			if value.Type == gjson.String {
+				r.errorType = value.Str
+			}
+		case "errorMessage":
+			if value.Type == gjson.String {
+				r.errorMessage = value.Str
+			}
+		case "baseUrl":
+			if value.Type == gjson.String {
+				r.baseURL = value.Str
+			}
+		case "keyMask":
+			if value.Type == gjson.String {
+				r.keyMask = value.Str
+			}
+		case "attemptId":
+			if value.Type == gjson.String {
+				r.attemptID = value.Str
+			}
+		case "conversationId":
+			if value.Type == gjson.String {
+				r.conversationID = value.Str
+			}
+		}
+		return true
+	})
+	return r
+}
+
+func (r *parsedRequestStatRow) normalizedInput() int64 {
+	if r.hasInputTotal {
+		return r.inputTotalTokens
+	}
+	if r.cacheReadTokens > r.inputTokens {
+		return r.inputTokens + r.cacheReadTokens + r.cacheCreationTokens
+	}
+	return max(r.inputTokens, r.cacheReadTokens+r.cacheCreationTokens)
+}
+
+func (r *parsedRequestStatRow) channelLabel() string {
+	if r.channelName != "" {
+		return r.channelName
+	}
+	if r.hasChannelIndex {
+		return "#" + r.channelIndexRaw
+	}
+	return "#?"
+}
+
+func (r *parsedRequestStatRow) modelLabel(apiType string) string {
+	// 搜索请求没有模型维度，用搜索渠道名归属，避免落进“未知模型”。
+	if r.resolvedModel == "" && r.model == "" && apiType == "search" && r.channelName != "" {
+		return r.channelName
+	}
+	if r.resolvedModel != "" {
+		return r.resolvedModel
+	}
+	if r.model != "" {
+		return r.model
+	}
+	return "未知模型"
+}
+
+func (r *parsedRequestStatRow) statusLabel() string {
+	switch r.status {
+	case "success":
+		return "completed"
+	case "error":
+		return "failed"
+	case "":
+		return "unknown"
+	default:
+		return r.status
+	}
+}
+
+func (r *parsedRequestStatRow) isError() bool {
+	return !r.success || r.errorMessage != ""
+}
+
+func (r *parsedRequestStatRow) errorLabel() string {
+	if r.errorType != "" {
+		return r.errorType
+	}
+	return "unknown_error"
+}
+
+func (r *parsedRequestStatRow) upstreamLabel() string {
+	if r.baseURL != "" {
+		return r.baseURL
+	}
+	return "未记录"
+}
+
+func (r *parsedRequestStatRow) keyMaskLabel() string {
+	if r.keyMask != "" {
+		return r.keyMask
+	}
+	return "未记录"
+}
+
+type preparedStatsFilter struct {
+	from        int64
+	to          int64
+	apiType     string
+	channel     string
+	model       string
+	status      string
+	errorType   string
+	upstream    string
+	keyMask     string
+	searchLower string
+	dimSort     string
+}
+
+func prepareStatsFilter(filter RequestStatsFilter) preparedStatsFilter {
+	return preparedStatsFilter{
+		from:        filter.From,
+		to:          filter.To,
+		apiType:     strings.ToLower(strings.TrimSpace(filter.APIType)),
+		channel:     strings.TrimSpace(filter.Channel),
+		model:       strings.TrimSpace(filter.Model),
+		status:      strings.TrimSpace(filter.Status),
+		errorType:   strings.TrimSpace(filter.ErrorType),
+		upstream:    strings.TrimSpace(filter.Upstream),
+		keyMask:     strings.TrimSpace(filter.KeyMask),
+		searchLower: strings.ToLower(strings.TrimSpace(filter.Search)),
+		dimSort:     filter.DimensionSort,
+	}
+}
+
+func (f *preparedStatsFilter) matches(requestID string, r *parsedRequestStatRow, ch, model, status, errLabel, upstream, keyMask string) bool {
+	if f.channel != "" && ch != f.channel {
+		return false
+	}
+	if f.model != "" && model != f.model {
+		return false
+	}
+	if f.status != "" && status != f.status {
+		return false
+	}
+	if f.errorType != "" && (!r.isError() || errLabel != f.errorType) {
+		return false
+	}
+	if f.upstream != "" && upstream != f.upstream {
+		return false
+	}
+	if f.keyMask != "" && keyMask != f.keyMask {
+		return false
+	}
+	if f.searchLower != "" {
+		haystack := strings.ToLower(
+			requestID + " " + r.attemptID + " " + r.conversationID + " " +
+				r.channelName + " " + r.model + " " + r.resolvedModel + " " +
+				r.sentUpstreamModel + " " + r.responseModel + " " + r.errorMessage,
+		)
+		if !strings.Contains(haystack, f.searchLower) {
+			return false
+		}
+	}
+	return true
 }

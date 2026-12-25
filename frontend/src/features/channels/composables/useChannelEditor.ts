@@ -4,7 +4,7 @@ import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channe
 import type { Channel, ChannelPayload, ChannelStatus } from '@/types'
 import { rowsFromImagesExtraParams, type ImagesExtraParamRow } from '@/features/channels/utils/imagesExtraParams'
 import type { ApiTab, ImagesOutputFormat } from '@/types/channel'
-import { isConversationProtocol } from '@/features/channels/services/channel-api'
+import { isConversationProtocol } from '@/types/channel'
 import { imagesGIFDefaults } from '@/features/channels/utils/imagesChannelProtocol'
 import {
   buildCacheKeepalive,
@@ -22,7 +22,7 @@ import {
 export type ChannelFormState = ReturnType<typeof defaultChannelForm>
 
 /** 新建 Embeddings 渠道的默认输出维度，与常用的 1024 维向量模型一致。 */
-export const EMBEDDINGS_DIMENSIONS_DEFAULT = 1024
+const EMBEDDINGS_DIMENSIONS_DEFAULT = 1024
 
 /** 独立出站代理的默认地址：切换到“使用独立代理”时直接填入，而不是只显示占位提示。 */
 export const DEFAULT_CUSTOM_PROXY_URL = 'http://localhost:7897'
@@ -77,7 +77,7 @@ function defaultProtocolForm(channelType: ApiTab) {
 }
 
 /** 新渠道的默认草稿。所有对话协议默认支持原生图片理解。 */
-export function defaultChannelForm(channelType: ApiTab) {
+function defaultChannelForm(channelType: ApiTab) {
   return {
     ...defaultProtocolForm(channelType),
     maxConcurrency: 5 as number | string | null,
@@ -128,7 +128,7 @@ export function modelOptionValue(value: unknown): string {
 }
 
 /** 组装保存请求：表单显示与网络编排不再各自维护一套字段转换。 */
-export function buildImagesOutputSettings(form: ChannelFormState) {
+function buildImagesOutputSettings(form: ChannelFormState) {
   const isGIF = form.imagesOutputFormat === 'gif'
   return {
     imagesOutputFormat: form.imagesOutputFormat,
@@ -141,7 +141,7 @@ export function buildImagesOutputSettings(form: ChannelFormState) {
   }
 }
 
-export function buildChannelPayload(
+function buildChannelPayload(
   form: ChannelFormState,
   channelType: ApiTab,
   isEditing: boolean,

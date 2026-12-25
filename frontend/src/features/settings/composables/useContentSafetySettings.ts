@@ -35,7 +35,7 @@ function describeRules(label: string, before: string[], after: string[]) {
 }
 
 /** 对比载入基线与服务端最新内容安全配置，生成简明的变化摘要供用户核对。 */
-export function describeContentSafetyChanges(baseline: ContentSafetySettings, latest: ContentSafetySettings): string[] {
+function describeContentSafetyChanges(baseline: ContentSafetySettings, latest: ContentSafetySettings): string[] {
   const changes: string[] = []
   if (baseline.enabled !== latest.enabled) {
     changes.push(`总开关：${latest.enabled ? '已启用' : '已关闭'}`)

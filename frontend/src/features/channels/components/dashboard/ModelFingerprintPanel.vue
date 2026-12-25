@@ -161,74 +161,13 @@
       <p v-if="analysisReason" class="text-xs leading-5 text-muted-foreground">{{ analysisReason }}</p>
     </section>
 
-    <section v-if="samples.length" class="space-y-3" aria-label="采样明细">
-      <h3 class="text-sm font-semibold">采样明细</h3>
-      <ol class="space-y-2">
-        <li v-for="sample in samples" :key="sample.index" class="overflow-hidden rounded-card border border-border">
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-3">
-            <span
-              class="flex size-7 shrink-0 items-center justify-center rounded-control text-xs font-semibold tabular-nums"
-              :class="sampleAppearance(sample.state).surface"
-              >{{ sample.index + 1 }}</span
-            >
-            <span class="text-sm font-medium" :class="sampleAppearance(sample.state).text">{{
-              sampleState[sample.state]
-            }}</span>
-            <span class="text-xs tabular-nums text-muted-foreground"
-              >{{ sample.count }}/{{ sample.expectedCount }} 个整数<span v-if="sample.durationMs">
-                · {{ (sample.durationMs / 1000).toFixed(1) }}s</span
-              ></span
-            >
-            <UiButton
-              v-if="!targetChanged && ['failed', 'truncated', 'cancelled'].includes(sample.state)"
-              size="x-small"
-              variant="tonal"
-              prepend-icon="mdi-replay"
-              class="ml-auto"
-              :disabled="busy"
-              @click="retry(sample.index)"
-              >重试这一条</UiButton
-            >
-          </div>
-          <div
-            v-if="sample.error"
-            class="mx-3.5 mb-3 rounded-control bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive"
-          >
-            <details v-if="sample.error.length > 160">
-              <summary class="cursor-pointer break-words">{{ conciseError(sample.error) }}</summary>
-              <p class="mt-2 whitespace-pre-wrap break-words">{{ sample.error }}</p>
-            </details>
-            <p v-else class="break-words">{{ sample.error }}</p>
-          </div>
-          <details class="group border-t border-border/70">
-            <summary
-              class="flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              查看采样详情<UiIcon
-                icon="mdi-chevron-down"
-                :size="15"
-                class="shrink-0 transition-transform group-open:rotate-180"
-              />
-            </summary>
-            <div class="space-y-3 border-t border-border/70 bg-muted/20 p-3.5 text-xs">
-              <p v-if="sample.responseModel" class="break-words text-muted-foreground">
-                上游自报模型：{{ sample.responseModel }}
-              </p>
-              <div>
-                <p class="mb-1.5 font-medium text-muted-foreground">挑战内容</p>
-                <p class="whitespace-pre-wrap break-words leading-6">{{ sample.prompt }}</p>
-              </div>
-              <div>
-                <p class="mb-1.5 font-medium text-muted-foreground">原始回答</p>
-                <pre
-                  class="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-card p-3 font-mono leading-6"
-                  >{{ sample.text || '尚未收到回答' }}</pre>
-              </div>
-            </div>
-          </details>
-        </li>
-      </ol>
-    </section>
+    <FingerprintSamples
+      v-if="samples.length"
+      :samples="samples"
+      :busy="busy"
+      :retryable="!targetChanged"
+      @retry="retry"
+    />
 
     <details v-if="task" class="group border-t border-border pt-3 text-xs text-muted-foreground">
       <summary
@@ -266,7 +205,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Channel } from '@/types'
-import type { FingerprintSample, FingerprintTask } from '@/types/model-fingerprint'
+import type { FingerprintTask } from '@/types/model-fingerprint'
 import {
   getModelFingerprint,
   startModelFingerprint,
@@ -280,6 +219,12 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
+import FingerprintSamples from '@/features/channels/components/dashboard/FingerprintSamples.vue'
+import {
+  conciseError,
+  fingerprintSampleAppearance as sampleAppearance,
+  fingerprintSampleStates as sampleState
+} from '@/features/channels/utils/fingerprintPresentation'
 
 const props = defineProps<{ channel: Channel; model: string | null; effort: string }>()
 const emit = defineEmits<{ busy: [value: boolean]; background: []; target: [target: FingerprintTask['target']] }>()
@@ -310,29 +255,6 @@ const statusAppearance = computed(() => {
   return { icon: 'mdi-test-tube', surface: 'bg-muted text-muted-foreground' }
 })
 
-function sampleAppearance(state?: FingerprintSample['state']) {
-  switch (state) {
-    case 'complete':
-      return { surface: 'bg-success/10 text-success', text: 'text-success', bar: 'bg-success' }
-    case 'failed':
-      return { surface: 'bg-destructive/10 text-destructive', text: 'text-destructive', bar: 'bg-destructive' }
-    case 'truncated':
-    case 'cancelled':
-      return { surface: 'bg-warning/10 text-warning', text: 'text-warning', bar: 'bg-warning' }
-    case 'waiting':
-      return {
-        surface: 'bg-primary/10 text-primary',
-        text: 'text-primary',
-        bar: 'bg-primary motion-safe:animate-pulse'
-      }
-    default:
-      return { surface: 'bg-muted text-muted-foreground', text: 'text-muted-foreground', bar: 'bg-border' }
-  }
-}
-
-function conciseError(message: string) {
-  return `${message.replace(/\s+/g, ' ').slice(0, 140)}…`
-}
 const status = computed(() => {
   if (!task.value) return pending.value ? '正在读取检测记录…' : '等待开始'
   switch (task.value.status) {
@@ -406,13 +328,6 @@ const targetChanged = computed(() => {
       target.keyIndex !== keyIndex.value)
   )
 })
-const sampleState: Record<FingerprintSample['state'], string> = {
-  waiting: '正在采样',
-  complete: '已完成',
-  truncated: '被截断',
-  failed: '失败',
-  cancelled: '已停止'
-}
 const decisionLabel = computed(() =>
   analysis.value
     ? {

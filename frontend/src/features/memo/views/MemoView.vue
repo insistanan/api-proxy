@@ -128,6 +128,7 @@
 </template>
 <script setup lang="ts">
 import { useSearchReturn } from '@/shared/composables/useSearchReturn'
+import { usePagination } from '@/shared/composables/usePagination'
 import { computed, ref, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
@@ -174,25 +175,14 @@ const mainSections = [
   { value: 'text', title: '文本卡片', icon: 'mdi-text' },
   { value: 'todo', title: '全部待办', icon: 'mdi-clipboard-check-outline' }
 ]
-const page = ref(1)
-const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / 24)))
-const pageEntries = computed(() => filtered.value.slice((page.value - 1) * 24, page.value * 24))
-watch(
-  [search, section],
-  () => {
-    page.value = 1
-  },
-  { flush: 'sync' }
-)
+const { page, pageCount, pageItems: pageEntries, resetPage } = usePagination(filtered, 24)
+watch([search, section], resetPage, { flush: 'sync' })
 useSearchReturn(aiSelectedIds, () => {
   const previousPage = page.value
-  page.value = 1
+  resetPage()
   return () => {
     page.value = previousPage
   }
-})
-watch(pageCount, count => {
-  page.value = Math.min(page.value, count)
 })
 const editOpen = ref(false),
   editing = ref<MemoEntry | null>(null),

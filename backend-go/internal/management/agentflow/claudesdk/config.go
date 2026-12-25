@@ -41,7 +41,6 @@ func (d *Driver) initAndVerify(ctx context.Context, s *claudeSession, requestedM
 
 	s.mu.Lock()
 	s.models = initData.Models
-	s.hasSkill = hasSkill
 	s.mu.Unlock()
 
 	actualModel, actualLevel, err := s.readEffectiveConfig(ctx)
@@ -84,7 +83,7 @@ func (s *claudeSession) effectiveEffort(ctx context.Context) (string, error) {
 	if json.Unmarshal(resp.Response, &settings) != nil || settings.Effective == nil {
 		return "", errors.New("无法确认 Claude Code 生效设置")
 	}
-	return firstNonEmpty(settings.Effective.EffortLevel, agentflow.DefaultThinkingLevel), nil
+	return agentflow.FirstNonEmpty(settings.Effective.EffortLevel, agentflow.DefaultThinkingLevel), nil
 }
 
 func (s *claudeSession) supportedEffortsLocked(rawModel string) []string {
@@ -104,7 +103,7 @@ func (s *claudeSession) configure(ctx context.Context, requestedModel, requested
 	if keep {
 		return curModel, curLevel, nil
 	}
-	targetModel := firstNonEmpty(requestedModel, curModel)
+	targetModel := agentflow.FirstNonEmpty(requestedModel, curModel)
 	if targetModel != "" && !strings.Contains(targetModel, "/") {
 		return curModel, curLevel, errors.New("Claude Code 模型须使用 provider/model 格式")
 	}

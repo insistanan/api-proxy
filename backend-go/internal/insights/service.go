@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -53,22 +54,20 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 	if store == nil || text == nil || image == nil || selector == nil || settings == nil || redact == nil {
 		return nil, fmt.Errorf("对话服务缺少依赖")
 	}
-	tx, err := store.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	for _, statement := range []string{
-		`UPDATE review_tasks SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
-		`UPDATE jobs SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
-		`UPDATE chat_rounds SET status='interrupted', error='进程退出，轮次未完成' WHERE status IN ('pending','running')`,
-		`UPDATE profile SET status='interrupted', error='进程退出，画像未完成' WHERE status IN ('pending','running')`,
-	} {
-		if _, err := tx.Exec(statement); err != nil {
-			return nil, err
+	err := sqlitedb.WithWriteTx(context.Background(), store.db, "Insights", func(tx *sql.Tx) error {
+		for _, statement := range []string{
+			`UPDATE review_tasks SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
+			`UPDATE jobs SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
+			`UPDATE chat_rounds SET status='interrupted', error='进程退出，轮次未完成' WHERE status IN ('pending','running')`,
+			`UPDATE profile SET status='interrupted', error='进程退出，画像未完成' WHERE status IN ('pending','running')`,
+		} {
+			if _, err := tx.Exec(statement); err != nil {
+				return err
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	countedText := func(ctx context.Context, request TextRequest) (TextResult, error) {

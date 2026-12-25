@@ -75,7 +75,7 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	workspace := filepath.Clean(strings.TrimSpace(req.Workspace))
 	info, err := os.Stat(workspace)
 	if err != nil || !info.IsDir() {
-		return agentflow.SessionIdentity{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "create", Reason: "工作区目录不存在或不可访问"}
+		return agentflow.SessionIdentity{}, agentflow.RejectedError("create", "工作区目录不存在或不可访问")
 	}
 	var dirs []string
 	if d.skillDirs != nil {
@@ -91,18 +91,18 @@ func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest)
 	}
 	s, err := d.startRPCSession(ctx, sessionID, workspace, req.Model, false, dirs)
 	if err != nil {
-		return agentflow.SessionIdentity{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "create", Reason: "启动 Pi 会话失败：" + err.Error()}
+		return agentflow.SessionIdentity{}, agentflow.RejectedError("create", "启动 Pi 会话失败："+err.Error())
 	}
 	identity, err := s.configure(ctx, req.Model, level, false)
 	if err != nil && identity.SessionID == "" {
 		s.close()
-		return identity, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "configure", Reason: err.Error()}
+		return identity, agentflow.RejectedError("configure", err.Error())
 	}
 	d.mu.Lock()
 	d.sessions[sessionID] = s
 	d.mu.Unlock()
 	if err != nil {
-		return identity, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "configure", Reason: err.Error()}
+		return identity, agentflow.RejectedError("configure", err.Error())
 	}
 	return identity, nil
 }
@@ -114,21 +114,21 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	}
 	s, err := d.ensureSession(ctx, req.SessionID, req.Workspace)
 	if err != nil {
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: err.Error()}
+		return agentflow.SendReceipt{}, agentflow.RejectedError("send", err.Error())
 	}
 	s.mu.Lock()
 	if s.activeMsgID != "" {
 		s.mu.Unlock()
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "Pi 会话当前已有在途轮次"}
+		return agentflow.SendReceipt{}, agentflow.RejectedError("send", "Pi 会话当前已有在途轮次")
 	}
 	if req.PreviousIdle != "" && s.lastIdle != "" && s.lastIdle != req.PreviousIdle {
 		s.mu.Unlock()
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "Pi 会话边界已变化，请先核对原生会话"}
+		return agentflow.SendReceipt{}, agentflow.RejectedError("send", "Pi 会话边界已变化，请先核对原生会话")
 	}
 	s.mu.Unlock()
 	actual, err := s.configure(ctx, req.Model, level, req.KeepModel)
 	if err != nil {
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: err.Error()}
+		return agentflow.SendReceipt{}, agentflow.RejectedError("send", err.Error())
 	}
 	level = actual.ThinkingLevel
 
@@ -138,13 +138,13 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	}
 	if len(req.Images) > 0 {
 		if d.readImage == nil {
-			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "图片存储不可用"}
+			return agentflow.SendReceipt{}, agentflow.RejectedError("send", "图片存储不可用")
 		}
 		images := make([]map[string]string, 0, len(req.Images))
 		for _, id := range req.Images {
 			raw, err := d.readImage(id)
 			if err != nil {
-				return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "读取任务图片失败"}
+				return agentflow.SendReceipt{}, agentflow.RejectedError("send", "读取任务图片失败")
 			}
 			images = append(images, map[string]string{
 				"type":     "image",
@@ -172,22 +172,22 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	if err != nil {
 		// 断线或超时不代表未执行。保留原轮次，后续事件仍可用于对账。
 		if resp.Type != "response" {
-			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "send", Reason: "Pi 入队结果未确认：" + err.Error()}
+			return agentflow.SendReceipt{}, agentflow.UnknownError("send", "Pi 入队结果未确认："+err.Error())
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if turn.Delivered {
-			return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "send", Reason: "Pi 已开始执行但入队响应异常，请核对原轮次"}
+			return agentflow.SendReceipt{}, agentflow.UnknownError("send", "Pi 已开始执行但入队响应异常，请核对原轮次")
 		}
 		s.activeMsgID = ""
 		delete(s.turns, req.MessageID)
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "send", Reason: "Pi 拒绝任务：" + err.Error()}
+		return agentflow.SendReceipt{}, agentflow.RejectedError("send", "Pi 拒绝任务："+err.Error())
 	}
 	var result struct {
 		Disposition string `json:"disposition"`
 	}
 	if err := json.Unmarshal(resp.Data, &result); err != nil || (result.Disposition != "started" && result.Disposition != "queued") {
-		return agentflow.SendReceipt{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "send", Reason: "Pi 未确认任务进入模型轮次，请核对原生会话"}
+		return agentflow.SendReceipt{}, agentflow.UnknownError("send", "Pi 未确认任务进入模型轮次，请核对原生会话")
 	}
 	s.mu.Lock()
 	turn.Queued = true
@@ -249,13 +249,13 @@ func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) 
 	s := d.sessions[req.SessionID]
 	d.mu.Unlock()
 	if s == nil {
-		return agentflow.InterruptResult{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "interrupt", Reason: "未找到运行中的 Pi 会话"}
+		return agentflow.InterruptResult{}, agentflow.UnknownError("interrupt", "未找到运行中的 Pi 会话")
 	}
 	s.mu.Lock()
 	turn := s.turns[req.MessageID]
 	if turn == nil {
 		s.mu.Unlock()
-		return agentflow.InterruptResult{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "interrupt", Reason: "目标 Pi 轮次不存在"}
+		return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "目标 Pi 轮次不存在")
 	}
 	if turn.Ended {
 		s.mu.Unlock()
@@ -263,13 +263,13 @@ func (d *Driver) Interrupt(ctx context.Context, req agentflow.InterruptRequest) 
 	}
 	if s.activeMsgID != req.MessageID {
 		s.mu.Unlock()
-		return agentflow.InterruptResult{}, &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: "interrupt", Reason: "目标轮次已非当前活跃轮次"}
+		return agentflow.InterruptResult{}, agentflow.RejectedError("interrupt", "目标轮次已非当前活跃轮次")
 	}
 	s.aborted = true
 	s.mu.Unlock()
 
 	if _, err := s.call(ctx, map[string]any{"type": "abort"}); err != nil {
-		return agentflow.InterruptResult{}, &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: "interrupt", Reason: "中断 Pi 会话失败：" + err.Error()}
+		return agentflow.InterruptResult{}, agentflow.UnknownError("interrupt", "中断 Pi 会话失败："+err.Error())
 	}
 	return agentflow.InterruptResult{Status: agentflow.InterruptInterrupted}, nil
 }
@@ -338,12 +338,4 @@ func (d *Driver) ensureSession(ctx context.Context, sessionID, workspace string)
 	d.sessions[sessionID] = resumed
 	d.mu.Unlock()
 	return resumed, nil
-}
-
-func splitModel(raw string) (provider, id string, ok bool) {
-	provider, id, ok = strings.Cut(strings.TrimSpace(raw), "/")
-	if !ok || strings.TrimSpace(provider) == "" || strings.TrimSpace(id) == "" {
-		return "", "", false
-	}
-	return strings.TrimSpace(provider), strings.TrimSpace(id), true
 }

@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -114,7 +113,7 @@ func (d *Driver) startProcess(ctx context.Context, sessionID, workspace, model, 
 	if effort != "" && effort != agentflow.DefaultThinkingLevel {
 		args = append(args, "--effort", effort)
 	}
-	cmd, err := rpcCommand(d.binary, args)
+	cmd, err := agentflow.RPCCommand(d.binary, args, "Claude Code", flowMCPConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -124,18 +123,8 @@ func (d *Driver) startProcess(ctx context.Context, sessionID, workspace, model, 
 		"API_PROXY_FLOW_CLIENT=claude",
 		"API_PROXY_FLOW_SESSION_ID="+sessionID,
 	)
-	stdin, err := cmd.StdinPipe()
+	stdin, stdout, err := agentflow.StartProcess(cmd)
 	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
 		return nil, err
 	}
 	return newClaudeSession(sessionID, workspace, cmd, stdin, stdout, newFlowBridge(d.scope, d.submit)), nil
@@ -144,34 +133,34 @@ func (d *Driver) startProcess(ctx context.Context, sessionID, workspace, model, 
 func (d *Driver) Create(ctx context.Context, req agentflow.CreateSessionRequest) (agentflow.SessionIdentity, error) {
 	var empty agentflow.SessionIdentity
 	if req.Client != d.ID() || req.TurnID == "" {
-		return empty, rejected("create", "创建 Claude Code 会话的轮次身份无效")
+		return empty, agentflow.RejectedError("create", "创建 Claude Code 会话的轮次身份无效")
 	}
 	workspace := filepath.Clean(strings.TrimSpace(req.Workspace))
 	info, err := os.Stat(workspace)
 	if err != nil || !info.IsDir() {
-		return empty, rejected("create", "工作区目录不存在或不可访问")
+		return empty, agentflow.RejectedError("create", "工作区目录不存在或不可访问")
 	}
 	if d.skillPaths != nil {
 		if _, err := d.skillPaths(ctx); err != nil {
-			return empty, rejected("skill", err.Error())
+			return empty, agentflow.RejectedError("skill", err.Error())
 		}
 	}
 	sessionID := newUUIDv4()
-	level := firstNonEmpty(req.ThinkingLevel, agentflow.DefaultThinkingLevel)
+	level := agentflow.FirstNonEmpty(req.ThinkingLevel, agentflow.DefaultThinkingLevel)
 	s, err := d.spawn(ctx, sessionID, workspace, req.Model, level, false)
 	if err != nil {
-		return empty, rejected("create", "启动 Claude Code 会话失败："+err.Error())
+		return empty, agentflow.RejectedError("create", "启动 Claude Code 会话失败："+err.Error())
 	}
 	identity, err := d.initAndVerify(ctx, s, req.Model, level, true)
 	if err != nil {
 		if identity.SessionID == "" {
 			s.close()
-			return empty, rejected("configure", err.Error())
+			return empty, agentflow.RejectedError("configure", err.Error())
 		}
 		d.mu.Lock()
 		d.sessions[sessionID] = s
 		d.mu.Unlock()
-		return identity, rejected("configure", err.Error())
+		return identity, agentflow.RejectedError("configure", err.Error())
 	}
 	d.mu.Lock()
 	d.sessions[sessionID] = s
@@ -223,36 +212,36 @@ func (d *Driver) ensureSession(ctx context.Context, sessionID, workspace string)
 func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow.SendReceipt, error) {
 	var empty agentflow.SendReceipt
 	if req.Client != d.ID() || strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.MessageID) == "" || strings.TrimSpace(req.Prompt) == "" {
-		return empty, rejected("send", "Claude Code 发送参数无效")
+		return empty, agentflow.RejectedError("send", "Claude Code 发送参数无效")
 	}
 	if d.skillPaths != nil {
 		if _, err := d.skillPaths(ctx); err != nil {
-			return empty, rejected("skill", err.Error())
+			return empty, agentflow.RejectedError("skill", err.Error())
 		}
 	}
 	s, err := d.ensureSession(ctx, req.SessionID, req.Workspace)
 	if err != nil {
-		return empty, rejected("send", err.Error())
+		return empty, agentflow.RejectedError("send", err.Error())
 	}
 	s.mu.Lock()
 	if s.activeMsgID != "" {
 		s.mu.Unlock()
-		return empty, rejected("send", "Claude Code 会话当前已有在途轮次")
+		return empty, agentflow.RejectedError("send", "Claude Code 会话当前已有在途轮次")
 	}
 	if req.PreviousIdle != "" && s.lastIdle != "" && s.lastIdle != req.PreviousIdle {
 		s.mu.Unlock()
-		return empty, rejected("send", "Claude Code 会话边界已变化，请先核对原生会话")
+		return empty, agentflow.RejectedError("send", "Claude Code 会话边界已变化，请先核对原生会话")
 	}
 	s.mu.Unlock()
 
-	level := firstNonEmpty(req.ThinkingLevel, agentflow.DefaultThinkingLevel)
+	level := agentflow.FirstNonEmpty(req.ThinkingLevel, agentflow.DefaultThinkingLevel)
 	actualModel, actualLevel, err := s.configure(ctx, req.Model, level, req.KeepModel)
 	if err != nil {
-		return empty, rejected("send", err.Error())
+		return empty, agentflow.RejectedError("send", err.Error())
 	}
 	content, err := d.buildMessageContent(req.Prompt, req.Images)
 	if err != nil {
-		return empty, rejected("send", err.Error())
+		return empty, agentflow.RejectedError("send", err.Error())
 	}
 
 	wireID := messageUUID(req.MessageID)
@@ -267,7 +256,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	s.mu.Lock()
 	if s.activeMsgID != "" || s.closed {
 		s.mu.Unlock()
-		return empty, rejected("send", "Claude Code 会话已关闭或有其他在途轮次")
+		return empty, agentflow.RejectedError("send", "Claude Code 会话已关闭或有其他在途轮次")
 	}
 	s.turns[req.MessageID] = turn
 	s.wireToMsg[wireID] = req.MessageID
@@ -283,7 +272,7 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	}
 	if err := s.writeJSON(userMsg); err != nil {
 		// 写入失败不能证明子进程未收到输入；保留映射，以便回放或落盘记录对账。
-		return empty, uncertain("send", "Claude Code 发送结果未确认："+err.Error())
+		return empty, agentflow.UnknownError("send", "Claude Code 发送结果未确认："+err.Error())
 	}
 	return agentflow.SendReceipt{
 		Queued:        true,
@@ -323,14 +312,6 @@ func (d *Driver) buildMessageContent(prompt string, imageIDs []string) (any, err
 	return blocks, nil
 }
 
-func rejected(stage, reason string) error {
-	return &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: stage, Reason: reason}
-}
-
-func uncertain(stage, reason string) error {
-	return &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: stage, Reason: reason}
-}
-
 func qualifyModel(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.Contains(trimmed, "/") {
@@ -345,15 +326,6 @@ func stripProvider(raw string) string {
 		return strings.TrimSpace(after)
 	}
 	return trimmed
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 func newUUIDv4() string {

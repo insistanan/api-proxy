@@ -1,8 +1,9 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { ref, onScopeDispose } from 'vue'
 import { defineStore } from 'pinia'
 
-export const timerPreferenceKey = 'api-proxy-forest-timer-preferences'
-export interface TimerPreferences {
+const timerPreferenceKey = 'api-proxy-forest-timer-preferences'
+interface TimerPreferences {
   focus: number
   rest: number
   review: number
@@ -11,7 +12,7 @@ export interface TimerPreferences {
 const defaults = (): TimerPreferences => ({ focus: 50, rest: 10, review: 15, desktop: false })
 const validMinutes = (value: unknown, minimum: number) =>
   typeof value === 'number' && Number.isInteger(value) && value >= minimum && value <= 240
-export function parseTimerPreferences(raw: string | null): TimerPreferences {
+function parseTimerPreferences(raw: string | null): TimerPreferences {
   if (raw === null) return defaults()
   const value = JSON.parse(raw)
   if (
@@ -32,7 +33,7 @@ export const useTimerPreferences = defineStore('forest-timer-preferences', () =>
       value.value = parseTimerPreferences(window.localStorage.getItem(timerPreferenceKey))
       error.value = ''
     } catch (cause) {
-      error.value = `读取计时偏好失败：${cause instanceof Error ? cause.message : String(cause)}`
+      error.value = `读取计时偏好失败：${errorMessage(cause)}`
     }
   }
   function update(input: Partial<TimerPreferences>) {
@@ -42,7 +43,7 @@ export const useTimerPreferences = defineStore('forest-timer-preferences', () =>
       value.value = next
       error.value = ''
     } catch (cause) {
-      error.value = `保存计时偏好失败：${cause instanceof Error ? cause.message : String(cause)}`
+      error.value = `保存计时偏好失败：${errorMessage(cause)}`
     }
   }
   function changed(event: StorageEvent) {

@@ -129,6 +129,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -210,7 +211,7 @@ async function enableDesktop(enabled: boolean) {
         Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission
       if (permission !== 'granted') throw new Error('请在浏览器站点设置中允许通知')
     } catch (cause) {
-      desktop.value = cause instanceof Error ? cause.message : String(cause)
+      desktop.value = errorMessage(cause)
       return
     }
   }

@@ -15,7 +15,7 @@ import type {
   SessionPage
 } from '@/types/insights'
 
-export function encodeSessionKey(key: string): string {
+function encodeSessionKey(key: string): string {
   const bytes = new TextEncoder().encode(key)
   return globalThis
     .btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))

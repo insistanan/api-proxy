@@ -15,21 +15,14 @@
 .pool-card-toggle {
   @apply flex items-center gap-2 [flex:1] min-w-0 min-h-9 text-start;
 }
-.section-header,
-.vision-pool-header {
-  @apply flex items-center justify-between gap-3 mb-3;
+.section-header {
+  @apply flex items-center justify-between gap-3 mb-3 flex-wrap;
 }
 .section-heading-mark {
   @apply flex items-center gap-2 shrink-0;
 }
 .pool-header-actions {
   @apply flex flex-wrap items-center gap-2;
-}
-.section-inline-label {
-  @apply [color:color-mix(in_srgb,_var(--foreground)_48%,_transparent)] [font-size:11px] [letter-spacing:0.04em] [text-transform:uppercase];
-}
-.section-header {
-  @apply flex-wrap;
 }
 .pool-grid {
   @apply grid [grid-template-columns:repeat(2,_minmax(0,_1fr))] gap-4.5 items-start;
@@ -127,18 +120,15 @@
   padding: 12px;
   gap: 10px;
 }
-[data-surface='antique'] .vision-channel-list {
-  background-color: var(--group-card);
-}
 [data-surface='antique'] .pool-card :deep(.channel-row) {
   backdrop-filter: none;
 }
-[data-surface='antique'] :is(.pool-channel-row, .vision-channel-row) {
+[data-surface='antique'] .pool-channel-row {
   background-color: var(--card);
   border-radius: 6px;
   corner-shape: bevel;
 }
-[data-surface='antique'] :is(.pool-channel-row, .vision-channel-row):hover {
+[data-surface='antique'] .pool-channel-row:hover {
   border-color: var(--primary);
 }
 [data-surface='antique'] .pool-index {
@@ -175,16 +165,11 @@
 .drag-handle:active {
   @apply cursor-grabbing;
 }
-.pool-channel-row,
-.vision-channel-row {
+.pool-channel-row {
   @apply flex items-center gap-2 min-w-0 [padding:8px_10px] [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control cursor-pointer [transition:background_0.16s_ease,_border-color_0.16s_ease];
 }
-.pool-channel-row:hover,
-.vision-channel-row:hover {
+.pool-channel-row:hover {
   @apply [background:color-mix(in_srgb,_var(--primary)_7%,_transparent)] [border-color:color-mix(in_srgb,_var(--primary)_40%,_transparent)];
-}
-.vision-channel-actions {
-  @apply flex items-center gap-0.5 [flex:0_0_auto];
 }
 .pool-index {
   @apply inline-grid [place-items:center] w-5.5 h-5.5 [flex:0_0_auto] bg-primary text-primary-foreground [font-size:11px] font-extrabold font-mono [border:none] rounded-badge;
@@ -194,12 +179,6 @@
 }
 .pool-channel-main span:first-child {
   @apply overflow-hidden text-ellipsis whitespace-nowrap;
-}
-.vision-pool-section {
-  @apply mt-5.5 [padding:14px_0] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)];
-}
-.vision-channel-list {
-  @apply flex flex-col gap-1.5 p-2.5 [border:1px_solid_color-mix(in_srgb,_var(--outline)_24%,_transparent)] rounded-control [background:var(--surface)];
 }
 @container channel-pools (max-width: 1120px) {
   /* inline-size 容器不提供内容宽度，单列必须拉伸，避免缩放后卡片收缩到零宽。 */
@@ -214,20 +193,17 @@
   }
 }
 @media (max-width: 900px) {
-  .section-header,
-  .vision-pool-header {
+  .section-header {
     @apply items-start flex-col;
   }
-  .pool-channel-row,
-  .vision-channel-row {
+  .pool-channel-row {
     @apply flex-wrap;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pool-card,
-  .pool-channel-row,
-  .vision-channel-row {
+  .pool-channel-row {
     @apply [transition:none]!;
   }
 }

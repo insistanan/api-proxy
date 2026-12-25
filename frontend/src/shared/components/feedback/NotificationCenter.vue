@@ -163,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
 import { DialogTitle } from 'reka-ui'
@@ -234,7 +235,7 @@ function showDetails(item: AppNotification) {
         open.value = false
       })
       .catch(cause => {
-        navigationError.value = `打开消息失败：${cause instanceof Error ? cause.message : String(cause)}`
+        navigationError.value = `打开消息失败：${errorMessage(cause)}`
       })
     return
   }

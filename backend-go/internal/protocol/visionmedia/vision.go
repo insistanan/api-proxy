@@ -163,12 +163,6 @@ func extractImageFingerprintsFromValue(payload any, fingerprints *ImageFingerpri
 	return result
 }
 
-// ImageFingerprintForBlock 为单个图片内容块生成不可逆指纹。
-// 该指纹用于图片理解结果的逐图缓存，不保存图片原文。
-func ImageFingerprintForBlock(block map[string]interface{}) string {
-	return imageFingerprintForBlock(block, nil)
-}
-
 func imageFingerprintForBlock(block map[string]interface{}, fingerprints *ImageFingerprinter) string {
 	var result string
 	visitBlockImageFingerprints(block, fingerprints, func(fingerprint string) bool {

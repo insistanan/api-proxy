@@ -36,7 +36,7 @@ export function useDirectChannelFill(
  * 获取端口失败时明确报错，允许再次选择后重试。
  */
 
-export interface QuickPickTypeOption {
+interface QuickPickTypeOption {
   title: string
   value: ApiTab
 }
@@ -55,7 +55,7 @@ let portFetchPromise: Promise<number> | null = null
 /**
  * 只合并在途请求，完成后释放，避免服务重启后仍使用旧端口。
  */
-export function fetchProxyPort(): Promise<number> {
+function fetchProxyPort(): Promise<number> {
   if (portFetchPromise) return portFetchPromise
   portFetchPromise = fetchHealth()
     .then(health => {

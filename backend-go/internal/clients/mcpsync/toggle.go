@@ -50,7 +50,7 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 	}
-	current, err := readOptional(path)
+	current, err := filetxn.Read(path)
 	if err != nil {
 		return SaveResult{}, err
 	}

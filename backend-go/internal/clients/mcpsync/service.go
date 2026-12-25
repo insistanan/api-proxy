@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -147,12 +145,12 @@ func discoverAgent(adapter Adapter) (AgentStatus, []DetectedServer) {
 		return status, nil
 	}
 	status.Path = path
-	current, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return status, nil
-	}
+	current, err := filetxn.Read(path)
 	if err != nil {
 		status.Error = fmt.Sprintf("读取配置文件失败: %v", err)
+		return status, nil
+	}
+	if current == nil {
 		return status, nil
 	}
 	status.Exists = true
@@ -214,7 +212,7 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("%w: %s: %w", ErrAgentPrepare, adapter.Name(), err)
 		}
-		current, err := readOptional(path)
+		current, err := filetxn.Read(path)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("%w: 读取 %s 配置失败: %w", ErrAgentPrepare, adapter.Name(), err)
 		}
@@ -325,15 +323,6 @@ func writeAgentResult(result AgentResult, current, next []byte, changed bool, ac
 		}
 	}
 	return result
-}
-
-// readOptional 读取文件；不存在时返回 nil 而不是错误，便于适配器判断"从零创建"。
-func readOptional(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	return raw, err
 }
 
 // writeAgentFile 写入智能体配置。

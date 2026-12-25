@@ -61,7 +61,7 @@ func (s *rpcSession) configure(ctx context.Context, model, level string, keep bo
 		model = actual.Model
 	}
 	if actual.Model != model {
-		provider, id, ok := splitModel(model)
+		provider, id, ok := agentflow.SplitModel(model)
 		if !ok {
 			return actual, errors.New("Pi 模型须使用 provider/model 格式")
 		}

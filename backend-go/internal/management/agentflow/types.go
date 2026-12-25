@@ -123,6 +123,16 @@ func driverErrorKind(err error) DriverErrorKind {
 	return DriverUnknown
 }
 
+// RejectedError 返回入队前明确拒绝，调用方可据此确认输入未发送。
+func RejectedError(stage, reason string) error {
+	return &DriverError{Kind: DriverRejected, Stage: stage, Reason: reason}
+}
+
+// UnknownError 返回结果未知，调用方须核对原消息而不能直接重试。
+func UnknownError(stage, reason string) error {
+	return &DriverError{Kind: DriverUnknown, Stage: stage, Reason: reason}
+}
+
 // CreateSessionRequest 是创建新原生会话所需的最小参数。
 type CreateSessionRequest struct {
 	TurnID        string `json:"turnId"`

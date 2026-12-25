@@ -113,7 +113,7 @@ func (s *Store) EnqueueReview(ctx context.Context, key, model, trigger string) (
 
 const reviewTaskColumns = `task_id, session_key, trigger, model, status, done, total, error, cancel_requested, created_at, updated_at`
 
-func scanReviewTask(row interface{ Scan(...any) error }) (ReviewTask, error) {
+func scanReviewTask(row sqlitedb.Scanner) (ReviewTask, error) {
 	var t ReviewTask
 	err := row.Scan(&t.ID, &t.SessionKey, &t.Trigger, &t.Model, &t.Status, &t.Done, &t.Total, &t.Error, &t.Cancelling, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
@@ -142,15 +142,8 @@ func (s *Store) claimReview(ctx context.Context) (ReviewTask, error) {
 			}
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='running', model=?, updated_at=? WHERE task_id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM review_tasks WHERE status='running')`, task.Model, time.Now().UnixMilli(), task.ID)
-		if err != nil {
+		if err := requireAffectedRow(result, err, ErrConflict); err != nil {
 			return task, err
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return task, err
-		}
-		if count != 1 {
-			return task, ErrConflict
 		}
 		task.Status = "running"
 		return task, nil
@@ -181,15 +174,8 @@ func (s *Store) saveReport(ctx context.Context, task ReviewTask, report ReviewRe
 	}
 	return sqlitedb.WithWriteTx(ctx, s.db, "Insights", func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='completed', done=total, error='', updated_at=? WHERE task_id=? AND status='running' AND cancel_requested=0 AND EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND subagent=0)`, report.CreatedAt, task.ID, task.SessionKey)
-		if err != nil {
+		if err := requireAffectedRow(result, err, ErrConflict); err != nil {
 			return err
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if count != 1 {
-			return ErrConflict
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO review_reports(session_key,task_id,model,channel_name,turns_covered,report_json,created_at,source_revision)
 		VALUES(?,?,?,?,?,?,?,(SELECT local_revision FROM sessions WHERE session_key=?))

@@ -1,7 +1,7 @@
 import { ref, watch, type Ref } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 
-export interface AuthEntryListOptions {
+interface AuthEntryListOptions {
   /** 新条目是否插到列表头部（默认追加到末尾）。 */
   prepend?: boolean
   /** 认证会话切换清空列表后的附加清理回调。 */

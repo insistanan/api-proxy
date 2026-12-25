@@ -24,7 +24,7 @@ const storedColumns = `c.id, c.identity_key, c.api_kind, c.name, c.last_model, c
 
 // lineageScanner 复用记录解码；同一条查询读取关联信息，避免单连接内嵌套查询。
 type lineageScanner struct {
-	row     scanner
+	row     sqlitedb.Scanner
 	lineage *lineageState
 	updated int64
 }

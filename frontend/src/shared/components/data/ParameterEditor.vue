@@ -87,7 +87,7 @@ import Icon from '@/shared/ui/icon/Icon.vue'
 import HelpTip from '@/shared/ui/overlay/HelpTip.vue'
 import Select from '@/shared/ui/select/Select.vue'
 
-export type ParameterRow = { key: string; value: string }
+type ParameterRow = { key: string; value: string }
 export type ParameterPreset = { key: string; title: string; description: string; values: readonly string[] }
 
 const props = defineProps<{

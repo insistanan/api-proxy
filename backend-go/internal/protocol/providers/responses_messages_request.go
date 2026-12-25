@@ -2,8 +2,6 @@
 package providers
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"net/url"
 	"strings"
@@ -111,12 +109,11 @@ func buildClaudePromptCacheKey(claudeReq *types.ClaudeRequest, upstream *convers
 		"system":   extractSystemText(claudeReq.System),
 		"tools":    normalizeToolsForPromptCacheKey(claudeReq.Tools),
 	}
-	canonical, err := codec.CanonicalJSON(stableParts)
+	key, err := codec.CanonicalDigestPrefix(stableParts, prefix)
 	if err != nil {
 		return "", fmt.Errorf("生成 prompt_cache_key 失败: %w", err)
 	}
-	sum := sha256.Sum256([]byte(canonical))
-	return prefix + hex.EncodeToString(sum[:])[:24], nil
+	return key, nil
 }
 
 // normalizeToolsForPromptCacheKey 生成用于 cache key 的稳定 tools 视图（忽略 cache_control 等）。

@@ -53,7 +53,7 @@ export interface FreeChannelsConfig {
   }
 }
 
-export interface URLProbeInput {
+interface URLProbeInput {
   proxyMode?: string
   proxyUrl?: string
   insecureSkipVerify?: boolean

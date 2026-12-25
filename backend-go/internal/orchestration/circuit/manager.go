@@ -138,46 +138,41 @@ func (m *Manager) Peek(kind string, channelIndex int) AllowResult {
 	return breaker.Peek()
 }
 
+// withBreaker 仅在协议启用熔断且熔断器存在时执行记账；关闭或未知渠道直接忽略。
+func (m *Manager) withBreaker(kind string, channelIndex int, record func(*Breaker)) {
+	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
+		record(breaker)
+	}
+}
+
 // RecordSuccess 记录渠道成功。
 func (m *Manager) RecordSuccess(kind string, channelIndex int) {
-	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
-		breaker.RecordSuccess()
-	}
+	m.withBreaker(kind, channelIndex, func(b *Breaker) { b.RecordSuccess() })
 }
 
 // RecordSuccessGeneration 带状态代次的成功记账。
 func (m *Manager) RecordSuccessGeneration(kind string, channelIndex int, generation uint64) {
-	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
-		breaker.RecordSuccessGeneration(generation)
-	}
+	m.withBreaker(kind, channelIndex, func(b *Breaker) { b.RecordSuccessGeneration(generation) })
 }
 
 // RecordFailure 记录渠道失败。
 func (m *Manager) RecordFailure(kind string, channelIndex int) {
-	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
-		breaker.RecordFailure()
-	}
+	m.withBreaker(kind, channelIndex, func(b *Breaker) { b.RecordFailure() })
 }
 
 // RecordFailureGeneration 带状态代次的失败记账。
 func (m *Manager) RecordFailureGeneration(kind string, channelIndex int, generation uint64) {
-	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
-		breaker.RecordFailureGeneration(generation)
-	}
+	m.withBreaker(kind, channelIndex, func(b *Breaker) { b.RecordFailureGeneration(generation) })
 }
 
 // RecordNeutral 记录不影响健康度的结果。
 func (m *Manager) RecordNeutral(kind string, channelIndex int) {
-	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
-		breaker.RecordNeutral()
-	}
+	m.withBreaker(kind, channelIndex, func(b *Breaker) { b.RecordNeutral() })
 }
 
 // RecordNeutralGeneration 带状态代次的中性记账。
 func (m *Manager) RecordNeutralGeneration(kind string, channelIndex int, generation uint64) {
-	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
-		breaker.RecordNeutralGeneration(generation)
-	}
+	m.withBreaker(kind, channelIndex, func(b *Breaker) { b.RecordNeutralGeneration(generation) })
 }
 
 // Reset 手动重置指定渠道。

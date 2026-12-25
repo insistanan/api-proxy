@@ -24,6 +24,15 @@ func InPlaceholders(n int) string {
 	return strings.Repeat("?,", n-1) + "?"
 }
 
+// InClause 返回 IN 子句占位符与对应的参数列表，避免各处重复转换字符串切片。
+func InClause(values []string) (string, []any) {
+	args := make([]any, len(values))
+	for i, value := range values {
+		args[i] = value
+	}
+	return InPlaceholders(len(values)), args
+}
+
 type Scanner = interface{ Scan(...any) error }
 
 type ListReader interface {

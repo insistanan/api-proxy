@@ -1,5 +1,5 @@
 /** 全站日期时间格式化的唯一来源。 */
-export type DateInput = string | number | Date
+type DateInput = string | number | Date
 
 /** 完整日期时间，例如 2026/11/14 15:30:00。 */
 export function formatDateTime(value: DateInput, timeZone?: string): string {

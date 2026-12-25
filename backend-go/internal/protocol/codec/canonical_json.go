@@ -1,6 +1,8 @@
 package codec
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -206,4 +208,14 @@ func AppendJSONString(dst []byte, s string) []byte {
 		dst = append(dst, s[start:]...)
 	}
 	return append(dst, '"')
+}
+
+// CanonicalDigestPrefix 对结构化数据做规范化 JSON 后取 SHA-256 前缀，供稳定缓存键共用。
+func CanonicalDigestPrefix(v interface{}, prefix string) (string, error) {
+	canonical, err := CanonicalJSON(v)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return prefix + hex.EncodeToString(sum[:])[:24], nil
 }

@@ -237,9 +237,9 @@ func addNativeTasks(plan *Plan, source nativeInput, proposal *nativeProposal) er
 				return fmt.Errorf("任务 %s：%w: 客户端 %s 不可用或未检测模型", task.ID, ErrInvalid, client)
 			}
 			if !caps.Installed || !caps.Managed || caps.SkillError != "" || caps.ConfigError != "" {
-				return fmt.Errorf("任务 %s：%w: %s", task.ID, ErrInvalid, firstValue(caps.SkillError, caps.ConfigError, "客户端未安装或不可调度"))
+				return fmt.Errorf("任务 %s：%w: %s", task.ID, ErrInvalid, FirstNonEmpty(caps.SkillError, caps.ConfigError, "客户端未安装或不可调度"))
 			}
-			if err := checkModelCapability(model, firstValue(level, "default"), caps); err != nil {
+			if err := checkModelCapability(model, FirstNonEmpty(level, "default"), caps); err != nil {
 				return fmt.Errorf("任务 %s：%w", task.ID, err)
 			}
 		}

@@ -5,6 +5,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { onMounted, onUnmounted, watch } from 'vue'
 import { useToast } from '@/shared/composables/useToast'
 import { useNotificationStore } from '@/shared/stores/notifications'
@@ -140,7 +141,7 @@ async function poll() {
       else await syncNews()
       if (active) store.newsError = ''
     } catch (cause) {
-      if (active) store.newsError = `林间来信暂未同步。${cause instanceof Error ? cause.message : String(cause)}`
+      if (active) store.newsError = `林间来信暂未同步。${errorMessage(cause)}`
     }
     const t = store.timer
     if (!active || !t) return
@@ -156,8 +157,7 @@ async function poll() {
         '连续活动已满 50 分钟，给自己一点休息时间吧'
       )
   } catch (cause) {
-    if (active && !store.syncError)
-      store.newsError = `森林提醒暂未送达。${cause instanceof Error ? cause.message : String(cause)}`
+    if (active && !store.syncError) store.newsError = `森林提醒暂未送达。${errorMessage(cause)}`
   } finally {
     inFlight = false
     schedule()
@@ -170,7 +170,7 @@ async function resume() {
     try {
       await journal.loadStatus()
     } catch (cause) {
-      if (active) store.newsError = `用量状态读取失败。${cause instanceof Error ? cause.message : String(cause)}`
+      if (active) store.newsError = `用量状态读取失败。${errorMessage(cause)}`
       return
     }
   }

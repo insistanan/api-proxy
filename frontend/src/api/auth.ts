@@ -1,7 +1,7 @@
 // 认证与首次初始化 API：复用统一 HTTP 基础层。
 import { apiJSON, apiRequest } from '@/shared/services/http'
 
-export interface AuthSetupStatus {
+interface AuthSetupStatus {
   setupRequired: boolean
   accessKeyRequired: boolean
   loginKeyRequired: boolean

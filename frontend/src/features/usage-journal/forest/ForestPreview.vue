@@ -18,6 +18,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ForestTree, TreeKind, TreeCondition } from '@/types/forest'
 import { loadAtlas, drawSprite, sprite, type Atlas } from '@/features/usage-journal/forest/render/atlas'
@@ -95,7 +96,7 @@ function draw() {
     error.value = ''
   } catch (cause) {
     ctx.restore()
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = errorMessage(cause)
   }
 }
 watch(
@@ -107,7 +108,7 @@ onMounted(async () => {
     atlas = await loadAtlas()
     if (active) draw()
   } catch (cause) {
-    if (active) error.value = cause instanceof Error ? cause.message : String(cause)
+    if (active) error.value = errorMessage(cause)
   }
 })
 onUnmounted(() => {

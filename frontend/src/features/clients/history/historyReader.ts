@@ -2,7 +2,7 @@ import type { HistoryBlock, HistoryMessage, HistoryPage } from '@/types/agent-hi
 
 export type ReaderMode = 'all' | 'dialogue' | 'changes'
 
-export function isVisibleBlock(block: HistoryBlock, mode: ReaderMode) {
+function isVisibleBlock(block: HistoryBlock, mode: ReaderMode) {
   switch (mode) {
     case 'dialogue':
       return block.kind === 'text' || block.kind === 'image'

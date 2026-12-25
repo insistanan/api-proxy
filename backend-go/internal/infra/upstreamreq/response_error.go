@@ -3,7 +3,6 @@ package upstreamreq
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -25,11 +24,6 @@ type responseErrorDetail struct {
 	Type   string          `json:"type"`
 	Status string          `json:"status"`
 	Param  string          `json:"param"`
-}
-
-// ClassifyResponseError 只识别明确错误码；非 JSON 或未知错误仍交给调用方按 HTTP 状态处理。
-func ClassifyResponseError(body []byte) ResponseErrorKind {
-	return parseResponseError(body).kind
 }
 
 type responseErrorInfo struct {
@@ -152,13 +146,4 @@ func IsResponseRejection(err error) bool {
 	}
 	var event *codec.StreamEventError
 	return errors.As(err, &event) && isRejection([]byte(event.Payload))
-}
-
-// IsEndpointFailure 判断完整 HTTP 错误响应是否说明地址故障，与是否换 Key 重试分开。
-// 凭据、配额、模型和请求拒绝不影响同地址下其他 Key；网络及读体错误由调用方另行记录。
-func IsEndpointFailure(statusCode int, body []byte) bool {
-	if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices && !IsUpstreamErrorEnvelope(body) {
-		return false
-	}
-	return ClassifyResponseFailure(statusCode, body).EndpointFailure
 }

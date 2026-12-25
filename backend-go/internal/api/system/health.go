@@ -20,7 +20,11 @@ func HealthCheck(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) htt
 			"uptime":    time.Since(startTime).Seconds(),
 			"mode":      envCfg.Env,
 			"port":      envCfg.Port,
-			"version":   getVersion(),
+			"version": map[string]any{
+				"version":   versionString,
+				"buildTime": buildTime,
+				"gitCommit": gitCommit,
+			},
 			"platform": map[string]any{
 				"os":   runtime.GOOS,
 				"arch": runtime.GOARCH,
@@ -36,26 +40,12 @@ func HealthCheck(envCfg *config.EnvConfig, cfgManager *config.ConfigManager) htt
 	})
 }
 
-// getVersion 获取版本信息
-func getVersion() map[string]any {
-	// main 将构建时注入的版本信息通过 SetVersionInfo 传入。
-	return map[string]any{
-		"version":   getVersionString(),
-		"buildTime": getBuildTime(),
-		"gitCommit": getGitCommit(),
-	}
-}
-
 // 包内保存 main 注入的版本信息；默认值仅用于未装配的测试或开发场景。
 var (
 	versionString = "v0.0.0-dev"
 	buildTime     = "unknown"
 	gitCommit     = "unknown"
 )
-
-func getVersionString() string { return versionString }
-func getBuildTime() string     { return buildTime }
-func getGitCommit() string     { return gitCommit }
 
 // SetVersionInfo 设置版本信息（从 main 调用）
 func SetVersionInfo(version, build, commit string) {

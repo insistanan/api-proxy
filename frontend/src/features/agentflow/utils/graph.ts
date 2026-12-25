@@ -69,7 +69,7 @@ export type FlowCardData = {
 
 export type FlowCanvasNode = Node<FlowCardData, AgentFlowNodeKind>
 
-export const NODE_DEFAULT_SIZE: Record<AgentFlowNodeKind, { width: number; height: number }> = {
+const NODE_DEFAULT_SIZE: Record<AgentFlowNodeKind, { width: number; height: number }> = {
   workspace: { width: 260, height: 140 },
   agent: { width: 288, height: 220 },
   task: { width: 340, height: 278 }
@@ -79,7 +79,7 @@ export function createRequestId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 }
 
-export function createNodeId(prefix: AgentFlowNodeKind): string {
+function createNodeId(prefix: AgentFlowNodeKind): string {
   const bytes = new Uint32Array(2)
   crypto.getRandomValues(bytes)
   const suffix = Array.from(bytes, n => n.toString(16)).join('')

@@ -82,7 +82,7 @@ func (s *Store) ListLogCalls(ctx context.Context, opts LogConversationListOption
 			}
 		}
 		if len(ids) > 0 {
-			placeholders, batchArgs := sqlInPlaceholders(ids)
+			placeholders, batchArgs := sqlitedb.InClause(ids)
 			statsRows, err := tx.QueryContext(ctx, `SELECT request_id, COUNT(DISTINCT `+attemptRecordKeySQL+`), COALESCE(MAX(id), 0)
 				FROM request_logs WHERE request_id IN (`+placeholders+`) GROUP BY request_id`, batchArgs...)
 			if err != nil {

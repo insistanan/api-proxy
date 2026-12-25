@@ -103,12 +103,12 @@ func ReadGlobalMetadata(projectDir, name string) (GlobalMetadata, error) {
 	if err != nil {
 		return GlobalMetadata{}, err
 	}
-	content, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return GlobalMetadata{}, nil
-	}
+	content, err := filetxn.Read(path)
 	if err != nil {
 		return GlobalMetadata{}, err
+	}
+	if content == nil {
+		return GlobalMetadata{}, nil
 	}
 	var metadata *GlobalMetadata
 	if err := json.Unmarshal(content, &metadata); err != nil {

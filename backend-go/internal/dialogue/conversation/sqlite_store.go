@@ -255,9 +255,7 @@ func (s *SQLiteStore) Close() error {
 	return nil
 }
 
-type scanner interface{ Scan(...interface{}) error }
-
-func scanRecord(row scanner) (*Record, error) {
+func scanRecord(row sqlitedb.Scanner) (*Record, error) {
 	var rec Record
 	var prompts, route, resolved, fingerprints string
 	var stream int

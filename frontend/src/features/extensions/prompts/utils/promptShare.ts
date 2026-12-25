@@ -2,7 +2,7 @@ import type { SharedPrompt } from '@/types/prompt-library'
 
 export const MAX_PACKAGE_BYTES = 8 * 1024 * 1024
 export const MAX_PROMPTS = 200
-export const SHARE_PREFIX = 'APXP1.'
+const SHARE_PREFIX = 'APXP1.'
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -30,7 +30,7 @@ export function validatePrompt(value: unknown): SharedPrompt {
   return { title, content, tags: [...new Set(tags)] }
 }
 
-export function packageJson(prompts: SharedPrompt[]): string {
+function packageJson(prompts: SharedPrompt[]): string {
   if (!prompts.length || prompts.length > MAX_PROMPTS) throw new Error('每个分享包须包含 1–200 条提示词，请分批分享')
   const text = JSON.stringify(
     { format: 'api-proxy.prompts', version: 1, prompts: prompts.map(validatePrompt) },
@@ -124,7 +124,7 @@ export async function decodeShare(input: string): Promise<SharedPrompt[]> {
   return parsePackage(new TextDecoder('utf-8', { fatal: true }).decode(output))
 }
 
-export function promptKey(prompt: SharedPrompt): string {
+function promptKey(prompt: SharedPrompt): string {
   return JSON.stringify([prompt.title.trim(), prompt.content])
 }
 

@@ -8,7 +8,7 @@ import {
   type Atlas
 } from '@/features/usage-journal/forest/render/atlas'
 
-export function treeScale(tree: ForestTree, atlas: Atlas, height = 108) {
+function treeScale(tree: ForestTree, atlas: Atlas, height = 108) {
   const item = treeSprite(atlas, tree)
   return (
     (tree.condition === 'destroyed' ? (height * 24) / 108 : height * (0.93 + Math.abs(tree.variant % 15) / 100)) /
@@ -38,7 +38,7 @@ export function treeBounds(tree: ForestTree, atlas: Atlas, height = 108): TreeBo
     bottom: tree.y + 5
   }
 }
-export function drawAccessory(
+function drawAccessory(
   ctx: CanvasRenderingContext2D,
   atlas: Atlas,
   tree: ForestTree,

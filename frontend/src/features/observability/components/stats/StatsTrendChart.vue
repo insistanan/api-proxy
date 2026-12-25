@@ -118,6 +118,7 @@ import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import { computed, ref, watch } from 'vue'
+import { usePagination } from '@/shared/composables/usePagination'
 import type { TrendOptions } from '@/shared/utils/trendChart'
 import type { RequestStatsPoint } from '@/types/metrics'
 import { TrendChart } from '@/shared/utils/lazyChart'
@@ -152,7 +153,6 @@ const modes: Array<{ value: StatsTrendMode; label: string; shortLabel: string }>
 ]
 const view = ref('chart')
 const hideEmpty = ref(false)
-const page = ref(1)
 const pageSize = ref(25)
 const pageSizeItems = [25, 50, 100, 200].map(value => ({ title: `${value} 行`, value }))
 const indexedPoints = computed(() =>
@@ -161,14 +161,8 @@ const indexedPoints = computed(() =>
 const filteredPoints = computed(() =>
   hideEmpty.value ? indexedPoints.value.filter(({ point }) => point.requestCount > 0) : indexedPoints.value
 )
-const pageCount = computed(() => Math.max(1, Math.ceil(filteredPoints.value.length / pageSize.value)))
-const currentPage = computed(() => Math.min(page.value, pageCount.value))
-const tableRows = computed(() =>
-  filteredPoints.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value)
-)
-watch([hideEmpty, pageSize], () => {
-  page.value = 1
-})
+const { page, pageCount, currentPage, pageItems: tableRows, resetPage } = usePagination(filteredPoints, pageSize)
+watch(hideEmpty, resetPage)
 const activeBuckets = computed(() => props.points.filter(point => point.requestCount > 0).length)
 const peakRequests = computed(() => Math.max(0, ...props.points.map(point => point.requestCount)))
 const peakTokens = computed(() => Math.max(0, ...props.points.map(point => point.inputTokens + point.outputTokens)))

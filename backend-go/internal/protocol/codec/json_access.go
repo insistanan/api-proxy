@@ -33,21 +33,6 @@ func AsMap(value interface{}) (map[string]interface{}, bool) {
 	return m, ok
 }
 
-// AsSlice 把 JSON 数组安全断言为 []interface{}；类型不符时返回 false。
-func AsSlice(value interface{}) ([]interface{}, bool) {
-	if value == nil {
-		return nil, false
-	}
-	s, ok := value.([]interface{})
-	return s, ok
-}
-
-// AsString 把 JSON 字符串安全断言为 string；类型不符时返回 false。
-func AsString(value interface{}) (string, bool) {
-	s, ok := value.(string)
-	return s, ok
-}
-
 // MapField 读取对象的子对象字段；字段缺失或类型不符时返回 false。
 func MapField(object map[string]interface{}, key string) (map[string]interface{}, bool) {
 	if object == nil {
@@ -61,7 +46,8 @@ func SliceField(object map[string]interface{}, key string) ([]interface{}, bool)
 	if object == nil {
 		return nil, false
 	}
-	return AsSlice(object[key])
+	s, ok := object[key].([]interface{})
+	return s, ok
 }
 
 // StringField 读取对象的字符串字段；字段缺失或类型不符时返回 false。
@@ -69,5 +55,6 @@ func StringField(object map[string]interface{}, key string) (string, bool) {
 	if object == nil {
 		return "", false
 	}
-	return AsString(object[key])
+	s, ok := object[key].(string)
+	return s, ok
 }

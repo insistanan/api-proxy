@@ -1,6 +1,6 @@
 // Package pipeline 在请求发送前、流式响应期间和响应结束后执行内容安全钩子。
 //
-//   - 管线定义：hook_pipeline.go（Pipeline / HookStage / HookResult）
+//   - 管线定义：hook_pipeline.go（Pipeline / HookResult）
 //   - 请求前 Hook 与内容安全错误类型：hooks_pre_request.go
 //   - 流式期间的延迟匹配与协议化错误写出：hooks_stream.go
 //   - 响应后 Hook：hooks_post_response.go

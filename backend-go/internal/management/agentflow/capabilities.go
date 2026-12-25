@@ -25,7 +25,7 @@ func (source *LocalSource) loadTaskCapabilities(ctx context.Context, tasks []nat
 	var clients []string
 	models := make(map[string]bool)
 	for _, task := range tasks {
-		client := firstValue(sessions[task.Session], source.Client)
+		client := FirstNonEmpty(sessions[task.Session], source.Client)
 		if _, exists := models[client]; !exists {
 			clients = append(clients, client)
 		}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -97,25 +98,13 @@ func ResumeChannelByKind(sch *scheduler.ChannelScheduler, cfg *config.ConfigMana
 func GetSchedulerStats(sch *scheduler.ChannelScheduler) http.HandlerFunc {
 	return common.Handle(func(c *common.Context) {
 		kind := scheduler.ChannelKindMessages
-		switch strings.ToLower(c.Query("type")) {
-		case "", "messages":
-		case "responses":
-			kind = scheduler.ChannelKindResponses
-		case "gemini":
-			kind = scheduler.ChannelKindGemini
-		case "chat":
-			kind = scheduler.ChannelKindChat
-		case "images":
-			kind = scheduler.ChannelKindImages
-		case "embeddings":
-			kind = scheduler.ChannelKindEmbeddings
-		case "decisions":
-			kind = scheduler.ChannelKindDecisions
-		default:
-			c.JSON(400, map[string]any{"error": "不支持的统计协议"})
-			return
+		if value := strings.ToLower(c.Query("type")); value != "" && value != string(scheduler.ChannelKindMessages) {
+			if !slices.Contains(config.ChannelKinds(), value) {
+				c.JSON(400, map[string]any{"error": "不支持的统计协议"})
+				return
+			}
+			kind = scheduler.ChannelKind(value)
 		}
-
 		c.JSON(200, schedulerStats(sch, kind))
 	})
 }

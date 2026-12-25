@@ -81,6 +81,18 @@ func ResponsesCompletion(status, reason string) (Completion, error) {
 	return Completion{}, fmt.Errorf("Responses 终态无法转换: status=%q reason=%q", status, reason)
 }
 
+// GeminiFinishReason 将统一终态映射回 Gemini finishReason；工具调用由调用方补充 STOP。
+func (c Completion) GeminiFinishReason() string {
+	switch c.Reason {
+	case "max_output_tokens":
+		return "MAX_TOKENS"
+	case "content_filter":
+		return "SAFETY"
+	default:
+		return "STOP"
+	}
+}
+
 func (c Completion) ClaudeStopReason(hasTools bool) string {
 	switch c.Reason {
 	case "max_output_tokens":

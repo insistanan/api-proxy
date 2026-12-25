@@ -56,7 +56,7 @@ func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
 		return nil, contract.ResponseValidationError(codec.ErrInvalidResponse, itemErr)
 	}
 
-	finishReason := geminiFinishFromCompletion(completion)
+	finishReason := completion.GeminiFinishReason()
 	if refused {
 		finishReason = "SAFETY"
 	}
@@ -153,17 +153,6 @@ func extractResponsesReasoning(item gjson.Result) string {
 	return strings.Join(texts, "\n")
 }
 
-func geminiFinishFromCompletion(completion contract.Completion) string {
-	switch completion.Reason {
-	case "max_output_tokens":
-		return "MAX_TOKENS"
-	case "content_filter":
-		return "SAFETY"
-	default:
-		return "STOP"
-	}
-}
-
 func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.GeminiStreamChunk, error) {
 	if s.responses == nil {
 		s.responses = newResponsesStreamState()
@@ -176,20 +165,18 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 		return nil, codec.FailedEvent("上游流返回错误: ", string(payload))
 	}
 
-	var chunks []types.GeminiStreamChunk
 	var parts []types.GeminiPart
 
 	usage := root.Get("response.usage")
 	if !usage.Exists() || usage.Type == gjson.Null {
 		usage = root.Get("usage")
 	}
+	var metadata *types.GeminiUsageMetadata
 	if usage.Exists() && usage.Type != gjson.Null {
-		metadata, err := s.updateUsage(usage)
+		var err error
+		metadata, err = s.updateUsage(usage)
 		if err != nil {
 			return nil, err
-		}
-		if metadata != nil {
-			chunks = append(chunks, types.GeminiStreamChunk{UsageMetadata: metadata})
 		}
 	}
 
@@ -229,7 +216,7 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 			if err != nil {
 				return nil, contract.ResponseValidationError(codec.ErrInvalidEvent, err)
 			}
-			stopReason = geminiFinishFromCompletion(completion)
+			stopReason = completion.GeminiFinishReason()
 		} else {
 			items = []gjson.Result{root.Get("item")}
 		}
@@ -267,10 +254,7 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 		}
 	}
 
-	if len(parts) > 0 {
-		chunks = append(chunks, contentChunk(parts))
-	}
-	return chunks, nil
+	return appendContentChunk(appendUsageChunk(nil, metadata), parts), nil
 }
 
 func (s *Stream) ensureResponsesCall(key string) *contract.ToolCallBuffer {

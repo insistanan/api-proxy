@@ -23,13 +23,10 @@ type CurrentInput struct {
 }
 
 type attachment struct {
-	MIME   string `json:"mime"`
-	Data   string `json:"data"`
-	URI    string `json:"uri"`
-	Bytes  *int64 `json:"bytes"`
-	Source struct {
-		Type string `json:"type"`
-	} `json:"source"`
+	MIME  string `json:"mime"`
+	Data  string `json:"data"`
+	URI   string `json:"uri"`
+	Bytes *int64 `json:"bytes"`
 }
 
 type userMessage struct {

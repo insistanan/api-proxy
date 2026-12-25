@@ -1,0 +1,47 @@
+@reference "@/styles/index.css";
+
+.vision-pool-header {
+  @apply flex items-center justify-between gap-3 mb-3;
+}
+.section-inline-label {
+  @apply [color:color-mix(in_srgb,_var(--foreground)_48%,_transparent)] [font-size:11px] [letter-spacing:0.04em] [text-transform:uppercase];
+}
+.vision-channel-actions {
+  @apply flex items-center gap-0.5 [flex:0_0_auto];
+}
+.vision-pool-section {
+  @apply mt-5.5 [padding:14px_0] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)];
+}
+.vision-channel-list {
+  @apply flex flex-col gap-1.5 p-2.5 [border:1px_solid_color-mix(in_srgb,_var(--outline)_24%,_transparent)] rounded-control [background:var(--surface)];
+}
+.vision-channel-row {
+  @apply flex items-center gap-2 min-w-0 [padding:8px_10px] [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control cursor-pointer [transition:background_0.16s_ease,_border-color_0.16s_ease];
+}
+.vision-channel-row:hover {
+  @apply [background:color-mix(in_srgb,_var(--primary)_7%,_transparent)] [border-color:color-mix(in_srgb,_var(--primary)_40%,_transparent)];
+}
+[data-surface='antique'] .vision-channel-list {
+  background-color: var(--group-card);
+}
+[data-surface='antique'] .vision-channel-row {
+  background-color: var(--card);
+  border-radius: 6px;
+  corner-shape: bevel;
+}
+[data-surface='antique'] .vision-channel-row:hover {
+  border-color: var(--primary);
+}
+@media (max-width: 900px) {
+  .vision-pool-header {
+    @apply items-start flex-col;
+  }
+  .vision-channel-row {
+    @apply flex-wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vision-channel-row {
+    @apply [transition:none]!;
+  }
+}

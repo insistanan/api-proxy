@@ -160,9 +160,9 @@ func extendExecution(e *Execution, input AppendInput, agents []InstalledAgent) (
 		session := next.session(task.Session)
 		model, level := next.Steps[i].Model, next.Steps[i].ThinkingLevel
 		if e.session(task.Session) != nil {
-			model = firstValue(task.Model, session.ObservedModel, session.Model, model)
+			model = FirstNonEmpty(task.Model, session.ObservedModel, session.Model, model)
 			if task.Model == "" {
-				level = firstValue(task.ThinkingLevel, session.ObservedThinkingLevel, session.ThinkingLevel, level)
+				level = FirstNonEmpty(task.ThinkingLevel, session.ObservedThinkingLevel, session.ThinkingLevel, level)
 			}
 		}
 		agentIndex := slices.IndexFunc(agents, func(a InstalledAgent) bool { return a.ID == session.Client })
@@ -171,7 +171,7 @@ func extendExecution(e *Execution, input AppendInput, agents []InstalledAgent) (
 		}
 		agent := agents[agentIndex]
 		if !agent.Installed || !agent.Managed || agent.SkillError != "" || agent.ConfigError != "" {
-			return nil, fmt.Errorf("%w: %s", ErrInvalid, firstValue(agent.SkillError, agent.ConfigError, "客户端未安装或不可调度"))
+			return nil, fmt.Errorf("%w: %s", ErrInvalid, FirstNonEmpty(agent.SkillError, agent.ConfigError, "客户端未安装或不可调度"))
 		}
 		requested := model
 		if e.session(task.Session) != nil {

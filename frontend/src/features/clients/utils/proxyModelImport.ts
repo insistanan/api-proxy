@@ -32,7 +32,7 @@ export function importProxyModels<TModel>(
   return models.length
 }
 
-export interface DSHImportModel {
+interface DSHImportModel {
   id: string
   name?: string
   input: string[]
@@ -83,7 +83,7 @@ export function buildOpenCodeModel(modelId: string, defaults: ProtocolDefaults):
   }
 }
 
-export interface PiAgentImportModel {
+interface PiAgentImportModel {
   id: string
   name: string
   reasoning: boolean
@@ -103,7 +103,7 @@ export function buildPiAgentModel(modelId: string, defaults: ProtocolDefaults): 
   }
 }
 
-export interface ClaudeCodeImportDefault {
+interface ClaudeCodeImportDefault {
   family: string
   model: string
   name: string

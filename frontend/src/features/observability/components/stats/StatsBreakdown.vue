@@ -122,6 +122,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import { computed, ref, watch } from 'vue'
+import { usePagination } from '@/shared/composables/usePagination'
 import type { RequestStatsDimensionSort, RequestStatsResponse } from '@/types/metrics'
 import { formatStatMs, formatStatNumber, formatStatPercent } from '@/features/observability/utils/statsFormat'
 import { logStatusLabel } from '@/features/observability/utils/logFilters'
@@ -152,7 +153,6 @@ const sortItems = [
 ]
 const tab = ref<StatsBreakdownKind>('channels')
 const search = ref('')
-const page = ref(1)
 const pageSize = ref(20)
 const pageSizeItems = [20, 50, 100].map(value => ({ title: `${value} 项`, value }))
 const nameCollator = new Intl.Collator('zh-CN', { numeric: true })
@@ -185,14 +185,8 @@ const rows = computed(() => {
     ? sortedRows.value.filter(row => displayName(row.name).toLocaleLowerCase().includes(query))
     : sortedRows.value
 })
-const pageCount = computed(() => Math.max(1, Math.ceil(rows.value.length / pageSize.value)))
-const currentPage = computed(() => Math.min(page.value, pageCount.value))
-const pageRows = computed(() =>
-  rows.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value)
-)
-watch([tab, search, sort, pageSize], () => {
-  page.value = 1
-})
+const { page, pageCount, currentPage, pageItems: pageRows, resetPage } = usePagination(rows, pageSize)
+watch([tab, search, sort], resetPage)
 watch(tab, () => {
   search.value = ''
 })

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -71,13 +72,6 @@ func mergeClaudeCodeBetaHeaders(existingHeaderValues []string) string {
 	return strings.Join(mergedBetaValues, ",")
 }
 
-// ApplyClaudeCodeBodyDisguise 补齐严格 Claude Code 网关用于识别客户端的请求体特征。
-// 原有 system 和 metadata 内容会被保留，仅在缺少计费标记或合法 user_id 时补充。
-// 仅按需读取并局部改写顶层 system/metadata，不反序列化 messages 和 tools。
-func ApplyClaudeCodeBodyDisguise(bodyBytes []byte, sessionID string) []byte {
-	return applyClaudeCodeBodyDisguiseWithVersion(bodyBytes, sessionID, CurrentDisguiseSnapshot().VersionsSnapshot().EffectiveClaude)
-}
-
 func applyClaudeCodeBodyDisguiseWithVersion(bodyBytes []byte, sessionID, version string) []byte {
 	if len(bodyBytes) == 0 {
 		return bodyBytes
@@ -88,11 +82,6 @@ func applyClaudeCodeBodyDisguiseWithVersion(bodyBytes []byte, sessionID, version
 	}
 	applyClaudeCodeBodyDisguiseEditorWithVersion(editor, sessionID, version)
 	return editor.Bytes()
-}
-
-// ApplyClaudeCodeBodyDisguiseEditor 在已解析的顶层 RawObjectEditor 上原地应用 Claude Code 伪装。
-func ApplyClaudeCodeBodyDisguiseEditor(editor *codec.RawObjectEditor, sessionID string) {
-	applyClaudeCodeBodyDisguiseEditorWithVersion(editor, sessionID, CurrentDisguiseSnapshot().VersionsSnapshot().EffectiveClaude)
 }
 
 func applyClaudeCodeBodyDisguiseEditorWithVersion(editor *codec.RawObjectEditor, sessionID, version string) {

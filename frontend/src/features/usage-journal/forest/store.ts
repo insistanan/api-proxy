@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import { forestApi } from '@/api/usage-journal'
@@ -52,12 +53,12 @@ export function effectItems(effects: ForestEventEffects) {
 }
 
 export async function formatTimerActionError(cause: unknown, refreshTimer: () => Promise<void>): Promise<string> {
-  const message = cause instanceof Error ? cause.message : String(cause)
+  const message = errorMessage(cause)
   if (cause instanceof ApiError && cause.status === 409) {
     try {
       await refreshTimer()
     } catch (refreshError) {
-      return `${message}；同步失败：${refreshError instanceof Error ? refreshError.message : String(refreshError)}`
+      return `${message}；同步失败：${errorMessage(refreshError)}`
     }
   }
   return message
@@ -145,7 +146,7 @@ export const useForest = defineStore('usage-forest', () => {
       if (generation === lifetime) acceptTimer(value)
     } catch (cause) {
       if (generation === lifetime && (!(cause instanceof ApiError && cause.status === 503) || timer.value)) {
-        syncError.value = `计时同步暂时不可用。 ${cause instanceof Error ? cause.message : String(cause)}`
+        syncError.value = `计时同步暂时不可用。 ${errorMessage(cause)}`
       }
       throw cause
     }

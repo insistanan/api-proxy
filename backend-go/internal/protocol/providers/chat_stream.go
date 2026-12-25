@@ -231,13 +231,7 @@ func (s *chatToClaudeStreamState) decodeChatChunk(jsonStr string) (gjson.Result,
 	var firstChoice gjson.Result
 	choiceCount := 0
 	if choices := root.Get("choices"); choices.IsArray() {
-		choices.ForEach(func(_, v gjson.Result) bool {
-			if choiceCount == 0 {
-				firstChoice = v
-			}
-			choiceCount++
-			return choiceCount < 2
-		})
+		firstChoice, choiceCount = contract.FirstArrayItem(choices)
 		if choiceCount > 1 {
 			s.streamFailed = true
 			s.streamError = fmt.Errorf("%w：Chat 转 Messages 不支持多个 choice", codec.ErrResponseConversion)

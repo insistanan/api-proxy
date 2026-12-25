@@ -1,3 +1,4 @@
+import { errorMessage } from '@/shared/utils/errors'
 import { watch } from 'vue'
 import type { Pinia } from 'pinia'
 import { useThemeStore } from '@/shared/theme/store'
@@ -8,7 +9,7 @@ export function installTheme(pinia: Pinia) {
   const query = window.matchMedia('(prefers-color-scheme: dark)')
   store.systemDark = query.matches
   function report(error: unknown) {
-    store.error = `主题偏好未能保存或恢复：${error instanceof Error ? error.message : String(error)}`
+    store.error = `主题偏好未能保存或恢复：${errorMessage(error)}`
   }
   try {
     store.settings = readTheme(window.localStorage)

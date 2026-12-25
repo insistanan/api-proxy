@@ -65,3 +65,23 @@ func driverReason(err error, operation string) (DriverErrorKind, string) {
 	}
 	return driverErrorKind(err), operation + "，请核对原生客户端"
 }
+
+// FirstNonEmpty 返回首个去除首尾空白后非空的字符串。
+func FirstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if text := strings.TrimSpace(value); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// SplitModel 按 provider/model 拆分模型标识，两侧均去除首尾空白且不能为空。
+func SplitModel(raw string) (provider, model string, ok bool) {
+	provider, model, ok = strings.Cut(strings.TrimSpace(raw), "/")
+	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
+	if !ok || provider == "" || model == "" {
+		return "", "", false
+	}
+	return provider, model, true
+}

@@ -52,6 +52,22 @@ func OpenInitialized[T any](path string, initialize func(*sql.DB) (T, error)) (T
 	return store, nil
 }
 
+// OpenWithReadPool 完成建表与迁移后才打开只读池；初始化失败时关闭写连接，不留下半成品。
+func OpenWithReadPool(path string, initialize func(*sql.DB) error) (*sql.DB, *sql.DB, error) {
+	writer, err := Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := initialize(writer); err != nil {
+		return nil, nil, errors.Join(err, writer.Close())
+	}
+	reader, err := OpenReadPool(path, writer)
+	if err != nil {
+		return nil, nil, errors.Join(err, writer.Close())
+	}
+	return writer, reader, nil
+}
+
 type schemaWriter interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	ExecContext(context.Context, string, ...any) (sql.Result, error)

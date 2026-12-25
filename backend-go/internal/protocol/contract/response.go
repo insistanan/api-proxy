@@ -61,16 +61,7 @@ func validateResponseStructure(protocol string, root gjson.Result) error {
 		if !choices.IsArray() {
 			return fmt.Errorf("转换 Chat 响应需要恰好一个 choice")
 		}
-		var firstChoice gjson.Result
-		choiceCount := 0
-		choices.ForEach(func(_, item gjson.Result) bool {
-			choiceCount++
-			if choiceCount == 1 {
-				firstChoice = item
-				return true
-			}
-			return false
-		})
+		firstChoice, choiceCount := FirstArrayItem(choices)
 		if choiceCount > 1 {
 			return fmt.Errorf("%w：转换 Chat 响应需要恰好一个 choice", codec.ErrResponseConversion)
 		}
@@ -104,16 +95,7 @@ func validateResponseStructure(protocol string, root gjson.Result) error {
 		if !candidates.IsArray() {
 			return fmt.Errorf("转换 Gemini 响应需要恰好一个 candidate")
 		}
-		var candidate gjson.Result
-		candCount := 0
-		candidates.ForEach(func(_, item gjson.Result) bool {
-			candCount++
-			if candCount == 1 {
-				candidate = item
-				return true
-			}
-			return false
-		})
+		candidate, candCount := FirstArrayItem(candidates)
 		if candCount > 1 {
 			return fmt.Errorf("%w：转换 Gemini 响应需要恰好一个 candidate", codec.ErrResponseConversion)
 		}

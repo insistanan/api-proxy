@@ -52,7 +52,7 @@ export function protocolFacts() {
   const channel = literals('frontend/src/types/channel.ts')
   const kinds = channel('API_TABS')
   const labels = channel('API_TAB_LABELS')
-  const options = literals('frontend/src/features/channels/composables/useChannelModalOptions.ts')('protocolOptions')
+  const options = literals('frontend/src/features/channels/utils/channelEditorOptions.ts')('protocolOptions')
   const cases = text => sorted([...text.matchAll(/case\s+"([a-z]+)"\s*:/g)].map(match => match[1]))
   const messages = cases(
     capture(

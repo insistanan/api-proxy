@@ -82,7 +82,7 @@ func (s *Store) acceptObservation(ctx context.Context, op operation, result Obse
 				}
 			}
 		default:
-			t.Phase, t.Reason = TurnUnknown, firstValue(result.Reason, "无法确认目标原生轮次，正在核对")
+			t.Phase, t.Reason = TurnUnknown, FirstNonEmpty(result.Reason, "无法确认目标原生轮次，正在核对")
 		}
 		configChanged := (result.Model != "" && result.Model != session.ObservedModel) ||
 			(result.ThinkingLevel != "" && result.ThinkingLevel != session.ObservedThinkingLevel)

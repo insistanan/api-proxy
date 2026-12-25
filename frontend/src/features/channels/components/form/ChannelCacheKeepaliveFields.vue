@@ -145,6 +145,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onMounted, ref, watch } from 'vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -210,7 +211,7 @@ async function stopSession(sessionId = '') {
     signal => channelsApi.stopCacheKeepalive(channelId, sessionId, signal),
     refresh,
     error => {
-      stopError.value = error instanceof Error ? error.message : '停止保活失败'
+      stopError.value = errorMessage(error, '停止保活失败')
     }
   )
 }

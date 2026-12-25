@@ -2,8 +2,6 @@ package converters
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -148,11 +146,6 @@ func ConvertUpstreamResponseToResponses(serviceType string, originalRequestJSON 
 			}
 			resp.Output[i] = restored
 		}
-		completion, err := contract.Finish("claude", gjson.GetBytes(upstreamResponseJSON, "stop_reason").String())
-		if err != nil {
-			return nil, err
-		}
-		applyResponseCompletion(resp, completion)
 		return resp, nil
 	case ResponsesUpstreamGemini:
 		return ConvertGeminiResponseToResponses(originalRequestJSON, upstreamResponseJSON, toolContexts...)
@@ -449,12 +442,11 @@ func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface
 		"instructions": instructions,
 		"tools":        chatReq["tools"],
 	}
-	canonical, err := codec.CanonicalJSON(stableParts)
+	key, err := codec.CanonicalDigestPrefix(stableParts, "resp-chat-")
 	if err != nil {
 		return "", fmt.Errorf("生成 prompt_cache_key 失败: %w", err)
 	}
-	sum := sha256.Sum256([]byte(canonical))
-	return "resp-chat-" + hex.EncodeToString(sum[:])[:24], nil
+	return key, nil
 }
 
 func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRequest, source conversion.ConversionSource) ([]byte, error) {
@@ -472,8 +464,4 @@ func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRe
 		return injectedBytes, nil
 	}
 	return convertedBytes, nil
-}
-
-func ResponsesRequestStream(bodyBytes []byte) bool {
-	return gjson.GetBytes(bodyBytes, "stream").Bool()
 }

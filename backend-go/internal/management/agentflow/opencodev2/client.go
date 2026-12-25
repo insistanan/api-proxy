@@ -58,12 +58,8 @@ type statusError int
 
 func (s statusError) Error() string { return fmt.Sprintf("OpenCode 本机请求失败，HTTP %d", s) }
 
-func rejected(stage, reason string) error {
-	return &agentflow.DriverError{Kind: agentflow.DriverRejected, Stage: stage, Reason: reason}
-}
-
 func uncertain(stage string) error {
-	return &agentflow.DriverError{Kind: agentflow.DriverUnknown, Stage: stage, Reason: "OpenCode 操作结果未知，请核对原生会话"}
+	return agentflow.UnknownError(stage, "OpenCode 操作结果未知，请核对原生会话")
 }
 
 // 只向已绑定的服务发起单次请求。无重定向、无代理，不向错误或日志复制响应正文。

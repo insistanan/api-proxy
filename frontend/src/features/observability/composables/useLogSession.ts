@@ -1,7 +1,7 @@
 import { inject, provide, reactive, type InjectionKey } from 'vue'
 import { createLogsState, useLogsStore } from '@/features/observability/stores/logs'
 
-export function createLogSession() {
+function createLogSession() {
   return reactive(createLogsState())
 }
 

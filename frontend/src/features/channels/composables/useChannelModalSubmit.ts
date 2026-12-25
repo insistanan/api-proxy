@@ -1,10 +1,11 @@
 // 提交共用参数编译与载荷构造；详细表单额外展开并定位错误。
+import { errorMessage } from '@/shared/utils/errors'
 import { nextTick, type ComputedRef, type Ref } from 'vue'
 import type { ChannelPayload } from '@/types'
 import { validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { compileImagesExtraParams } from '@/features/channels/utils/imagesExtraParams'
 import { compileChannelExtraParams } from '@/features/channels/utils/channelExtraParams'
-import { isConversationProtocol } from '@/features/channels/services/channel-api'
+import { isConversationProtocol } from '@/types/channel'
 import { supportsCacheKeepalive, validateCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import type {
@@ -109,7 +110,7 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
         emit('save', payload)
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
+      const message = errorMessage(error, '渠道配置无法保存，请检查参数')
       return showError(message)
     }
   }

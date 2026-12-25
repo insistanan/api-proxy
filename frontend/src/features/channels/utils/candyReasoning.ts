@@ -1,8 +1,8 @@
 // 糖果推理题的本地生成与验算；不依赖后端，也不把答案写死成 21。
 
-export type CandyKind = 'calibration' | 'variant' | 'control'
+type CandyKind = 'calibration' | 'variant' | 'control'
 
-export interface CandyCounts {
+interface CandyCounts {
   /** 两个形状的显示名。 */
   shapes: [string, string]
   /** 三种口味的显示名；前两种是目标口味，第三种为干扰口味。 */
@@ -30,7 +30,7 @@ export interface CandyChallenge {
  * 取“最坏情况步数”最小的形状，得到保证配对所需的最小总数。
  * 无法保证（例如只有一个形状有糖）时返回 null。
  */
-export function solveShapeSelectable(counts: number[][]): number | null {
+function solveShapeSelectable(counts: number[][]): number | null {
   const [round, star] = counts
   if (round.length !== 3 || star.length !== 3) throw new Error('糖果数量必须是两形状三口味')
   const memo = new Map<number, number>()
@@ -75,7 +75,7 @@ export function solveShapeSelectable(counts: number[][]): number | null {
  * 不能选择形状、只能一次随机取出 N 个时，N 是所有“无法配对”子集的最大值加一。
  * 四种无法配对的子集：形状 0 只有干扰、形状 1 只有干扰、完全没有 A、完全没有 B。
  */
-export function solveRandomDraw(counts: number[][]): number | null {
+function solveRandomDraw(counts: number[][]): number | null {
   const [round, star] = counts
   const [roundA, roundB, roundFill] = round
   const [starA, starB, starFill] = star
@@ -208,7 +208,7 @@ export function originalChallenge(): CandyChallenge {
  * 随机变题：随机口味名、形状名、数量、表格行列顺序和叙述模板。
  * 只保留“三口味两形状、前两种为目标口味”的结构，答案始终由本地求解器计算。
  */
-export function generateVariant(rng: () => number = Math.random): CandyChallenge {
+function generateVariant(rng: () => number = Math.random): CandyChallenge {
   const selectedFlavors = shuffled(rng, FLAVORS).slice(0, 3) as [string, string, string]
   const shapes = pick(rng, SHAPE_PAIRS)
   for (let attempt = 0; attempt < 2000; attempt++) {
@@ -234,7 +234,7 @@ export function generateVariant(rng: () => number = Math.random): CandyChallenge
 }
 
 /** 对照组复用同一组数量，只改变“不能选择形状”的条件。 */
-export function controlFor(variant: CandyChallenge, rng: () => number = Math.random): CandyChallenge {
+function controlFor(variant: CandyChallenge, rng: () => number = Math.random): CandyChallenge {
   return challenge('control', variant.counts, promptControl(rng, variant.counts), rng)
 }
 
@@ -245,13 +245,13 @@ export function generatePair(rng: () => number = Math.random): { variant: CandyC
 }
 
 /** 优先取“答案/结论”后的整数；没有明确标记时返回 null，不用正文最后一个数字猜答案。 */
-export function extractAnswer(text: string): number | null {
+function extractAnswer(text: string): number | null {
   const explicit = [...text.matchAll(/(?:答案|结论)\s*(?:是|为)?\s*[:：]?\s*\**\s*(\d+)/g)]
   const explicitValue = explicit.length ? explicit[explicit.length - 1]![1] : undefined
   return explicitValue === undefined ? null : Number(explicitValue)
 }
 
-export interface CandyGrade {
+interface CandyGrade {
   extracted: number | null
   correct: boolean
 }

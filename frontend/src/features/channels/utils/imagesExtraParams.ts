@@ -40,7 +40,7 @@ function validateImagesExtraParamKey(key: string): string {
   return ''
 }
 
-export function validateImagesExtraParamValue(key: string, value: string): string {
+function validateImagesExtraParamValue(key: string, value: string): string {
   if (!value || !looksLikeStructuredValue(value)) return ''
   try {
     JSON.parse(value)

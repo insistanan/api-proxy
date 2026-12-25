@@ -15,9 +15,9 @@ export interface ViewBounds {
   top: number
   bottom: number
 }
-export const minZoom = 0.05
+const minZoom = 0.05
 export const maxZoom = 4
-export const clampZoom = (zoom: number, minimum = minZoom) => Math.max(minimum, Math.min(maxZoom, zoom))
+const clampZoom = (zoom: number, minimum = minZoom) => Math.max(minimum, Math.min(maxZoom, zoom))
 // 对数刻度让全景和近景都有足够的拖动精度。
 export const zoomProgress = (zoom: number, minimum = minZoom) =>
   (Math.log(clampZoom(zoom, minimum) / minimum) / Math.log(maxZoom / minimum)) * 100

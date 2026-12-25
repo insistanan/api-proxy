@@ -4,6 +4,7 @@ package contract
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,15 +20,29 @@ func Invalid(format string, args ...any) error {
 	return &types.InvalidRequestError{Err: fmt.Errorf(format, args...)}
 }
 
-func Object(data []byte, label string) (map[string]interface{}, error) {
-	var value map[string]interface{}
-	if err := json.Unmarshal(data, &value); err != nil {
-		return nil, fmt.Errorf("%s 不是有效 JSON 对象: %w", label, err)
+// FirstArrayItem 返回首项与项数（计数封顶 2，用于区分空、单项和多项）。
+// 与既有 ForEach 扫描一致：缺失或 null 返回零值与 0。
+func FirstArrayItem(array gjson.Result) (first gjson.Result, count int) {
+	array.ForEach(func(_, item gjson.Result) bool {
+		if count == 0 {
+			first = item
+		}
+		count++
+		return count < 2
+	})
+	return first, count
+}
+
+// InvalidRequest 把非协议能力限制的错误标为入站请求无效；已有标记与不支持协议保持不变。
+func InvalidRequest(err error) error {
+	if err == nil || types.IsUnsupportedProtocol(err) {
+		return err
 	}
-	if value == nil {
-		return nil, fmt.Errorf("%s 不能为 null", label)
+	var invalid *types.InvalidRequestError
+	if errors.As(err, &invalid) {
+		return err
 	}
-	return value, nil
+	return &types.InvalidRequestError{Err: err}
 }
 
 // Arguments 区分合法空对象和缺失、损坏、数组或标量参数。
@@ -61,6 +76,22 @@ func ValidateArguments(raw, callID string) error {
 		return fmt.Errorf("工具 %s 的参数不是有效 JSON 对象", callID)
 	}
 	return nil
+}
+
+// ToolCallID 优先返回显式 call_id；缺失时按调用方给定的协议前缀顺序还原调用 ID。
+func ToolCallID(callID, itemID string, prefixes ...string) string {
+	if callID != "" {
+		return callID
+	}
+	if len(prefixes) == 0 {
+		prefixes = []string{"fc_", "ctc_"}
+	}
+	for _, prefix := range prefixes {
+		if trimmed := strings.TrimPrefix(itemID, prefix); trimmed != itemID {
+			return trimmed
+		}
+	}
+	return itemID
 }
 
 func RequestToolCall(callID, name, raw string) error {

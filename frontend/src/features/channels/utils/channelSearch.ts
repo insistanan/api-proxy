@@ -1,5 +1,5 @@
 import type { ApiTab, Channel, ChannelPool } from '@/types'
-import { API_TAB_LABELS } from '@/features/channels/services/channel-api'
+import { API_TAB_LABELS } from '@/types/channel'
 
 export interface ChannelSearchResult {
   id: string

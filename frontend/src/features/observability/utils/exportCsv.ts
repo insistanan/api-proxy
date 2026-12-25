@@ -1,6 +1,6 @@
 import { downloadBlob } from '@/shared/utils/download'
 
-export type CsvCell = string | number | boolean | null | undefined
+type CsvCell = string | number | boolean | null | undefined
 
 function csvCell(value: CsvCell): string {
   let text = value == null ? '' : String(value)
@@ -9,7 +9,7 @@ function csvCell(value: CsvCell): string {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-export function createCsv(headers: string[], rows: CsvCell[][]): string {
+function createCsv(headers: string[], rows: CsvCell[][]): string {
   return [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
 }
 

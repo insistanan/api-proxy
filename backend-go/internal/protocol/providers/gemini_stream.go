@@ -2,8 +2,10 @@ package providers
 
 import (
 	"context"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
+	"strings"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 func (p *GeminiProvider) HandleStreamResponseCtx(ctx context.Context, body io.ReadCloser) (<-chan string, <-chan error, error) {
@@ -13,7 +15,7 @@ func (p *GeminiProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 			if line == codec.SSEDataLinePrefix+codec.SSEDoneMarker {
 				return streamFinish
 			}
-			jsonStr, isData := parseGeminiSSEDataLine(line)
+			jsonStr, isData := codec.SSEDataJSON(strings.TrimSpace(line))
 			if !isData {
 				return streamNext
 			}

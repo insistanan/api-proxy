@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -30,11 +29,8 @@ type rpcResponse struct {
 type rpcEvent struct {
 	Type    string `json:"type"`
 	ID      string `json:"id,omitempty"`
-	Command string `json:"command,omitempty"`
-	Success bool   `json:"success,omitempty"`
 	Error   string `json:"error,omitempty"`
 	Message string `json:"message,omitempty"`
-	Reason  string `json:"reason,omitempty"`
 	Aborted bool   `json:"aborted,omitempty"`
 }
 
@@ -87,7 +83,7 @@ func (d *Driver) startRPCSession(ctx context.Context, sessionID, workspace, mode
 			args = append(args, "--skill", dir)
 		}
 	}
-	cmd, err := rpcCommand(d.binary, args)
+	cmd, err := agentflow.RPCCommand(d.binary, args, "Pi")
 	if err != nil {
 		return nil, err
 	}
@@ -97,18 +93,8 @@ func (d *Driver) startRPCSession(ctx context.Context, sessionID, workspace, mode
 		"API_PROXY_FLOW_CLIENT=pi",
 		"API_PROXY_FLOW_SESSION_ID="+sessionID,
 	)
-	stdin, err := cmd.StdinPipe()
+	stdin, stdout, err := agentflow.StartProcess(cmd)
 	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
 		return nil, err
 	}
 	s := &rpcSession{
@@ -273,9 +259,5 @@ func (s *rpcSession) close() {
 	s.writeMu.Lock()
 	_ = s.stdin.Close()
 	s.writeMu.Unlock()
-	if s.cmd != nil && s.cmd.Process != nil {
-		if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			log.Printf("[AgentFlow][PiRPC] 结束子进程失败: %v", err)
-		}
-	}
+	agentflow.TerminateProcess(s.cmd, "PiRPC")
 }

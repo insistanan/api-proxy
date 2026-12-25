@@ -67,7 +67,7 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import type { ApiTab } from '@/types/channel'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import {
   CHANNEL_PRESETS,

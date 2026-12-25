@@ -103,10 +103,11 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
 import { channelApiByType, channelsApi } from '@/api/channels'
-import { API_TABS, API_TAB_LABELS } from '@/features/channels/services/channel-api'
+import { API_TABS, API_TAB_LABELS } from '@/types/channel'
 import {
   channelSearchResults,
   filterChannelSearch,
@@ -198,7 +199,7 @@ async function locateChannel(result: ChannelSearchResult) {
     show.value = false
     channelStore.locateRequest = { protocol: result.protocol, id: result.id }
   } catch (error) {
-    navigationError.value = error instanceof Error ? error.message : '定位渠道失败'
+    navigationError.value = errorMessage(error, '定位渠道失败')
   } finally {
     navigating.value = false
   }

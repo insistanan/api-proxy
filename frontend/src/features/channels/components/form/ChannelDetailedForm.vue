@@ -361,7 +361,7 @@ import ChannelConversationSection from '@/features/channels/components/form/Chan
 import ChannelAdvancedSection from '@/features/channels/components/form/ChannelAdvancedSection.vue'
 import ChannelExtraParams from '@/features/channels/components/form/ChannelExtraParams.vue'
 import { supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
-import { isConversationProtocol } from '@/features/channels/services/channel-api'
+import { isConversationProtocol } from '@/types/channel'
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
 const {

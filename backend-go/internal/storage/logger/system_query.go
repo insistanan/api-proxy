@@ -116,11 +116,6 @@ func (s *Store) ListSystemLogSummaries(ctx context.Context, opts SystemLogListOp
 	return summaries, nil
 }
 
-// QueryTrafficByRequestID 返回某次请求的全部流量行（含正文），按写入顺序。
-func (s *Store) QueryTrafficByRequestID(ctx context.Context, requestID string) ([]TrafficLog, error) {
-	return s.queryTrafficByRequestID(ctx, requestID, false)
-}
-
 func (s *Store) queryTrafficByRequestID(ctx context.Context, requestID string, bounded bool) ([]TrafficLog, error) {
 	if s == nil {
 		return nil, nil
@@ -261,7 +256,7 @@ func (s *Store) loadTrafficRowMeta(ctx context.Context, requestIDs []string) (ma
 }
 
 func loadTrafficRowMetaFrom(ctx context.Context, db sqlitedb.ListReader, requestIDs []string) (map[string][]trafficRowMeta, error) {
-	placeholders, args := sqlInPlaceholders(requestIDs)
+	placeholders, args := sqlitedb.InClause(requestIDs)
 	query := `SELECT id, request_id, unix_milli, timestamp, phase, api_type, status_code, stream, truncated,
 		CASE WHEN phase IN ('request_start', 'request_end') THEN body ELSE '' END
 		FROM traffic_logs WHERE request_id IN (` + placeholders + `)
@@ -297,7 +292,7 @@ func (s *Store) loadRequestLogMeta(ctx context.Context, requestIDs []string) (ma
 }
 
 func loadRequestLogMetaFrom(ctx context.Context, db sqlitedb.ListReader, requestIDs []string) (map[string]*requestLogMeta, error) {
-	placeholders, args := sqlInPlaceholders(requestIDs)
+	placeholders, args := sqlitedb.InClause(requestIDs)
 	// 旧尝试只参与最早时间统计；通过现有 request_id/time/id 索引取最新一条正文。
 	// 不把故障转移的整条尝试链读回 Go 后再丢弃。
 	query := `WITH first_attempt AS (
@@ -481,12 +476,4 @@ func (s *Store) adjustLifecycleStatus(summary *SystemLogSummary, rows []trafficR
 			summary.ErrorMessage = "上次进程退出前没有记录请求结束"
 		}
 	}
-}
-
-func sqlInPlaceholders(values []string) (string, []any) {
-	args := make([]any, len(values))
-	for i, value := range values {
-		args[i] = value
-	}
-	return sqlitedb.InPlaceholders(len(values)), args
 }

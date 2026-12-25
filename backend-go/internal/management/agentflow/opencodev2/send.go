@@ -156,14 +156,14 @@ func (d *Driver) model(ctx context.Context, workspace, name, level string, image
 func (d *Driver) Create(ctx context.Context, r agentflow.CreateSessionRequest) (agentflow.SessionIdentity, error) {
 	var empty agentflow.SessionIdentity
 	if r.Client != d.ID() || r.TurnID == "" {
-		return empty, rejected("create", "创建会话的轮次身份无效")
+		return empty, agentflow.RejectedError("create", "创建会话的轮次身份无效")
 	}
 	if _, err := d.loadedSkill(ctx, r.Workspace); err != nil {
-		return empty, rejected("skill", "无法确认工作区已加载启用的编排技能")
+		return empty, agentflow.RejectedError("skill", "无法确认工作区已加载启用的编排技能")
 	}
 	m, err := d.model(ctx, r.Workspace, r.Model, r.ThinkingLevel, false)
 	if err != nil {
-		return empty, rejected("model", err.Error())
+		return empty, agentflow.RejectedError("model", err.Error())
 	}
 	var response struct {
 		Data sessionInfo `json:"data"`
@@ -179,7 +179,7 @@ func (d *Driver) Create(ctx context.Context, r agentflow.CreateSessionRequest) (
 	// 即使模型不符也交还新会话身份，内核保留创建事实并停止派发。
 	identity := agentflow.SessionIdentity{SessionID: s.ID, Model: s.Model.name(), ThinkingLevel: s.Model.level()}
 	if s.Model.name() != m.name() || (m.Variant != "" && s.Model.level() != m.Variant) {
-		return identity, rejected("model", "OpenCode 新会话配置与解析结果不符，输入未发送")
+		return identity, agentflow.RejectedError("model", "OpenCode 新会话配置与解析结果不符，输入未发送")
 	}
 	return identity, nil
 }
@@ -216,19 +216,19 @@ func (d *Driver) files(ids []string) ([]fileInput, error) {
 func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.SendReceipt, error) {
 	var empty agentflow.SendReceipt
 	if r.Client != d.ID() || !messageID.MatchString(r.MessageID) || strings.TrimSpace(r.Prompt) == "" {
-		return empty, rejected("send", "目标输入或任务内容无效")
+		return empty, agentflow.RejectedError("send", "目标输入或任务内容无效")
 	}
 	files, err := d.files(r.Images)
 	if err != nil {
-		return empty, rejected("image", "待发送图片缺失或损坏")
+		return empty, agentflow.RejectedError("image", "待发送图片缺失或损坏")
 	}
 	skillID, err := d.loadedSkill(ctx, r.Workspace)
 	if err != nil {
-		return empty, rejected("skill", "无法确认工作区已加载启用的编排技能")
+		return empty, agentflow.RejectedError("skill", "无法确认工作区已加载启用的编排技能")
 	}
 	s, err := d.ready(ctx, r)
 	if err != nil {
-		return empty, rejected("session", "原生会话不可用或工作区已变化")
+		return empty, agentflow.RejectedError("session", "原生会话不可用或工作区已变化")
 	}
 	name, level := r.Model, r.ThinkingLevel
 	if r.KeepModel {
@@ -238,27 +238,27 @@ func (d *Driver) Send(ctx context.Context, r agentflow.SendRequest) (agentflow.S
 	}
 	model, err := d.model(ctx, r.Workspace, name, level, len(files) > 0)
 	if err != nil {
-		return empty, rejected("model", err.Error())
+		return empty, agentflow.RejectedError("model", err.Error())
 	}
 	path := "/api/session/" + s.ID
 	if !r.KeepModel && !s.Model.same(model) {
 		if err := d.request(ctx, http.MethodPost, path+"/model", map[string]modelRef{"model": model}, nil, 0); err != nil {
-			return empty, rejected("model", "切换配置结果未确认，任务尚未投递")
+			return empty, agentflow.RejectedError("model", "切换配置结果未确认，任务尚未投递")
 		}
 		current, err := d.ready(ctx, r)
 		if err != nil || !current.Model.same(model) || current.ProjectID != s.ProjectID || current.Time.Created != s.Time.Created {
-			return empty, rejected("model", "切换后未能确认模型、等级或会话边界，任务尚未投递")
+			return empty, agentflow.RejectedError("model", "切换后未能确认模型、等级或会话边界，任务尚未投递")
 		}
 	}
 	if r.Automatic {
 		// 自动恢复等待期间，用户可能已经自行继续。人工继续仍沿用原生排队行为。
 		queue, err := d.inbox(ctx, s.ID)
 		if err != nil || len(queue) > 0 || active(s) {
-			return empty, rejected("session", "无法确认原生会话空闲，已取消自动继续")
+			return empty, agentflow.RejectedError("session", "无法确认原生会话空闲，已取消自动继续")
 		}
 		b, err := d.locate(ctx, s.ID, r.PreviousMessageID)
 		if err != nil || b.extra || b.end.ID == "" || b.end.ID != r.PreviousIdle {
-			return empty, rejected("session", "无法确认上轮结束边界，已取消自动继续")
+			return empty, agentflow.RejectedError("session", "无法确认上轮结束边界，已取消自动继续")
 		}
 	}
 	body := map[string]any{"id": r.MessageID, "text": r.Prompt, "delivery": "queue", "resume": true,

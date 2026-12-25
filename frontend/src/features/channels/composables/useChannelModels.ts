@@ -1,4 +1,5 @@
 // 渠道编辑器的模型探测与候选缓存；只操作传入的草稿，不提交渠道配置。
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { channelsApi, channelApiByType } from '@/api/channels'
@@ -53,7 +54,7 @@ async function probeKeyModels(
         loading: false,
         success: false,
         statusCode: error instanceof ApiError ? error.status : 0,
-        error: error instanceof Error ? error.message : '未知错误'
+        error: errorMessage(error, '未知错误')
       })
       return []
     }
@@ -160,7 +161,7 @@ async function loadChannelTargetModels(
     setCandidates({ options, loading: false, error: '' })
   } catch (error) {
     if (revision !== getRevision()) return
-    const message = error instanceof Error ? error.message : '未知错误'
+    const message = errorMessage(error, '未知错误')
     setCandidates({ loading: false, error: `无法获取目标渠道的模型列表: ${message}` })
   }
 }
@@ -232,7 +233,7 @@ export function useChannelModels(
       },
       error => {
         targetChannelOptions.value = []
-        mappingTargetChannelsError.value = `加载模型映射目标渠道失败：${error instanceof Error ? error.message : String(error)}`
+        mappingTargetChannelsError.value = `加载模型映射目标渠道失败：${errorMessage(error)}`
       }
     )
   }
@@ -284,7 +285,7 @@ export function useChannelModels(
         if (summary.error) fetchModelsError.value = summary.error
       },
       error => {
-        fetchModelsError.value = error instanceof Error ? error.message : String(error)
+        fetchModelsError.value = errorMessage(error)
       }
     )
   }

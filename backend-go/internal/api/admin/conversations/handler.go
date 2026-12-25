@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -305,10 +306,5 @@ func lookupChannelName(cfgManager *config.ConfigManager, kind scheduler.ChannelK
 }
 
 func isValidConversationKind(kind string) bool {
-	switch kind {
-	case string(scheduler.ChannelKindMessages), string(scheduler.ChannelKindResponses), string(scheduler.ChannelKindGemini), string(scheduler.ChannelKindChat), string(scheduler.ChannelKindImages), string(scheduler.ChannelKindEmbeddings), string(scheduler.ChannelKindDecisions):
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(config.ChannelKinds(), kind)
 }

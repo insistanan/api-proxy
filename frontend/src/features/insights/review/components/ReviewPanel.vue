@@ -164,9 +164,8 @@ import type { ReviewTask } from '@/types/insights'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
+import { useAuthAction } from '@/shared/composables/useAuthAction'
 import { useVisiblePolling } from '@/shared/composables/useVisiblePolling'
-import { runWithBusy } from '@/shared/composables/runWithBusy'
-import { apiErrorText } from '@/shared/services/http'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 
 const ACTIVE_POLL_MS = 2000
@@ -234,30 +233,20 @@ async function jump(turn: number) {
   element?.scrollIntoView({ block: 'center' })
   element?.focus({ preventScroll: true })
 }
-async function act(run: () => Promise<unknown>) {
-  if (acting.value) return
-  actionError.value = ''
-  const generation = auth.generation
-  return runWithBusy(
-    acting,
-    async () => {
-      await run()
-      if (generation === auth.generation) await store.poll(true)
-    },
-    err => {
-      if (generation === auth.generation) actionError.value = apiErrorText(err)
-    }
-  )
+const act = useAuthAction(acting, actionError)
+const clearReviewAction = useAuthAction(clearing, actionError)
+function runAct(run: () => Promise<unknown>) {
+  return act(run, () => store.poll(true))
 }
 function queue() {
   if (!selected.value || activeTask.value || store.detail?.session.key !== selected.value) return
-  return act(() => insightsReview.queue(selected.value))
+  return runAct(() => insightsReview.queue(selected.value))
 }
 function cancel() {
   const id = activeTask.value?.id
-  if (id) return act(() => insightsReview.cancel(id))
+  if (id) return runAct(() => insightsReview.cancel(id))
 }
-const generateProfile = () => act(() => insightsReview.queueProfile())
+const generateProfile = () => runAct(() => insightsReview.queueProfile())
 function cleared() {
   store.reset()
   void store.load()
@@ -274,19 +263,12 @@ function requestClear() {
     action: clearReview
   })
 }
-async function clearReview() {
-  actionError.value = ''
-  const generation = auth.generation
-  return runWithBusy(
-    clearing,
-    async () => {
-      await insightsSettings.clear('materials', '清空素材')
-      if (generation !== auth.generation) return
+function clearReview() {
+  return clearReviewAction(
+    () => insightsSettings.clear('materials', '清空素材'),
+    () => {
       cleared()
       showToast('复盘记录已清理', 'success')
-    },
-    err => {
-      if (generation === auth.generation) actionError.value = apiErrorText(err)
     }
   )
 }

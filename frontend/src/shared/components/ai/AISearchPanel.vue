@@ -45,6 +45,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -118,7 +119,7 @@ function refresh() {
     .catch(e => {
       if (current.signal.aborted) return
       ready = undefined
-      error.value = '更新索引失败，' + (e instanceof Error ? e.message : String(e))
+      error.value = '更新索引失败，' + errorMessage(e)
     })
 }
 watch(
@@ -211,7 +212,7 @@ async function search(withAI = true) {
     if (expanded.warning) warning.value = [warning.value, expanded.warning].filter(Boolean).join(' ')
   } catch (e) {
     if (signal.aborted) return
-    const detail = e instanceof Error ? e.message : String(e)
+    const detail = errorMessage(e)
     if (expanding && initial) {
       selectedIds.value = initial.selectedIds
       reasons.value = initial.reasons

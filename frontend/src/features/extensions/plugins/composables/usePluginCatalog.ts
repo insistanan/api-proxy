@@ -1,4 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
+import { usePagination } from '@/shared/composables/usePagination'
 import type { PluginAgent, PluginEntry, PluginListing } from '@/types/agent-plugins'
 import { pluginPicks } from '@/features/extensions/plugins/services/pluginPicks'
 
@@ -14,7 +15,6 @@ export function usePluginCatalog({ agent, listing, loading, error, runtimeMode, 
   const tab = ref<'installed' | 'discover' | 'markets'>('installed')
   const bundledOnly = ref(false)
   const query = ref('')
-  const page = ref(1)
 
   const bundledCount = computed(
     () => listing.value?.installed.filter(entry => entry.distribution === 'bundled').length ?? 0
@@ -64,8 +64,7 @@ export function usePluginCatalog({ agent, listing, loading, error, runtimeMode, 
     if (runtimeMode.value) return '当前运行实例没有可发现的插件。'
     return '当前客户端没有返回可发现的插件。'
   })
-  const pages = computed(() => Math.max(1, Math.ceil(entries.value.length / 50)))
-  const pageEntries = computed(() => entries.value.slice((page.value - 1) * 50, page.value * 50))
+  const { page, pageCount: pages, pageItems: pageEntries, resetPage } = usePagination(entries, 50)
   function packageIdentity(id: string) {
     if (agent.value !== 'pi' || !id.startsWith('npm:')) return id
     const versionSeparator = id.lastIndexOf('@')
@@ -83,12 +82,7 @@ export function usePluginCatalog({ agent, listing, loading, error, runtimeMode, 
     )
   }
 
-  watch([query, bundledOnly], () => {
-    page.value = 1
-  })
-  watch(pages, value => {
-    page.value = Math.min(page.value, value)
-  })
+  watch([query, bundledOnly], resetPage)
   return {
     tab,
     bundledOnly,

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -24,14 +23,11 @@ type controlResponsePayload struct {
 	RequestID string          `json:"request_id"`
 	Response  json.RawMessage `json:"response,omitempty"`
 	Error     string          `json:"error,omitempty"`
-	ErrorCode string          `json:"error_code,omitempty"`
 }
 
 type sdkModelInfo struct {
 	Value                 string   `json:"value"`
 	ResolvedModel         string   `json:"resolvedModel"`
-	DisplayName           string   `json:"displayName"`
-	SupportsEffort        bool     `json:"supportsEffort"`
 	SupportedEffortLevels []string `json:"supportedEffortLevels"`
 }
 
@@ -72,7 +68,6 @@ type claudeSession struct {
 	closed      bool
 	exitErr     error
 	models      []sdkModelInfo
-	hasSkill    bool
 	curModel    string // 规范化 provider/model
 	curLevel    string
 	activeMsgID string
@@ -418,11 +413,7 @@ func (s *claudeSession) control(ctx context.Context, request map[string]any) (co
 
 func (s *claudeSession) close() {
 	s.markClosed(nil)
-	if s.cmd != nil && s.cmd.Process != nil {
-		if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			log.Printf("[AgentFlow][ClaudeSDK] 结束子进程失败: %v", err)
-		}
-	}
+	agentflow.TerminateProcess(s.cmd, "ClaudeSDK")
 	if s.stdin != nil {
 		_ = s.stdin.Close()
 	}

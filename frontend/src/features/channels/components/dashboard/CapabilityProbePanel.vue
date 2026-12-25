@@ -78,6 +78,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, ref, watch } from 'vue'
 import type { ApiTab, Channel } from '@/types'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
@@ -183,7 +184,7 @@ async function run(kinds: ProbeKind[]) {
     })
     await jobs.start(props.model.trim(), inputs)
   } catch (cause) {
-    setupError.value = cause instanceof Error ? cause.message : String(cause)
+    setupError.value = errorMessage(cause)
   }
 }
 const stop = jobs.stop

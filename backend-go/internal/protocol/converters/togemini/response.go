@@ -131,13 +131,7 @@ func buildResponse(parts []types.GeminiPart, finishReason string, rawUsage any) 
 	if err != nil {
 		return nil, err
 	}
-	return &types.GeminiResponse{
-		Candidates: []types.GeminiCandidate{{
-			Content:      &types.GeminiContent{Parts: parts, Role: "model"},
-			FinishReason: finishReason,
-		}},
-		UsageMetadata: usage,
-	}, nil
+	return newGeminiResponse(parts, finishReason, usage), nil
 }
 
 func buildResponseWithUsageResult(parts []types.GeminiPart, finishReason string, rawUsage gjson.Result) (*types.GeminiResponse, error) {
@@ -152,13 +146,17 @@ func buildResponseWithUsageResult(parts []types.GeminiPart, finishReason string,
 		}
 		usage = geminiUsage(parsed)
 	}
+	return newGeminiResponse(parts, finishReason, usage), nil
+}
+
+func newGeminiResponse(parts []types.GeminiPart, finishReason string, usage *types.GeminiUsageMetadata) *types.GeminiResponse {
 	return &types.GeminiResponse{
 		Candidates: []types.GeminiCandidate{{
 			Content:      &types.GeminiContent{Parts: parts, Role: "model"},
 			FinishReason: finishReason,
 		}},
 		UsageMetadata: usage,
-	}, nil
+	}
 }
 
 // 辅助函数
@@ -169,7 +167,7 @@ func FinishReason(protocol, reason string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return geminiFinishFromCompletion(completion), nil
+	return completion.GeminiFinishReason(), nil
 }
 
 // 用量解析使用公共协议规则，转换层只负责 Gemini 的字段表示。

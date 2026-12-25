@@ -167,6 +167,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -190,7 +191,7 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'
 import ChannelOrchestration from '@/features/channels/components/dashboard/ChannelOrchestration.vue'
 import ChannelTableDrawer from '@/features/channels/components/dashboard/ChannelTableDrawer.vue'
-import { isConversationProtocol } from '@/features/channels/services/channel-api'
+import { isConversationProtocol } from '@/types/channel'
 import { useChannelActions } from '@/features/channels/composables/useChannelActions'
 import { useRoutingModes } from '@/features/channels/composables/useRoutingModes'
 import { useToast } from '@/shared/composables/useToast'
@@ -280,7 +281,7 @@ async function locateChannel(request: NonNullable<typeof channelStore.locateRequ
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     target.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'instant' : 'smooth' })
   } catch (error) {
-    if (isCurrent()) showToast(error instanceof Error ? error.message : '定位渠道失败', 'warning')
+    if (isCurrent()) showToast(errorMessage(error, '定位渠道失败'), 'warning')
   } finally {
     if (isCurrent()) channelStore.locateRequest = null
   }

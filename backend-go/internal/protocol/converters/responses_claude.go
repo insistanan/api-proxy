@@ -10,11 +10,7 @@ import (
 )
 
 func ResponsesToolsToClaudeTools(raw interface{}) (_ []types.ClaudeTool, err error) {
-	defer func() {
-		if err != nil && !types.IsUnsupportedProtocol(err) {
-			err = &types.InvalidRequestError{Err: err}
-		}
-	}()
+	defer func() { err = contract.InvalidRequest(err) }()
 	items, err := normalizeMapSlice(raw)
 	if err != nil {
 		return nil, err
@@ -27,11 +23,7 @@ func ResponsesToolsToClaudeTools(raw interface{}) (_ []types.ClaudeTool, err err
 }
 
 func ResponsesToolChoiceToClaude(raw interface{}) (_ interface{}, err error) {
-	defer func() {
-		if err != nil && !types.IsUnsupportedProtocol(err) {
-			err = &types.InvalidRequestError{Err: err}
-		}
-	}()
+	defer func() { err = contract.InvalidRequest(err) }()
 	if raw == nil {
 		return nil, nil
 	}
@@ -181,16 +173,7 @@ func claudeContentBlockToResponsesItem(block map[string]interface{}) (types.Resp
 func responsesItemToClaudeToolMessage(item types.ResponsesItem) (*types.ClaudeMessage, error) {
 	switch item.Type {
 	case "function_call", "custom_tool_call", "tool_search_call":
-		callID := item.CallID
-		if callID == "" {
-			callID = strings.TrimPrefix(item.ID, "fc_")
-			if callID == item.ID {
-				callID = strings.TrimPrefix(item.ID, "ctc_")
-			}
-			if callID == item.ID {
-				callID = strings.TrimPrefix(item.ID, "tsc_")
-			}
-		}
+		callID := contract.ToolCallID(item.CallID, item.ID, "fc_", "ctc_", "tsc_")
 		var input interface{} = map[string]interface{}{}
 		if item.Type == "custom_tool_call" {
 			if text := extractTextFromContent(item.Content); text != "" {

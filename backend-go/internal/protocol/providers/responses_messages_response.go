@@ -98,13 +98,7 @@ func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResp
 					return nil, fmt.Errorf("%w: %w", codec.ErrInvalidResponse, err)
 				}
 			}
-			callID := item.CallID
-			if callID == "" {
-				callID = strings.TrimPrefix(item.ID, "fc_")
-				if callID == item.ID {
-					callID = strings.TrimPrefix(item.ID, "ctc_")
-				}
-			}
+			callID := contract.ToolCallID(item.CallID, item.ID)
 			claudeResp.Content = append(claudeResp.Content, types.ClaudeContent{
 				Type:  "tool_use",
 				ID:    callID,

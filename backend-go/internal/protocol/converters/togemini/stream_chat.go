@@ -14,17 +14,7 @@ var chatReasoningFields = [...]string{"reasoning_content", "reasoning", "thinkin
 
 func (s *Stream) feedChat(root gjson.Result) ([]types.GeminiStreamChunk, error) {
 	var chunks []types.GeminiStreamChunk
-	choices := root.Get("choices")
-	choiceCount := 0
-	var firstChoice gjson.Result
-	choices.ForEach(func(_, choice gjson.Result) bool {
-		choiceCount++
-		if choiceCount == 1 {
-			firstChoice = choice
-			return true
-		}
-		return false
-	})
+	firstChoice, choiceCount := contract.FirstArrayItem(root.Get("choices"))
 	if choiceCount > 1 {
 		return nil, fmt.Errorf("Chat 转 Gemini 不支持多个 choice")
 	}
@@ -35,12 +25,9 @@ func (s *Stream) feedChat(root gjson.Result) ([]types.GeminiStreamChunk, error) 
 	if err != nil {
 		return nil, err
 	}
-	if metadata != nil {
-		chunks = append(chunks, types.GeminiStreamChunk{UsageMetadata: metadata})
-	}
 	// 完成后的包只更新用量，不再交付重复内容或工具。
 	if s.stopReason != "" {
-		return chunks, nil
+		return appendUsageChunk(nil, metadata), nil
 	}
 	parts, err := s.tools.feedRoot("openai", root)
 	if err != nil {
@@ -69,13 +56,10 @@ func (s *Stream) feedChat(root gjson.Result) ([]types.GeminiStreamChunk, error) 
 			if err != nil {
 				return nil, err
 			}
-			s.stopReason = geminiFinishFromCompletion(completion)
+			s.stopReason = completion.GeminiFinishReason()
 		}
 	}
-	if len(parts) > 0 {
-		chunks = append(chunks, contentChunk(parts))
-	}
-	return chunks, nil
+	return appendContentChunk(appendUsageChunk(chunks, metadata), parts), nil
 }
 
 func chatReasoning(message gjson.Result) (string, error) {

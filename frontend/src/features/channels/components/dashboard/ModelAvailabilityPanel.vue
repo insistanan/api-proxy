@@ -213,9 +213,9 @@ import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, ref, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { usePagination } from '@/shared/composables/usePagination'
 import { apiErrorText } from '@/shared/services/http'
-import type { ApiTab } from '@/features/channels/services/channel-api'
-import type { Channel } from '@/types/channel'
+import type { ApiTab, Channel } from '@/types/channel'
 import ModelTestResults from '@/features/channels/components/dashboard/ModelTestResults.vue'
 import { getModelAvailability } from '@/api/channels'
 import { useModelAvailabilityStore } from '@/features/channels/stores/modelAvailability'
@@ -239,7 +239,6 @@ const stateFilter = ref<AvailabilityState | 'all'>('all')
 const channelFilter = ref('')
 const poolFilter = ref('')
 const expanded = ref('')
-const page = ref(1)
 const reads = useLatestLoad(loading)
 
 const stateMeta: Record<AvailabilityState, { label: string; color: string; tip: string }> = {
@@ -298,8 +297,7 @@ const filteredRows = computed(() => {
       return right.lastSeen - left.lastSeen
     })
 })
-const pageCount = computed(() => Math.ceil(filteredRows.value.length / 20))
-const visibleRows = computed(() => filteredRows.value.slice((page.value - 1) * 20, page.value * 20))
+const { page, pageCount, pageItems: visibleRows, resetPage } = usePagination(filteredRows, 20)
 
 function eligible(counts: AvailabilityCounts) {
   return counts.success + counts.failure + counts.unsupported + counts.credential + counts.rateLimited
@@ -347,19 +345,16 @@ function refresh() {
 }
 
 watch([keyword, stateFilter, channelFilter, poolFilter], () => {
-  page.value = 1
+  resetPage()
   expanded.value = ''
 })
 watch(page, () => {
   expanded.value = ''
 })
-watch(pageCount, count => {
-  page.value = Math.max(1, Math.min(page.value, count))
-})
 watch(
   () => props.channelType,
   () => {
-    page.value = 1
+    resetPage()
     expanded.value = ''
     channelFilter.value = ''
     poolFilter.value = ''

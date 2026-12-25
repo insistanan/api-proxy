@@ -36,7 +36,7 @@ func (d *recordingDriver) Create(_ context.Context, r CreateSessionRequest) (Ses
 	if d.onCreate != nil {
 		return d.onCreate(r)
 	}
-	return SessionIdentity{SessionID: "ses_" + r.TurnID, Model: firstValue(r.Model, "provider/first"), ThinkingLevel: r.ThinkingLevel}, nil
+	return SessionIdentity{SessionID: "ses_" + r.TurnID, Model: FirstNonEmpty(r.Model, "provider/first"), ThinkingLevel: r.ThinkingLevel}, nil
 }
 
 func (d *recordingDriver) Send(_ context.Context, r SendRequest) (SendReceipt, error) {

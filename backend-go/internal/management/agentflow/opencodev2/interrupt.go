@@ -13,13 +13,13 @@ func (d *Driver) Interrupt(ctx context.Context, r agentflow.InterruptRequest) (a
 	var empty agentflow.InterruptResult
 	if r.Client != d.ID() || !sessionID.MatchString(r.SessionID) || !messageID.MatchString(r.MessageID) ||
 		r.Revision <= 0 || r.TurnID == "" || (r.Action != "pause" && r.Action != "stop") {
-		return empty, rejected("interrupt", "控制目标无效")
+		return empty, agentflow.RejectedError("interrupt", "控制目标无效")
 	}
 	observe := agentflow.ObserveRequest{Client: r.Client, RunID: r.RunID, TurnID: r.TurnID, Workspace: r.Workspace,
 		SessionID: r.SessionID, MessageID: r.MessageID, PreviousIdle: r.PreviousIdle, InspectOnly: true}
 	state, err := d.Observe(ctx, observe)
 	if err != nil {
-		return empty, rejected("interrupt", "无法确认中断目标，请核对原生会话")
+		return empty, agentflow.RejectedError("interrupt", "无法确认中断目标，请核对原生会话")
 	}
 	switch state.State {
 	case agentflow.ObserveQueued:
@@ -28,19 +28,19 @@ func (d *Driver) Interrupt(ctx context.Context, r agentflow.InterruptRequest) (a
 		return agentflow.InterruptResult{Status: agentflow.InterruptAlreadyEnded}, nil
 	case agentflow.ObserveRunning, agentflow.ObservePending:
 		if !state.Delivered {
-			return empty, rejected("interrupt", "尚未确认目标输入已投递")
+			return empty, agentflow.RejectedError("interrupt", "尚未确认目标输入已投递")
 		}
 	default:
-		return empty, rejected("interrupt", "目标轮次已变化或结果未知，请核对原生会话")
+		return empty, agentflow.RejectedError("interrupt", "目标轮次已变化或结果未知，请核对原生会话")
 	}
 	// 上一次观察可能跨页或正在等待权限接口，发出会话级中断前再核对最后一条输入。
 	queue, err := d.inbox(ctx, r.SessionID)
 	if err != nil || len(queue) != 0 {
-		return empty, rejected("interrupt", "原生队列已变化，已取消中断请求")
+		return empty, agentflow.RejectedError("interrupt", "原生队列已变化，已取消中断请求")
 	}
 	b, err := d.locate(ctx, r.SessionID, r.MessageID)
 	if err != nil || b.previous.ID != r.PreviousIdle || b.changed || b.extra {
-		return empty, rejected("interrupt", "原生输入已变化，已取消中断请求")
+		return empty, agentflow.RejectedError("interrupt", "原生输入已变化，已取消中断请求")
 	}
 	if b.end.ID != "" {
 		return agentflow.InterruptResult{Status: agentflow.InterruptAlreadyEnded}, nil
@@ -77,7 +77,7 @@ func (d *Driver) recall(ctx context.Context, r agentflow.InterruptRequest) (agen
 		return empty, uncertain("recall")
 	}
 	s, err := d.session(ctx, r.SessionID, r.Workspace)
-	if err != nil || s.Time.Busy != nil && (s.Time.Idle == nil || *s.Time.Busy > *s.Time.Idle) {
+	if err != nil || active(s) {
 		return empty, uncertain("recall")
 	}
 	var latest string

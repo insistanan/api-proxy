@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { useRouter } from 'vue-router'
 import type { ChannelPayload } from '@/types'
 import AddChannelModal from '@/features/channels/components/form/AddChannelModal.vue'
@@ -48,7 +49,7 @@ async function handleSaveChannel(channel: ChannelPayload, options?: { isQuickAdd
       const result = await router.push(`/channels/${targetType}`)
       if (result) showToast(`渠道已创建，未切换到 ${targetType} 入口`, 'warning')
     } catch (error) {
-      showToast(`渠道已创建，但切换协议失败：${error instanceof Error ? error.message : '未知错误'}`, 'warning')
+      showToast(`渠道已创建，但切换协议失败：${errorMessage(error, '未知错误')}`, 'warning')
     }
   }
 }

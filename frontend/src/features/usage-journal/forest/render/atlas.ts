@@ -1,14 +1,14 @@
 import type { ForestTree } from '@/types/forest'
 
 export type AnchorName = 'base' | 'crown' | 'fork' | 'trunk' | 'root'
-export interface Sprite {
+interface Sprite {
   page: number
   rect: [number, number, number, number]
   anchors: Record<AnchorName, number[]>
   layer: 'front' | 'back'
   variant: number
 }
-export interface AtlasManifest {
+interface AtlasManifest {
   version: number
   pages: Array<{ file: string; width: number; height: number }>
   sprites: Record<string, Sprite>

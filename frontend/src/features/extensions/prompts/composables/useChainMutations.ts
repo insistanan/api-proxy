@@ -10,7 +10,7 @@ type Store = ReturnType<typeof usePromptChainsStore>
 type Drafts = ReturnType<typeof useChainDrafts>
 type Write = <T>(action: () => Promise<T>, apply: (result: T) => void) => void
 
-export interface ChainMutationsHost {
+interface ChainMutationsHost {
   graph: Ref<PromptChainInput>
   name: Ref<string>
   error: Ref<string>

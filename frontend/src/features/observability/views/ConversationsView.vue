@@ -133,6 +133,7 @@ import { observabilityApi } from '@/api/observability'
 import { API_TABS } from '@/features/channels'
 import { useToast } from '@/shared/composables/useToast'
 import { useClipboard } from '@/shared/composables/useClipboard'
+import { normalizeModelMappingEntries, preferredMappingEntry } from '@/shared/utils/modelMapping'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import type {
@@ -442,43 +443,10 @@ const formatRouteChannelModelPreview = (channel: ConversationRouteOptionChannel)
     return ''
   }
 
-  const preferred = pickPreferredMapping(entries, channel)
+  const preferred = preferredMappingEntry(entries, channel.kind, String(channel.serviceType || ''))
   if (!preferred) return ''
   const [source, target] = preferred
   return source === target ? target : `${source} -> ${target}`
-}
-
-const normalizeModelMappingEntries = (mapping?: Record<string, string[]>): Array<readonly [string, string]> => {
-  return Object.entries(mapping || {}).flatMap(([source, targets]) => {
-    const cleanSource = source.trim()
-    const targetList = Array.isArray(targets) ? targets : [targets]
-    return targetList
-      .map(target => [cleanSource, String(target || '').trim()] as const)
-      .filter(([cleanSource, target]) => cleanSource && target)
-  })
-}
-
-const pickPreferredMapping = (
-  entries: Array<readonly [string, string]>,
-  channel: ConversationRouteOptionChannel
-): readonly [string, string] | undefined => {
-  const lowerService = String(channel.serviceType || '').toLowerCase()
-  const preferredTerms =
-    channel.kind === 'messages' || lowerService.includes('claude')
-      ? ['opus', 'sonnet', 'claude']
-      : channel.kind === 'responses' ||
-          lowerService.includes('response') ||
-          lowerService.includes('openai') ||
-          lowerService.includes('chat')
-        ? ['gpt', 'codex']
-        : ['gemini']
-
-  for (const term of preferredTerms) {
-    const match = entries.find(([source]) => source.toLowerCase().includes(term))
-    if (match) return match
-  }
-
-  return [...entries].sort((a, b) => a[0].localeCompare(b[0]))[0]
 }
 
 watch([page, pageSize], () => {

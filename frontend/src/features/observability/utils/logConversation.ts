@@ -3,13 +3,7 @@ import type { RequestLogEntry, SystemLogSummary, TrafficLog } from '@/types/logs
 import { errorLabel } from '@/shared/utils/requestErrors'
 import { logStatusLabel } from '@/features/observability/utils/logFilters'
 
-export interface LogConversationGroup {
-  key: string
-  latest: SystemLogSummary
-  requests: SystemLogSummary[]
-}
-
-export interface LogUpstreamAttempt {
+interface LogUpstreamAttempt {
   attemptId?: string
   label: string
   request?: TrafficLog
@@ -28,23 +22,6 @@ export function logConversationKey(entry: SystemLogSummary): string {
 
 export function requestInputLog(logs: TrafficLog[]): TrafficLog | undefined {
   return logs.find(log => log.phase === 'client_input') || logs.find(log => log.phase === 'client_request')
-}
-
-export function groupLogConversations(entries: SystemLogSummary[]): LogConversationGroup[] {
-  const groups = new Map<string, LogConversationGroup>()
-  for (const entry of entries) {
-    const key = logConversationKey(entry)
-    const group = groups.get(key) || { key, latest: entry, requests: [] }
-    group.requests.push(entry)
-    if (entry.unixMilli > group.latest.unixMilli) group.latest = entry
-    groups.set(key, group)
-  }
-  return Array.from(groups.values())
-    .map(group => ({
-      ...group,
-      requests: group.requests.sort((a, b) => (a.startedAt || a.unixMilli) - (b.startedAt || b.unixMilli))
-    }))
-    .sort((a, b) => b.latest.unixMilli - a.latest.unixMilli)
 }
 
 const attemptFields = new Map<string, Exclude<keyof LogUpstreamAttempt, 'attemptId' | 'label'>>([

@@ -54,7 +54,7 @@ import ConversationExportButton from '@/features/observability/components/conver
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
 import RequestLogDialog from '@/features/observability/components/log-panels/RequestLogDialog.vue'
 import { provideLogSession } from '@/features/observability/composables/useLogSession'
-import { summaryVersion } from '@/features/observability/stores/logs'
+import { summaryVersion } from '@/features/observability/utils/logSummary'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 
 const visible = defineModel<boolean>({ required: true })

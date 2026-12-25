@@ -3,7 +3,6 @@ package skills
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -44,8 +43,8 @@ type SyncReport struct {
 	Errors  []string `json:"errors,omitempty"`
 }
 
-// ManifestPath 返回项目目录中 skills-manifest.json 的路径。
-func ManifestPath(projectDir string) (string, error) {
+// manifestPath 返回项目目录中 skills-manifest.json 的路径。
+func manifestPath(projectDir string) (string, error) {
 	root, err := resolveProjectDir(projectDir)
 	if err != nil {
 		return "", err
@@ -55,16 +54,16 @@ func ManifestPath(projectDir string) (string, error) {
 
 // ReadManifest 读取并规范化 skills-manifest.json；文件不存在时返回空清单。
 func ReadManifest(projectDir string) (Manifest, error) {
-	path, err := ManifestPath(projectDir)
+	path, err := manifestPath(projectDir)
 	if err != nil {
 		return Manifest{}, err
 	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Manifest{Version: manifestVersion, Skills: map[string][]string{}}, nil
-	}
+	raw, err := filetxn.Read(path)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("读取 Skill 启用清单失败: %w", err)
+	}
+	if raw == nil {
+		return Manifest{Version: manifestVersion, Skills: map[string][]string{}}, nil
 	}
 	var manifest Manifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
@@ -82,7 +81,7 @@ func ReadManifest(projectDir string) (Manifest, error) {
 
 // WriteManifest 原子写入规范化后的 skills-manifest.json，保持键和数组有序以便 Git 追踪。
 func WriteManifest(projectDir string, manifest Manifest) error {
-	path, err := ManifestPath(projectDir)
+	path, err := manifestPath(projectDir)
 	if err != nil {
 		return err
 	}

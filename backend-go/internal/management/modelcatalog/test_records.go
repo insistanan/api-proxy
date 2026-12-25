@@ -43,19 +43,17 @@ type TestRecord struct {
 type TestStore struct{ db *sql.DB }
 
 func OpenTestStore(ctx context.Context, path string) (*TestStore, error) {
-	db, err := sqlitedb.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	_, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS model_tests (
-		protocol TEXT NOT NULL, channel_id TEXT NOT NULL, model TEXT NOT NULL,
-		effort TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL,
-		PRIMARY KEY (protocol, channel_id, model, effort, kind)
-	)`)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("初始化快捷测试存储: %w", err), db.Close())
-	}
-	return &TestStore{db: db}, nil
+	return sqlitedb.OpenInitialized(path, func(db *sql.DB) (*TestStore, error) {
+		_, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS model_tests (
+			protocol TEXT NOT NULL, channel_id TEXT NOT NULL, model TEXT NOT NULL,
+			effort TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL,
+			PRIMARY KEY (protocol, channel_id, model, effort, kind)
+		)`)
+		if err != nil {
+			return nil, fmt.Errorf("初始化快捷测试存储: %w", err)
+		}
+		return &TestStore{db: db}, nil
+	})
 }
 
 func (s *TestStore) Close() error { return s.db.Close() }

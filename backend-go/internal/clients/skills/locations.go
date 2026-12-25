@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
 // BaseLocations 枚举当前运行用户的基础 Agent Skill 目录，独立于插件发现。
@@ -85,12 +87,12 @@ func discoverClaudePluginLocations(claudeHome string) ([]Location, error) {
 		Plugins map[string][]installedPlugin `json:"plugins"`
 	}
 
-	content, err := os.ReadFile(filepath.Join(claudeHome, "plugins", "installed_plugins.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	content, err := filetxn.Read(filepath.Join(claudeHome, "plugins", "installed_plugins.json"))
 	if err != nil {
 		return nil, err
+	}
+	if content == nil {
+		return nil, nil
 	}
 	var installed installedPluginsFile
 	if err := json.Unmarshal(content, &installed); err != nil {

@@ -58,17 +58,7 @@ func (s *StreamTools) feedRoot(protocol string, root gjson.Result) ([]types.Gemi
 		}
 		return nil, nil
 	}
-	choices := root.Get("choices")
-	choiceCount := 0
-	var firstChoice gjson.Result
-	choices.ForEach(func(_, choice gjson.Result) bool {
-		choiceCount++
-		if choiceCount == 1 {
-			firstChoice = choice
-			return true
-		}
-		return false
-	})
+	firstChoice, choiceCount := contract.FirstArrayItem(root.Get("choices"))
 	if choiceCount > 1 {
 		return nil, fmt.Errorf("Chat → Gemini 流只支持一个候选")
 	}

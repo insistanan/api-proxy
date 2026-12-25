@@ -57,6 +57,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { usePagination } from '@/shared/composables/usePagination'
 import type { HistoryPage } from '@/types/agent-history'
 import { turnPosition } from '@/features/clients/history/historyReader'
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -69,7 +70,6 @@ const props = defineProps<{ turns: HistoryPage['turns']; activeTurnIndex: number
 const emit = defineEmits<{ close: []; jump: [index: number] }>()
 const PAGE_SIZE = 100
 const query = ref<string | null>('')
-const currentPage = ref(1)
 const list = ref<HTMLElement>()
 const filteredTurns = computed(() => {
   const term = query.value?.trim().toLocaleLowerCase() ?? ''
@@ -77,20 +77,19 @@ const filteredTurns = computed(() => {
     .map((turn, index) => ({ ...turn, ordinal: index + 1 }))
     .filter(turn => turn.title.toLocaleLowerCase().includes(term))
 })
-const pages = computed(() => Math.max(1, Math.ceil(filteredTurns.value.length / PAGE_SIZE)))
-const visibleTurns = computed(() =>
-  filteredTurns.value.slice((currentPage.value - 1) * PAGE_SIZE, currentPage.value * PAGE_SIZE)
-)
+const {
+  page: currentPage,
+  pageCount: pages,
+  pageItems: visibleTurns,
+  resetPage
+} = usePagination(filteredTurns, PAGE_SIZE)
 
 watch(query, () => {
-  currentPage.value = 1
+  resetPage()
   if (list.value) list.value.scrollTop = 0
 })
 watch(currentPage, () => {
   if (list.value) list.value.scrollTop = 0
-})
-watch(pages, count => {
-  currentPage.value = Math.min(count, currentPage.value)
 })
 watch(
   [() => props.activeTurnIndex, () => props.open, filteredTurns],

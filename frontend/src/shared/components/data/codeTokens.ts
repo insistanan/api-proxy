@@ -1,4 +1,4 @@
-export interface CodeToken {
+interface CodeToken {
   text: string
   kind: 'plain' | 'comment' | 'string' | 'number' | 'keyword' | 'property' | 'operator'
 }
@@ -42,7 +42,7 @@ const keywords = new Set(
   )
 )
 
-export function codeLanguage(value: string): string {
+function codeLanguage(value: string): string {
   const normalized = value
     .trim()
     .toLowerCase()

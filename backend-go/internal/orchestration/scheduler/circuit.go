@@ -64,22 +64,22 @@ func (s *ChannelScheduler) circuitRemainingCooldown(kind ChannelKind, channelInd
 
 // 与 Key 级 Record* 正交：这里的粒度是 (kind, channelIndex) 整个渠道。
 // Neutral 用于客户端取消、内容审核拦截等"结果不应计入渠道健康度"的场景。
-func (s *ChannelScheduler) RecordCircuitSuccess(kind ChannelKind, channelIndex int) {
+func (s *ChannelScheduler) recordCircuit(kind ChannelKind, channelIndex int, record func(*circuit.Manager, string, int)) {
 	if manager := s.CircuitManager(); manager != nil {
-		manager.RecordSuccess(string(kind), channelIndex)
+		record(manager, string(kind), channelIndex)
 	}
+}
+
+func (s *ChannelScheduler) RecordCircuitSuccess(kind ChannelKind, channelIndex int) {
+	s.recordCircuit(kind, channelIndex, (*circuit.Manager).RecordSuccess)
 }
 
 func (s *ChannelScheduler) RecordCircuitFailure(kind ChannelKind, channelIndex int) {
-	if manager := s.CircuitManager(); manager != nil {
-		manager.RecordFailure(string(kind), channelIndex)
-	}
+	s.recordCircuit(kind, channelIndex, (*circuit.Manager).RecordFailure)
 }
 
 func (s *ChannelScheduler) RecordCircuitNeutral(kind ChannelKind, channelIndex int) {
-	if manager := s.CircuitManager(); manager != nil {
-		manager.RecordNeutral(string(kind), channelIndex)
-	}
+	s.recordCircuit(kind, channelIndex, (*circuit.Manager).RecordNeutral)
 }
 
 // GetCircuitSnapshotForKind 返回指定协议的渠道熔断快照（dashboard 展示用）。

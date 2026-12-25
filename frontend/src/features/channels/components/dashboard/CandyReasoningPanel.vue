@@ -143,11 +143,12 @@
   </div>
 </template>
 <script setup lang="ts">
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, ref, watch } from 'vue'
 import type { Channel } from '@/types'
 import { useQuickTestTask } from '@/features/channels/composables/useQuickTestTask'
 import { prepareQuickTestInput } from '@/features/channels/services/quick-tests'
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import type { ApiTab } from '@/types/channel'
 import {
   generatePair,
   gradeChallenge,
@@ -246,7 +247,7 @@ function show(mode: Mode) {
     challenge.value = pair.value[mode === 'control' ? 'control' : 'variant']
   } catch (error) {
     challenge.value = null
-    setupError.value = error instanceof Error ? error.message : String(error)
+    setupError.value = errorMessage(error)
   }
 }
 
@@ -263,7 +264,7 @@ function regenerate() {
     show(challengeMode.value)
   } catch (error) {
     challenge.value = null
-    setupError.value = error instanceof Error ? error.message : String(error)
+    setupError.value = errorMessage(error)
   }
 }
 
@@ -279,7 +280,7 @@ async function run() {
     })
     await jobs.start(props.model.trim(), [input])
   } catch (cause) {
-    setupError.value = cause instanceof Error ? cause.message : String(cause)
+    setupError.value = errorMessage(cause)
   }
 }
 const stop = jobs.stop

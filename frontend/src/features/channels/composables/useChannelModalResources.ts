@@ -1,4 +1,5 @@
 // 渠道弹窗的候选资源：渠道分组与图片理解渠道的加载、去重合并，以及过期请求失效。
+import { errorMessage } from '@/shared/utils/errors'
 import { computed, ref, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { Channel, ChannelPool } from '@/types'
@@ -6,7 +7,7 @@ import { channelApiByType, channelsApi } from '@/api/channels'
 
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import type { ChannelModalProps } from '@/features/channels/composables/channelModalTypes'
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import type { ApiTab } from '@/types/channel'
 
 interface UseChannelModalResourcesDeps {
   props: ChannelModalProps
@@ -88,7 +89,7 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
       },
       error => {
         visionChannels.value = []
-        visionChannelsError.value = `加载图片理解渠道失败：${error instanceof Error ? error.message : String(error)}`
+        visionChannelsError.value = `加载图片理解渠道失败：${errorMessage(error)}`
       }
     )
   }
@@ -106,7 +107,7 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
       },
       error => {
         pools.value = []
-        poolLoadError.value = error instanceof Error ? error.message : '加载分组失败'
+        poolLoadError.value = errorMessage(error, '加载分组失败')
       }
     )
   }

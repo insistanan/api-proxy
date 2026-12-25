@@ -22,10 +22,6 @@ export function saveScrollPosition(key: string, y?: number): void {
   scrollPositions.set(key, Math.max(0, Math.round(value)))
 }
 
-export function getSavedScrollPosition(key: string): number | undefined {
-  return scrollPositions.get(key)
-}
-
 export function clearAllScrollPositions(): void {
   cancelPendingScrollRestore()
   scrollPositions.clear()

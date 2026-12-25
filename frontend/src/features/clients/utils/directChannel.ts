@@ -22,7 +22,7 @@ export interface DirectChannelSelection {
 }
 
 /** 入口协议对应的原生上游协议；跨协议转换渠道不能直连。 */
-export const NATIVE_UPSTREAM_PROTOCOL: Record<ConversationProtocol, UpstreamProtocol> = {
+const NATIVE_UPSTREAM_PROTOCOL: Record<ConversationProtocol, UpstreamProtocol> = {
   messages: 'claude',
   responses: 'responses',
   gemini: 'gemini',

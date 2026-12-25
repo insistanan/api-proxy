@@ -4,7 +4,7 @@ import { chartColor } from '@/shared/theme'
 import { formatTokenCount } from '@/shared/utils/format'
 
 /** 波形柱的健康档位，与成功率颜色对应。 */
-export type ActivityLevel = 'idle' | 'ok' | 'warn' | 'bad'
+type ActivityLevel = 'idle' | 'ok' | 'warn' | 'bad'
 
 export type ActivityBar = {
   x: number

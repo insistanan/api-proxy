@@ -1,5 +1,5 @@
 import type { ChannelDeletionImpact } from '@/types'
-import { API_TAB_LABELS } from '@/features/channels/services/channel-api'
+import { API_TAB_LABELS } from '@/types/channel'
 
 /** 删除前明确说明图片理解引用也会被解除，避免误以为只是删除上游。 */
 export function deletionImpactWarning(impact: ChannelDeletionImpact): string {

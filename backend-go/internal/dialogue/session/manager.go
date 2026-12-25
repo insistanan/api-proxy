@@ -23,13 +23,12 @@ type Session = types.Session
 
 // SessionManager 会话管理器
 type SessionManager struct {
-	sessions            map[string]*Session            // sessionID → Session
-	responseMapping     map[string]responseReference   // responseID → 历史边界与上游归属
-	responseIndex       map[string]map[string]struct{} // sessionID → responseID 集合，与 responseMapping 同步
-	mu                  syncstate.Mutex
-	active              map[string]int
-	activeSnapshotBytes int
-	registry            *conversation.Registry
+	sessions        map[string]*Session            // sessionID → Session
+	responseMapping map[string]responseReference   // responseID → 历史边界与上游归属
+	responseIndex   map[string]map[string]struct{} // sessionID → responseID 集合，与 responseMapping 同步
+	mu              syncstate.Mutex
+	active          map[string]int
+	registry        *conversation.Registry
 
 	// 清理配置
 	maxAge      time.Duration // 最大保留时间
@@ -138,14 +137,12 @@ func (sm *SessionManager) historyBudget() int {
 
 // GetOrCreateSessionForConversation 返回隔离快照；生产请求通过 BeginTurn 同时固定版本和保留租约。
 func (sm *SessionManager) GetOrCreateSessionForConversation(ctx context.Context, previous, conversationID string) (*Session, error) {
-	result, _, err := sm.snapshot(ctx, previous, conversationID, false, false)
-	return result, err
+	return sm.snapshot(ctx, previous, conversationID, false, false)
 }
 
-func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID string, pin, independent bool) (*Session, int, error) {
+func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID string, pin, independent bool) (*Session, error) {
 	var result *Session
 	var owned bool
-	var snapshotBytes int
 	err := sm.withConversation(ctx, conversationID, func() error {
 		if err := sm.mu.LockContext(ctx); err != nil {
 			return err
@@ -155,16 +152,6 @@ func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID
 		result, owned, err = sm.getOrCreateLocked(ctx, strings.TrimSpace(previous), strings.TrimSpace(conversationID), independent)
 		if err == nil && pin {
 			sm.active[result.ID]++
-			if cached := sm.sessions[result.ID]; cached != nil && len(result.Messages) == len(cached.Messages) {
-				if size, ok := sm.sessionBytes[result.ID]; ok {
-					snapshotBytes = size
-				} else {
-					snapshotBytes = sessionCacheBytes(result)
-				}
-			} else {
-				snapshotBytes = sessionCacheBytes(result)
-			}
-			sm.activeSnapshotBytes += snapshotBytes
 		}
 		sm.pruneCacheLocked("")
 		if err == nil && sm.sessions[result.ID] != nil {
@@ -173,7 +160,7 @@ func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID
 		return err
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if owned {
 		// 冷加载的独立历史在同一锁内已退出缓存，直接交给当前请求。
@@ -181,13 +168,13 @@ func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID
 		if len(result.Messages) < cap(result.Messages) {
 			result.Messages = append([]types.ResponsesItem{}, result.Messages...)
 		}
-		return result, snapshotBytes, nil
+		return result, nil
 	}
 	cloned, err := cloneSession(result)
 	if err != nil && pin {
-		sm.release(result.ID, snapshotBytes)
+		sm.release(result.ID)
 	}
-	return cloned, snapshotBytes, err
+	return cloned, err
 }
 
 func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conversationID string, independent bool) (*Session, bool, error) {
