@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "apx.flow",
+  "version": "1.0.0",
+  "title": "API Proxy AgentFlow",
+  "description": "Receive local tasks in private sessions and return their final answers."
+}

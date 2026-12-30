@@ -2,6 +2,7 @@ package agentflow
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -48,7 +49,12 @@ func verifyNaturalRelay(source nativeInput, p *nativeProposal) error {
 	return verifyRelayTarget(source.Prompt, worker)
 }
 
+var spacedRoam = regexp.MustCompile(`(?i)\bpi[ \t]+roam\b`)
+
 func verifyRelayTarget(prompt string, worker nativeTask) error {
+	if spacedRoam.MatchString(prompt) {
+		prompt = spacedRoam.ReplaceAllString(prompt, "pi-roam")
+	}
 	// 模型、变体和路径作为完整标识核对，不能从 provider/pi 或 model#high 中截取授权。
 	fields := strings.FieldsFuncSeq(prompt, func(r rune) bool {
 		alphanumeric := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
@@ -72,6 +78,10 @@ func verifyRelayTarget(prompt string, worker nativeTask) error {
 			name = "codex"
 		case strings.EqualFold(name, "claude"), strings.EqualFold(name, "claudecode"):
 			name = "claude"
+		case strings.EqualFold(name, "dsh"):
+			name = "dsh"
+		case strings.EqualFold(name, "pi-roam"), strings.EqualFold(name, "piroam"):
+			name = "pi-roam"
 		case strings.EqualFold(name, "pi"):
 			name = "pi"
 		default:

@@ -75,6 +75,12 @@ func (s *Store) acceptObservation(ctx context.Context, op operation, result Obse
 				t.Phase, t.Reason = TurnUnknown, "缺少目标输入的投递或结束证据，正在核对"
 				break
 			}
+			if result.Delivery != "" {
+				if !directClient(t.Client) || outcome != OutcomeSucceeded || !result.Delivered || t.Delivery != "" || t.Decision != "" || validateTaskInput(result.Delivery) != nil {
+					return false, ErrConflict
+				}
+				t.Delivery = result.Delivery
+			}
 			t.Phase, t.Ended, t.EndIdle, t.EndOutcome, t.ObserveAt = TurnEnded, true, result.EndIdle, outcome, 0
 			if u.Source == RunSourceSkill {
 				if err := classifyRecovery(ctx, tx, t, step, result.Transient); err != nil {

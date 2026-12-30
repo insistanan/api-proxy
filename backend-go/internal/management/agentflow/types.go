@@ -214,6 +214,7 @@ type ObserveRequest struct {
 
 // ObserveResult 是一次只读核对观察到的原生事实。
 type ObserveResult struct {
+	Delivery      string `json:"-"`
 	State         string `json:"state"`
 	Delivered     bool   `json:"delivered,omitempty"`
 	EndOutcome    string `json:"endOutcome,omitempty"`

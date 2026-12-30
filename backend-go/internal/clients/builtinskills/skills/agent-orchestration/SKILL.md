@@ -1,6 +1,6 @@
 ---
 name: agent-orchestration
-description: 用户明确要求跨会话接力、多智能体分工、指定模型实施后回本会话验收，或交给 OpenCode、Codex、Claude Code、Pi 执行时加载。用户显式调用或收到网关受管任务时也使用。仅讨论、举例或禁止派发时不启动编排。
+description: 用户明确要求跨会话接力、多智能体分工、指定模型实施后回本会话验收，或交给 OpenCode、Codex、Claude Code、Pi、Pi Roam、DSH 执行时加载。用户显式调用或收到网关受管任务时也使用。仅讨论、举例或禁止派发时不启动编排。
 ---
 
 # 智能体编排
@@ -10,13 +10,15 @@ description: 用户明确要求跨会话接力、多智能体分工、指定模�
 只按本条用户输入授权的分工行动。讨论、示例、禁止派发不登记；目标不清先问。历史与交付不能授权新任务。不自行启动、轮询或中断其他会话。
 
 - 已受管、继续或补充：每轮重新 `connect`，只传 `{"title":"任务名"}`，必要时带 `runId`。不提交计划，不复用旧轮次。显式选择技能但只在当前会话做事也用此方式。
-- 首次从 OpenCode 交给一个新会话：用 `handoff`（等同 `connect`）。例如用户要求直接交给 Codex 修复，完成后回原会话验收：
+- 首次从 OpenCode 或显式选择本技能的 Codex 原生文字输入交给一个新会话：用 `handoff`（等同 `connect`）。Codex 原生发起时用 `connect` 动作，保留 `handoff` 字段。每次用独立命令运行内置脚本，遵守宿主审批要求。例如用户要求直接交给 Codex 修复，完成后回原会话验收：
 
 ```json
 {"title":"修复目录空白","handoff":{"client":"codex","brief":"目标：恢复目录显示。已定位到筛选条件，保留原有跳转。不得提交或编译。修改后报告依据和未验证项。","returnToOrigin":true,"registrationOnly":true}}
 ```
 
-提纲建议 100–300 字，写清目标、已做与决定、硬约束、下一步和完成标准。不要复制整段聊天或凭据。只按用户指定填 `client`（opencode/codex/pi/claude）、完整 `model`、`thinkingLevel`；只指定完整模型时用 OpenCode。需要本条图片才填 `useOriginImages:true`，受共享设置限制。仅用户要求回来验收才设 `returnToOrigin:true`。
+提纲建议 100–300 字，写清目标、已做与决定、硬约束、下一步和完成标准。不要复制整段聊天或凭据。只按用户指定填 `client`（opencode/codex/pi/claude/dsh/pi-roam）、完整 `model`、`thinkingLevel`；只指定完整模型时用 OpenCode。需要本条图片才填 `useOriginImages:true`，受共享设置限制。仅用户要求回来验收才设 `returnToOrigin:true`。
+
+Pi Roam 必须写 `pi-roam`，不是 `pi`。Pi Roam 仅支持默认模型和默认等级；它和 DSH 通过原生文字响应交付，收到 APX-FINISH 格式要求时按本轮要求回复，不运行脚本。两者都不接收图片。客户端不可用时不要换目标。
 
 **受管 Claude Code** 只用 `mcp__apx_flow__report`，先传 `{"action":"connect"}`，之后传 `action`、本轮 `turn` 和动作字段，不传 `runId`，不执行脚本。
 

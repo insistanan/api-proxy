@@ -98,6 +98,16 @@ func (a *app) checkAgentSkill(ctx context.Context, client string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if client == "dsh" || client == "pi-roam" {
+		driver, err := a.resolveAgentDriver(ctx, client)
+		if err != nil {
+			return err
+		}
+		if check, ok := driver.(interface{ Ready(context.Context) error }); ok {
+			return check.Ready(ctx)
+		}
+		return nil
+	}
 	_, err := a.clients.skillsAPI.AgentSkillScripts(client)
 	return err
 }

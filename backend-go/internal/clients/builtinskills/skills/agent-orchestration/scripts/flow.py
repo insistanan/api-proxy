@@ -60,7 +60,7 @@ def binding():
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,512}', codex_thread):
             raise ValueError('Codex 会话环境变量无效')
         return {'client': 'codex', 'sessionId': codex_thread, 'workspace': os.getcwd()}
-    raise ValueError('请在当前 OpenCode 或受管 Codex / Claude Code / Pi 会话中调用编排技能')
+    raise ValueError('请在 OpenCode、Codex 或受管 Pi 会话中调用编排技能')
 
 
 def read_exact(stream, size):

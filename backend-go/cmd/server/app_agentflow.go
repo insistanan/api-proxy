@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
+	"time"
 
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/agentpaths"
@@ -15,6 +17,37 @@ import (
 	"insistanan/api-proxy/internal/management/agentflow/opencodev2"
 	"insistanan/api-proxy/internal/management/agentflow/pirpc"
 )
+
+// 直接交付的客户端使用原生响应，不注册脚本回连入口。
+func (a *app) registerNativeDeliveryDrivers() {
+	home, err := agentpaths.Root("dsh")
+	var dsh *agentflow.DSHDriver
+	if err == nil {
+		dsh, err = agentflow.NewDSHDriver(home)
+	}
+	if dsh != nil {
+		a.registerCleanup("DSH ACP", dsh.Close)
+	}
+	a.management.agentDrivers["dsh"] = func(context.Context) (agentflow.AgentDriver, error) { return dsh, err }
+
+	// 首次探测失败不缓存，允许安装或修复客户端后重新检测。
+	var mu sync.Mutex
+	var roam *agentflow.PiRoamDriver
+	a.management.agentDrivers["pi-roam"] = func(ctx context.Context) (agentflow.AgentDriver, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if roam == nil {
+			call, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			driver, initErr := agentflow.NewPiRoamDriver(call)
+			if initErr != nil {
+				return nil, initErr
+			}
+			roam = driver
+		}
+		return roam, nil
+	}
+}
 
 func (a *app) startAgentFlow(ctx context.Context) error {
 	a.management.agentFlowStore.SetHistoryPolicy(func() bool { return a.infra.cfgManager.GetOfficialSkillsSettings().AgentFlow.ShareHistory })
@@ -84,6 +117,7 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 		"codex":    func(ctx context.Context) (agentflow.AgentDriver, error) { return resolveCodex(ctx) },
 		"claude":   func(ctx context.Context) (agentflow.AgentDriver, error) { return resolveClaude(ctx) },
 	}
+	a.registerNativeDeliveryDrivers()
 	gateway, err := localipc.NewGateway(a.management.agentFlowStore, func(ctx context.Context, binding localipc.Binding) (agentflow.LocalSource, error) {
 		var empty agentflow.LocalSource
 		load := func(ctx context.Context, client string, models bool) (agentflow.InstalledAgent, error) {
@@ -141,7 +175,7 @@ func (a *app) startAgentFlow(ctx context.Context) error {
 			}
 			src, err := driver.Current(ctx, binding.SessionID, binding.Workspace)
 			if err != nil {
-				return empty, fmt.Errorf("%w: 无法确认 Codex 受管轮次：%v", agentflow.ErrInvalid, err)
+				return empty, fmt.Errorf("%w: 无法确认 Codex 轮次：%v", agentflow.ErrInvalid, err)
 			}
 			src.Capabilities = agentflow.InstalledAgent{ID: "codex", Installed: true, Managed: true}
 			src.LoadCapabilities = load

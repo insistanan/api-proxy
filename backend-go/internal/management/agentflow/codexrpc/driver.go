@@ -68,7 +68,7 @@ func (th *threadState) findTurnLocked(turnID string) *turnState {
 	return nil
 }
 
-// Driver 实现面向 Codex CLI (codex app-server --stdio) 的受管执行驱动。
+// Driver 实现面向 Codex CLI (codex app-server) 的受管执行驱动。
 type Driver struct {
 	binary     string
 	codexHome  string
@@ -124,7 +124,7 @@ func (d *Driver) spawnProcess(ctx context.Context, onNotify func(string, json.Ra
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	cmd, err := agentflow.RPCCommand(d.binary, []string{"app-server", "--stdio"}, "Codex")
+	cmd, err := agentflow.RPCCommand(d.binary, []string{"app-server"}, "Codex")
 	if err != nil {
 		return nil, err
 	}
@@ -318,14 +318,34 @@ func (d *Driver) ensureThreadLoaded(ctx context.Context, srv *appServer, session
 	return th, nil
 }
 
-// Current 返回指定 Codex 受管会话当前活跃轮次的来源事实，供本机 IPC 回连和反馈校验。
-func (d *Driver) Current(_ context.Context, sessionID, workspace string) (agentflow.LocalSource, error) {
+// Current 优先核对受管轮次；外部 CLI 的授权只能来自正在执行的原生输入。
+func (d *Driver) Current(ctx context.Context, sessionID, workspace string) (agentflow.LocalSource, error) {
 	d.stateMu.Lock()
-	defer d.stateMu.Unlock()
 	th := d.threads[sessionID]
-	if th == nil {
-		return agentflow.LocalSource{}, fmt.Errorf("未找到活跃的 Codex 受管会话")
+	if th == nil || th.ActiveMsgID == "" {
+		d.stateMu.Unlock()
+		srv, err := d.ensureServer(ctx)
+		if err != nil {
+			return agentflow.LocalSource{}, err
+		}
+		thread, err := readNativeThread(ctx, srv, sessionID, workspace)
+		if err != nil {
+			return agentflow.LocalSource{}, err
+		}
+		last := &thread.Turns[len(thread.Turns)-1]
+		if thread.Status.Type == "notLoaded" && last.Status == "interrupted" && last.CompletedAt == nil {
+			paths, err := d.skillPaths(ctx)
+			if err != nil {
+				return agentflow.LocalSource{}, err
+			}
+			if !thread.pendingSkillCall(d.codexHome, paths) {
+				return agentflow.LocalSource{}, errors.New("无法确认 Codex 原生技能仍在调用中")
+			}
+			last.Status = "inProgress"
+		}
+		return thread.source(d.Scope())
 	}
+	defer d.stateMu.Unlock()
 	if !agentflow.SameWorkspace(th.Workspace, workspace) {
 		return agentflow.LocalSource{}, fmt.Errorf("Codex 会话工作区不匹配")
 	}

@@ -54,6 +54,9 @@ func (step *Step) recoverable(t *turnRecord) bool {
 }
 
 func (step *Step) continuePrompt(source string) string {
+	if directClient(step.Client) {
+		return "核对上轮结果，复用已有成果，继续未完成的部分；不要重复执行已完成的操作。"
+	}
 	if source != RunSourceSkill {
 		return "继续"
 	}

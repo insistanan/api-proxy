@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"maps"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -33,12 +34,12 @@ type AgentCatalogEntry struct {
 }
 
 var (
-	orchestrationAgentOrder = []string{"opencode", "codex", "claude", "pi", "dsh"}
+	orchestrationAgentOrder = []string{"opencode", "codex", "claude", "pi", "dsh", "pi-roam"}
 	defaultThinkingLevels   = []string{"low", "medium", "high"}
 	extendedThinkingLevels  = []string{"minimal", "low", "medium", "high", "xhigh"}
 )
 
-// ListInstalledAgentCatalog 并发探测五类受支持客户端的本机安装状态、模型清单与思考等级选项。
+// ListInstalledAgentCatalog 并发探测六类受支持客户端的本机安装状态、模型清单与思考等级选项。
 // 仅探测本机 CLI 版本（不发 npm 网络请求），单个客户端配置读取失败不会阻断其余客户端探测。
 func ListInstalledAgentCatalog(ctx context.Context, piAgentAPI *PiAgentAPI, force bool) []AgentCatalogEntry {
 	entries := make([]AgentCatalogEntry, len(orchestrationAgentOrder))
@@ -58,6 +59,10 @@ func ListInstalledAgentCatalog(ctx context.Context, piAgentAPI *PiAgentAPI, forc
 func InstalledAgentCatalog(ctx context.Context, id string, piAgentAPI *PiAgentAPI, force bool) AgentCatalogEntry {
 	if !slices.Contains(orchestrationAgentOrder, id) {
 		return AgentCatalogEntry{ID: id, ConfigError: "不支持的智能体客户端"}
+	}
+	if id == "pi-roam" {
+		_, err := exec.LookPath("pi-roam")
+		return AgentCatalogEntry{ID: id, DisplayName: "Pi Roam", Installed: err == nil, DefaultThinkingLevel: "default", Models: []AgentModelCatalogEntry{}, ThinkingLevels: []string{}}
 	}
 	spec := toolSpecs[id]
 	entry := AgentCatalogEntry{ID: id, DisplayName: spec.displayName, DefaultThinkingLevel: "default",

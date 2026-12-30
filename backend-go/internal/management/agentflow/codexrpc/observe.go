@@ -141,6 +141,13 @@ func (d *Driver) Observe(ctx context.Context, req agentflow.ObserveRequest) (age
 	if req.ConfigOnly {
 		return d.observeConfig(ctx, srv, req)
 	}
+	if strings.HasPrefix(req.MessageID, originPrefix) {
+		thread, err := readNativeThread(ctx, srv, req.SessionID, req.Workspace)
+		if err != nil {
+			return agentflow.ObserveResult{}, err
+		}
+		return thread.observeOrigin(req.MessageID), nil
+	}
 	// 先查内存跟踪状态；重启或未命中时通过只读 thread/read + thread/turns/list 对账。
 	d.stateMu.Lock()
 	th := d.threads[req.SessionID]

@@ -24,6 +24,16 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 	if err != nil {
 		return empty, agentflow.RejectedError("skill", err.Error())
 	}
+	if strings.HasPrefix(req.PreviousMessageID, originPrefix) {
+		if err := verifyOriginReturn(ctx, srv, req); err != nil {
+			return empty, agentflow.RejectedError("send", err.Error())
+		}
+		d.stateMu.Lock()
+		if prior := d.threads[req.SessionID]; prior != nil && prior.ActiveMsgID == "" {
+			delete(d.threads, req.SessionID)
+		}
+		d.stateMu.Unlock()
+	}
 	th, err := d.ensureThreadLoaded(ctx, srv, req.SessionID, req.Workspace, skillPath)
 	if err != nil {
 		return empty, agentflow.RejectedError("send", err.Error())
@@ -84,6 +94,11 @@ func (d *Driver) Send(ctx context.Context, req agentflow.SendRequest) (agentflow
 		}
 	}
 
+	if strings.HasPrefix(req.PreviousMessageID, originPrefix) {
+		if err := verifyOriginReturn(ctx, srv, req); err != nil {
+			return empty, agentflow.RejectedError("send", err.Error())
+		}
+	}
 	turn := &turnState{
 		MessageID:     req.MessageID,
 		PreviousIdle:  req.PreviousIdle,

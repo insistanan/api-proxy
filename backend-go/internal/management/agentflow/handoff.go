@@ -22,13 +22,13 @@ var (
 	requiresOrigin = regexp.MustCompile(`(?i)先(?:分析|评审|设计|规划|确认|展示|给我|出方案)|(?:等|待|由|经)我(?:先)?确认|确认后再|after (?:my )?(?:confirmation|approval)`)
 	reviewDenied   = regexp.MustCompile(`(?i)(?:不用|不要|不必|无需|禁止|不需要|别)(?:再|你|回原会话|回本会话|回来|进行|做|我)*验收|(?:不要|不用|无需|别)(?:再)?(?:回来|返回|回原会话)|\b(?:no|without) (?:review|return)\b`)
 	reviewIntent   = regexp.MustCompile(`(?i)验收|回来|回到|回原|返回|交回|复核|复验|评分|检查结果|review|return|back to`)
-	relayIntent    = regexp.MustCompile(`(?i)交给|交由|转交|接力|派发|委派|让\s*(?:opencode|codex|claude|pi|[a-z0-9_.-]+/)|安排|实施模型|新(?:开|建)?(?:一个)?(?:[a-z0-9 ]+)?(?:会话|对话)|开个会话|调用|分配给|\b(?:hand ?off|delegate|assign|dispatch|ask|new session)\b`)
+	relayIntent    = regexp.MustCompile(`(?i)交给|交由|转交|接力|派发|委派|让\s*(?:opencode|codex|claude|pi|dsh|[a-z0-9_.-]+/)|安排|实施模型|新(?:开|建)?(?:一个)?(?:[a-z0-9 ]+)?(?:会话|对话)|开个会话|调用|分配给|\b(?:hand ?off|delegate|assign|dispatch|ask|new session)\b`)
 	relayDenied    = regexp.MustCompile(`(?i)(?:不要|不许|不准|禁止|别|无需|不必|不能|不需要|仅讨论|只讨论|举例|示例|假如|如果)[^，。；\n]{0,16}(?:交给|交由|转交|接力|派发|委派|让|安排|新开|调用|分配)|仅讨论|只讨论|只是举例|不派发|不接力|(?:如何|怎么|能否|是否).{0,16}(?:派发|接力|交给|调用|让)|\b(?:do not|don't|never|example|how to)\b.{0,32}\b(?:hand ?off|delegate|dispatch|assign|ask)\b`)
 )
 
 func (h handoff) proposal(src nativeInput) (*nativeProposal, error) {
-	if src.Client != "opencode" || strings.HasPrefix(src.MessageID, managedMessagePrefix) {
-		return nil, fmt.Errorf("%w: 仅允许从 OpenCode 原生用户输入发起接力", ErrInvalid)
+	if strings.HasPrefix(src.MessageID, managedMessagePrefix) || src.Client != "opencode" && !src.SelectedSkill {
+		return nil, fmt.Errorf("%w: 请从已核验的原生用户输入显式选择编排技能", ErrInvalid)
 	}
 	if strings.TrimSpace(h.Brief) == "" || utf8.RuneCountInString(h.Brief) > 1200 || strings.ContainsRune(h.Brief, 0) {
 		return nil, fmt.Errorf("%w: 接力提纲须为 1–1200 个字符，不能含空字符", ErrInvalid)
