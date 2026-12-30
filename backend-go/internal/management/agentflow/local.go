@@ -56,15 +56,16 @@ type localEnvelope struct {
 
 // LocalReceipt 返回登记、反馈及追加回执；上下文仅包含结构，不分发任务正文或凭据。
 type LocalReceipt struct {
-	Version          int         `json:"version"`
-	Status           string      `json:"status"`
-	RunID            string      `json:"runId"`
-	Turn             string      `json:"turn"`
-	RequestID        string      `json:"requestId,omitempty"`
-	EventID          string      `json:"eventId,omitempty"`
-	MissingImages    int         `json:"missingImages"`
-	Context          *RunContext `json:"context,omitempty"`
-	RegistrationOnly bool        `json:"registrationOnly,omitempty"`
+	Version          int          `json:"version"`
+	Status           string       `json:"status"`
+	RunID            string       `json:"runId"`
+	Turn             string       `json:"turn"`
+	RequestID        string       `json:"requestId,omitempty"`
+	EventID          string       `json:"eventId,omitempty"`
+	MissingImages    int          `json:"missingImages"`
+	History          *HistoryPage `json:"history,omitempty"`
+	Context          *RunContext  `json:"context,omitempty"`
+	RegistrationOnly bool         `json:"registrationOnly,omitempty"`
 }
 
 type feedbackBody struct {
@@ -111,6 +112,9 @@ func (s *Store) HandleLocal(ctx context.Context, source LocalSource, raw []byte)
 	if !req.Lookup && s.scheduler.available() != nil {
 		return empty, ErrRecovering
 	}
+	if req.Action == "history" {
+		return s.history(ctx, source, req)
+	}
 	if req.Action == "context" || req.Action == "append" {
 		return s.localPlan(ctx, source, req)
 	}
@@ -151,6 +155,9 @@ func registrationFor(source nativeInput, req connectRequest) (registration, erro
 		return registration{}, err
 	}
 	values := []any{source.Prompt, WorkspaceKey(source.Workspace), source.Model, source.ThinkingLevel, source.PreviousIdle, req.Title, req.Plan}
+	if req.Handoff != nil {
+		values = append(values, req.Handoff)
+	}
 	if req.RunID != "" || req.NewRun {
 		values = append(values, req.RunID, req.NewRun)
 	}
@@ -162,7 +169,7 @@ func registrationFor(source nativeInput, req connectRequest) (registration, erro
 }
 
 func (s *Store) lookupConnect(ctx context.Context, source nativeInput, req connectRequest) (connectReceipt, error) {
-	if strings.HasPrefix(source.MessageID, managedMessagePrefix) && req.Plan != nil {
+	if strings.HasPrefix(source.MessageID, managedMessagePrefix) && (req.Plan != nil || req.Handoff != nil) {
 		return connectReceipt{}, ErrInvalid
 	}
 	reg, err := registrationFor(source, req)
@@ -206,7 +213,7 @@ func (s *Store) LookupRegistration(ctx context.Context, client, session, workspa
 
 func registrationReceipt(body connectRequest, receipt connectReceipt) LocalReceipt {
 	return LocalReceipt{Version: LocalProtocol, Status: "registered", RunID: receipt.RunID, Turn: receipt.Turn,
-		RequestID: body.ID, MissingImages: receipt.MissingImages, RegistrationOnly: body.Plan != nil && body.Plan.RegistrationOnly}
+		RequestID: body.ID, MissingImages: receipt.MissingImages, RegistrationOnly: body.Plan != nil && body.Plan.RegistrationOnly || body.Handoff != nil && body.Handoff.RegistrationOnly}
 }
 
 func (s *Store) lookupFeedback(ctx context.Context, source nativeInput, f TurnFeedback) error {

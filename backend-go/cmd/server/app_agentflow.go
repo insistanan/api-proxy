@@ -17,6 +17,7 @@ import (
 )
 
 func (a *app) startAgentFlow(ctx context.Context) error {
+	a.management.agentFlowStore.SetHistoryPolicy(func() bool { return a.infra.cfgManager.GetOfficialSkillsSettings().AgentFlow.ShareHistory })
 	var discovery opencodev2.Discovery
 	a.registerCleanup("OpenCode 本机连接", discovery.Close)
 	resolveOpenCode := func(ctx context.Context) (*opencodev2.Driver, error) {

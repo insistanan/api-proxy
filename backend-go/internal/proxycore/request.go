@@ -4,6 +4,7 @@ package proxycore
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -561,6 +563,7 @@ type networkTrace struct {
 	reused                         bool
 	idle                           time.Duration
 	family                         string
+	headerLimit                    time.Duration
 	dns, tcp, tls, upload, headers networkSpan
 }
 
@@ -680,11 +683,38 @@ func (t *networkTrace) record(req *http.Request, resp *http.Response, apiType st
 	if family == "" {
 		family = "-"
 	}
-	log.Printf("[%s-Network] attemptId=%s 出站=%s 阶段=%s 协议=%s 复用=%t 空闲=%s DNS=%s 拨号次数=%d 最后拨号=%s TCP=%s TLS=%s 上传=%s 等待响应头=%s",
+	limit := ""
+	if t.headerLimit > 0 {
+		limit = " 响应头时限=" + t.headerLimit.String()
+	}
+	log.Printf("[%s-Network] attemptId=%s 出站=%s 阶段=%s 协议=%s 复用=%t 空闲=%s DNS=%s 拨号次数=%d 最后拨号=%s TCP=%s TLS=%s 上传=%s 等待响应头=%s%s",
 		apiType, logger.AttemptIDFromContext(req.Context()), mode, phase, protocol, reused, idle.Round(time.Millisecond),
-		dns.elapsed(now), tcp.count, family, tcp.elapsed(now), handshake.elapsed(now), upload.elapsed(now), headers.elapsed(now))
+		dns.elapsed(now), tcp.count, family, tcp.elapsed(now), handshake.elapsed(now), upload.elapsed(now), headers.elapsed(now), limit)
 }
 
+// 非流式 Transport 和 Client 的期限都可能先到。只认本轮成功写完且尚未取得最终响应头的超时。
+func (t *networkTrace) timedOutWaitingForHeaders(stream bool, err error) bool {
+	if stream {
+		return httpclient.IsWaitHeaderTimeout(err)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.headers.start.IsZero() && errors.Is(err, context.DeadlineExceeded)
+}
+
+func extendedHeaderTimeout(req *http.Request, service string, settings *config.EnvConfig) time.Duration {
+	if settings.HighReasoningHeaderTimeout <= settings.ResponseHeaderTimeout {
+		return 0
+	}
+	// 只借用本次发送的最终正文，不依赖日志采集，也不打开 GetBody 副本。
+	body, ok := upstreamreq.BufferedBytes(req)
+	if !ok || !converters.HasHighReasoningEffort(service, body) {
+		return 0
+	}
+	return time.Duration(settings.HighReasoningHeaderTimeout) * time.Second
+}
+
+var errExtendedHeaderTimeout = errors.New("请求已写完，等待上游响应头超时，未自动重发")
 var errRequestLog = errors.New("准备上游请求日志失败")
 
 // 发送前读取日志正文也可能返回 EOF，不能据此判定上游地址故障。
@@ -703,7 +733,7 @@ func localSendFailureKind(err error) string {
 // 流式请求使用不设整体超时的客户端，通过 context 处理取消，通过 body reader 检查空闲超时。
 // apiType 用于标记入口协议的日志；共享准入则使用请求上下文中绑定的实际上游协议。
 // 请求超时由入口指定，零表示沿用全局请求超时。渠道许可由选渠方持有。
-func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool, apiType string, proxyURL string, requestTimeoutOverride time.Duration) (*http.Response, error) {
+func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool, apiType string, proxyURL string, requestTimeoutOverride time.Duration, conversation bool) (*http.Response, error) {
 	if hasStreamOverride(req, upstream) {
 		isStream = upstream.ResolveStreamMode(isStream)
 	}
@@ -721,13 +751,18 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		log.Printf("[%s-Request-TLS] 警告: 正在跳过对 %s 的TLS证书验证", apiType, upstreamreq.RedactURL(req.URL.String()))
 	}
 
+	settings := envCfg.Current()
+	headerTimeout := time.Duration(settings.ResponseHeaderTimeout) * time.Second
+	var extended time.Duration
+	if conversation {
+		extended = extendedHeaderTimeout(req, upstream.ServiceType, settings)
+	}
 	log.Printf("[%s-Request] requestId=%s attemptId=%s %s %s", apiType, logger.RequestIDFromContext(req.Context()), logger.AttemptIDFromContext(req.Context()), req.Method, upstreamreq.RedactURL(req.URL.String()))
 	if err := logRequestDetails(req, envCfg, apiType, isStream); err != nil {
 		closeRequestBody(apiType, req)
 		return nil, fmt.Errorf("%w: %w", errRequestLog, err)
 	}
 
-	settings := envCfg.Current()
 	requestTimeout := time.Duration(settings.RequestTimeout) * time.Millisecond
 	streamIdleTimeout := time.Duration(settings.StreamIdleTimeout) * time.Second
 	if requestTimeoutOverride > 0 {
@@ -736,12 +771,13 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		// 全局请求超时不放宽，普通流式请求始终按配置判定上游挂起。
 		streamIdleTimeout = max(streamIdleTimeout, requestTimeoutOverride)
 	}
-	var trace networkTrace
+	trace := networkTrace{headerLimit: max(headerTimeout, extended)}
 	req = trace.attach(req)
 	resp, err := httpclient.Send(req, httpclient.SendOptions{
 		IsStream:                 isStream,
 		Timeout:                  requestTimeout,
-		ResponseHeaderTimeout:    time.Duration(settings.ResponseHeaderTimeout) * time.Second,
+		ResponseHeaderTimeout:    headerTimeout,
+		ExtendedHeaderTimeout:    extended,
 		ProxyURL:                 proxyURL,
 		InsecureSkipVerify:       upstream.InsecureSkipVerify,
 		StreamIdleTimeout:        streamIdleTimeout,
@@ -750,6 +786,9 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		HeadersPrepared:          true,
 		ClassifyRateLimit:        true,
 	})
+	if err != nil && resp == nil && extended > headerTimeout && req.Context().Err() == nil && trace.timedOutWaitingForHeaders(isStream, err) {
+		err = fmt.Errorf("%w: %w", errExtendedHeaderTimeout, err)
+	}
 	trace.record(req, resp, apiType, proxyURL != "")
 	if err != nil {
 		logger.RecordTrafficContext(req.Context(), logger.TrafficLog{

@@ -22,6 +22,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -474,6 +475,133 @@ func newTestUpstreamAttempt(env *healthAttemptEnv, upstream *config.UpstreamConf
 			return &types.Usage{}, nil
 		},
 	}
+}
+
+func TestExtendedHeaderTimeoutUsesFinalBody(t *testing.T) {
+	settings := config.DefaultEnvConfig()
+	for _, tc := range []struct {
+		service, body string
+		high          bool
+	}{
+		{"openai", `{"reasoning_effort":"xhigh"}`, true},
+		{"openai", `{"reasoning_effort":"medium","reasoning":{"effort":"high"}}`, false},
+		{"responses", `{"reasoning":{"effort":"max"}}`, true},
+		{"responses", `{"reasoning":{"effort":"auto"}}`, false},
+		{"responses", `{"model":"high","input":[{"reasoning":{"effort":"high"}}]}`, false},
+		{"claude", `{"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}}`, true},
+		{"claude", `{"thinking":{"type":"disabled"},"output_config":{"effort":"high"}}`, false},
+		{"claude", `{"thinking":{"type":"enabled","budget_tokens":8192}}`, true},
+		{"gemini", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":8192}}}`, true},
+		{"gemini", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"low","thinkingBudget":8192}}}`, false},
+		{"gemini", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`, true},
+		{"gemini", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":-1}}}`, false},
+		{"openai", `{"reasoning_effort":"unknown"}`, false},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		upstreamreq.SetReplayableBody(req, []byte(tc.body))
+		original := req.Body
+		want := time.Duration(0)
+		if tc.high {
+			want = 600 * time.Second
+		}
+		require.Equal(t, want, extendedHeaderTimeout(req, tc.service, settings), tc.body)
+		require.Same(t, original, req.Body)
+		body, ok := upstreamreq.BufferedBytes(req)
+		require.True(t, ok)
+		require.Equal(t, tc.body, string(body))
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	upstreamreq.SetReplayableBody(req, []byte(`{"reasoning_effort":"high"}`))
+	for _, limit := range []int{0, 30, 120} {
+		settings.HighReasoningHeaderTimeout = limit
+		require.Zero(t, extendedHeaderTimeout(req, "openai", settings))
+	}
+}
+
+func TestStreamHeaderWait_ResponsesWithImageToolAndQuickTest(t *testing.T) {
+	if testing.Short() {
+		t.Skip("等待本地上游响应头超时")
+	}
+	for _, tc := range []struct {
+		name      string
+		quickTest bool
+		override  time.Duration
+	}{
+		{"Responses 声明生图工具仍使用高强度等待", false, 10 * time.Minute},
+		{"高强度能力探测仍使用普通等待", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if _, err := io.Copy(io.Discard, r.Body); err != nil {
+					t.Error(err)
+					return
+				}
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			a := newHealthAttempt(newHealthAttemptEnv(t), server.URL, []string{"key-a", "key-b"})
+			a.IsStream = true
+			a.EnvConfig = config.DefaultEnvConfig()
+			// 直接缩短测试环境的秒数，不改生产配置校验范围。
+			a.EnvConfig.ResponseHeaderTimeout = 1
+			a.EnvConfig.HighReasoningHeaderTimeout = 2
+			a.RequestTimeoutOverride = tc.override
+			a.Upstream.ServiceType = "responses"
+			body := `{"stream":true,"reasoning":{"effort":"xhigh"},"tools":[{"type":"image_generation"}]}`
+			if tc.quickTest {
+				a.Context.Request.Header.Set("X-Proxy-Purpose", "quick_test")
+				body = `{"stream":true,"reasoning":{"effort":"high"}}`
+			} else {
+				a.AllowModelFailover = true
+				a.Upstream.ModelMapping = map[string][]string{a.RequestedModel: {"one", "two"}}
+			}
+			a.Context.State.quickTest = IsQuickTestRequest(a.Context, []byte(body))
+			a.BuildRequest = func(_ *ProxyContext, up *config.UpstreamConfig, _ string) (*http.Request, error) {
+				return http.NewRequest(http.MethodPost, up.BaseURL, strings.NewReader(body))
+			}
+			result := a.TryWithModelMappingFailover()
+			require.True(t, httpclient.IsWaitHeaderTimeout(result.LastError), "%v", result.LastError)
+			require.Equal(t, !tc.quickTest, errors.Is(result.LastError, errExtendedHeaderTimeout))
+			require.Equal(t, !tc.quickTest, result.AbortFailover)
+			require.NotNil(t, result.FailoverError)
+			require.Equal(t, http.StatusGatewayTimeout, result.FailoverError.Status)
+			require.EqualValues(t, 1, calls.Load())
+		})
+	}
+}
+
+func TestExtendedHeaderWaitStopsFailoverOnClientTimeout(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Error(err)
+			return
+		}
+		w.WriteHeader(http.StatusEarlyHints)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	a := newHealthAttempt(newHealthAttemptEnv(t), server.URL, []string{"key-a", "key-b"})
+	a.EnvConfig = config.DefaultEnvConfig()
+	a.EnvConfig.EnableRequestLogs = false
+	a.EnvConfig.RequestTimeout = 500
+	a.AllowModelFailover = true
+	a.Upstream.ModelMapping = map[string][]string{a.RequestedModel: {"one", "two"}}
+	a.Upstream.ServiceType = "claude"
+	a.BuildRequest = func(_ *ProxyContext, up *config.UpstreamConfig, _ string) (*http.Request, error) {
+		return http.NewRequest(http.MethodPost, up.BaseURL, strings.NewReader(`{"output_config":{"effort":"high"}}`))
+	}
+	result := a.TryWithModelMappingFailover()
+	require.ErrorIs(t, result.LastError, errExtendedHeaderTimeout)
+	require.True(t, result.AbortFailover)
+	require.Equal(t, channelHealthNeutral, result.Health)
+	require.Equal(t, http.StatusGatewayTimeout, result.FailoverError.Status)
+	require.EqualValues(t, 1, calls.Load())
+	HandleAllKeysFailed(a.Context, true, result.FailoverError, result.LastError, a.APIType)
+	require.Equal(t, http.StatusGatewayTimeout, a.Context.Writer.Status())
 }
 
 // 场景：最终成功（包括前面有候选失败）→ channelHealthSuccess。

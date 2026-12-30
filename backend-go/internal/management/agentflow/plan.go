@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,6 +50,7 @@ type TaskSpec struct {
 	Images        []string `json:"images,omitempty"`
 	RetryLimit    int      `json:"retryLimit,omitempty"`
 	RetrySeconds  int      `json:"retrySeconds,omitempty"`
+	BriefMode     bool     `json:"briefMode,omitempty"`
 }
 
 // Authorization 由入口根据当前输入构造，不能由提案提供。
@@ -284,41 +286,78 @@ func orderTasks(tasks []TaskSpec) ([]TaskSpec, error) {
 	if len(tasks) == 0 || len(tasks) > MaxFlowNodes {
 		return nil, fmt.Errorf("%w: 计划须包含 1–%d 个任务", ErrInvalid, MaxFlowNodes)
 	}
-	ids := make(map[string]bool, len(tasks))
-	children := make(map[string][]int)
-	remaining := make([]int, len(tasks))
-	for i, task := range tasks {
-		if !nodeIDPattern.MatchString(task.ID) || ids[task.ID] {
+	index := make(map[string]int, len(tasks))
+	for i := range tasks {
+		id := tasks[i].ID
+		if _, exists := index[id]; exists || !nodeIDPattern.MatchString(id) {
 			return nil, fmt.Errorf("%w: 第 %d 个任务标识无效或重复", ErrInvalid, i+1)
 		}
-		ids[task.ID] = true
+		index[id] = i
 	}
-	edges := 0
-	for i, task := range tasks {
-		seen := make(map[string]bool)
-		for _, need := range task.Needs {
+	// 用当前任务序号做去重标记。所有依赖都指向前项时，原序即稳定拓扑序。
+	var seen [MaxFlowNodes]int
+	edges, sorted := 0, true
+	for i := range tasks {
+		for _, need := range tasks[i].Needs {
+			parent, ok := index[need]
 			edges++
-			if edges > MaxFlowEdges || !ids[need] || need == task.ID || seen[need] {
-				return nil, fmt.Errorf("%w: 任务 %s 的依赖无效、重复或超限", ErrInvalid, task.ID)
+			if edges > MaxFlowEdges || !ok || parent == i || seen[parent] == i+1 {
+				return nil, fmt.Errorf("%w: 任务 %s 的依赖无效、重复或超限", ErrInvalid, tasks[i].ID)
 			}
-			seen[need] = true
-			children[need] = append(children[need], i)
-			remaining[i]++
+			seen[parent] = i + 1
+			sorted = sorted && parent < i
+		}
+	}
+	if sorted {
+		return tasks, nil
+	}
+
+	// 同会话按拓扑序排队。新解锁的低序号任务必须优先于已就绪的高序号任务，不能用 FIFO。
+	var ready taskSet
+	children := make([][]int, len(tasks))
+	remaining := make([]int, len(tasks))
+	for i := range tasks {
+		remaining[i] = len(tasks[i].Needs)
+		if remaining[i] == 0 {
+			ready.add(i)
+		}
+		for _, need := range tasks[i].Needs {
+			parent := index[need]
+			children[parent] = append(children[parent], i)
 		}
 	}
 	ordered := make([]TaskSpec, 0, len(tasks))
 	for len(ordered) < len(tasks) {
-		i := slices.Index(remaining, 0)
+		i := ready.popFirst()
 		if i < 0 {
 			return nil, fmt.Errorf("%w: 任务存在循环依赖，请检查产出连线", ErrInvalid)
 		}
-		remaining[i] = -1
 		ordered = append(ordered, tasks[i])
-		for _, child := range children[tasks[i].ID] {
+		for _, child := range children[i] {
 			remaining[child]--
+			if remaining[child] == 0 {
+				ready.add(child)
+			}
 		}
 	}
 	return ordered, nil
+}
+
+// 200 个任务至多检查 4 个字，最低置位即最早的就绪任务。
+type taskSet [(MaxFlowNodes + 63) / 64]uint64
+
+func (s *taskSet) add(i int) {
+	s[i/64] |= 1 << (i % 64)
+}
+
+func (s *taskSet) popFirst() int {
+	for i, word := range s {
+		if word != 0 {
+			s[i] = word & (word - 1)
+			return i*64 + bits.TrailingZeros64(word)
+		}
+	}
+	return -1
 }
 
 func validateTask(task TaskSpec) error {

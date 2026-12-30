@@ -11,7 +11,7 @@ export interface AntigravitySettings {
 // ============== 全局提示词（客户端配置页"全局提示词"卡片） ==============
 
 /** 支持全局提示词管理的智能体标识（与后端 agentPromptSpecs 白名单对应） */
-export type AgentPromptAgent = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'dsh' | 'antigravity'
+export type AgentPromptAgent = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'pi-roam' | 'dsh' | 'antigravity'
 
 /** POST /api/settings/agent-prompts/apply-all 的单个智能体结果 */
 export interface AgentPromptApplyResult {
@@ -129,8 +129,30 @@ export interface ClaudeCodeModelDefault {
   family: string
   model: string
   name: string
-  /** 该 family 是否启用 1M 上下文（写入时在模型标识追加 [1m] 后缀） */
+  /** 只表示模型标识的 [1m] 后缀，不代表实际窗口。 */
   supports1M: boolean
+}
+
+export interface ClaudeCodeRuntime {
+  model: string
+  effortLevel: string
+  subagentModel: string
+  maxContextTokens: string
+  autoCompactWindow: string
+  autoCompactPercent: string
+  readonly compactDefaultPending?: boolean
+  readonly nativeCompactWindow?: boolean
+  disable1M: boolean
+  disableTraffic: boolean
+  disableTelemetry: boolean
+  disableErrors: boolean
+  disableFeedback: boolean
+  disableSurvey: boolean
+  disableMarketplace: boolean
+  disableTitle: boolean
+  disableSuggestions: boolean
+  disableAttribution: boolean
+  readonly privacyDefaultsPending?: boolean
 }
 
 export interface ClaudeCodeSettings {
@@ -146,12 +168,17 @@ export interface ClaudeCodeSettings {
   skipFastModeOrgCheck: boolean
   skipLogin: boolean
   modelDefaults: ClaudeCodeModelDefault[]
+  runtime: ClaudeCodeRuntime
+  modelOverride: string
+  effortOverride: string
+  compactDisabled: boolean
 }
 
 export interface SaveClaudeCodeSettings extends Pick<
   ClaudeCodeSettings,
   'baseUrl' | 'credentialKind' | 'fastMode' | 'skipFastModeOrgCheck' | 'skipLogin' | 'modelDefaults' | 'revision'
 > {
+  runtime?: Partial<ClaudeCodeRuntime>
   credentialAction: 'keep' | 'replace' | 'remove'
   credential?: string
 }
@@ -207,6 +234,7 @@ export interface CodexSettings {
   runtime: CodexRuntimeSettings
   model: string
   modelCatalogJson: string
+  externalCatalog: boolean
   modelReasoningEffort: string
   serviceTier: string
   catalogModels: CodexCatalogModel[]
@@ -230,7 +258,7 @@ export interface SaveCodexSettings {
 
 export interface SaveCodexModelCatalog {
   revision: string
-  action: 'upsert' | 'delete' | 'setDefault' | 'syncBuiltin' | 'resetBuiltin'
+  action: 'upsert' | 'delete' | 'setDefault' | 'syncBuiltin' | 'resetBuiltin' | 'enableCatalog'
   slug: string
   displayName?: string
   description?: string
@@ -334,6 +362,47 @@ export interface PiAgentDiscoverResult {
   models?: string[]
   method?: string
   error?: string
+}
+
+// ============== Pi Roam 配置管理类型 ==============
+
+export interface PiRoamInstanceStatus {
+  name: string
+  configDir: string
+  exists: boolean
+  writable: boolean
+  modelsPath: string
+  modelsExists: boolean
+  modelsRevision: string
+}
+
+export interface PiRoamStatus {
+  sharedDir: string
+  sharedAgentsPath: string
+  sharedMCPPath: string
+  sharedSkillsDir: string
+  sharedExists: boolean
+  sharedWritable: boolean
+  instances: PiRoamInstanceStatus[]
+  defaultInstance: string
+  instanceNameRules: string
+}
+
+/** Pi Roam provider 与 Pi 共用 models.json 结构，额外支持 radius OAuth。 */
+export interface PiRoamProvider extends PiAgentProvider {
+  oauth?: string
+}
+
+export interface PiRoamProvidersResponse {
+  instance: string
+  revision: string
+  providers: PiRoamProvider[]
+  rawExists: boolean
+}
+
+export interface PiRoamValidateResult {
+  valid: boolean
+  errors: string[]
 }
 
 // ============== DSH 配置类型 ==============

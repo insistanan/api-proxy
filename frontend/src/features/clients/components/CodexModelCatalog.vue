@@ -29,6 +29,34 @@
     </div>
     <hr class="border-0 border-t border-border" />
     <div class="p-4 p-5">
+      <UiAlert v-if="settings?.externalCatalog" type="warning" class="mb-4">
+        Codex 正在使用其他目录：<span class="break-all">{{ settings.modelCatalogJson }}</span
+        >。下方列表只读。 如需使用本页目录，请先在 config.toml 中移除 model_catalog_json，再刷新本页。
+      </UiAlert>
+      <UiAlert v-else-if="settings?.catalogModels.length && !settings.modelCatalogJson" type="warning" class="mb-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span>模型目录已保存，但尚未启用。启用后 Codex 将使用这份目录，默认模型不变。</span>
+          <UiButton
+            color="primary"
+            size="small"
+            :loading="activeWrite?.type === 'enableCatalog'"
+            :disabled="catalogBusy"
+            @click="enableCatalog"
+          >
+            启用目录
+          </UiButton>
+        </div>
+      </UiAlert>
+      <UiAlert
+        v-else-if="settings?.modelCatalogJson && !settings.modelsError && !settings.catalogModels.length"
+        type="warning"
+        class="mb-4"
+      >
+        config.toml 引用的模型目录不存在或为空，请添加模型或检查 models.json。
+      </UiAlert>
+      <UiAlert v-else-if="settings?.catalogModels.length" type="success" class="mb-4">
+        已在 config.toml 中启用模型目录。修改后请重启 Codex。
+      </UiAlert>
       <UiAlert v-if="settings?.modelsError" type="warning" class="mb-4">
         models.json 解析失败：{{ settings.modelsError }}
       </UiAlert>
@@ -252,12 +280,13 @@ const isFastServiceTier = (tier?: string) => {
 
 type CatalogRowAction = 'setDefault' | 'resetBuiltin' | 'delete'
 type CatalogWrite =
-  { type: 'upsert' | 'setDefault' | 'syncBuiltin' } | { type: 'row'; action: CatalogRowAction; slug: string }
+  | { type: 'upsert' | 'setDefault' | 'syncBuiltin' | 'enableCatalog' }
+  | { type: 'row'; action: CatalogRowAction; slug: string }
 const activeWrite = ref<CatalogWrite>()
 const writing = computed(() => activeWrite.value !== undefined)
 
 watch(writing, value => emit('busy', value), { flush: 'sync' })
-const catalogBusy = computed(() => writing.value || props.blocked)
+const catalogBusy = computed(() => writing.value || props.blocked || !props.settings || props.settings.externalCatalog)
 function reportWriteError(error: unknown, operation: string) {
   const committed = error instanceof ApiError && error.committed
   if (committed) {
@@ -338,8 +367,18 @@ const writeErrors: Record<SaveCodexModelCatalog['action'], string> = {
   setDefault: '写入默认模型失败',
   resetBuiltin: '恢复官方版本失败',
   syncBuiltin: '同步内置模型失败',
+  enableCatalog: '启用模型目录失败',
   delete: '删除模型失败'
 }
+
+function enableCatalog() {
+  return writeCatalog(
+    { type: 'enableCatalog' },
+    { action: 'enableCatalog', revision: props.settings?.catalogRevision ?? '', slug: '' },
+    '已启用模型目录'
+  )
+}
+
 async function writeCatalog(
   operation: CatalogWrite,
   payload: SaveCodexModelCatalog,
@@ -350,7 +389,7 @@ async function writeCatalog(
   activeWrite.value = operation
   try {
     await clientConfigApi.saveCodexModelCatalog(payload)
-    showToast(message, 'success')
+    showToast(`${message}，请重启 Codex。`, 'success')
     afterWrite?.()
     emit('saved')
   } catch (error) {

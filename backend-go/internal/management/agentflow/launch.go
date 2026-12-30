@@ -104,11 +104,12 @@ func (s *Store) admit(ctx context.Context, plan *Execution) error {
 type nativeInput = LocalSource
 
 type connectRequest struct {
-	ID     string          `json:"id"`
-	Title  string          `json:"title"`
-	Plan   *nativeProposal `json:"plan,omitempty"`
-	RunID  string          `json:"runId,omitempty"`
-	NewRun bool            `json:"newRun,omitempty"`
+	ID      string          `json:"id"`
+	Title   string          `json:"title"`
+	Handoff *handoff        `json:"handoff,omitempty"`
+	Plan    *nativeProposal `json:"plan,omitempty"`
+	RunID   string          `json:"runId,omitempty"`
+	NewRun  bool            `json:"newRun,omitempty"`
 }
 
 type connectReceipt struct {
@@ -130,7 +131,10 @@ func (s *Store) connect(ctx context.Context, source nativeInput, req connectRequ
 		return connectReceipt{}, fmt.Errorf("%w: 缺少有效的请求、会话或消息标识", ErrInvalid)
 	}
 	managed := strings.HasPrefix(source.MessageID, managedMessagePrefix)
-	if managed && (req.Plan != nil || req.NewRun) || req.RunID != "" && req.NewRun {
+	if req.Handoff != nil && (req.Plan != nil || req.RunID != "") {
+		return connectReceipt{}, fmt.Errorf("%w: handoff 不能与 plan 或 runId 同时指定", ErrInvalid)
+	}
+	if managed && (req.Handoff != nil || req.Plan != nil || req.NewRun) || req.RunID != "" && req.NewRun {
 		return connectReceipt{}, fmt.Errorf("%w: 已有轮次不能同时新建运行或替换计划", ErrInvalid)
 	}
 	// 同一条输入的登记摘要沿用已保存的起始配置和边界，人工换模不改变请求身份。
@@ -178,6 +182,13 @@ func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req conn
 		return connectReceipt{}, fmt.Errorf("%w: 新建独立编排请明确选择编排技能", ErrInvalid)
 	}
 	id, turnID := "skill-"+req.ID, rand.Text()
+	if req.Handoff != nil {
+		proposal, err := req.Handoff.proposal(source)
+		if err != nil {
+			return connectReceipt{}, err
+		}
+		req.Plan = proposal
+	}
 	plan, err := compileNativePlan(ctx, source, req.Title, turnID, req.Plan)
 	if err != nil {
 		return connectReceipt{}, err
@@ -187,6 +198,11 @@ func (s *Store) registerOrigin(ctx context.Context, source nativeInput, req conn
 	}
 	if plan.session(plan.Plan.Origin).Scope != source.Scope {
 		return connectReceipt{}, fmt.Errorf("%w: 来源客户端实例已变化", ErrConflict)
+	}
+	if req.Handoff != nil {
+		for i := range plan.Plan.Tasks {
+			plan.Plan.Tasks[i].BriefMode = true
+		}
 	}
 	images, missing := s.nativePreviews(source.Images)
 	plan.Steps[0].MissingImages = missing + source.MissingImages

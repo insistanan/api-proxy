@@ -56,6 +56,59 @@ func TestNaturalRelay_BindsCurrentInputAndLimitsScope(t *testing.T) {
 	}
 }
 
+func TestNaturalRelay_UsesRequestedWorkerConfigOnly(t *testing.T) {
+	f := newFlowFixture(t)
+	source := f.native(t, nil)
+	source.Client = "opencode"
+	source.Prompt = "按上述方案执行，实施模型 local-m/deepseek，思考等级 high，完成后回本会话验收。"
+	source.Capabilities.Models = []AgentModelOption{{ID: "local-m/deepseek", ThinkingLevels: []string{"high"}}}
+	plan := &nativeProposal{RegistrationOnly: true, Version: PlanVersion, Sessions: []string{"work"}, Tasks: []nativeTask{
+		{ID: "start", Session: "origin", Input: "登记方案"},
+		{ID: "build", Session: "work", Client: "opencode", Input: "实施", Model: "local-m/deepseek", ThinkingLevel: "high", Needs: []string{"start"}},
+		{ID: "review", Session: "origin", Input: "验收", Needs: []string{"build"}},
+	}}
+	if err := verifyProposal(source, plan); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "自动接力未开启") {
+		t.Fatalf("未启用时应说明如何授权：%v", err)
+	}
+	source.Policy.NaturalRelay = true
+	exec, err := compileNativePlan(t.Context(), source, "实施", "turn", plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := exec.sessionSpec("work")
+	review := exec.Plan.Tasks[2]
+	if !exec.Plan.Authorization.automaticRelay() || exec.Steps[0].Delivery == "" || worker.Client != "opencode" ||
+		worker.Model != "local-m/deepseek" || worker.ThinkingLevel != "high" || review.Model != "" || review.ThinkingLevel != "" {
+		t.Fatalf("自动接力未保留授权范围或任务配置：%+v", exec.Plan)
+	}
+	for _, prompt := range []string{
+		"用 local-m/deepseek-v2 实施，思考等级 high",
+		"用 other/local-m/deepseek 实施，思考等级 high",
+		"用 local-m/deepseek 实施，思考等级 xhigh",
+		"让 Pi 用 local-m/deepseek 实施，思考等级 high",
+	} {
+		source.Prompt = prompt
+		if err := verifyProposal(source, plan); !errors.Is(err, ErrInvalid) {
+			t.Errorf("未拒绝与输入不符的配置：%s，%v", prompt, err)
+		}
+	}
+	source.Prompt = "交给 OpenCode 用 local-m/deepseek 实施，思考等级 low"
+	plan.Tasks[1].ThinkingLevel = "low"
+	if _, err := compileNativePlan(t.Context(), source, "实施", "turn", plan); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "不支持思考等级") {
+		t.Fatalf("未按目标模型核对思考等级：%v", err)
+	}
+}
+
+func TestNaturalRelay_NamedClientAndConfig(t *testing.T) {
+	worker := nativeTask{Client: "pi", Model: "local-m/pi", ThinkingLevel: "high"}
+	if err := verifyRelayTarget("交给 Pi 用 `local-m/pi` 修复，等级 high", worker); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRelayTarget("用 local-m/pi 修复 API，等级 high", worker); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("从模型名或 API 中误认 Pi：%v", err)
+	}
+}
+
 func TestConnect_ClosedRunDoesNotAuthorizeNewPlan(t *testing.T) {
 	f := newFlowFixture(t)
 	source := f.native(t, nil)

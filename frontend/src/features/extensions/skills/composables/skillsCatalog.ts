@@ -17,6 +17,7 @@ const AGENT_SHORT_LABELS: Record<string, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   pi: 'pi',
+  'pi-roam': 'Pi Roam',
   cursor: 'Cursor'
 }
 

@@ -64,7 +64,7 @@ func (s *Store) continueNative(ctx context.Context, source nativeInput, req conn
 	if err != nil {
 		return connectReceipt{}, err
 	}
-	if req.Plan != nil || target == nil {
+	if req.Plan != nil || req.Handoff != nil || target == nil {
 		return connectReceipt{}, fmt.Errorf("%w: 此会话属于运行 %s；追加任务请使用 context 和 append，不要重新创建计划", ErrConflict, run.ID)
 	}
 	if validateTaskInput(source.Prompt) != nil || validateModelID(source.Model) != nil || validateThinkingSpec(source.ThinkingLevel) != nil {

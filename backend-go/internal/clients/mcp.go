@@ -6,6 +6,7 @@ import (
 	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/mcpsync"
 	"insistanan/api-proxy/internal/clients/piagent"
+	"insistanan/api-proxy/internal/clients/piroam"
 )
 
 // NewMCPService 装配客户端原生路径与适配器；仅显式操作会分发配置。
@@ -19,6 +20,7 @@ func clientMCPAdapters() []mcpsync.Adapter {
 		mcpsync.NewCodexAdapter(resolveCodexMCPPath),
 		mcpsync.NewOpenCodeAdapter(resolveOpenCodeMCPPath, decodeOpenCodeMCPConfig),
 		mcpsync.NewPiAdapter(resolvePiMCPPath),
+		mcpsync.NewPiRoamAdapter(resolvePiRoamMCPPath),
 		mcpsync.NewDSHAdapter(resolveDSHMCPPath),
 	}
 }
@@ -40,6 +42,10 @@ func resolvePiMCPPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "mcp.json"), nil
+}
+
+func resolvePiRoamMCPPath() (string, error) {
+	return piroam.SharedMCPPath()
 }
 
 func resolveDSHMCPPath() (string, error) {

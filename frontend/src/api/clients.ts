@@ -16,6 +16,9 @@ import type {
   PiAgentProbeResult,
   PiAgentProvidersResponse,
   PiAgentStatus,
+  PiRoamProvidersResponse,
+  PiRoamStatus,
+  PiRoamValidateResult,
   SaveClaudeCodeSettings,
   SaveCodexModelCatalog,
   SaveCodexSettings,
@@ -146,5 +149,74 @@ export const clientConfigApi = {
   updatePiAgentModelSettings: apiJSONEndpoint<
     { revision: string; settings: Partial<PiAgentModelSettings> },
     { success: boolean; revision: string }
-  >('/settings/pi-agent/model-settings', 'PATCH')
+  >('/settings/pi-agent/model-settings', 'PATCH'),
+
+  // ============== Pi Roam 配置管理 API ==============
+  getPiRoamStatus: apiEndpoint<PiRoamStatus>('/settings/pi-roam'),
+
+  async getPiRoamProviders(instance: string): Promise<PiRoamProvidersResponse> {
+    return apiRequest(`/settings/pi-roam/instances/${encodeURIComponent(instance)}/providers`)
+  },
+
+  async createPiRoamProvider(
+    instance: string,
+    payload: Record<string, unknown>
+  ): Promise<{ success: boolean; revision: string }> {
+    return apiJSON(`/settings/pi-roam/instances/${encodeURIComponent(instance)}/providers`, 'POST', payload)
+  },
+
+  async updatePiRoamProvider(
+    instance: string,
+    id: string,
+    payload: Record<string, unknown>
+  ): Promise<{ success: boolean; revision: string }> {
+    return apiJSON(
+      `/settings/pi-roam/instances/${encodeURIComponent(instance)}/providers/${encodeURIComponent(id)}`,
+      'PUT',
+      payload
+    )
+  },
+
+  async deletePiRoamProvider(
+    instance: string,
+    id: string,
+    revision: string
+  ): Promise<{ success: boolean; revision: string }> {
+    return apiJSON(
+      `/settings/pi-roam/instances/${encodeURIComponent(instance)}/providers/${encodeURIComponent(id)}`,
+      'DELETE',
+      { revision }
+    )
+  },
+
+  async validatePiRoamProvider(
+    instance: string,
+    payload: { id: string; provider: Record<string, unknown> }
+  ): Promise<PiRoamValidateResult> {
+    return apiJSON(`/settings/pi-roam/instances/${encodeURIComponent(instance)}/validate`, 'POST', payload)
+  },
+
+  async testPiRoamProvider(
+    instance: string,
+    id: string,
+    payload: { baseUrl?: string; apiKey?: string; api?: string }
+  ): Promise<PiAgentProbeResult> {
+    return apiJSON(
+      `/settings/pi-roam/instances/${encodeURIComponent(instance)}/providers/${encodeURIComponent(id)}/test`,
+      'POST',
+      payload
+    )
+  },
+
+  async discoverPiRoamModels(
+    instance: string,
+    id: string,
+    payload: { baseUrl?: string; apiKey?: string; api?: string }
+  ): Promise<PiAgentDiscoverResult> {
+    return apiJSON(
+      `/settings/pi-roam/instances/${encodeURIComponent(instance)}/providers/${encodeURIComponent(id)}/discover-models`,
+      'POST',
+      payload
+    )
+  }
 }

@@ -25,6 +25,7 @@ type commandApprovalParams struct {
 
 var allowedFlowActions = map[string]bool{
 	"connect":  true,
+	"history":  true,
 	"context":  true,
 	"append":   true,
 	"progress": true,

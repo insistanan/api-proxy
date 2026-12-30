@@ -4,7 +4,7 @@
 export type McpTransport = 'stdio' | 'http'
 
 /** 支持分发 MCP 配置的智能体标识。 */
-export type McpAgentKey = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'dsh'
+export type McpAgentKey = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'pi-roam' | 'dsh'
 
 export interface McpConnection {
   transport: McpTransport

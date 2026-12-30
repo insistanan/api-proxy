@@ -23,6 +23,7 @@ export interface AgentRelayPolicy {
   naturalRelay: boolean
   autoResume: boolean
   shareImages: boolean
+  shareHistory: boolean
 }
 
 export interface AgentStep {

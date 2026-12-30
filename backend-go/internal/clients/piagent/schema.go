@@ -1,123 +1,24 @@
 package piagent
 
 import (
-	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
+
+	"insistanan/api-proxy/internal/clients/pimodels"
 )
 
 // pi-agent 配置文件的可编辑字段集合（保留其他未知字段）。
-const (
-	KeyProvider = "providers"
-)
+const KeyProvider = pimodels.KeyProvider
 
 // ModelCost 是 pi-agent models.json 中模型的百万 token 费用（美元）。
-type ModelCost struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cacheRead"`
-	CacheWrite float64 `json:"cacheWrite"`
-}
+type ModelCost = pimodels.ModelCost
 
 // ModelConfig 是 pi-agent models.json 中 provider 下单个模型的编辑视图。
-type ModelConfig struct {
-	ID               string                     `json:"id"`
-	Name             string                     `json:"name,omitempty"`
-	API              string                     `json:"api,omitempty"`
-	BaseURL          string                     `json:"baseUrl,omitempty"`
-	Reasoning        *bool                      `json:"reasoning,omitempty"`
-	ThinkingLevelMap map[string]*string         `json:"thinkingLevelMap,omitempty"`
-	Input            []string                   `json:"input,omitempty"`
-	ContextWindow    *int64                     `json:"contextWindow,omitempty"`
-	MaxTokens        *int64                     `json:"maxTokens,omitempty"`
-	Cost             *ModelCost                 `json:"cost,omitempty"`
-	Headers          map[string]string          `json:"headers,omitempty"`
-	Compat           map[string]any             `json:"compat,omitempty"`
-	Extra            map[string]json.RawMessage `json:"-"`
-}
+type ModelConfig = pimodels.ModelConfig
 
 // ProviderConfig 是 pi-agent models.json 中单个 provider 的编辑视图。
-type ProviderConfig struct {
-	Name           string                     `json:"name,omitempty"`
-	BaseURL        string                     `json:"baseUrl,omitempty"`
-	API            string                     `json:"api,omitempty"`
-	APIKey         string                     `json:"apiKey,omitempty"`
-	AuthHeader     *bool                      `json:"authHeader,omitempty"`
-	Headers        map[string]string          `json:"headers,omitempty"`
-	Compat         map[string]any             `json:"compat,omitempty"`
-	Models         []ModelConfig              `json:"models,omitempty"`
-	ModelOverrides map[string]json.RawMessage `json:"modelOverrides,omitempty"`
-	Extra          map[string]json.RawMessage `json:"-"`
-}
-
-// UnmarshalJSON 保留 pi-agent 未来版本新增的字段。
-func (m *ModelConfig) UnmarshalJSON(data []byte) error {
-	type plain ModelConfig
-	decoded, extra, err := decodeConfigObject[plain](data, "model", "id", "name", "api", "baseUrl", "reasoning", "thinkingLevelMap", "input", "contextWindow", "maxTokens", "cost", "headers", "compat")
-	if err == nil {
-		*m = ModelConfig(decoded)
-		m.Extra = extra
-	}
-	return err
-}
-
-func (m ModelConfig) MarshalJSON() ([]byte, error) {
-	type plain ModelConfig
-	return encodeConfigObject(plain(m), m.Extra)
-}
-
-func (p *ProviderConfig) UnmarshalJSON(data []byte) error {
-	type plain ProviderConfig
-	decoded, extra, err := decodeConfigObject[plain](data, "provider", "name", "baseUrl", "api", "apiKey", "authHeader", "headers", "compat", "models", "modelOverrides")
-	if err == nil {
-		*p = ProviderConfig(decoded)
-		p.Extra = extra
-	}
-	return err
-}
-
-func (p ProviderConfig) MarshalJSON() ([]byte, error) {
-	type plain ProviderConfig
-	return encodeConfigObject(plain(p), p.Extra)
-}
-
-func decodeConfigObject[T any](data []byte, shape string, known ...string) (decoded T, fields map[string]json.RawMessage, err error) {
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return decoded, nil, err
-	}
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return decoded, nil, err
-	}
-	if fields == nil {
-		return decoded, nil, fmt.Errorf("%s 必须是对象，不能为 null", shape)
-	}
-	for _, key := range known {
-		delete(fields, key)
-	}
-	return decoded, fields, nil
-}
-
-func encodeConfigObject(known any, extra map[string]json.RawMessage) ([]byte, error) {
-	data, err := json.Marshal(known)
-	if err != nil {
-		return nil, err
-	}
-	if len(extra) == 0 {
-		return data, nil
-	}
-	fields := make(map[string]json.RawMessage)
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return nil, err
-	}
-	for key, value := range extra {
-		if _, exists := fields[key]; !exists {
-			fields[key] = value
-		}
-	}
-	return json.Marshal(fields)
-}
+type ProviderConfig = pimodels.ProviderConfig
 
 // isValidAPIProtocol 校验 pi-agent 支持的 API 协议名。
 func isValidAPIProtocol(api string) bool {
@@ -132,35 +33,12 @@ func IsValidThinkingLevel(level string) bool {
 
 // NormalizeID 规范 provider ID：去空格、去首尾斜杠。
 func NormalizeID(id string) string {
-	return strings.Trim(strings.TrimSpace(id), "/")
+	return pimodels.NormalizeID(id)
 }
 
 // MergeProviderUpdate 将编辑结果合并到现有 provider，保留未知字段和未重新填写的密钥。
 func MergeProviderUpdate(existing, updated ProviderConfig) ProviderConfig {
-	updated.Extra = mergeRawFields(existing.Extra, updated.Extra)
-	if strings.TrimSpace(updated.APIKey) == "" {
-		updated.APIKey = existing.APIKey
-	}
-	oldModels := make(map[string]ModelConfig, len(existing.Models))
-	for _, model := range existing.Models {
-		oldModels[model.ID] = model
-	}
-	for i := range updated.Models {
-		if old, ok := oldModels[updated.Models[i].ID]; ok {
-			updated.Models[i].Extra = mergeRawFields(old.Extra, updated.Models[i].Extra)
-		}
-	}
-	return updated
-}
-
-func mergeRawFields(existing, updated map[string]json.RawMessage) map[string]json.RawMessage {
-	if len(existing) == 0 && len(updated) == 0 {
-		return nil
-	}
-	merged := make(map[string]json.RawMessage, len(existing)+len(updated))
-	maps.Copy(merged, existing)
-	maps.Copy(merged, updated)
-	return merged
+	return pimodels.MergeProviderUpdate(existing, updated)
 }
 
 // ValidateProvider 校验 provider 配置完整性。

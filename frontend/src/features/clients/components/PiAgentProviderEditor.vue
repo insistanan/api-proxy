@@ -55,11 +55,24 @@
         v-model="provider.api"
         class="min-w-0 col-span-12 sm:col-span-6"
         label="API 协议"
-        :items="piProtocols.options"
+        :items="apiOptions"
         item-title="title"
         item-value="value"
         clearable
         placeholder="不设置时使用默认协议"
+      />
+      <UiSelect
+        v-if="oauthOptions.length"
+        v-model="provider.oauth"
+        class="min-w-0 col-span-12 sm:col-span-6"
+        label="OAuth"
+        :items="oauthOptions"
+        item-title="title"
+        item-value="value"
+        clearable
+        placeholder="不使用 OAuth"
+        hint="已有 OAuth 配置时留空会保留原值"
+        persistent-hint
       />
       <UiInput
         v-model="provider.baseUrl"
@@ -80,17 +93,17 @@
         <div class="px-4 pb-4">
           <div class="grid grid-cols-12 gap-4">
             <div class="min-w-0 col-span-12 md:col-span-4">
-              <JsonPreviewTrigger :data="provider.headersText" title="pi-agent 请求头"
+              <JsonPreviewTrigger :data="provider.headersText" :title="`${clientLabel} 请求头`"
                 ><UiTextarea v-model="provider.headersText" label="请求头 JSON" rows="4" auto-grow
               /></JsonPreviewTrigger>
             </div>
             <div class="min-w-0 col-span-12 md:col-span-4">
-              <JsonPreviewTrigger :data="provider.compatText" title="pi-agent 兼容配置"
+              <JsonPreviewTrigger :data="provider.compatText" :title="`${clientLabel} 兼容配置`"
                 ><UiTextarea v-model="provider.compatText" label="compat 兼容配置 JSON" rows="4" auto-grow
               /></JsonPreviewTrigger>
             </div>
             <div class="min-w-0 col-span-12 md:col-span-4">
-              <JsonPreviewTrigger :data="provider.modelOverridesText" title="pi-agent 模型覆盖"
+              <JsonPreviewTrigger :data="provider.modelOverridesText" :title="`${clientLabel} 模型覆盖`"
                 ><UiTextarea v-model="provider.modelOverridesText" label="模型覆盖 JSON" rows="4" auto-grow
               /></JsonPreviewTrigger>
             </div>
@@ -107,7 +120,7 @@
       :model-id="model => model.id"
       :model-key="model => model.localId"
       multiple
-      empty-title="添加至少一个模型后，它才会出现在 pi-agent 的模型列表中。"
+      :empty-title="`添加至少一个模型后，它才会出现在 ${clientLabel} 的模型列表中。`"
       header-spacing="mt-6"
       @add="emit('add-model')"
       @remove="(_, index) => emit('remove-model', index)"
@@ -148,7 +161,7 @@
         <div v-if="model.reasoning === true" class="mt-3 mb-1">
           <div class="text-sm font-medium">思考等级</div>
           <p class="text-xs text-muted-foreground">
-            勾选模型支持的等级，可填写上游取值。普通等级留空使用 Pi 默认映射；极高和最高留空使用等级名。
+            勾选模型支持的等级，可填写上游取值。普通等级留空使用默认映射；极高和最高留空使用等级名。
           </p>
         </div>
         <div v-if="model.reasoning === true" class="grid grid-cols-12 gap-4">
@@ -243,12 +256,12 @@
 
               <div class="grid grid-cols-12 gap-4 mt-2">
                 <div class="min-w-0 col-span-12 md:col-span-6">
-                  <JsonPreviewTrigger :data="model.headersText" title="pi-agent 模型请求头"
+                  <JsonPreviewTrigger :data="model.headersText" :title="`${clientLabel} 模型请求头`"
                     ><UiTextarea v-model="model.headersText" label="请求头 JSON" rows="3" auto-grow
                   /></JsonPreviewTrigger>
                 </div>
                 <div class="min-w-0 col-span-12 md:col-span-6">
-                  <JsonPreviewTrigger :data="model.compatText" title="pi-agent 模型兼容配置"
+                  <JsonPreviewTrigger :data="model.compatText" :title="`${clientLabel} 模型兼容配置`"
                     ><UiTextarea v-model="model.compatText" label="compat JSON" rows="3" auto-grow
                   /></JsonPreviewTrigger>
                 </div>
@@ -292,16 +305,26 @@ import { piProtocols } from '@/features/clients/utils/clientProtocols'
 
 const provider = defineModel<EditableProvider | null>('provider', { required: true })
 const quickPickType = defineModel<ApiTab | null>('quickPickType', { required: true })
-const props = defineProps<{
-  baseline?: EditableProvider
-  defaultBaseUrl: string
-  isExistingProvider: boolean
-  testing: boolean
-  discovering: boolean
-  deletingProvider: boolean
-  savingProvider: boolean
-  thinkingLevelsList: Array<{ key: string; label: string }>
-}>()
+const props = withDefaults(
+  defineProps<{
+    baseline?: EditableProvider
+    defaultBaseUrl: string
+    isExistingProvider: boolean
+    testing: boolean
+    discovering: boolean
+    deletingProvider: boolean
+    savingProvider: boolean
+    thinkingLevelsList: Array<{ key: string; label: string }>
+    clientLabel?: string
+    apiOptions?: { title: string; value: string; color: string }[]
+    oauthOptions?: { title: string; value: string }[]
+  }>(),
+  {
+    clientLabel: 'pi-agent',
+    apiOptions: () => piProtocols.options,
+    oauthOptions: () => []
+  }
+)
 const emit = defineEmits<{
   test: []
   discover: []

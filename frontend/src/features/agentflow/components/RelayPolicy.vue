@@ -1,8 +1,10 @@
 <template>
   <details class="w-full border-t border-border/70 pt-2" @toggle="onToggle">
     <summary class="cursor-pointer font-medium">原生会话接力设置</summary>
-    <p class="mt-2 text-muted-foreground">更改即时保存，仅对新建的原生编排生效，不影响画布或正在执行的任务。</p>
-    <div v-if="policy" class="mt-2 grid gap-3 md:grid-cols-3">
+    <p class="mt-2 text-muted-foreground">
+      更改即时保存。历史共享对正在接力的任务也生效，其他设置仅影响新建的原生编排。
+    </p>
+    <div v-if="policy" class="mt-2 grid gap-3 md:grid-cols-2">
       <div v-for="option in options" :key="option.field">
         <UiSwitch
           :model-value="policy[option.field]"
@@ -33,12 +35,17 @@ const options = [
   {
     field: 'naturalRelay',
     label: '授权 OpenCode 自动接力',
-    hint: '允许智能体判断本条消息的派发意图，无需点选技能即可交给一个点名的客户端，也可回到原会话继续。判断可能有误，任务可能修改文件并产生费用。'
+    hint: '无需点选技能即可交给一个新会话，完成后可回原会话验收。本条消息可指定客户端、完整模型 ID 和思考等级。只指定模型时使用 OpenCode。智能体可能误判，任务可能修改文件并产生费用。'
   },
   {
     field: 'autoResume',
     label: '自动继续受管任务',
     hint: '每隔 30 秒在原会话继续，临时服务错误最多 2 次，缺少交付时最多提醒 1 次。每个任务总计不超过 2 次，可能产生费用。'
+  },
+  {
+    field: 'shareHistory',
+    label: '共享接力文字历史',
+    hint: '允许按需接力的直接下游读取上游 OpenCode 会话截至交接时的文字历史，可能包含敏感内容并发送给目标模型。关闭后停止后续读取，已发送内容无法撤回。'
   },
   {
     field: 'shareImages',

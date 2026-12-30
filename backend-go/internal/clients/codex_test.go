@@ -402,6 +402,98 @@ func TestCodexModelCatalog_CustomizeBuiltinBeforeCatalogExists(t *testing.T) {
 	}
 }
 
+func TestCodexModelCatalog_EnableSavedDirectory(t *testing.T) {
+	for _, action := range []string{"enableCatalog", "syncBuiltin"} {
+		t.Run(action, func(t *testing.T) {
+			dir := setupCodexTestHome(t)
+			config := "model = 'custom'\nmodel_reasoning_effort = 'high'\nservice_tier = 'fast'\n[features]\ndaemon_auto_start = false\n"
+			models := `{"models":[{"slug":"custom","base_instructions":"test"}],"api_proxy_builtin_sync":{"entries":{}}}`
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600))
+			ctx := context.Background()
+			before, err := GetCodexSettings(ctx)
+			require.NoError(t, err)
+			require.Empty(t, before.ModelCatalogJSON)
+			_, err = SaveCodexModelCatalog(ctx, SaveCodexModelCatalogRequest{Action: action, Revision: before.CatalogRevision})
+			require.NoError(t, err)
+			doc := readCodexTOMLForTest(t, before.ConfigPath)
+			require.Equal(t, before.ModelsPath, doc["model_catalog_json"])
+			require.Equal(t, "custom", doc["model"])
+			require.Equal(t, "high", doc["model_reasoning_effort"])
+			require.Equal(t, "fast", doc["service_tier"])
+			require.Equal(t, map[string]any{"daemon_auto_start": false}, doc["features"])
+			raw, err := os.ReadFile(before.ModelsPath)
+			require.NoError(t, err)
+			require.Equal(t, models, string(raw))
+
+			after, err := GetCodexSettings(ctx)
+			require.NoError(t, err)
+			require.False(t, after.ExternalCatalog)
+			_, err = SaveCodexModelCatalog(ctx, SaveCodexModelCatalogRequest{Action: "delete", Revision: after.CatalogRevision, Slug: "custom"})
+			require.NoError(t, err)
+			require.NotContains(t, readCodexTOMLForTest(t, before.ConfigPath), "model_catalog_json")
+		})
+	}
+}
+
+func TestCodexModelCatalog_ProtectExternalAndEmptyCatalog(t *testing.T) {
+	dir := setupCodexTestHome(t)
+	ctx := context.Background()
+	before, err := GetCodexSettings(ctx)
+	require.NoError(t, err)
+	_, err = SaveCodexModelCatalog(ctx, SaveCodexModelCatalogRequest{Action: "enableCatalog", Revision: before.CatalogRevision})
+	require.ErrorContains(t, err, "目录为空")
+	require.NoFileExists(t, before.ConfigPath)
+
+	config := "model_catalog_json = 'other.json'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0600))
+	loaded, err := GetCodexSettings(ctx)
+	require.NoError(t, err)
+	require.True(t, loaded.ExternalCatalog)
+	for _, action := range []string{"upsert", "resetBuiltin", "setDefault", "enableCatalog", "syncBuiltin", "delete"} {
+		_, err := SaveCodexModelCatalog(ctx, SaveCodexModelCatalogRequest{
+			Action: action, Revision: loaded.CatalogRevision, Slug: "custom", ContextWindow: 1000,
+		})
+		require.ErrorContains(t, err, "其他模型目录")
+	}
+	raw, err := os.ReadFile(loaded.ConfigPath)
+	require.NoError(t, err)
+	require.Equal(t, config, string(raw))
+	require.NoFileExists(t, loaded.ModelsPath)
+}
+
+func TestCodexModelCatalog_AddCustomPreservesLegacyEdits(t *testing.T) {
+	dir := setupCodexTestHome(t)
+	entry := json.RawMessage(`{"slug":"builtin","display_name":"Official","model_messages":{"instructions_template":"test"}}`)
+	fetchCodexBuiltinCatalog = func(context.Context) (*codexBuiltinCatalog, error) {
+		return &codexBuiltinCatalog{entries: []json.RawMessage{entry}, index: map[string]json.RawMessage{"builtin": entry}}, nil
+	}
+	legacy := `{"models":[{"slug":"builtin","display_name":"Edited","base_instructions":"test"}]}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "models.json"), []byte(legacy), 0600))
+	ctx := context.Background()
+	before, err := GetCodexSettings(ctx)
+	require.NoError(t, err)
+	require.Len(t, before.CatalogModels, 1)
+	require.True(t, before.CatalogModels[0].BuiltinModified)
+	_, err = SaveCodexModelCatalog(ctx, SaveCodexModelCatalogRequest{
+		Action: "upsert", Revision: before.CatalogRevision, Slug: "custom", ContextWindow: 400000,
+	})
+	require.NoError(t, err)
+	after, err := GetCodexSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, after.ModelsPath, after.ModelCatalogJSON)
+	require.Empty(t, after.Model)
+	require.Len(t, after.CatalogModels, 2)
+	require.Equal(t, "Edited", after.CatalogModels[0].DisplayName)
+	require.Equal(t, "custom", after.CatalogModels[1].Slug)
+	_, err = SaveCodexModelCatalog(ctx, SaveCodexModelCatalogRequest{Action: "resetBuiltin", Revision: after.CatalogRevision, Slug: "builtin"})
+	require.NoError(t, err)
+	reset, err := GetCodexSettings(ctx)
+	require.NoError(t, err)
+	require.Zero(t, reset.BuiltinUpdateCount)
+	require.Equal(t, "Official", reset.CatalogModels[0].DisplayName)
+}
+
 func TestEnvWithOverride(t *testing.T) {
 	result := envWithOverride([]string{"PATH=/bin", "codex_home=/old", "HOME=/u"}, "CODEX_HOME", "/new")
 	require.Equal(t, []string{"PATH=/bin", "HOME=/u", "CODEX_HOME=/new"}, result)

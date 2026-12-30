@@ -30,6 +30,7 @@ const routes = [
   page('claude-code', () => import('@/features/clients/views/ClaudeCodeView.vue')),
   page('gpt', () => import('@/features/clients/views/GptView.vue')),
   page('pi-agent', () => import('@/features/clients/views/PiAgentView.vue')),
+  page('pi-roam', () => import('@/features/clients/views/PiRoamView.vue')),
   page('dsh', () => import('@/features/clients/views/DshView.vue')),
   page('antigravity', () => import('@/features/clients/views/AntigravityView.vue')),
   page('settings', () => import('@/features/settings/views/SettingsView.vue')),

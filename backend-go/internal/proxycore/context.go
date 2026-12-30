@@ -39,6 +39,7 @@ type RequestState struct {
 	lifecycle               *logger.RequestLifecycle
 	startedAt, firstTokenAt time.Time
 	availability            *availabilityObservation
+	quickTest               bool
 	sawRateLimit            bool
 	keepalive               *cachekeepalive.Turn
 }

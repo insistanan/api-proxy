@@ -18,10 +18,11 @@ import (
 )
 
 var (
-	sessionID  = regexp.MustCompile(`^ses[a-zA-Z0-9_-]{1,509}$`)
-	messageID  = regexp.MustCompile(`^msg_[a-zA-Z0-9_-]{1,508}$`)
-	errSession = errors.New("无法确认 OpenCode 会话、工作区或执行状态")
-	errHistory = errors.New("无法确认目标输入和原生结束边界")
+	sessionID       = regexp.MustCompile(`^ses[a-zA-Z0-9_-]{1,509}$`)
+	messageID       = regexp.MustCompile(`^msg_[a-zA-Z0-9_-]{1,508}$`)
+	errSession      = errors.New("无法确认 OpenCode 会话、工作区或执行状态")
+	errResponseSize = errors.New("OpenCode 返回内容不完整或超出限制")
+	errHistory      = errors.New("无法确认目标输入和原生结束边界")
 )
 
 // Driver 固定一次解析时的连接。实例变化时由网关重新解析，已发出的写请求只允许对账。
@@ -101,7 +102,7 @@ func (d *Driver) request(ctx context.Context, method, path string, body, result 
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || int64(len(raw)) > limit {
-		return errors.New("OpenCode 返回内容不完整或超出限制")
+		return errResponseSize
 	}
 	if data, ok := result.(*[]byte); ok {
 		*data = raw

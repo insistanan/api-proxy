@@ -96,8 +96,10 @@ func verifyProposal(source nativeInput, proposal *nativeProposal) error {
 	body := strings.TrimSpace(source.Prompt)
 	if explicitRelay(body) {
 		body = strings.TrimSpace(strings.TrimPrefix(body, "@agent-orchestration"))
-	} else if !source.SelectedSkill && !naturalRelay(source, proposal) {
-		return fmt.Errorf("%w: 本条输入未授权该接力计划，请选择编排技能或使用 @agent-orchestration", ErrInvalid)
+	} else if !source.SelectedSkill {
+		if err := verifyNaturalRelay(source, proposal); err != nil {
+			return err
+		}
 	}
 	if err := validateTaskInput(body); err != nil {
 		return err

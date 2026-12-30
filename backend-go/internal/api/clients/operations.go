@@ -9,6 +9,7 @@ import (
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/piagent"
+	"insistanan/api-proxy/internal/clients/piroam"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
@@ -51,7 +52,7 @@ func respondClientOperationError(c *common.Context, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, piagent.ErrLocked):
+	case errors.Is(err, piagent.ErrLocked), errors.Is(err, piroam.ErrLocked):
 		c.JSON(423, map[string]any{"error": err.Error()})
 	case errors.Is(err, piagent.ErrRevisionRequired):
 		c.JSON(428, map[string]any{"error": err.Error(), "code": "revision_required"})

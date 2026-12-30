@@ -78,6 +78,9 @@ func (s *Store) localPlan(ctx context.Context, source LocalSource, req localEnve
 	if req.Lookup {
 		return s.lookupAppend(ctx, source, run.Execution, body)
 	}
+	if run.Execution.Plan.Tasks[0].BriefMode && (strings.HasPrefix(source.MessageID, managedMessagePrefix) || source.Client != "opencode" || !source.SelectedSkill && !explicitRelay(source.Prompt)) {
+		return LocalReceipt{}, fmt.Errorf("%w: 请从原生用户输入显式选择编排技能追加任务", ErrInvalid)
+	}
 	if run.Execution.Plan.Authorization.automaticRelay() &&
 		(strings.HasPrefix(source.MessageID, managedMessagePrefix) || !source.SelectedSkill && !explicitRelay(source.Prompt)) {
 		return LocalReceipt{}, fmt.Errorf("%w: 追加自然语言接力步骤请明确选择编排技能", ErrInvalid)

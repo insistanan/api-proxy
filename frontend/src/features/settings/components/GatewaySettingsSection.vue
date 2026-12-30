@@ -32,11 +32,17 @@
                   v-model.number="gateway[field.key]"
                   :label="field.label"
                   type="number"
-                  :min="field.min"
+                  :min="field.allowZero ? 0 : field.min"
                   :max="field.max"
                   :rules="[fieldRule(field)]"
                   density="comfortable"
                 />
+                <p v-if="field.key === 'highReasoningHeaderTimeout'" class="mt-1 text-sm">
+                  仅当发往上游的对话请求明确使用 high、xhigh、max 或对应推理预算时，才延长上传后的等待时间。 填 0
+                  沿用普通值，填 30–900 秒时取两者较大值。延长后若等待响应头超时，网关不会自动重发。
+                  非流式请求仍受整体超时限制。要等待 600 秒，请将整体超时设为大于 600000
+                  毫秒，并为上传和读取响应留出时间。
+                </p>
               </div>
             </div>
             <UiSwitch v-model="gateway.enableCORS" label="允许跨域访问" />

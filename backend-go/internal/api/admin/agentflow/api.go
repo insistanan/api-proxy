@@ -131,6 +131,8 @@ func saveRelayPolicy(cfg *config.ConfigManager) http.HandlerFunc {
 			next.AgentFlow.NaturalRelay = *edit.Enabled
 		case "autoResume":
 			next.AgentFlow.AutoResume = *edit.Enabled
+		case "shareHistory":
+			next.AgentFlow.ShareHistory = *edit.Enabled
 		case "shareImages":
 			next.AgentFlow.ShareImages = *edit.Enabled
 		default:

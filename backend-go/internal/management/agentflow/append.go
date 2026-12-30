@@ -59,6 +59,11 @@ func (s *Store) Append(ctx context.Context, id string, input AppendInput, agents
 	if !nodeIDPattern.MatchString(input.ID) || len(input.ID) < 16 || input.PlanRevision < 1 || len(input.Tasks) == 0 {
 		return ControlReceipt{}, fmt.Errorf("%w: 缺少追加请求编号、计划修订或新任务", ErrInvalid)
 	}
+	for _, task := range input.Tasks {
+		if task.BriefMode {
+			return ControlReceipt{}, fmt.Errorf("%w: 追加任务不能指定接力历史权限", ErrInvalid)
+		}
+	}
 	digest, err := appendDigest(input)
 	if err != nil {
 		return ControlReceipt{}, err

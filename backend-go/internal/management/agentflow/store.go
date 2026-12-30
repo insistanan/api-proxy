@@ -17,12 +17,13 @@ import (
 
 // Store 持久化智能体编排画布定义、并发运行记录与标准事件流，并向管理台广播实时变更。
 type Store struct {
-	db        *sql.DB
-	broker    *broker
-	resolve   DriverResolver
-	gate      SkillGate
-	scheduler *scheduler
-	assets    string
+	db             *sql.DB
+	broker         *broker
+	resolve        DriverResolver
+	gate           SkillGate
+	historyEnabled func() bool
+	scheduler      *scheduler
+	assets         string
 }
 
 // Open 打开或初始化智能体编排 SQLite 数据库。

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"insistanan/api-proxy/internal/clients/piagent"
+	"insistanan/api-proxy/internal/clients/piroam"
 )
 
 func Root(agent string) (string, error) {
@@ -23,6 +24,8 @@ func Root(agent string) (string, error) {
 		env, fallback = "CODEX_HOME", filepath.Join(home, ".codex")
 	case "pi":
 		return piagent.ResolveConfigDir()
+	case "pi-roam":
+		return piroam.SharedConfigDir()
 	case "dsh":
 		env, fallback = "DSH_HOME", filepath.Join(home, ".dsh")
 	case "opencode":

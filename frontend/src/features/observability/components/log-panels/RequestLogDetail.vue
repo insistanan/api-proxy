@@ -70,10 +70,13 @@
                   首字 {{ formatDuration(attempt.firstTokenMs) }}</span
                 >
                 <ResponseModelLine :log="attempt" />
-                <span class="attempt-timeline__tokens"
-                  >输入 {{ attempt.inputTokens || 0 }} · 输出 {{ attempt.outputTokens || 0 }} · 缓存读取
-                  {{ attempt.cacheReadTokens || 0 }}</span
-                >
+                <span class="attempt-timeline__tokens">
+                  <template v-if="attempt.inputTotalTokens != null">
+                    输入总量（含缓存） {{ formatNumber(attempt.inputTotalTokens) }} ·
+                  </template>
+                  输入 {{ attempt.inputTokens ?? '--' }} · 输出 {{ attempt.outputTokens ?? '--' }} · 缓存读取
+                  {{ attempt.cacheReadTokens ?? '--' }} · 缓存写入 {{ attempt.cacheCreationTokens ?? '--' }}
+                </span>
               </span>
             </button>
           </li>

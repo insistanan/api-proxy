@@ -87,7 +87,9 @@ func (s *Store) StartScheduler(parent context.Context, resolve DriverResolver, g
 	}
 }
 
-const recoveryWake = -1
+// 0 表示休眠，1 可用于立即唤醒。对账也用已到期的正值，让轮询只查 flow_wake 的索引范围。
+// 启动时重标全部未结束运行，包括旧版留下的负值；对账失败仍能在下次 tick 重试。
+const recoveryWake = 2
 
 // ErrRecovering 表示网关尚未完成原生轮次对账，离线反馈必须保留到下一次消费。
 var ErrRecovering = fmt.Errorf("%w: 正在核对原生会话，请稍后再操作", ErrConflict)
@@ -105,8 +107,8 @@ func (s *Store) tick(ctx context.Context) error {
 		var id string
 		err := row.Scan(&id)
 		return id, err
-	}, `SELECT run_id FROM flow_jobs WHERE (wake_at>0 AND wake_at<=?) OR wake_at=?
-		UNION SELECT run_id FROM flow_turns WHERE observe_at>0 AND observe_at<=?`, now, recoveryWake, now)
+	}, `SELECT run_id FROM flow_jobs WHERE wake_at>0 AND wake_at<=?
+		UNION SELECT run_id FROM flow_turns WHERE observe_at>0 AND observe_at<=?`, now, now)
 	if err != nil {
 		return err
 	}

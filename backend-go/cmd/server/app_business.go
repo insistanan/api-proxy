@@ -170,6 +170,10 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	if err != nil {
 		return fmt.Errorf("初始化 pi-agent 管理 API 失败: %w", err)
 	}
+	a.clients.piRoamAPI, err = clients.NewPiRoamAPI()
+	if err != nil {
+		return fmt.Errorf("初始化 Pi Roam 管理 API 失败: %w", err)
+	}
 	skillsDirFn := func() (string, error) {
 		return config.ResolveSkillsDir(a.infra.cfgManager.GetSettings().Extensions.SkillsDir)
 	}

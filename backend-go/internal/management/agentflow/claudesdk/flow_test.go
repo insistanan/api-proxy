@@ -84,6 +84,30 @@ func TestClaudeMCP_BindsFeedbackToRegisteredTurn(t *testing.T) {
 	}
 }
 
+func TestClaudeMCP_HistoryUsesRegisteredIdentity(t *testing.T) {
+	turn := &turnRecord{MessageID: "msg_apxf_1", Registration: agentflow.LocalReceipt{Status: "registered", RunID: "run", Turn: "current"}}
+	s := &claudeSession{id: "session", workspace: t.TempDir(), turns: map[string]*turnRecord{turn.MessageID: turn}, activeMsgID: turn.MessageID}
+	calls := 0
+	s.flow = newFlowBridge("scope", func(_ context.Context, src agentflow.LocalSource, raw []byte) (agentflow.LocalReceipt, error) {
+		calls++
+		var wire struct {
+			Action string
+			Body   map[string]any
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil || wire.Action != "history" || wire.Body["runId"] != "run" || wire.Body["turn"] != "current" || wire.Body["eventId"] != nil || src.MessageID != turn.MessageID {
+			t.Fatal(string(raw))
+		}
+		return agentflow.LocalReceipt{Status: "history", RunID: "run", Turn: "current", History: &agentflow.HistoryPage{Source: "start", Mode: "delivery", Done: true}}, nil
+	})
+	t.Cleanup(s.close)
+	if _, err := s.report(turn, []byte(`{"action":"history","turn":"current","source":"start","mode":"delivery"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.report(turn, []byte(`{"action":"history","turn":"old","source":"start","mode":"delivery"}`)); err == nil || calls != 1 {
+		t.Fatal("旧轮次历史未拒绝")
+	}
+}
+
 func TestClaudeTranscript_RequiresBoundaryAndIgnoresRecoveredError(t *testing.T) {
 	ws := t.TempDir()
 	world := newMockClaudeWorld(t, ws)

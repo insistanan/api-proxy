@@ -11,6 +11,7 @@ type RelayPolicy struct {
 	NaturalRelay bool
 	AutoResume   bool
 	ShareImages  bool
+	ShareHistory bool
 }
 
 func explicitRelay(prompt string) bool {
@@ -18,29 +19,78 @@ func explicitRelay(prompt string) bool {
 	return ok && (rest == "" || strings.ContainsAny(rest[:1], " \r\n\t"))
 }
 
-// 免点选是用户事先授予的有限规划权。语义由原生智能体判断，网关核对原文出处、目标与任务边界。
-func naturalRelay(source nativeInput, p *nativeProposal) bool {
-	if !source.Policy.NaturalRelay || source.Client != "opencode" || p == nil || len(p.Sessions) != 1 || len(p.Tasks) < 2 || len(p.Tasks) > 3 {
-		return false
+// 智能体判断派发意图；自动加载技能不等于用户显式选择，仍须核对本条输入和接力范围。
+func verifyNaturalRelay(source nativeInput, p *nativeProposal) error {
+	if source.Client != "opencode" {
+		return fmt.Errorf("%w: 仅支持从 OpenCode 发起自动接力", ErrInvalid)
+	}
+	if !source.Policy.NaturalRelay {
+		return fmt.Errorf("%w: 自动接力未开启，请在「智能体编排 → 原生会话接力设置」开启「授权 OpenCode 自动接力」，或为本次任务选择编排技能", ErrInvalid)
+	}
+	if p == nil || len(p.Sessions) != 1 || len(p.Tasks) < 2 || len(p.Tasks) > 3 {
+		return fmt.Errorf("%w: 自动接力仅支持一个新会话和可选的原会话验收，其他计划请显式选择编排技能", ErrInvalid)
 	}
 	worker := p.Tasks[1]
-	if worker.Session != p.Sessions[0] || !slices.Contains([]string{"opencode", "codex", "claude", "pi"}, worker.Client) {
-		return false
+	if worker.Session != p.Sessions[0] || p.Tasks[0].Session != "origin" {
+		return fmt.Errorf("%w: 自动接力须从原会话交给新会话", ErrInvalid)
 	}
-	if len(p.Tasks) == 3 && p.Tasks[2].Session != "origin" {
-		return false
-	}
-	for i, task := range p.Tasks[1:] {
-		if task.Model != "" || task.ThinkingLevel != "" || !slices.Equal(task.Needs, []string{p.Tasks[i].ID}) {
-			return false
+	if len(p.Tasks) == 3 {
+		review := p.Tasks[2]
+		if review.Session != "origin" || review.Model != "" || review.ThinkingLevel != "" {
+			return fmt.Errorf("%w: 自动接力的验收须回原会话并沿用其配置", ErrInvalid)
 		}
 	}
-	// 仅核对目标标识，不能把 API 中的 pi 当作客户端。派发意图由智能体判断。
-	names := strings.FieldsFunc(strings.ToLower(source.Prompt), func(r rune) bool {
-		identifier := r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_'
-		return !identifier
+	for i, task := range p.Tasks[1:] {
+		if !slices.Equal(task.Needs, []string{p.Tasks[i].ID}) {
+			return fmt.Errorf("%w: 自动接力的每一步只能依赖上一步", ErrInvalid)
+		}
+	}
+	return verifyRelayTarget(source.Prompt, worker)
+}
+
+func verifyRelayTarget(prompt string, worker nativeTask) error {
+	// 模型、变体和路径作为完整标识核对，不能从 provider/pi 或 model#high 中截取授权。
+	fields := strings.FieldsFuncSeq(prompt, func(r rune) bool {
+		alphanumeric := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		return !alphanumeric && !strings.ContainsRune("_./-+:@[]#\\", r)
 	})
-	return slices.Contains(names, worker.Client) || worker.Client == "claude" && slices.Contains(names, "claudecode")
+	client := FirstNonEmpty(worker.Client, "opencode")
+	var named, matched bool
+	modelOK, levelOK := worker.Model == "", worker.ThinkingLevel == ""
+	for field := range fields {
+		id := strings.TrimPrefix(strings.TrimSuffix(field, "."), ":")
+		if strings.HasPrefix(id, "[") && strings.HasSuffix(id, "]") {
+			id = id[1 : len(id)-1]
+		}
+		modelOK = modelOK || id == worker.Model
+		levelOK = levelOK || id == worker.ThinkingLevel
+		name := strings.Trim(id, "@:")
+		switch {
+		case strings.EqualFold(name, "opencode"):
+			name = "opencode"
+		case strings.EqualFold(name, "codex"):
+			name = "codex"
+		case strings.EqualFold(name, "claude"), strings.EqualFold(name, "claudecode"):
+			name = "claude"
+		case strings.EqualFold(name, "pi"):
+			name = "pi"
+		default:
+			continue
+		}
+		named = true
+		matched = matched || name == client
+		if matched && modelOK && levelOK {
+			return nil
+		}
+	}
+	if !modelOK || !levelOK {
+		return fmt.Errorf("%w: 自动接力的模型和思考等级须与本条输入中的完整标识一致", ErrInvalid)
+	}
+	// 只点名模型时留在 OpenCode；跨客户端必须明确点名目标。
+	if !matched && (named || client != "opencode" || worker.Model == "") {
+		return fmt.Errorf("%w: 本条输入未指定该客户端，使用 OpenCode 新会话也可直接指定完整模型 ID", ErrInvalid)
+	}
+	return nil
 }
 
 func (a Authorization) automaticRelay() bool {

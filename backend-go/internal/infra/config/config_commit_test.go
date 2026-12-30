@@ -76,7 +76,19 @@ func TestConfigCommit_KeepExplicitValuesOnReload(t *testing.T) {
 	t.Setenv("CODEX_DISGUISE_VERSION", "1.2.3")
 	cm := &ConfigManager{configFile: path}
 	require.NoError(t, cm.loadConfig())
-	patch := json.RawMessage(`{"logRetentionDays":5}`)
+	env := DefaultEnvConfig().WithSettings(cm)
+	require.Equal(t, 600, env.Current().HighReasoningHeaderTimeout)
+	for _, value := range []string{"-1", "1", "29", "901", "30.5", "null"} {
+		invalid := json.RawMessage(`{"highReasoningHeaderTimeout":` + value + `}`)
+		require.Error(t, cm.PatchSettings(SettingsPatch{Gateway: &invalid}), value)
+	}
+	patch := json.RawMessage(`{"highReasoningHeaderTimeout":900}`)
+	require.NoError(t, cm.PatchSettings(SettingsPatch{Gateway: &patch}))
+	require.Equal(t, 900, env.Current().HighReasoningHeaderTimeout)
+	patch = json.RawMessage(`{"highReasoningHeaderTimeout":0}`)
+	require.NoError(t, cm.PatchSettings(SettingsPatch{Gateway: &patch}))
+	require.Zero(t, env.Current().HighReasoningHeaderTimeout)
+	patch = json.RawMessage(`{"logRetentionDays":5}`)
 	require.NoError(t, cm.PatchSettings(SettingsPatch{Gateway: &patch}))
 	patch = json.RawMessage(`{"historyCacheMB":null}`)
 	require.Error(t, cm.PatchSettings(SettingsPatch{Gateway: &patch}))
@@ -90,6 +102,7 @@ func TestConfigCommit_KeepExplicitValuesOnReload(t *testing.T) {
 	require.True(t, os.SameFile(before, after))
 	settings := restarted.GetSettings()
 	require.Equal(t, 5, settings.Gateway.LogRetentionDays)
+	require.Zero(t, settings.Gateway.HighReasoningHeaderTimeout)
 	require.Zero(t, settings.Gateway.HistoryCacheMB)
 	require.False(t, settings.Gateway.EnableRequestLogs)
 	require.False(t, settings.Disguise.AutoUpdateFromRegistry)

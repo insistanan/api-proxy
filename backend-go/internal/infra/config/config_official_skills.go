@@ -23,11 +23,12 @@ type OfficialSkillsSettings struct {
 	AgentFlow     AgentFlowSkillSettings     `json:"agentFlow,omitzero"`
 }
 
-// AgentFlowSkillSettings 仅用于新建的原生接力，不改变已有运行或画布的授权。
+// AgentFlowSkillSettings 控制原生接力；历史授权按每次读取时的设置判断。
 type AgentFlowSkillSettings struct {
 	NaturalRelay bool `json:"naturalRelay"`
 	AutoResume   bool `json:"autoResume"`
 	ShareImages  bool `json:"shareImages"`
+	ShareHistory bool `json:"shareHistory"`
 }
 
 // GenerateImageSkillSettings 保存图片生成内置技能的默认生成参数。

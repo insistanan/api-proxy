@@ -55,6 +55,7 @@ type CodexSettingsResponse struct {
 	Runtime              CodexRuntimeSettings `json:"runtime"`
 	Model                string               `json:"model"`
 	ModelCatalogJSON     string               `json:"modelCatalogJson"`
+	ExternalCatalog      bool                 `json:"externalCatalog"`
 	ModelReasoningEffort string               `json:"modelReasoningEffort"`
 	ServiceTier          string               `json:"serviceTier"`
 	CatalogModels        []CodexModelView     `json:"catalogModels"`
@@ -196,6 +197,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 		Runtime:              extractCodexRuntimeSettings(config),
 		Model:                strings.TrimSpace(config.Model),
 		ModelCatalogJSON:     strings.TrimSpace(config.ModelCatalogJSON),
+		ExternalCatalog:      codexUsesExternalCatalog(config.ModelCatalogJSON, modelsPath),
 		ModelReasoningEffort: strings.TrimSpace(config.ModelReasoningEffort),
 		ServiceTier:          strings.TrimSpace(config.ServiceTier),
 		CatalogModels:        catalogModels,

@@ -74,6 +74,12 @@ func (responseHeaderTimeoutError) Is(target error) bool {
 	return ok
 }
 
+// IsWaitHeaderTimeout 只认流式计时器到期时的阶段，不能用事后到达的写入回调推断。
+func IsWaitHeaderTimeout(err error) bool {
+	var timeout responseHeaderTimeoutError
+	return errors.As(err, &timeout) && timeout.phase == headerPhaseWaitHeader
+}
+
 func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	proxy, err := parseProxyURL(opts.ProxyURL)
 	if err != nil {
@@ -86,7 +92,7 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 		Protocols: &protocols, DialContext: upstreamDial,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 10, IdleConnTimeout: 90 * time.Second,
 		// 上行被大请求体占满时握手包会排队，15 秒容易误判。
-		TLSHandshakeTimeout: 30 * time.Second, ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
+		TLSHandshakeTimeout:   30 * time.Second,
 		ExpectContinueTimeout: time.Second,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: opts.InsecureSkipVerify},
 	}
@@ -98,13 +104,13 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	}
 	if opts.IsStream {
 		// 流式的响应头预算由 responseHeaderTransport 统一计时，避免两套计时器竞争。
-		transport.ResponseHeaderTimeout = 0
 		transport.MaxIdleConns = 200
 		transport.MaxIdleConnsPerHost = 20
 		transport.IdleConnTimeout = 120 * time.Second
 		transport.DisableCompression = true
-		return &responseHeaderTransport{inner: transport, timeout: opts.ResponseHeaderTimeout}, nil
+		return &responseHeaderTransport{inner: transport, timeout: opts.ResponseHeaderTimeout, waitTimeout: opts.ExtendedHeaderTimeout}, nil
 	}
+	transport.ResponseHeaderTimeout = max(opts.ResponseHeaderTimeout, opts.ExtendedHeaderTimeout)
 	return transport, nil
 }
 
@@ -159,13 +165,14 @@ func parseProxyURL(rawURL string) (*url.URL, error) {
 // 上行慢时数 MB 请求体的上传本身就可能超过预算，因此上传每有进展就重新计时：
 // 停滞超过预算才判超时，传完后再给完整预算等待响应头。
 type responseHeaderTransport struct {
-	inner   http.RoundTripper
-	timeout time.Duration
+	inner       http.RoundTripper
+	timeout     time.Duration
+	waitTimeout time.Duration
 }
 
 func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(req.Context())
-	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength, start: time.Now()}
+	budget := &headerBudget{timeout: t.timeout, waitTimeout: t.waitTimeout, total: req.ContentLength, start: time.Now()}
 	budget.phase.Store(headerPhaseGetConn)
 	budget.timer = time.AfterFunc(t.timeout, func() { budget.expire(cancel) })
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
@@ -183,13 +190,13 @@ func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 			budget.phase.CompareAndSwap(headerPhaseTLS, headerPhaseGetConn)
 		},
 		GotConn: func(httptrace.GotConnInfo) {
-			budget.advance(headerPhaseUpload, 0)
+			budget.enter(headerPhaseUpload)
 		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				// Body.Read 只是把正文交给 Transport；最后一段还可能等待网络写入。
 				// 真正写完后再给完整的响应头等待预算。
-				budget.advance(headerPhaseWaitHeader, 0)
+				budget.enter(headerPhaseWaitHeader)
 			}
 		},
 	})
@@ -248,12 +255,12 @@ func headerPhaseName(phase int32) string {
 	}
 }
 
-// headerBudget 用无锁原子记录上传进展，仅在计时器实际到期时才加锁核对并按剩余期限重新 Reset，
-// 避免大请求体每次 32KB Read 都持锁重置全局时间轮。
+// 阶段切换与到期判定互斥；上传进展只更新时间戳，不逐块加锁或重置计时器。
 type headerBudget struct {
 	mu               sync.Mutex
 	timer            *time.Timer
 	timeout          time.Duration
+	waitTimeout      time.Duration
 	start            time.Time
 	total            int64
 	phase            atomic.Int32
@@ -262,18 +269,26 @@ type headerBudget struct {
 	done             atomic.Bool
 }
 
-func (b *headerBudget) advance(phase int32, n int) {
+func (b *headerBudget) enter(phase int32) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.done.Load() {
 		return
 	}
 	b.phase.Store(phase)
-	if n > 0 {
-		b.sent.Add(int64(n))
-	}
 	b.lastProgressNano.Store(int64(time.Since(b.start)))
 }
 
 func (b *headerBudget) restart() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.done.Load() {
+		return
+	}
+	// 连接复用失败后重新建连，不能沿用上一轮已延长的定时器。
+	if b.phase.Load() == headerPhaseWaitHeader && b.waitTimeout > b.timeout {
+		b.timer.Reset(b.timeout)
+	}
 	b.sent.Store(0)
 	b.phase.Store(headerPhaseGetConn)
 	b.lastProgressNano.Store(int64(time.Since(b.start)))
@@ -285,13 +300,18 @@ func (b *headerBudget) expire(cancel context.CancelCauseFunc) {
 	if b.done.Load() {
 		return
 	}
+	phase := b.phase.Load()
+	timeout := b.timeout
+	if phase == headerPhaseWaitHeader {
+		timeout = max(timeout, b.waitTimeout)
+	}
 	elapsed := time.Since(b.start) - time.Duration(b.lastProgressNano.Load())
-	if remaining := b.timeout - elapsed; remaining > 0 {
+	if remaining := timeout - elapsed; remaining > 0 {
 		b.timer.Reset(remaining)
 		return
 	}
 	b.done.Store(true)
-	cancel(responseHeaderTimeoutError{phase: b.phase.Load(), sent: b.sent.Load(), total: b.total})
+	cancel(responseHeaderTimeoutError{phase: phase, sent: b.sent.Load(), total: b.total})
 }
 
 func (b *headerBudget) finish() {
@@ -308,8 +328,9 @@ type progressBody struct {
 
 func (b *progressBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if n > 0 {
-		b.budget.advance(headerPhaseUpload, n)
+	if n > 0 && !b.budget.done.Load() {
+		b.budget.sent.Add(int64(n))
+		b.budget.lastProgressNano.Store(int64(time.Since(b.budget.start)))
 	}
 	return n, err
 }

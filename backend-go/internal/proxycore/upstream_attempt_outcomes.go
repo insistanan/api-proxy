@@ -144,6 +144,15 @@ func (r *allKeysRunner) handleSendError(step candidateAttempt, err error) candid
 		return candidateDone(handledNeutral(err))
 	}
 
+	if errors.Is(err, errExtendedHeaderTimeout) {
+		// 上游可能已开始计费，不能通过其他 Key、地址、映射或渠道再次执行。
+		step.lifecycle.finalizeNeutral()
+		failure := &FailoverError{Status: http.StatusGatewayTimeout, Body: []byte(errExtendedHeaderTimeout.Error())}
+		step.finish(attemptResult{status: attemptFailed, statusCode: failure.Status, errorType: httpclient.SendErrorType(err), errorMessage: err.Error()})
+		return candidateDone(UpstreamAttemptResult{
+			FailoverError: failure, LastError: err, Health: channelHealthNeutral, AbortFailover: true,
+		})
+	}
 	if isTransportError(err) {
 		// BaseURL/网络传输层错误（DNS、连接拒绝、TLS 握手、超时等）：
 		// 换同 URL 下的其他 Key 无法恢复，直接跳过该 BaseURL 剩余 Key，且不污染单个 Key 指标。

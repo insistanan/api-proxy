@@ -21,7 +21,7 @@ const (
 )
 
 // ManagedAgentKeys 列出所有受项目 Skill 清单托管的 Agent 目录 key。
-var ManagedAgentKeys = []string{"agents", "claude-code", "codex", "opencode", "pi", "cursor"}
+var ManagedAgentKeys = []string{"agents", "claude-code", "codex", "opencode", "pi", "pi-roam", "cursor"}
 
 // IsManagedAgentKey 判断 key 是否属于可由项目目录自动同步的 Agent 目录。
 func IsManagedAgentKey(key string) bool {

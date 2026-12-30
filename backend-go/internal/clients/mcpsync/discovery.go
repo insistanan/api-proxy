@@ -52,6 +52,9 @@ func readEntries(root map[string]any, field string, agent AgentKey) ([]DetectedS
 }
 
 func decodeEntry(name string, entry map[string]any, agent AgentKey) (Server, bool, error) {
+	if agent == AgentPiRoam {
+		return decodeRoamEntry(name, entry)
+	}
 	if agent == AgentDSH {
 		if reason, ok := entry["_dsh_error"].(string); ok {
 			return Server{}, false, fmt.Errorf("%s", reason)
@@ -142,6 +145,8 @@ func entryFields(agent AgentKey) []string {
 		return []string{"type", "command", "environment", "url", "headers", "enabled", "disabled"}
 	case AgentCodex:
 		return []string{"command", "args", "env", "url", "http_headers", "enabled"}
+	case AgentPiRoam:
+		return []string{"type", "command", "args", "env", "url", "headers", "enabled", "description", "timeout", "protocol", "cwd"}
 	case AgentPi, AgentDSH:
 		return []string{"type", "command", "args", "env", "url", "headers", "enabled"}
 	default:

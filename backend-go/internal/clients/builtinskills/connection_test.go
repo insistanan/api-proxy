@@ -75,7 +75,8 @@ func TestSave_PreservesRelayPolicy(t *testing.T) {
 	require.NoError(t, EnsureLocalConnection(local, cfg))
 	previous := cfg.GetOfficialSkillsSettings()
 	next := previous
-	next.AgentFlow = config.AgentFlowSkillSettings{AutoResume: true, ShareImages: true}
+	require.False(t, previous.AgentFlow.ShareHistory)
+	next.AgentFlow = config.AgentFlowSkillSettings{AutoResume: true, ShareImages: true, ShareHistory: true}
 	_, err := cfg.UpdateOfficialSkillsSettings(previous, next)
 	require.NoError(t, err)
 	input, err := View("generate-image", local, cfg)

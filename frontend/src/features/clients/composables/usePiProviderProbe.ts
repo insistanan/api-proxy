@@ -1,7 +1,18 @@
 import { ref, type Ref } from 'vue'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
-import { clientConfigApi } from '@/api/clients'
+import type { PiAgentDiscoverResult, PiAgentProbeResult } from '@/types'
 import { newModelDraft, type EditableProvider } from '@/features/clients/utils/piAgentDraft'
+
+interface ProbePayload {
+  baseUrl?: string
+  apiKey?: string
+  api?: string
+}
+
+export interface PiProbeService {
+  test: (id: string, payload: ProbePayload) => Promise<PiAgentProbeResult>
+  discover: (id: string, payload: ProbePayload) => Promise<PiAgentDiscoverResult>
+}
 
 function probeInput(provider: EditableProvider) {
   const baseUrl = provider.baseUrl.trim()
@@ -11,11 +22,12 @@ function probeInput(provider: EditableProvider) {
 
 interface ProbeOptions {
   selectedProvider: Ref<EditableProvider | null>
+  service: PiProbeService
   blocked: () => boolean
   notify: (message: string, type?: 'success' | 'error') => void
   handleApiError: (error: unknown, fallback: string) => void
 }
-export function usePiProviderProbe({ selectedProvider, blocked, notify, handleApiError }: ProbeOptions) {
+export function usePiProviderProbe({ selectedProvider, service, blocked, notify, handleApiError }: ProbeOptions) {
   const testing = ref(false)
   const discovering = ref(false)
 
@@ -25,7 +37,7 @@ export function usePiProviderProbe({ selectedProvider, blocked, notify, handleAp
     return runWithBusy(
       testing,
       async () => {
-        const result = await clientConfigApi.testPiAgentProvider(provider.id, probeInput(provider))
+        const result = await service.test(provider.id, probeInput(provider))
         if (result.success) {
           notify(`连通性测试通过（${result.latencyMs}ms，HTTP ${result.statusCode}）`)
         } else {
@@ -44,7 +56,7 @@ export function usePiProviderProbe({ selectedProvider, blocked, notify, handleAp
     return runWithBusy(
       discovering,
       async () => {
-        const result = await clientConfigApi.discoverPiAgentModels(provider.id, probeInput(provider))
+        const result = await service.discover(provider.id, probeInput(provider))
         if (result.success && result.models?.length) {
           const existing = new Set(provider.models.map(m => m.id).filter(Boolean))
           for (const modelID of result.models) {

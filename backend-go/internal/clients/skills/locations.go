@@ -36,6 +36,12 @@ func BaseLocations(opts LocationOptions) ([]Location, error) {
 	} else {
 		piDir = absPath(piDir)
 	}
+	piRoamDir := strings.TrimSpace(opts.PiRoamSkillsDir)
+	if piRoamDir == "" {
+		piRoamDir = filepath.Join(home, ".config", "pi", "skills")
+	} else {
+		piRoamDir = absPath(piRoamDir)
+	}
 	projectDir, err := resolveProjectDir(opts.ProjectDir)
 	if err != nil {
 		return nil, err
@@ -47,6 +53,7 @@ func BaseLocations(opts LocationOptions) ([]Location, error) {
 		{Key: "codex", Agent: "Codex 用户目录", Path: filepath.Join(codexHome, "skills"), SourceType: "user", ReadOnly: false},
 		{Key: "opencode", Agent: "OpenCode 用户目录", Path: openCodeDir, SourceType: "user", ReadOnly: false},
 		{Key: "pi", Agent: "pi 用户目录", Path: piDir, SourceType: "user", ReadOnly: false},
+		{Key: "pi-roam", Agent: "Pi Roam 共享目录", Path: piRoamDir, SourceType: "user", ReadOnly: false},
 		{Key: "cursor", Agent: "Cursor 用户目录", Path: filepath.Join(home, ".cursor", "skills"), SourceType: "user", ReadOnly: false},
 		{Key: "codex-system", Agent: "Codex 内置 Skill", Path: filepath.Join(codexHome, "skills", ".system"), SourceType: "codex-system", ReadOnly: true},
 	}

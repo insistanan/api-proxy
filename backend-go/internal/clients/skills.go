@@ -14,6 +14,7 @@ import (
 
 	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/piagent"
+	"insistanan/api-proxy/internal/clients/piroam"
 	"insistanan/api-proxy/internal/clients/skills"
 	"insistanan/api-proxy/internal/infra/config"
 )
@@ -70,6 +71,7 @@ func (s *SkillsAPI) locationOptions() (skills.LocationOptions, error) {
 	return skills.LocationOptions{
 		OpenCodeSkillsDir: filepath.Join(filepath.Dir(path), "skills"),
 		PiSkillsDir:       piSkillsDir(),
+		PiRoamSkillsDir:   piRoamSkillsDir(),
 		ProjectDir:        projectDir,
 	}, nil
 }
@@ -147,6 +149,13 @@ func skillTargetLocations(locations map[string]skills.Location, targets []string
 func piSkillsDir() string {
 	if dir, err := piagent.ResolveConfigDir(); err == nil && dir != "" {
 		return filepath.Join(dir, "skills")
+	}
+	return ""
+}
+
+func piRoamSkillsDir() string {
+	if dir, err := piroam.SharedSkillsDir(); err == nil && dir != "" {
+		return dir
 	}
 	return ""
 }

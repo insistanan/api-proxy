@@ -21,7 +21,9 @@ type GatewaySettings struct {
 	LogBudgetMB           int    `json:"logBudgetMB"`
 	RequestTimeout        int    `json:"requestTimeout"`
 	ResponseHeaderTimeout int    `json:"responseHeaderTimeout"`
-	StreamIdleTimeout     int    `json:"streamIdleTimeout"`
+	// HighReasoningHeaderTimeout 只延长请求写完后的等待，0 沿用普通值。
+	HighReasoningHeaderTimeout int `json:"highReasoningHeaderTimeout"`
+	StreamIdleTimeout          int `json:"streamIdleTimeout"`
 	// StreamContentIdleTimeout 只在正文逐字输出期间生效，不得超过 StreamIdleTimeout。
 	StreamContentIdleTimeout int   `json:"streamContentIdleTimeout"`
 	MaxRequestBodySizeMB     int64 `json:"maxRequestBodySizeMB"`
@@ -34,21 +36,22 @@ type GatewaySettings struct {
 
 func DefaultGatewaySettings() GatewaySettings {
 	return GatewaySettings{
-		EnableRequestLogs:        true,
-		EnableResponseLogs:       true,
-		LogCaptureMode:           "bounded",
-		LogBodyLimitKB:           1024,
-		LogRetentionDays:         2,
-		LogBudgetMB:              0,
-		RequestTimeout:           300000,
-		ResponseHeaderTimeout:    120,
-		StreamIdleTimeout:        300,
-		StreamContentIdleTimeout: 120,
-		MaxRequestBodySizeMB:     50,
-		MetricsRetentionDays:     7,
-		HistoryCacheMB:           16,
-		EnableCORS:               true,
-		CORSOrigin:               "*",
+		EnableRequestLogs:          true,
+		EnableResponseLogs:         true,
+		LogCaptureMode:             "bounded",
+		LogBodyLimitKB:             1024,
+		LogRetentionDays:           2,
+		LogBudgetMB:                0,
+		RequestTimeout:             300000,
+		ResponseHeaderTimeout:      120,
+		HighReasoningHeaderTimeout: 600,
+		StreamIdleTimeout:          300,
+		StreamContentIdleTimeout:   120,
+		MaxRequestBodySizeMB:       50,
+		MetricsRetentionDays:       7,
+		HistoryCacheMB:             16,
+		EnableCORS:                 true,
+		CORSOrigin:                 "*",
 	}
 }
 
@@ -70,6 +73,9 @@ func ValidateGatewaySettings(settings GatewaySettings) error {
 	}
 	if settings.ResponseHeaderTimeout < 30 || settings.ResponseHeaderTimeout > 300 {
 		return fmt.Errorf("首字节超时必须在 30 至 300 秒之间")
+	}
+	if seconds := settings.HighReasoningHeaderTimeout; seconds != 0 && (seconds < 30 || seconds > 900) {
+		return fmt.Errorf("高强度推理等待响应头超时必须为 0（沿用普通值）或 30 至 900 秒")
 	}
 	if settings.StreamIdleTimeout < 30 || settings.StreamIdleTimeout > 3600 {
 		return fmt.Errorf("流式空闲超时必须在 30 至 3600 秒之间")
@@ -246,6 +252,7 @@ func (c *EnvConfig) applyGatewaySettings(settings GatewaySettings) {
 	c.LogBodyLimitKB = settings.LogBodyLimitKB
 	c.RequestTimeout = settings.RequestTimeout
 	c.ResponseHeaderTimeout = settings.ResponseHeaderTimeout
+	c.HighReasoningHeaderTimeout = settings.HighReasoningHeaderTimeout
 	c.StreamIdleTimeout = settings.StreamIdleTimeout
 	c.StreamContentIdleTimeout = settings.StreamContentIdleTimeout
 	c.MaxRequestBodySize = settings.MaxRequestBodySizeMB * 1024 * 1024

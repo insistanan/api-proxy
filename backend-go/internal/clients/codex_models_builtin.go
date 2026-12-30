@@ -411,21 +411,16 @@ type codexBuiltinSyncDoc struct {
 	Entries map[string]string `json:"entries"`
 }
 
-// syncCodexModelCatalog 只刷新内置条目；目录不存在或为空时不做任何写入
-// （此时 Codex 直接使用自带清单，无需快照）。
-func syncCodexModelCatalog(modelsPath string, builtin *codexBuiltinCatalog) (codexCatalogWriteResult, bool, error) {
+// 即使内置清单没有变化，也要让调用方有机会补上旧目录的引用。
+func syncCodexModelCatalog(modelsPath string, builtin *codexBuiltinCatalog) (codexCatalogWriteResult, error) {
 	catalog, err := readCodexModelCatalog(modelsPath)
 	if err != nil {
-		return codexCatalogWriteResult{}, false, err
+		return codexCatalogWriteResult{}, err
 	}
-	if !catalog.exists || len(catalog.entries) == 0 {
-		return codexCatalogWriteResult{}, false, nil
+	if len(catalog.entries) == 0 || !catalog.syncBuiltinEntries(builtin) {
+		return catalog.unchangedResult()
 	}
-	if !catalog.syncBuiltinEntries(builtin) {
-		return codexCatalogWriteResult{}, false, nil
-	}
-	result, err := catalog.writeResult()
-	return result, err == nil, err
+	return catalog.writeResult()
 }
 
 // resetCodexBuiltinModel 把已定制的内置条目恢复为当前官方版本，之后重新跟随内置清单同步。
@@ -488,14 +483,20 @@ func (catalog *codexModelCatalog) syncBuiltinEntries(builtin *codexBuiltinCatalo
 		if !ok {
 			continue
 		}
-		if !codexBuiltinEntryUnmodified(entry, state[meta.Slug], firstSync) {
+		current, target := codexEntryDigest(entry), codexEntryDigest(latest)
+		// 旧目录没有基线，只为与官方内容相同的条目建立同步记录。
+		baseline := state[meta.Slug]
+		if firstSync {
+			baseline = target
+		}
+		if current == "" || current != baseline {
 			continue
 		}
-		if !bytes.Equal(bytes.TrimSpace(entry), bytes.TrimSpace(latest)) {
+		if current != target {
 			catalog.entries[index] = latest
 			changed = true
 		}
-		next[meta.Slug] = codexEntryDigest(latest)
+		next[meta.Slug] = target
 	}
 	for _, entry := range builtin.entries {
 		meta, err := codexCatalogEntryMeta(entry)
@@ -521,8 +522,7 @@ func (catalog *codexModelCatalog) builtinPendingUpdates(builtin *codexBuiltinCat
 	if builtin == nil || !catalog.exists || len(catalog.entries) == 0 {
 		return 0
 	}
-	state, synced := catalog.builtinSyncEntries()
-	firstSync := !synced
+	state, _ := catalog.builtinSyncEntries()
 	count := 0
 	seen := make(map[string]struct{}, len(catalog.entries))
 	for _, entry := range catalog.entries {
@@ -532,13 +532,8 @@ func (catalog *codexModelCatalog) builtinPendingUpdates(builtin *codexBuiltinCat
 		}
 		seen[meta.Slug] = struct{}{}
 		latest, ok := builtin.index[meta.Slug]
-		if !ok {
-			continue
-		}
-		if !codexBuiltinEntryUnmodified(entry, state[meta.Slug], firstSync) {
-			continue
-		}
-		if !bytes.Equal(bytes.TrimSpace(entry), bytes.TrimSpace(latest)) {
+		baseline := state[meta.Slug]
+		if ok && baseline != "" && baseline == codexEntryDigest(entry) && baseline != codexEntryDigest(latest) {
 			count++
 		}
 	}
@@ -550,20 +545,6 @@ func (catalog *codexModelCatalog) builtinPendingUpdates(builtin *codexBuiltinCat
 		}
 	}
 	return count
-}
-
-// codexBuiltinEntryUnmodified 判断内置条目是否仍未被用户修改：
-// 首次同步（没有同步记录）时视为未修改，把旧数据一次性对齐到当前内置清单；
-// 之后比较内容摘要，摘要不一致说明用户改过，保留原条目。
-func codexBuiltinEntryUnmodified(entry json.RawMessage, recordedDigest string, firstSync bool) bool {
-	if firstSync {
-		return true
-	}
-	digest := codexEntryDigest(entry)
-	if digest == "" {
-		return false
-	}
-	return recordedDigest == digest
 }
 
 // codexEntryDigest 对条目做稳定摘要：解析后重新序列化（键排序、去空白），

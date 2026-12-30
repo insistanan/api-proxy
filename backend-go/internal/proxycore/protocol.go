@@ -131,7 +131,8 @@ func RunProxyRequest(
 		return
 	}
 	c.State.BranchKey = conversationBranchKey(identity)
-	keepaliveTurn := beginCacheKeepalive(c, spec.Kind, identity, envCfg.Current().ProxyAccessKey, IsQuickTestRequest(c, bodyBytes) || compactionRequest(c).Kind == "automatic", startTime)
+	c.State.quickTest = IsQuickTestRequest(c, bodyBytes)
+	keepaliveTurn := beginCacheKeepalive(c, spec.Kind, identity, envCfg.Current().ProxyAccessKey, c.State.quickTest || compactionRequest(c).Kind == "automatic", startTime)
 	defer keepaliveTurn.End()
 	requestState.ClientFamily = identity.ClientFamily
 	requestState.IdentitySource = identity.Source

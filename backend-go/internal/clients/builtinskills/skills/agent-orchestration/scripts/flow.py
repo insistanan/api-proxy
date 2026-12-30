@@ -211,7 +211,21 @@ def submit(source, request):
     if not isinstance(receipt, dict) or receipt.get('version') != 1 or not receipt.get('runId'):
         raise ValueError('网关未确认运行')
     body = request['body']
-    if request['action'] == 'context':
+    if request['action'] == 'history':
+        page = receipt.get('history')
+        if (receipt.get('status') != 'history' or any(receipt.get(k) != body[k] for k in ('runId', 'turn'))
+                or not isinstance(page, dict) or any(page.get(k) != body[k] for k in ('source', 'mode'))
+                or not isinstance(page.get('items'), list) or type(page.get('done')) is not bool
+                or page['done'] == ('cursor' in page)):
+            raise ValueError('历史回执与请求不符')
+        for item in page['items']:
+            if (not isinstance(item, dict) or item.get('role') not in ('user', 'assistant')
+                    or not isinstance(item.get('text'), str)):
+                raise ValueError('历史条目无效')
+        for pos in page['items'] + ([] if page['done'] else [page['cursor']]):
+            if not isinstance(pos, dict) or any(type(pos.get(k)) is not int or pos[k] < 0 for k in ('position', 'offset')):
+                raise ValueError('历史位置无效')
+    elif request['action'] == 'context':
         if receipt.get('status') != 'context' or not isinstance(receipt.get('context'), dict):
             raise ValueError('编排上下文回执无效')
     elif request['action'] == 'append':
@@ -220,7 +234,7 @@ def submit(source, request):
     elif request['action'] == 'connect':
         if receipt.get('status') != 'registered' or receipt.get('requestId') != body['id'] or not receipt.get('turn'):
             raise ValueError('登记回执与请求不符')
-        plan = body.get('plan')
+        plan = body.get('handoff', body.get('plan'))
         if receipt.get('registrationOnly', False) != (isinstance(plan, dict) and plan.get('registrationOnly', False)):
             raise ValueError('登记模式与请求不符')
     elif receipt.get('status') != 'accepted' or any(receipt.get(k) != body[k] for k in ('runId', 'turn', 'eventId')):
@@ -289,7 +303,7 @@ def save_request(path, body):
 
 def main():
     parser = argparse.ArgumentParser(description='智能体编排')
-    parser.add_argument('action', choices=('connect', 'context', 'append', *FEEDBACK))
+    parser.add_argument('action', choices=('connect', 'handoff', 'history', 'context', 'append', *FEEDBACK))
     parser.add_argument('--lookup', action='store_true', help='只核对原请求回执')
     parser.add_argument('--input-file', type=Path, help='直接读取 UTF-8 JSON 请求文件，避免 shell 管道转码')
     parser.add_argument('--remove-input', action='store_true', help='收到确认后删除临时请求文件；未知结果和离线暂存时保留')
@@ -306,12 +320,18 @@ def main():
     body = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
     if not isinstance(body, dict):
         raise ValueError('请求必须是 UTF-8 JSON 对象')
+    if args.action == 'handoff':
+        if not isinstance(body.get('handoff'), dict) or 'plan' in body:
+            raise ValueError('handoff 需要独立的接力提纲')
+        args.action = 'connect'
+    if args.action == 'history' and args.lookup:
+        raise ValueError('history 不支持 --lookup')
     source = binding()
     key = 'id' if args.action in ('connect', 'append', 'context') else 'eventId'
-    if args.action != 'context':
+    if args.action not in ('context', 'history'):
         if key not in body and not args.lookup:
             body[key] = secrets.token_hex(16)
-            if args.remove_input:
+            if args.remove_input or (args.input_file is not None and 'handoff' in body):
                 save_request(args.input_file, body)
         if not re.fullmatch(r'[A-Za-z0-9_-]{16,64}', body.get(key, '')):
             raise ValueError('需要原请求编号')
@@ -330,7 +350,7 @@ def main():
         except OSError as exc:
             raise SubmissionError('not_sent', f'请求未发出，暂存失败，请保留原文件。{exc}') from exc
     except (EOFError, OSError, ValueError) as exc:
-        if args.action == 'context':
+        if args.action in ('context', 'history'):
             raise RuntimeError(f'未能读取编排上下文。{exc}') from exc
         raise SubmissionError('unknown', f'结果未确认。保留 {key}={body[key]}，使用 --lookup 核对原请求。{exc}') from exc
     print(encode(result).decode('utf-8'))

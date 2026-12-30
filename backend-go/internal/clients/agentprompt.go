@@ -20,6 +20,7 @@ import (
 
 	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/clients/piroam"
 )
 
 // agentPromptContentMaxBytes 单次提交的提示词内容上限（1 MiB），
@@ -49,6 +50,10 @@ var agentPromptSpecs = map[string]agentPromptSpec{
 	"pi": {
 		displayName: "pi",
 		resolvePath: resolveAgentRootFile("pi", "AGENTS.md"),
+	},
+	"pi-roam": {
+		displayName: "Pi Roam",
+		resolvePath: piroam.SharedAgentsPath,
 	},
 	"dsh": {
 		displayName: "DSH",
@@ -195,7 +200,7 @@ func SaveAgentPrompt(agent string, req SaveAgentPromptRequest) (AgentPromptSaveR
 }
 
 // agentPromptApplyOrder 批量写入的固定顺序，保证结果顺序稳定。
-var agentPromptApplyOrder = []string{"claude-code", "codex", "opencode", "pi", "dsh", "antigravity"}
+var agentPromptApplyOrder = []string{"claude-code", "codex", "opencode", "pi", "pi-roam", "dsh", "antigravity"}
 
 // AgentPromptApplyResult 单个智能体的批量写入结果。
 // Success=false 时需结合 Committed 判断目标文件是否已完成替换，避免盲目重试。

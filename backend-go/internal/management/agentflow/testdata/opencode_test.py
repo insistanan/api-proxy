@@ -63,6 +63,35 @@ class OpenCodeTest(unittest.TestCase):
             code = flow.main()
         return code, json.loads(output.getvalue())
 
+    def test_handoff_lookup_and_stateless_history(self):
+        path = self.root / 'handoff.json'
+        path.write_bytes(flow.encode({'title': '接力', 'handoff': {'brief': '核实', 'registrationOnly': True}}))
+        args = ['handoff', '--input-file', str(path)]
+        self.endpoint.side_effect = EOFError
+        with self.assertRaisesRegex(flow.SubmissionError, '--lookup'):
+            self.invoke(args, b'')
+        sent = json.loads(self.endpoint.call_args.args[0])['request']
+        self.assertEqual(sent['action'], 'connect')
+        self.assertEqual(sent['body'], json.loads(path.read_bytes()))
+        reply = {'version': 1, 'status': 'registered', 'turn': 'sample', 'runId': 'run',
+                 'requestId': sent['body']['id'], 'registrationOnly': True}
+        self.endpoint.side_effect = None
+        self.endpoint.return_value = {'receipt': reply}
+        self.assertEqual(self.invoke([*args, '--lookup'], b''), (0, reply))
+        body = {'runId': 'run', 'turn': 'sample', 'mode': 'users', 'source': 'start'}
+        page = {'source': 'start', 'mode': 'users', 'items': [], 'done': True}
+        history = {'version': 1, 'status': 'history', 'turn': 'sample', 'runId': 'run', 'history': page}
+        self.endpoint.return_value = {'receipt': history}
+        self.assertEqual(self.invoke(['history'], body), (0, history))
+        self.assertEqual(json.loads(self.endpoint.call_args.args[0])['request']['body'], body)
+        history['turn'] = 'old'
+        with self.assertRaises(RuntimeError):
+            self.invoke(['history'], body)
+        self.endpoint.side_effect = flow.Unavailable
+        with self.assertRaises(flow.SubmissionError):
+            self.invoke(['history'], body)
+        self.assertEqual(list((self.root / 'pending').iterdir()), [])
+
     def test_frame_short_reads_and_writes(self):
         reply = {'receipt': {'version': 1, 'status': 'registered'}}
         data = flow.encode(reply)

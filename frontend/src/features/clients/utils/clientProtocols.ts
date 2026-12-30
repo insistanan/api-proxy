@@ -28,3 +28,10 @@ function createAgentProtocols(gemini: { title: string; value: string }) {
 
 export const dshProtocols = createAgentProtocols({ title: 'Gemini Generate Content', value: 'gemini-generate-content' })
 export const piProtocols = createAgentProtocols({ title: 'Google Generative AI', value: 'google-generative-ai' })
+export const piRoamProtocols = {
+  ...piProtocols,
+  options: [
+    ...piProtocols.options,
+    { title: 'Mistral Conversations', value: 'mistral-conversations', color: 'default' }
+  ]
+}

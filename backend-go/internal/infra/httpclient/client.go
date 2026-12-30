@@ -19,17 +19,19 @@ type ClientOptions struct {
 	IsStream              bool
 	Timeout               time.Duration
 	ResponseHeaderTimeout time.Duration
+	ExtendedHeaderTimeout time.Duration
 	InsecureSkipVerify    bool
 	ProxyURL              string
 }
 
 type clientKey struct {
-	stream        bool
-	timeout       time.Duration
-	headerTimeout time.Duration
-	insecure      bool
-	hasProxy      bool
-	proxyDigest   [32]byte
+	stream                bool
+	timeout               time.Duration
+	headerTimeout         time.Duration
+	extendedHeaderTimeout time.Duration
+	insecure              bool
+	hasProxy              bool
+	proxyDigest           [32]byte
 }
 
 type cachedClient struct {
@@ -57,7 +59,7 @@ func GetManager() *ClientManager {
 
 // GetClient 统一普通与流式客户端的校验、构造和缓存，始终将重定向作为响应返回。
 func (cm *ClientManager) GetClient(opts ClientOptions) (*http.Client, error) {
-	if opts.ResponseHeaderTimeout < 0 || opts.IsStream && opts.ResponseHeaderTimeout == 0 {
+	if opts.ResponseHeaderTimeout < 0 || opts.ExtendedHeaderTimeout < 0 || opts.IsStream && opts.ResponseHeaderTimeout == 0 {
 		return nil, fmt.Errorf("上游响应头超时不能为负，流式请求必须大于零")
 	}
 	if opts.Timeout < 0 {
@@ -69,7 +71,8 @@ func (cm *ClientManager) GetClient(opts ClientOptions) (*http.Client, error) {
 	opts.ProxyURL = strings.TrimSpace(opts.ProxyURL)
 	key := clientKey{
 		stream: opts.IsStream, timeout: opts.Timeout, headerTimeout: opts.ResponseHeaderTimeout,
-		insecure: opts.InsecureSkipVerify,
+		extendedHeaderTimeout: opts.ExtendedHeaderTimeout,
+		insecure:              opts.InsecureSkipVerify,
 	}
 	if opts.ProxyURL != "" {
 		key.hasProxy = true

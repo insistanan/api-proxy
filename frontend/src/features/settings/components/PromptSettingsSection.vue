@@ -65,7 +65,7 @@
 
     <p class="text-xs text-muted-foreground -mt-2 mb-5">
       保存版本库不会修改客户端文件。「应用到所有 Agent」会把当前正文（含未保存修改）立即写入 Claude
-      Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件。
+      Code、Codex、OpenCode、pi、Pi Roam、DSH、Antigravity 的全局提示词文件。
     </p>
 
     <template v-if="selectedPromptEntry">
@@ -169,7 +169,7 @@ const askApplyToAllAgents = () => {
     return
   }
   askConfirm({
-    message: `将版本「${entry.version || '（未命名）'}」的当前内容写入 Claude Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件？原文件会自动保存 .bak 备份。`,
+    message: `将版本「${entry.version || '（未命名）'}」的当前内容写入 Claude Code、Codex、OpenCode、pi、Pi Roam、DSH、Antigravity 的全局提示词文件？原文件会自动保存 .bak 备份。`,
     confirmText: '全部写入',
     action: () => applyToAllAgents()
   })

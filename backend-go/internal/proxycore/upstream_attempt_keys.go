@@ -411,7 +411,9 @@ func (r *allKeysRunner) prepareAndSend(step *candidateAttempt, thinkingRepair st
 	req = AttachRequestLogID(r.Context, req)
 	req = req.WithContext(r.ConfigManager.UpstreamRequestContext(req.Context(), step.upstream, step.apiKey))
 	req = r.observeAvailabilityRequest(req)
-	resp, err := SendRequest(req, step.upstream, r.EnvConfig, r.IsStream, r.APIType, r.proxyURL, r.RequestTimeoutOverride)
+	// Responses 声明生图工具也会覆盖整体超时，不能据此排除高强度对话。
+	conversation := config.IsConversationChannelKind(string(r.Kind)) && !r.Context.State.quickTest && compactionRequest(r.Context).Kind != "native"
+	resp, err := SendRequest(req, step.upstream, r.EnvConfig, r.IsStream, r.APIType, r.proxyURL, r.RequestTimeoutOverride, conversation)
 	r.observeAvailabilityResponse(resp)
 	if err != nil {
 		return nil, r.handleSendError(*step, err)

@@ -26,7 +26,7 @@
         <router-link
           :to="defaultItem.to"
           class="nav-link nav-dropdown-current"
-          exact-active-class="is-active"
+          :class="{ 'is-active': matchesNavigation(defaultItem, route.path) }"
           role="menuitem"
           @click="
             () => {
@@ -42,7 +42,7 @@
           :key="item.to"
           :to="item.to"
           class="nav-dropdown-item"
-          exact-active-class="is-active"
+          :class="{ 'is-active': matchesNavigation(item, route.path) }"
           role="menuitem"
           :style="{ '--menu-index': index }"
           @click="
@@ -62,7 +62,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import type { NavigationGroup } from '@/router/navigation'
+import { matchesNavigation, type NavigationGroup } from '@/router/navigation'
 import HoverSurface from '@/shared/components/overlay/HoverSurface.vue'
 import { moveFocus } from '@/shared/ui/navigation/moveFocus'
 
@@ -71,7 +71,7 @@ const emit = defineEmits<{ navigate: [to: string] }>()
 const route = useRoute()
 const defaultItem = props.group.items.find(item => item.to === props.group.defaultTo)!
 const alternatives = props.group.items.filter(item => item !== defaultItem)
-const current = computed(() => props.group.items.find(item => item.to === route.path))
+const current = computed(() => props.group.items.find(item => matchesNavigation(item, route.path)))
 </script>
 
 <style>

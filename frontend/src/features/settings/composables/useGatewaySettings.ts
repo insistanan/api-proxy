@@ -17,6 +17,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     key:
       | 'requestTimeout'
       | 'responseHeaderTimeout'
+      | 'highReasoningHeaderTimeout'
       | 'streamIdleTimeout'
       | 'streamContentIdleTimeout'
       | 'maxRequestBodySizeMB'
@@ -29,8 +30,16 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     /** 0 的含义，用于校验提示 */
     zeroMeaning?: string
   }> = [
-    { key: 'requestTimeout', label: '普通请求超时（毫秒）', min: 1, max: 86400000 },
-    { key: 'responseHeaderTimeout', label: '等待响应头超时（秒）', min: 30, max: 300 },
+    { key: 'requestTimeout', label: '非流式请求整体超时（毫秒）', min: 1, max: 86400000 },
+    { key: 'responseHeaderTimeout', label: '普通等待响应头超时（秒）', min: 30, max: 300 },
+    {
+      key: 'highReasoningHeaderTimeout',
+      label: '高强度推理等待响应头超时（秒）',
+      min: 30,
+      max: 900,
+      allowZero: true,
+      zeroMeaning: '沿用普通值'
+    },
     { key: 'streamIdleTimeout', label: '流式空闲超时（秒）', min: 30, max: 3600 },
     { key: 'streamContentIdleTimeout', label: '正文输出空闲超时（秒，不超过流式空闲超时）', min: 30, max: 3600 },
     { key: 'maxRequestBodySizeMB', label: '请求体最大大小（MB）', min: 1, max: 1024 },
@@ -54,7 +63,8 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     (min: number, max: number, zeroMeaning = '关闭') =>
     (value: unknown) => {
       return (
-        Number(value) === 0 ||
+        value === 0 ||
+        value === '0' ||
         integerRangeRule(min, max)(value) === true ||
         `请输入 0（${zeroMeaning}）或 ${min} 至 ${max} 之间的整数`
       )

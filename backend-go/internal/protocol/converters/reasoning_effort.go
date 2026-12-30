@@ -1,8 +1,11 @@
 package converters
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/tidwall/gjson"
 
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -105,6 +108,53 @@ func EffortFromReasoningBudget(budget int) string {
 	default:
 		return "xhigh"
 	}
+}
+
+// HasHighReasoningEffort 只看最终上游协议的请求级控制字段。无法确定档位时不改变发送策略。
+func HasHighReasoningEffort(service string, body []byte) bool {
+	var effort string
+	switch service {
+	case "responses":
+		effort = gjson.GetBytes(body, "reasoning.effort").Str
+	case "openai":
+		effort = gjson.GetBytes(body, "reasoning_effort").Str
+	case "claude":
+		// 不解码消息、工具或 output_config.format 中的完整 schema。
+		var req types.ClaudeRequest
+		if raw := gjson.GetBytes(body, "output_config.effort"); raw.Exists() {
+			if raw.Type != gjson.String {
+				return false
+			}
+			req.OutputConfig = map[string]any{"effort": raw.Str}
+		}
+		if thinking := gjson.GetBytes(body, "thinking"); thinking.Exists() {
+			if !thinking.IsObject() || json.Unmarshal([]byte(thinking.Raw), &req.Thinking) != nil {
+				return false
+			}
+			req.MaxTokens = int(gjson.GetBytes(body, "max_tokens").Int())
+		}
+		cfg, err := ExtractReasoningFromClaude(&req)
+		if err != nil {
+			return false
+		}
+		effort = cfg.Effort
+	case "gemini":
+		raw := gjson.GetBytes(body, "generationConfig.thinkingConfig")
+		var cfg types.GeminiThinkingConfig
+		if !raw.IsObject() || json.Unmarshal([]byte(raw.Raw), &cfg) != nil {
+			return false
+		}
+		// 渠道覆盖可直接发出 xhigh/max；入口转换器只接受原生 level。
+		if level := strings.ToLower(strings.TrimSpace(cfg.ThinkingLevel)); level == "xhigh" || level == "max" {
+			return true
+		}
+		level, err := EffortFromGeminiThinkingConfig(&cfg)
+		if err != nil {
+			return false
+		}
+		effort = level
+	}
+	return effort == "high" || effort == "xhigh" || effort == "max"
 }
 
 // ReasoningEffortToOpenAIChatReasoningEffort 把内部 effort 映射为 OpenAI Chat

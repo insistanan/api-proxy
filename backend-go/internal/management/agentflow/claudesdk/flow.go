@@ -20,9 +20,13 @@ const (
 	flowSchema       = `{
 		"type":"object", "additionalProperties":false, "required":["action"],
 		"properties":{
-			"action":{"type":"string","enum":["connect","progress","decision","finish","fail"]},
+			"action":{"type":"string","enum":["connect","history","progress","decision","finish","fail"]},
 			"turn":{"type":"string","description":"除 connect 外，填写本轮登记回执的 turn"},
-			"text":{"type":"string","description":"进展、完整交付或失败原因，最多 64 KiB"},
+			"source":{"type":"string","description":"history 直接来源 start 或 work"},
+   "mode":{"type":"string","enum":["delivery","users","page","search"]},
+   "limit":{"type":"integer","minimum":1,"maximum":20},"keyword":{"type":"string"},
+   "cursor":{"type":"object","additionalProperties":false,"properties":{"position":{"type":"integer"},"offset":{"type":"integer"}}},
+   "text":{"type":"string","description":"进展、完整交付或失败原因，最多 64 KiB"},
 			"decision":{"type":"object","required":["question"],"properties":{
 				"question":{"type":"string"},"options":{"type":"array","items":{"type":"object","required":["id","label"],
 				"properties":{"id":{"type":"string"},"label":{"type":"string"},"reason":{"type":"string"},"recommended":{"type":"boolean"}}}}
@@ -75,7 +79,7 @@ func (s *claudeSession) handleMCP(msg mcpMessage, turn *turnRecord) map[string]a
 		response["result"] = struct{}{}
 	case "tools/list":
 		response["result"] = map[string]any{"tools": []any{map[string]any{
-			"name": "report", "description": "本轮先 connect 登记，再按回执 turn 反馈；finish 提交实际成果，decision 等待用户，fail 终止任务。",
+			"name": "report", "description": "本轮先 connect 登记，再按回执 turn 查询 history 或反馈；finish 提交实际成果，decision 等待用户，fail 终止任务。",
 			"inputSchema": json.RawMessage(flowSchema),
 		}}}
 	case "tools/call":
@@ -103,6 +107,11 @@ func (s *claudeSession) report(turn *turnRecord, raw json.RawMessage) (string, e
 		Turn     string                     `json:"turn"`
 		Text     string                     `json:"text"`
 		Decision *agentflow.DecisionPayload `json:"decision"`
+		Source   string                     `json:"source,omitempty"`
+		Mode     string                     `json:"mode,omitempty"`
+		Keyword  string                     `json:"keyword,omitempty"`
+		Limit    *int                       `json:"limit,omitempty"`
+		Cursor   *agentflow.HistoryCursor   `json:"cursor,omitempty"`
 	}
 	if len(raw) > agentflow.MaxLocalRequest || agentflow.DecodeRequest(raw, &args) != nil {
 		return "", fmt.Errorf("%w: 编排工具参数无效", agentflow.ErrInvalid)
@@ -115,8 +124,23 @@ func (s *claudeSession) report(turn *turnRecord, raw json.RawMessage) (string, e
 	source, reg := s.sourceLocked(s.flow.scope, turn), turn.Registration
 	s.mu.Unlock()
 
+	if args.Action != "history" && (args.Source != "" || args.Mode != "" || args.Keyword != "" || args.Limit != nil || args.Cursor != nil) {
+		return "", fmt.Errorf("%w: 仅 history 支持读取参数", agentflow.ErrInvalid)
+	}
 	var body any
 	switch args.Action {
+	case "history":
+		if reg.Status != "registered" || args.Turn != reg.Turn || args.Text != "" || args.Decision != nil {
+			return "", fmt.Errorf("%w: 请使用本轮登记回执查询", agentflow.ErrConflict)
+		}
+		query := map[string]any{"runId": reg.RunID, "turn": reg.Turn, "source": args.Source, "mode": args.Mode, "keyword": args.Keyword}
+		if args.Limit != nil {
+			query["limit"] = *args.Limit
+		}
+		if args.Cursor != nil {
+			query["cursor"] = args.Cursor
+		}
+		body = query
 	case "connect":
 		if args.Turn != "" || args.Text != "" || args.Decision != nil {
 			return "", fmt.Errorf("%w: 登记时只需 action=connect", agentflow.ErrInvalid)
@@ -145,6 +169,9 @@ func (s *claudeSession) report(turn *turnRecord, raw json.RawMessage) (string, e
 	receipt, err := s.flow.submit(ctx, source, req)
 	if err != nil {
 		return "", err
+	}
+	if args.Action == "history" && (receipt.Status != "history" || receipt.RunID != reg.RunID || receipt.Turn != reg.Turn || receipt.History == nil || receipt.History.Source != args.Source || receipt.History.Mode != args.Mode) {
+		return "", fmt.Errorf("%w: 历史回执不符", agentflow.ErrConflict)
 	}
 	if args.Action == "connect" {
 		s.mu.Lock()

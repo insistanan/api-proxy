@@ -22,6 +22,7 @@ const (
 	AgentCodex      AgentKey = "codex"
 	AgentOpenCode   AgentKey = "opencode"
 	AgentPi         AgentKey = "pi"
+	AgentPiRoam     AgentKey = "pi-roam"
 	AgentDSH        AgentKey = "dsh"
 )
 
@@ -72,7 +73,7 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // IsKnownAgent 判断智能体标识是否受支持。
 func IsKnownAgent(agent AgentKey) bool {
 	switch agent {
-	case AgentClaudeCode, AgentCodex, AgentOpenCode, AgentPi, AgentDSH:
+	case AgentClaudeCode, AgentCodex, AgentOpenCode, AgentPi, AgentPiRoam, AgentDSH:
 		return true
 	default:
 		return false

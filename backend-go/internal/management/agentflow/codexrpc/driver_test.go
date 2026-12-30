@@ -435,6 +435,11 @@ func TestCodexApprovalFlowCommandWhitelist(t *testing.T) {
 		want   string
 	}{
 		{
+			name:   "受管轮次只读历史",
+			params: map[string]any{"threadId": id.SessionID, "cwd": ws, "command": strings.Replace(innerCmd, "connect --lookup", "history", 1)},
+			want:   "accept",
+		},
+		{
 			name: "直接执行 flow.py",
 			params: map[string]any{
 				"threadId": id.SessionID,

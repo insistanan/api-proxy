@@ -45,6 +45,7 @@ func absPath(path string) string {
 type LocationOptions struct {
 	OpenCodeSkillsDir string
 	PiSkillsDir       string
+	PiRoamSkillsDir   string
 	ProjectDir        string
 }
 

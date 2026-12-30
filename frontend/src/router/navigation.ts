@@ -2,6 +2,7 @@
 interface NavigationItem {
   label: string
   to: string
+  aliases?: string[]
   description: string
 }
 
@@ -48,7 +49,12 @@ export const navigationGroups: NavigationGroup[] = [
       { label: 'GPT', to: '/gpt', description: '连接代理，管理 Codex 的模型与客户端配置。' },
       { label: 'Antigravity', to: '/antigravity', description: '管理 Antigravity CLI 配置、版本与 Gemini 代理连接。' },
       { label: 'OpenCode', to: '/opencode', description: '管理 OpenCode 服务商、模型与代理连接。' },
-      { label: 'pi', to: '/pi-agent', description: '管理 pi-agent 服务商、模型与代理连接。' },
+      {
+        label: 'Pi',
+        to: '/pi-agent',
+        aliases: ['/pi-roam'],
+        description: '管理 Pi 与 Pi Roam 服务商、模型与代理连接。'
+      },
       { label: 'DSH', to: '/dsh', description: '管理 DSH 模型与代理连接。' }
     ]
   },
@@ -70,5 +76,8 @@ export const navigationGroups: NavigationGroup[] = [
 
 const navigationItems = navigationGroups.flatMap(group => group.items)
 
+export const matchesNavigation = (item: NavigationItem, path: string): boolean =>
+  item.to === path || item.aliases?.includes(path) === true
+
 export const findNavigation = (path: string): NavigationItem | undefined =>
-  navigationItems.find(item => item.to === path)
+  navigationItems.find(item => matchesNavigation(item, path))

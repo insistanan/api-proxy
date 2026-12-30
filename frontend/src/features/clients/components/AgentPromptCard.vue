@@ -159,7 +159,7 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 
 const props = defineProps<{
-  /** 智能体标识，须在后端白名单内：claude-code / codex / opencode / pi / dsh */
+  /** 智能体标识，须在后端白名单内：claude-code / codex / opencode / pi / pi-roam / dsh */
   agent: AgentPromptAgent
 }>()
 const emit = defineEmits<{

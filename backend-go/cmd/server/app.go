@@ -90,6 +90,7 @@ type appClients struct {
 	pluginManager   *clients.PluginManager
 	mcpService      *mcpsync.Service
 	piAgentAPI      *clients.PiAgentAPI
+	piRoamAPI       *clients.PiRoamAPI
 	skillsAPI       *clients.SkillsAPI
 	skillTranslator clients.SkillTranslator
 	disguiseSyncer  *clients.DisguiseSyncer

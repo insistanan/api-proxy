@@ -32,6 +32,10 @@ type ClaudeCodeSettingsResponse struct {
 	SkipFastModeOrgCheck bool                         `json:"skipFastModeOrgCheck"`
 	SkipLogin            bool                         `json:"skipLogin"`
 	ModelDefaults        []ClaudeCodeModelDefaultView `json:"modelDefaults"`
+	Runtime              ClaudeCodeRuntime            `json:"runtime"`
+	ModelOverride        string                       `json:"modelOverride"`
+	EffortOverride       string                       `json:"effortOverride"`
+	CompactDisabled      bool                         `json:"compactDisabled"`
 }
 
 type ClaudeCodeModelDefaultView struct {
@@ -51,6 +55,7 @@ type SaveClaudeCodeSettingsRequest struct {
 	SkipFastModeOrgCheck bool                         `json:"skipFastModeOrgCheck"`
 	SkipLogin            bool                         `json:"skipLogin"`
 	ModelDefaults        []SaveClaudeCodeModelDefault `json:"modelDefaults"`
+	Runtime              *ClaudeCodeRuntime           `json:"runtime"`
 }
 
 type SaveClaudeCodeModelDefault = ClaudeCodeModelDefaultView
@@ -69,10 +74,15 @@ const (
 // parseClaudeCode1MSuffix 从模型名中识别 [1m] 后缀，返回去后缀的模型名与是否支持 1M。
 func parseClaudeCode1MSuffix(model string) (string, bool) {
 	trimmed := strings.TrimSpace(model)
-	if strings.HasSuffix(trimmed, claudeCode1MSuffix) {
-		return strings.TrimSuffix(trimmed, claudeCode1MSuffix), true
+	base := trimmed
+	for len(base) >= len(claudeCode1MSuffix) {
+		end := len(base) - len(claudeCode1MSuffix)
+		if !strings.EqualFold(base[end:], claudeCode1MSuffix) {
+			break
+		}
+		base = strings.TrimSpace(base[:end])
 	}
-	return trimmed, false
+	return base, base != trimmed
 }
 
 // GetClaudeCodeSettings 返回 settings.json 中的代理与模型配置，以及 .claude.json 的跳过登录状态。
@@ -108,6 +118,10 @@ func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 		SkipFastModeOrgCheck: claudeCodeEnvTruthy(env[claudeCodeSkipFastModeOrgCheckEnv]),
 		SkipLogin:            claudeCodeSkipLogin(userRoot),
 		ModelDefaults:        claudeCodeModelDefaults(env),
+		Runtime:              claudeRuntime(root, env),
+		ModelOverride:        codec.StringValue(env["ANTHROPIC_MODEL"]),
+		EffortOverride:       codec.StringValue(env["CLAUDE_CODE_EFFORT_LEVEL"]),
+		CompactDisabled:      claudeCodeEnvTruthy(env["DISABLE_COMPACT"]) || claudeCodeEnvTruthy(env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"]),
 	}, nil
 }
 
@@ -257,9 +271,9 @@ func mergeClaudeCodeModelDefaults(env map[string]interface{}, defaults []SaveCla
 		family := strings.ToUpper(strings.TrimSpace(model.Family))
 		// 支持任一 family 的 1M 上下文时，向模型标识追加 [1m] 后缀，
 		// Claude Code 客户端据此启用 1M 模式；保存时按 family 独立判断。
-		modelID := strings.TrimSpace(model.Model)
-		if model.Supports1M && modelID != "" && !strings.HasSuffix(modelID, claudeCode1MSuffix) {
-			modelID = modelID + claudeCode1MSuffix
+		modelID, _ := parseClaudeCode1MSuffix(model.Model)
+		if model.Supports1M && modelID != "" {
+			modelID += claudeCode1MSuffix
 		}
 		setOptionalString(env, "ANTHROPIC_DEFAULT_"+family+"_MODEL", modelID)
 		setOptionalString(env, "ANTHROPIC_DEFAULT_"+family+"_MODEL_NAME", model.Name)
@@ -295,6 +309,14 @@ func saveClaudeCodeConfiguration(req SaveClaudeCodeSettingsRequest) (string, err
 	setOptionalString(env, "ANTHROPIC_BASE_URL", req.BaseURL)
 	mergeClaudeCodeCredential(env, req)
 	mergeClaudeCodeModelDefaults(env, req.ModelDefaults)
+	if req.Runtime != nil {
+		if err := req.Runtime.merge(root, env); err != nil {
+			return path, invalidClientInput(err)
+		}
+	}
+	if err := validateClaudeWindows(root, env); err != nil {
+		return path, invalidClientInput(err)
+	}
 	if req.SkipFastModeOrgCheck {
 		env[claudeCodeSkipFastModeOrgCheckEnv] = "1"
 	} else {

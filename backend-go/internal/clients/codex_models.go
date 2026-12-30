@@ -89,7 +89,7 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 	if err != nil {
 		return CodexModelCatalogResponse{}, fmt.Errorf("解析 Codex 配置目录失败: %w", err)
 	}
-	configRaw, err := filetxn.Read(configPath)
+	config, configRaw, _, err := readCodexConfig(configPath)
 	if err != nil {
 		return CodexModelCatalogResponse{}, clientFileError(err)
 	}
@@ -106,43 +106,31 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 	response := CodexModelCatalogResponse{ModelsPath: modelsPath, ConfigPath: configPath}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if codexUsesExternalCatalog(config.ModelCatalogJSON, modelsPath) {
+		return response, newCodexInputError("Codex 正在使用其他模型目录，请先在 config.toml 中核对 model_catalog_json")
+	}
 	switch req.Action {
-	case "upsert", "resetBuiltin", "syncBuiltin":
-		builtin, err := loadCodexBuiltinCatalog(ctx, true)
-		if err != nil {
-			return response, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
-		}
-		var updated codexCatalogWriteResult
-		changed, operation := true, "更新"
-		switch req.Action {
-		case "upsert":
-			operation = "保存"
-			updated, err = upsertCodexModelCatalog(modelsPath, codexModelUpsertInput{
-				Slug:                  strings.TrimSpace(req.Slug),
-				DisplayName:           strings.TrimSpace(req.DisplayName),
-				Description:           strings.TrimSpace(req.Description),
-				SupportsImage:         req.SupportsImage,
-				SupportsFast:          req.SupportsFast,
-				SupportsPersistent:    req.SupportsPersistent,
-				ContextWindow:         req.ContextWindow,
-				DefaultReasoningLevel: strings.TrimSpace(req.DefaultReasoningLevel),
-			}, builtin)
-		case "resetBuiltin":
-			updated, err = resetCodexBuiltinModel(modelsPath, strings.TrimSpace(req.Slug), builtin)
-		case "syncBuiltin":
-			updated, changed, err = syncCodexModelCatalog(modelsPath, builtin)
-		}
+	case "upsert", "resetBuiltin", "syncBuiltin", "enableCatalog":
+		updated, err := prepareCodexCatalog(ctx, modelsPath, req)
 		if err != nil {
 			return response, err
-		}
-		if !changed {
-			break
 		}
 		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
 			return response, clientFileError(filetxn.ErrConflict)
 		}
-		if err := filetxn.Replace(modelsPath, updated.previous, updated.data, filepath.Dir(modelsPath), 0600); err != nil {
-			return response, clientFileError(fmt.Errorf("%s models.json 失败: %w", operation, err))
+		nextConfig := configRaw
+		if config.ModelCatalogJSON == "" {
+			nextConfig, err = mergeCodexRootKey(configRaw, codexRootKeyModelCatalog, &modelsPath)
+			if err != nil {
+				return response, err
+			}
+		}
+		// 先发布目录再启用引用。即使只补引用，也要校验目录没有被外部修改。
+		if err := filetxn.Commit(
+			filetxn.Change{Path: modelsPath, Previous: modelsRaw, Next: updated.data},
+			filetxn.Change{Path: configPath, Previous: configRaw, Next: nextConfig},
+		); err != nil {
+			return response, clientFileError(err)
 		}
 	case "delete":
 		updated, empty, err := deleteCodexModelCatalog(modelsPath, strings.TrimSpace(req.Slug))
@@ -181,14 +169,76 @@ func newCodexInputError(format string, args ...any) error {
 	return CodexUserInputError{message: fmt.Sprintf(format, args...)}
 }
 
+func codexUsesExternalCatalog(configured, modelsPath string) bool {
+	if configured == "" {
+		return false
+	}
+	if filepath.IsLocal(configured) {
+		configured = filepath.Join(filepath.Dir(modelsPath), configured)
+	}
+	rel, err := filepath.Rel(modelsPath, configured)
+	return err != nil || rel != "."
+}
+
+func prepareCodexCatalog(ctx context.Context, modelsPath string, req SaveCodexModelCatalogRequest) (codexCatalogWriteResult, error) {
+	// 旧目录只补引用，不要求安装 CLI，也不顺带更新内置模型。
+	if req.Action == "enableCatalog" {
+		catalog, err := readCodexModelCatalog(modelsPath)
+		if err != nil {
+			return codexCatalogWriteResult{}, err
+		}
+		return catalog.unchangedResult()
+	}
+	builtin, err := loadCodexBuiltinCatalog(ctx, true)
+	if err != nil {
+		return codexCatalogWriteResult{}, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
+	}
+	switch req.Action {
+	case "syncBuiltin":
+		return syncCodexModelCatalog(modelsPath, builtin)
+	case "resetBuiltin":
+		return resetCodexBuiltinModel(modelsPath, strings.TrimSpace(req.Slug), builtin)
+	default:
+		return upsertCodexModelCatalog(modelsPath, codexModelUpsertInput{
+			Slug:                  strings.TrimSpace(req.Slug),
+			DisplayName:           strings.TrimSpace(req.DisplayName),
+			Description:           strings.TrimSpace(req.Description),
+			SupportsImage:         req.SupportsImage,
+			SupportsFast:          req.SupportsFast,
+			SupportsPersistent:    req.SupportsPersistent,
+			ContextWindow:         req.ContextWindow,
+			DefaultReasoningLevel: strings.TrimSpace(req.DefaultReasoningLevel),
+		}, builtin)
+	}
+}
+
+func (catalog *codexModelCatalog) unchangedResult() (codexCatalogWriteResult, error) {
+	if len(catalog.entries) == 0 {
+		return codexCatalogWriteResult{}, newCodexInputError("模型目录为空，请先添加模型")
+	}
+	for _, entry := range catalog.entries {
+		meta, err := codexCatalogEntryMeta(entry)
+		if err != nil {
+			return codexCatalogWriteResult{}, err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &fields); err != nil {
+			return codexCatalogWriteResult{}, newCodexInputError("无法解析模型条目: %v", err)
+		}
+		if strings.TrimSpace(meta.Slug) == "" || !codexFieldsHaveInstructions(fields) {
+			return codexCatalogWriteResult{}, newCodexInputError("模型条目 %q 缺少名称或指令，请先修复 models.json", meta.Slug)
+		}
+	}
+	return codexCatalogWriteResult{previous: catalog.raw, data: catalog.raw}, nil
+}
+
 func validateCodexModelCatalogRequest(req SaveCodexModelCatalogRequest) error {
 	switch req.Action {
-	case "upsert", "delete", "setDefault", "syncBuiltin", "resetBuiltin":
-	default:
-		return newCodexInputError("action 仅支持 upsert / delete / setDefault / syncBuiltin / resetBuiltin")
-	}
-	if req.Action == "syncBuiltin" {
+	case "syncBuiltin", "enableCatalog":
 		return nil
+	case "upsert", "delete", "setDefault", "resetBuiltin":
+	default:
+		return newCodexInputError("action 仅支持 upsert / delete / setDefault / syncBuiltin / resetBuiltin / enableCatalog")
 	}
 	slug := strings.TrimSpace(req.Slug)
 	if slug == "" {
@@ -539,8 +589,12 @@ func (catalog *codexModelCatalog) modelViews(builtin *codexBuiltinCatalog) []Cod
 			continue
 		}
 		view := meta.view(builtin != nil && builtin.has(meta.Slug))
-		if view.Builtin && synced {
-			view.BuiltinModified = state[meta.Slug] != codexEntryDigest(entry)
+		if view.Builtin {
+			baseline := state[meta.Slug]
+			if !synced {
+				baseline = codexEntryDigest(builtin.index[meta.Slug])
+			}
+			view.BuiltinModified = baseline != codexEntryDigest(entry)
 		}
 		views = append(views, view)
 	}

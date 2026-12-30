@@ -15,6 +15,7 @@ import (
 // setupClientAPI 装配已迁入 api/clients 的入口，沿用管理路由组的鉴权。
 func (a *app) setupClientAPI(apiGroup common.Router) {
 	apiclients.RegisterPiAgentRoutes(apiGroup, a.clients.piAgentAPI)
+	apiclients.RegisterPiRoamRoutes(apiGroup, a.clients.piRoamAPI)
 	skillGroup := apiGroup.With(a.management.library.AfterWrite("Skills"))
 	apiclients.RegisterSkillsRoutes(skillGroup, a.clients.skillsAPI)
 	apiclients.RegisterBuiltin(skillGroup, a.clients.skillsAPI, a.infra.envCfg, a.infra.cfgManager)

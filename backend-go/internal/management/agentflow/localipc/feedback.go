@@ -174,7 +174,7 @@ func (g *Gateway) handle(ctx context.Context, binding Binding, raw []byte, pendi
 		slog.Debug("[AgentFlow-IPC] 本机请求耗时", "client", binding.Client, "action", req.Action,
 			"lookup", req.Lookup, "elapsed_ms", time.Since(started).Milliseconds())
 	}()
-	if req.Action == "context" || req.Action == "append" {
+	if req.Action == "context" || req.Action == "append" || req.Action == "history" {
 		if pendingName != "" {
 			return empty, agentflow.ErrInvalid
 		}

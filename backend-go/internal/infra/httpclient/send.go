@@ -47,6 +47,8 @@ type SendOptions struct {
 	Timeout time.Duration
 	// ResponseHeaderTimeout 流式时必须大于零，覆盖连接、上传至收到响应头，正文另计空闲超时。
 	ResponseHeaderTimeout time.Duration
+	// ExtendedHeaderTimeout 仅在请求成功写完后生效，不改变整体期限。
+	ExtendedHeaderTimeout time.Duration
 	// ProxyURL 代理地址，空为直连。
 	ProxyURL string
 	// InsecureSkipVerify 跳过上游 TLS 证书验证。
@@ -100,7 +102,8 @@ func Send(req *http.Request, opts SendOptions) (response *http.Response, resultE
 
 	client, err := manager.GetClient(ClientOptions{
 		IsStream: opts.IsStream, Timeout: opts.Timeout, ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
-		InsecureSkipVerify: opts.InsecureSkipVerify, ProxyURL: opts.ProxyURL,
+		ExtendedHeaderTimeout: opts.ExtendedHeaderTimeout,
+		InsecureSkipVerify:    opts.InsecureSkipVerify, ProxyURL: opts.ProxyURL,
 	})
 	if err != nil {
 		if req.Body != nil {

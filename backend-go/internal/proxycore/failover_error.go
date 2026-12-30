@@ -102,7 +102,8 @@ func writeFailoverError(c *ProxyContext, fuzzyMode bool, failure *FailoverError,
 		localAdmissionResult(c, lastError, false)
 		return true
 	}
-	if fuzzyMode {
+	// 已发送且禁止重发的请求不是渠道耗尽，必须保留本次 504。
+	if fuzzyMode && !errors.Is(lastError, errExtendedHeaderTimeout) {
 		if failure.isRateLimit() {
 			c.Header("Retry-After", failure.RetryAfter())
 			c.WriteError(http.StatusTooManyRequests, "RATE_LIMITED", "上游请求过于频繁，请稍后重试")

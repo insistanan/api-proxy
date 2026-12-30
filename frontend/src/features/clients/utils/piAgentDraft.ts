@@ -21,6 +21,7 @@ export interface EditableProvider extends Required<
   localId: string
   persisted: boolean
   apiKey: string
+  oauth: string
   headersText: string
   compatText: string
   modelOverridesText: string
@@ -76,7 +77,7 @@ export const toEditableModel = (m: PiAgentModel): EditableModel => {
 }
 
 // 后端 provider → 编辑 provider
-export const toEditableProvider = (p: PiAgentProvider): EditableProvider => {
+export const toEditableProvider = (p: PiAgentProvider & { oauth?: string }): EditableProvider => {
   const models = (p.models ?? []).map(toEditableModel)
   return {
     localId: newDraftId(),
@@ -86,6 +87,7 @@ export const toEditableProvider = (p: PiAgentProvider): EditableProvider => {
     api: s(p.api),
     baseUrl: s(p.baseUrl),
     apiKey: '',
+    oauth: s(p.oauth),
     authHeader: p.authHeader ?? null,
     headersText: draftJSON(p.headers),
     compatText: draftJSON(p.compat),
@@ -134,6 +136,7 @@ export const toProviderObj = (p: EditableProvider): Record<string, unknown> => {
   if (p.api) obj.api = p.api
   if (p.baseUrl) obj.baseUrl = p.baseUrl
   if (p.apiKey) obj.apiKey = p.apiKey
+  if (p.oauth) obj.oauth = p.oauth
   if (p.authHeader !== null) obj.authHeader = p.authHeader
   const h = parseJSONObject(p.headersText, 'headers')
   if (Object.keys(h).length) obj.headers = h
@@ -160,6 +163,7 @@ export function newProviderDraft(): EditableProvider {
     api: '',
     baseUrl: '',
     apiKey: '',
+    oauth: '',
     authHeader: null,
     headersText: '',
     compatText: '',

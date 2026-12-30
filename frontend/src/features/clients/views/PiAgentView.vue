@@ -4,6 +4,7 @@
       :dirty="providersDirty || settingsDirty || promptState.dirty"
       :busy="loading || editorBusy || promptState.busy"
     />
+    <PiConfigTabs />
     <AgentConfigHeader title="pi 配置">
       <template #default>
         <UiButton
@@ -159,6 +160,7 @@ import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
 import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
 import PiAgentModelSettingsCard from '@/features/clients/components/PiAgentModelSettingsCard.vue'
 import PiAgentProviderEditor from '@/features/clients/components/PiAgentProviderEditor.vue'
+import PiConfigTabs from '@/features/clients/components/PiConfigTabs.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { type ApiError, apiErrorText } from '@/shared/services/http'
@@ -517,6 +519,10 @@ const handleApiError = (error: unknown, fallback: string) => {
 
 const { testing, discovering, testProvider, discoverModels } = usePiProviderProbe({
   selectedProvider,
+  service: {
+    test: (id, payload) => clientConfigApi.testPiAgentProvider(id, payload),
+    discover: (id, payload) => clientConfigApi.discoverPiAgentModels(id, payload)
+  },
   blocked: () => actionBlocked.value,
   notify,
   handleApiError

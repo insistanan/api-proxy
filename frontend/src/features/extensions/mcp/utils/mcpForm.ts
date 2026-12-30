@@ -7,6 +7,7 @@ export const AGENT_OPTIONS: { key: McpAgentKey; label: string }[] = [
   { key: 'codex', label: 'Codex' },
   { key: 'opencode', label: 'OpenCode' },
   { key: 'pi', label: 'pi' },
+  { key: 'pi-roam', label: 'Pi Roam' },
   { key: 'dsh', label: 'DSH' }
 ]
 

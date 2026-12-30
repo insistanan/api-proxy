@@ -107,7 +107,7 @@ type protocolRequest struct {
 // 当 upstream 为 nil 时，从配置中获取当前可用渠道。
 func handleSingleChannelProxy(req protocolRequest, upstream *config.UpstreamConfig, channelIndex int) {
 	c, cfgManager, channelScheduler, spec := req.c, req.cfgManager, req.channelScheduler, req.spec
-	bodyBytes, model, conversationID := req.bodyBytes, req.model, req.conversationID
+	model, conversationID := req.model, req.conversationID
 	// 未指定渠道时，从配置获取
 	if upstream == nil {
 		var err error
@@ -129,7 +129,7 @@ func handleSingleChannelProxy(req protocolRequest, upstream *config.UpstreamConf
 	}
 
 	// 快捷测试跳过模型重定向，直接使用用户指定的请求模型
-	isQuickTest := IsQuickTestRequest(c, bodyBytes) && upstream.BuiltinProvider == ""
+	isQuickTest := c.State.quickTest && upstream.BuiltinProvider == ""
 	if isQuickTest {
 		upstream = upstream.Clone()
 		upstream.ModelMapping = nil
