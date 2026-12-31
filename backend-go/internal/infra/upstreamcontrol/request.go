@@ -56,7 +56,7 @@ func IsLocalError(err error) bool {
 
 func (s *Scope) acquire(ctx context.Context, candidate Candidate) (*Lease, time.Duration, error) {
 	s.mu.Lock()
-	if cause := s.skipped[candidate.Identity]; cause != nil && !(candidate.Ignore429 && errors.Is(cause, ErrCooldown)) {
+	if cause := s.skipped[candidate.Identity]; cause != nil && (!candidate.Ignore429 || !errors.Is(cause, ErrCooldown)) {
 		s.mu.Unlock()
 		return nil, 0, fmt.Errorf("%w: %w", ErrSkipped, cause)
 	}

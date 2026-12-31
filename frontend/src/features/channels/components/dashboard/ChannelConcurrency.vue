@@ -198,7 +198,10 @@ const sharedBadges = computed(() =>
 const showIgnore429 = computed(
   () =>
     !props.channel.builtinProvider &&
-    (props.channel.ignore429 || sharedBadges.value.some(state => state.cooling) || saving429.value || awaitingRefresh.value)
+    (props.channel.ignore429 ||
+      sharedBadges.value.some(state => state.cooling) ||
+      saving429.value ||
+      awaitingRefresh.value)
 )
 
 watch(
