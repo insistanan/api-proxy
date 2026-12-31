@@ -107,7 +107,7 @@ func (s *nativeStreamCollector) feed(payload map[string]any) (bool, error) {
 			if s.root == nil {
 				return false, fmt.Errorf("Responses 终态缺少 response 对象")
 			}
-			if _, exists := s.root["output"]; !exists {
+			if raw, exists := s.root["output"]; !exists || (raw == nil && payload["type"] == "response.completed") {
 				if err := s.responses.Consume(payload); err != nil {
 					return false, err
 				}

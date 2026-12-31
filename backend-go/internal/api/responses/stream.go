@@ -318,7 +318,10 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 			deliveredTerminal = isResponsesTerminalType(responsesEventType(eventToSend))
 		}
 		if deliveredTerminal {
-			r.sessionCollector.consumeEvent(eventToSend)
+			eventToSend, err = r.sessionCollector.consumeTerminal(eventToSend)
+			if err != nil {
+				return r.upstreamUsage.snapshot(false), &sessionCommitError{Err: err}
+			}
 			if err := r.commitStream(false); err != nil {
 				return r.upstreamUsage.snapshot(false), err
 			}

@@ -111,7 +111,7 @@ To use your own provider, try setting up the example alias `demo-chat`.
 | `LOG_TO_CONSOLE` | `false` | Also print runtime logs to the terminal. |
 | `GOMEMLIMIT` / `GOGC` | `256MiB` / `50` | Go runtime soft memory limit and GC target percentage. Both accept `off`. |
 
-Adjust body capture, timeouts, request size limits, and CORS in Settings → Requests and Logs. Oversized requests return `413` and may close the connection. The standard upstream SSE reader limits each event to the larger of 64 MiB and the request body limit. The gateway does not replay a stream once delivery has started. See [protocol limits](docs/功能/渠道与协议.md#协议兼容边界).
+Adjust body capture, timeouts, request size limits, and CORS in Settings → Requests and Logs. Oversized requests return `413` and may close the connection. The standard upstream SSE reader limits each event to the larger of 64 MiB and the request body limit. The gateway does not replay a stream once delivery has started. It can rebuild missing or `null` Responses `output` from complete items and removes unused top-level `null` placeholders from Messages events. See [protocol limits](docs/功能/渠道与协议.md#协议兼容边界).
 
 The default wait for response headers after upload is 120 seconds, including for quick tests and capability probes. Conversations that explicitly request high reasoning effort get 600 seconds by default, even when a Responses request lists the image generation tool. The overall timeout still caps non-streaming requests. If the extended wait times out, the gateway does not resend the request. See [reasoning timeouts](docs/指南/运维说明.md#高强度推理超时).
 

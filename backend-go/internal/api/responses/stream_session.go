@@ -2,7 +2,11 @@ package responses
 
 import (
 	"context"
+	"fmt"
 	"strings"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"insistanan/api-proxy/internal/protocol/codec"
 	respitems "insistanan/api-proxy/internal/protocol/items"
@@ -79,6 +83,37 @@ func (c *responsesStreamSessionCollector) consumeEvent(event string) {
 	}
 	c.err = reader.Err()
 }
+
+// 先归并已交付且完成安全还原的片段，再用同一份会话输出补全客户端终态。
+func (c *responsesStreamSessionCollector) consumeTerminal(event string) (string, error) {
+	c.consumeEvent(event)
+	if c.err != nil {
+		return "", c.err
+	}
+	var patchErr error
+	patched, changed := codec.RewriteSSEDataLines(event, func(payload string) (string, bool) {
+		if patchErr != nil || gjson.Get(payload, "type").Str != "response.completed" ||
+			gjson.Get(payload, "response.output").Type != gjson.Null {
+			return "", false
+		}
+		items, err := c.output.Items()
+		if err != nil {
+			patchErr = err
+			return "", false
+		}
+		result, err := sjson.Set(payload, "response.output", items)
+		patchErr = err
+		return result, err == nil
+	})
+	if patchErr != nil {
+		return "", fmt.Errorf("补全 Responses 终态失败: %w", patchErr)
+	}
+	if changed && int64(len(patched)) > c.maxEventBytes {
+		return "", fmt.Errorf("补全后的 Responses 终态超过单事件上限 %d 字节", c.maxEventBytes)
+	}
+	return patched, nil
+}
+
 func (c *responsesStreamSessionCollector) Err() error { return c.err }
 func (c *responsesStreamSessionCollector) Items() []types.ResponsesItem {
 	items, err := c.output.Items()

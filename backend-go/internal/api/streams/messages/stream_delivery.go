@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
@@ -16,7 +17,50 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
+// 有些上游将不同事件共用的结构体直接序列化。只删除不属于当前事件的顶层空占位，
+// 不碰必需载荷、扩展字段和嵌套的 stop_reason、工具输入等业务数据。
+func normalizeMessageEvent(event string) (string, error) {
+	if !strings.Contains(event, "null") {
+		return event, nil
+	}
+	var patchErr error
+	result, _ := codec.RewriteSSEDataLines(event, func(payload string) (string, bool) {
+		if patchErr != nil || !gjson.Valid(payload) {
+			return "", false
+		}
+		root := gjson.Parse(payload)
+		var required string
+		switch root.Get("type").Str {
+		case "message_start":
+			required = "message"
+		case "content_block_start":
+			required = "content_block"
+		case "content_block_delta", "message_delta":
+			required = "delta"
+		case "content_block_stop", "message_stop", "ping":
+		default:
+			return "", false
+		}
+		patched := payload
+		for _, key := range []string{"message", "content_block", "delta"} {
+			if key == required || root.Get(key).Raw != "null" {
+				continue
+			}
+			patched, patchErr = sjson.Delete(patched, key)
+			if patchErr != nil {
+				return "", false
+			}
+		}
+		return patched, patched != payload
+	})
+	return result, patchErr
+}
+
 func (ctx *Context) writeEvent(c *common.Context, w http.ResponseWriter, flusher http.Flusher, event string) error {
+	event, err := normalizeMessageEvent(event)
+	if err != nil {
+		return err
+	}
 	common.MarkRequestLogFirstToken(c)
 	if err := common.WriteStreamString(w, flusher, event); err != nil {
 		ctx.ClientGone = true

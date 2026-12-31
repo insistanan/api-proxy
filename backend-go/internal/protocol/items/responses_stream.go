@@ -72,6 +72,7 @@ func (c *ResponsesOutputCollector) tryConsumeDeltaJSON(payload string) (bool, er
 	kind := typeRes.Str
 	switch kind {
 	case "response.completed", "response.incomplete",
+		"response.reasoning_text.delta", "response.reasoning_text.done",
 		"response.output_item.added", "response.output_item.done",
 		"response.output_text.done", "response.content_part.added", "response.content_part.done", "response.refusal.done",
 		"response.reasoning_summary_text.done", "response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
@@ -175,34 +176,67 @@ func (c *ResponsesOutputCollector) tryConsumeDeltaJSON(payload string) (bool, er
 	setCollectedText(part, field, deltaRes.Str, true)
 	return true, nil
 }
-func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
-	kind, _ := data["type"].(string)
-	if kind == "response.completed" || kind == "response.incomplete" {
-		response, ok := data["response"].(map[string]interface{})
-		if !ok {
-			return fmt.Errorf("Responses 终态缺少 response 对象")
+
+// CompletedOutput 只允许从完整、连续且已通过工具校验的条目恢复成功终态。
+// Items 在断流时可以返回完成的前缀，该前缀不能充当整轮输出。
+func (c *ResponsesOutputCollector) CompletedOutput() ([]types.ResponsesItem, error) {
+	items, err := c.Items()
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 || len(items) != len(c.entries) {
+		return nil, fmt.Errorf("Responses 完成事件缺少 output，无法从完整条目恢复")
+	}
+	for _, item := range items {
+		if item.Type == "message" {
+			parts, ok := item.Content.([]interface{})
+			if !ok || len(parts) == 0 {
+				return nil, fmt.Errorf("Responses 完成条目缺少消息内容")
+			}
 		}
-		if raw, exists := response["output"]; exists {
-			output, ok := raw.([]interface{})
-			if !ok {
-				return fmt.Errorf("Responses 终态 output 必须是数组")
-			}
-			items := make([]types.ResponsesItem, 0, len(output))
-			for _, raw := range output {
-				item, err := types.ParseResponsesItem(raw)
-				if err != nil {
-					return err
-				}
-				items = append(items, item)
-			}
-			var err error
-			c.output, err = ResponsesHistoryOutput(items, kind == "response.incomplete")
+	}
+	return items, nil
+}
+
+func (c *ResponsesOutputCollector) consumeTerminal(data map[string]interface{}, incomplete bool) error {
+	response, ok := data["response"].(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("Responses 终态缺少 response 对象")
+	}
+	raw, exists := response["output"]
+	if raw == nil && !incomplete {
+		items, err := c.CompletedOutput()
+		if err != nil {
+			return err
+		}
+		c.output = items
+	} else if exists {
+		output, ok := raw.([]interface{})
+		if !ok {
+			return fmt.Errorf("Responses 终态 output 必须是数组")
+		}
+		items := make([]types.ResponsesItem, 0, len(output))
+		for _, raw := range output {
+			item, err := types.ParseResponsesItem(raw)
 			if err != nil {
 				return err
 			}
+			items = append(items, item)
 		}
-		c.terminal = true
-		return nil
+		var err error
+		c.output, err = ResponsesHistoryOutput(items, incomplete)
+		if err != nil {
+			return err
+		}
+	}
+	c.terminal = true
+	return nil
+}
+
+func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
+	kind, _ := data["type"].(string)
+	if kind == "response.completed" || kind == "response.incomplete" {
+		return c.consumeTerminal(data, kind == "response.incomplete")
 	}
 	itemMap, _ := data["item"].(map[string]interface{})
 	itemKind := ""
@@ -212,9 +246,16 @@ func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
 			return fmt.Errorf("%s 缺少 item", kind)
 		}
 		itemKind, _ = itemMap["type"].(string)
-	case "response.output_text.delta", "response.output_text.done", "response.content_part.added", "response.content_part.done", "response.refusal.delta", "response.refusal.done":
+	case "response.content_part.added", "response.content_part.done":
+		part, _ := data["part"].(map[string]interface{})
 		itemKind = "message"
-	case "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.reasoning_summary_part.added", "response.reasoning_summary_part.done":
+		if part["type"] == "reasoning_text" {
+			itemKind = "reasoning"
+		}
+	case "response.output_text.delta", "response.output_text.done", "response.refusal.delta", "response.refusal.done":
+		itemKind = "message"
+	case "response.reasoning_text.delta", "response.reasoning_text.done",
+		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.reasoning_summary_part.added", "response.reasoning_summary_part.done":
 		itemKind = "reasoning"
 	case "response.function_call_arguments.delta", "response.function_call_arguments.done":
 		itemKind = "function_call"
@@ -278,9 +319,11 @@ func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
 		setCollectedText(entry.raw, field, value, delta)
 		return nil
 	}
-	section, indexField := "content", "content_index"
-	if itemKind == "reasoning" {
-		section, indexField = "summary", "summary_index"
+	section, indexField, partType := "content", "content_index", "output_text"
+	if strings.HasPrefix(kind, "response.reasoning_summary_") {
+		section, indexField, partType = "summary", "summary_index", "summary_text"
+	} else if itemKind == "reasoning" {
+		partType = "reasoning_text"
 	}
 	index, err := responsePartIndex(data[indexField], indexField)
 	if err != nil {
@@ -291,10 +334,7 @@ func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
 	}
 	part := entry.parts[section][index]
 	if part == nil {
-		part = map[string]interface{}{"type": "output_text", "text": ""}
-		if section == "summary" {
-			part["type"] = "summary_text"
-		}
+		part = map[string]interface{}{"type": partType, "text": ""}
 		entry.parts[section][index] = part
 	}
 	if rawPart, ok := data["part"].(map[string]interface{}); ok {
