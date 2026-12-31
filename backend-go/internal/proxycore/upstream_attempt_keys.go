@@ -260,9 +260,9 @@ func (r *allKeysRunner) finishCandidates() UpstreamAttemptResult {
 		// 先让模型和渠道层合并此前的 429，只有纯本地拒绝才由分派层写回 503。
 		return UpstreamAttemptResult{LastError: r.failover.lastError, Health: channelHealthNeutral}
 	}
-	// 容量和限流保持中性。构建失败不覆盖其他候选的实际故障。
+	// 容量和默认限流保持中性。构建失败不覆盖其他候选的实际故障。
 	health := channelHealthFailure
-	if r.failover.neutralTermination || r.failover.lastFailoverError.isRateLimit() {
+	if r.failover.neutralTermination || r.failover.lastFailoverError.isRateLimit() && !r.Upstream.Ignore429 {
 		health = channelHealthNeutral
 	}
 	return UpstreamAttemptResult{FailoverError: r.failover.lastFailoverError, LastError: r.failover.lastError, Health: health}

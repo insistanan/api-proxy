@@ -176,7 +176,9 @@ func (cm *ConfigManager) UpstreamRequestContext(ctx context.Context, upstream *U
 	controller := cm.readSnapshot().admission
 	id := upstreamIdentity(upstream, upstream.GetEffectiveBaseURL(), apiKey)
 	compatibility, identity := upstream.ResolveClientIdentity()
-	return upstreamcontrol.WithCandidate(ctx, controller, id, compatibility, identity)
+	return upstreamcontrol.WithCandidate(ctx, upstreamcontrol.Candidate{
+		Controller: controller, Identity: id, Compatibility: compatibility, IdentityKind: identity, Ignore429: upstream.Ignore429,
+	})
 }
 
 func upstreamIdentity(upstream *UpstreamConfig, baseURL, apiKey string) upstreamcontrol.Identity {
@@ -196,7 +198,7 @@ func (u *UpstreamConfig) RequestIdentity(apiKey string) upstreamcontrol.Identity
 
 // RetryCooldown 按实际候选查询共享冷却，和最终发送使用同一身份规则。
 func (cm *ConfigManager) RetryCooldown(ctx context.Context, upstream *UpstreamConfig, apiKey string) upstreamcontrol.Cooldown {
-	return cm.readSnapshot().admission.RetryCooldown(ctx, upstream.RequestIdentity(apiKey))
+	return cm.readSnapshot().admission.RetryCooldown(ctx, upstream.RequestIdentity(apiKey), upstream.Ignore429)
 }
 
 // UpstreamCooldowns 对已发布配置读取准入状态，不暴露 URL、明文凭据或可变控制器。

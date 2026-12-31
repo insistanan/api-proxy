@@ -94,7 +94,7 @@ func (c *Caller) Embed(ctx context.Context, id, model string, dim int, texts []s
 			} else if reason == "" {
 				reason = "invalid_embedding"
 			}
-			if ctx.Err() != nil || status == 429 || upstreamcontrol.IsLocalError(err) {
+			if ctx.Err() != nil || status == http.StatusTooManyRequests && !up.Ignore429 || upstreamcontrol.IsLocalError(err) {
 				c.recordFinalizeNeutral(base, key, selection, mid)
 			} else {
 				outcome = scheduler.ChannelHealthFailure

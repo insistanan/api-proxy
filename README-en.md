@@ -97,6 +97,8 @@ To use your own provider, try setting up the example alias `demo-chat`.
 | Review conversations | [Automatic reviews and group chat](docs/功能/复盘与群聊.md) are off by default. Enabling either feature or starting a manual review can send stored conversations to providers and incur charges. Group chat can generate work diaries even with scheduled messages off. |
 | Back up or migrate | [Configuration exports](docs/指南/运维说明.md#配置导出与恢复) default to a ZIP containing `config.json` and `settings/*.json`. Import it without restarting. Configuration and MCP exports may contain credentials. [Upgrades remove retired channel fields](docs/指南/运维说明.md#升级与回退). Before upgrading, migrating or rolling back, [back up the full installation](docs/指南/运维说明.md#完整迁移), including databases, paired keys, and external attachments. |
 
+[Channel settings](docs/功能/渠道与协议.md#并发控制与故障转移) let individual channels skip HTTP 429 cooldowns while still counting failures for circuit breaking and failover. [Client settings](docs/功能/客户端与拓展.md) offer model deletion from the list (custom models only for GPT) and separate DSH and shared Skills targets.
+
 ## Startup Settings
 
 | Environment variable | Default | Description |

@@ -65,6 +65,10 @@ func BuildRows(upstreams []config.UpstreamConfig, aggregates []Aggregate, cooldo
 }
 
 func Candidates(upstream config.UpstreamConfig, cooldowns map[string]int64) []Candidate {
+	if upstream.Ignore429 {
+		// 共享准入冷却可能来自其他渠道，不代表本渠道正在等待。
+		cooldowns = nil
+	}
 	result := []Candidate{}
 	seen := make(map[string]bool)
 	for _, baseURL := range upstream.GetAllBaseURLs() {

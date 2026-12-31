@@ -108,6 +108,7 @@ type UpstreamUpdate struct {
 	PromotionUntil          *time.Time `json:"promotionUntil"`
 	PromotionCount          *int       `json:"promotionCount"`
 	LowQuality              *bool      `json:"lowQuality"`
+	Ignore429               *bool      `json:"ignore429"`
 	ExcludeFromConversation *bool      `json:"excludeFromConversation"`
 	Temporary               *bool      `json:"temporary"`
 	TemporaryUntil          *time.Time `json:"temporaryUntil"`
@@ -368,6 +369,7 @@ type UpstreamScheduling struct {
 	PromotionUntil          *time.Time                  `json:"promotionUntil,omitempty"`
 	PromotionCount          int                         `json:"promotionCount,omitempty"`
 	LowQuality              bool                        `json:"lowQuality,omitempty"`
+	Ignore429               bool                        `json:"ignore429,omitempty"`
 	ExcludeFromConversation bool                        `json:"excludeFromConversation,omitempty"` // 不参与常规对话调度
 	Temporary               bool                        `json:"temporary,omitempty"`               // 临时渠道：到期后自动移入弃用池
 	TemporaryUntil          *time.Time                  `json:"temporaryUntil,omitempty"`          // 临时渠道到期时间

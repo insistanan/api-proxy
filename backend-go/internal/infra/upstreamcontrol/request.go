@@ -23,6 +23,7 @@ type Candidate struct {
 	Controller    *Controller
 	Identity      Identity
 	Compatibility bool
+	Ignore429     bool
 	// IdentityKind 是本候选实际应用的客户端伪装身份（"claude"/"codex"）；
 	// 空值表示不伪装或按协议默认，发送层据此回退协议匹配。
 	IdentityKind string
@@ -40,8 +41,7 @@ func ScopeFromContext(ctx context.Context) *Scope {
 	return scope
 }
 
-func WithCandidate(ctx context.Context, c *Controller, id Identity, compatibility bool, identityKind string) context.Context {
-	bound := Candidate{Controller: c, Identity: id, Compatibility: compatibility, IdentityKind: identityKind}
+func WithCandidate(ctx context.Context, bound Candidate) context.Context {
 	return context.WithValue(ctx, candidateKey{}, bound)
 }
 
@@ -56,7 +56,7 @@ func IsLocalError(err error) bool {
 
 func (s *Scope) acquire(ctx context.Context, candidate Candidate) (*Lease, time.Duration, error) {
 	s.mu.Lock()
-	if cause := s.skipped[candidate.Identity]; cause != nil {
+	if cause := s.skipped[candidate.Identity]; cause != nil && !(candidate.Ignore429 && errors.Is(cause, ErrCooldown)) {
 		s.mu.Unlock()
 		return nil, 0, fmt.Errorf("%w: %w", ErrSkipped, cause)
 	}
@@ -65,9 +65,9 @@ func (s *Scope) acquire(ctx context.Context, candidate Candidate) (*Lease, time.
 	var waited time.Duration
 	var err error
 	if background, _ := ctx.Value(backgroundKey{}).(bool); background {
-		lease, waited, err = candidate.Controller.acquireBackground(ctx, candidate.Identity)
+		lease, waited, err = candidate.Controller.acquireBackground(ctx, candidate.Identity, candidate.Ignore429)
 	} else {
-		lease, waited, err = candidate.Controller.Acquire(ctx, candidate.Identity)
+		lease, waited, err = candidate.Controller.acquire(ctx, candidate.Identity, candidate.Ignore429)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -75,6 +75,7 @@ func (s *Scope) acquire(ctx context.Context, candidate Candidate) (*Lease, time.
 		s.skipped[candidate.Identity] = err
 	}
 	if err == nil {
+		lease.ignore429 = candidate.Ignore429
 		s.attempts++
 	}
 	return lease, waited, err

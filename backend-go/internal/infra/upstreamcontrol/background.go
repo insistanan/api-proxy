@@ -15,7 +15,7 @@ func WithBackgroundAdmission(ctx context.Context) context.Context {
 	return context.WithValue(ctx, backgroundKey{}, true)
 }
 
-func (c *Controller) acquireBackground(ctx context.Context, id Identity) (*Lease, time.Duration, error) {
+func (c *Controller) acquireBackground(ctx context.Context, id Identity, ignore429 bool) (*Lease, time.Duration, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -26,7 +26,7 @@ func (c *Controller) acquireBackground(ctx context.Context, id Identity) (*Lease
 		return nil, 0, ErrRemoved
 	}
 	c.dispatchLocked(id, state)
-	if state.running != 0 || len(state.queue) != 0 || time.Now().Before(state.cooldown) {
+	if state.running != 0 || len(state.queue) != 0 || !ignore429 && time.Now().Before(state.cooldown) {
 		return nil, 0, ErrBackgroundBusy
 	}
 	return c.grantLocked(id, state), 0, nil

@@ -35,7 +35,7 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 		rateLimited := errors.As(err, &rateLimitErr) && rateLimitErr.StatusCode == http.StatusTooManyRequests
 		outcome := scheduler.ChannelHealthSuccess
 		switch {
-		case ctx.Err() != nil || upstreamcontrol.IsLocalError(err) || rateLimited:
+		case ctx.Err() != nil || upstreamcontrol.IsLocalError(err) || rateLimited && !selection.Upstream.Ignore429:
 			// 整体超时/取消：不计入渠道健康度（与主链路客户端取消口径一致）。
 			outcome = scheduler.ChannelHealthNeutral
 		case err != nil:
@@ -289,7 +289,7 @@ func (c *Caller) sendRequest(
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		failure := upstreamreq.ClassifyResponseFailure(response.StatusCode, body)
-		if response.StatusCode == http.StatusTooManyRequests {
+		if response.StatusCode == http.StatusTooManyRequests && !upstream.Ignore429 {
 			c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
 		} else {
 			c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)

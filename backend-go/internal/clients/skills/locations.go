@@ -10,12 +10,13 @@ import (
 	"sort"
 	"strings"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
 // BaseLocations 枚举当前运行用户的基础 Agent Skill 目录，独立于插件发现。
 // opts 中的 OpenCodeSkillsDir / PiSkillsDir / ProjectDir 由调用方传入，未传时按默认规则回退；
-// 其余客户端目录（Claude Code / Codex / Cursor）本包按各自环境变量自行解析。
+// 其余客户端目录（Claude Code / Codex / Cursor / DSH）本包按各自环境变量自行解析。
 func BaseLocations(opts LocationOptions) ([]Location, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -28,6 +29,10 @@ func BaseLocations(opts LocationOptions) ([]Location, error) {
 	codexHome := filepath.Join(home, ".codex")
 	if configured := strings.TrimSpace(os.Getenv("CODEX_HOME")); configured != "" {
 		codexHome = absPath(configured)
+	}
+	dshHome, err := agentpaths.Root("dsh")
+	if err != nil {
+		return nil, err
 	}
 	openCodeDir := opts.OpenCodeSkillsDir
 	piDir := strings.TrimSpace(opts.PiSkillsDir)
@@ -55,6 +60,7 @@ func BaseLocations(opts LocationOptions) ([]Location, error) {
 		{Key: "pi", Agent: "pi 用户目录", Path: piDir, SourceType: "user", ReadOnly: false},
 		{Key: "pi-roam", Agent: "Pi Roam 共享目录", Path: piRoamDir, SourceType: "user", ReadOnly: false},
 		{Key: "cursor", Agent: "Cursor 用户目录", Path: filepath.Join(home, ".cursor", "skills"), SourceType: "user", ReadOnly: false},
+		{Key: "dsh", Agent: "DSH 用户目录", Path: filepath.Join(dshHome, "skills"), SourceType: "user", ReadOnly: false},
 		{Key: "codex-system", Agent: "Codex 内置 Skill", Path: filepath.Join(codexHome, "skills", ".system"), SourceType: "codex-system", ReadOnly: true},
 	}
 

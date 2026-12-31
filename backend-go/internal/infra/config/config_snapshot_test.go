@@ -9,6 +9,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIgnore429_PartialUpdate(t *testing.T) {
+	var channel UpstreamConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"name":"test"}`), &channel))
+	require.False(t, channel.Ignore429)
+	for _, tc := range []struct {
+		patch string
+		want  bool
+	}{
+		{`{"ignore429":true}`, true},
+		{`{"lowQuality":true}`, true},
+		{`{"ignore429":false}`, false},
+	} {
+		var patch UpstreamUpdate
+		require.NoError(t, json.Unmarshal([]byte(tc.patch), &patch))
+		_, err := applyChannelOpsUpdates(&channel, patch)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, ChannelToDTO(&channel, 0).Ignore429)
+		raw, err := json.Marshal(channel)
+		require.NoError(t, err)
+		var restored UpstreamConfig
+		require.NoError(t, json.Unmarshal(raw, &restored))
+		require.Equal(t, tc.want, restored.Ignore429)
+	}
+}
+
 func TestConfigSnapshot_CommitIsolatesInputsAndPriorVersions(t *testing.T) {
 	cm, err := NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
 	require.NoError(t, err)

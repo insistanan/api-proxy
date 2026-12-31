@@ -75,6 +75,15 @@ const switches = [
     visible: () => channelType.value !== 'images'
   },
   {
+    key: 'ignore429',
+    icon: 'mdi-timer-sand',
+    color: 'warning',
+    title: '无视 429',
+    label: '无视 429',
+    description: '本渠道遇到 429 时不等待冷却，仍计入失败率。达到阈值后按熔断和自动故障转移设置处理。',
+    summary: '无视 429'
+  },
+  {
     key: 'temporary',
     icon: 'mdi-timer-sand',
     color: 'warning',

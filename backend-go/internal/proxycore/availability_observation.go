@@ -107,7 +107,8 @@ func availabilitySample(c *ProxyContext, success bool, status int, errorType, me
 	identity := observation.upstream.RequestIdentity(observation.apiKey)
 	outcome, reason := availability.Classify(success, status, errorType, message)
 	sample := &availability.Sample{Kind: observation.kind, ChannelID: observation.upstream.ID, Model: observation.model, CandidateID: identity.Fingerprint(), Outcome: outcome, Reason: reason}
-	if reason == availability.ModelCapacity && !observation.retryAfterUntil.IsZero() {
+	if reason == availability.ModelCapacity && !observation.retryAfterUntil.IsZero() &&
+		!(status == http.StatusTooManyRequests && observation.upstream.Ignore429) {
 		sample.CooldownUntil = observation.retryAfterUntil.UnixMilli()
 	}
 	return sample

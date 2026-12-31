@@ -321,6 +321,9 @@ func (cm *ConfigManager) ChannelAdmission(upstream *UpstreamConfig) []UpstreamAd
 			}
 			seen[id] = true
 			if state, ok := controller.State(id); ok {
+				if upstream.Ignore429 {
+					state.CooldownUntil, state.CooldownID = 0, ""
+				}
 				result = append(result, UpstreamAdmissionState{BaseURL: baseURL, Protocol: id.Protocol, KeyIndex: index, State: state})
 			}
 		}

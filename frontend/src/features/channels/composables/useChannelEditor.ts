@@ -98,6 +98,7 @@ function defaultChannelForm(channelType: ApiTab) {
     proxyMode: 'inherit' as 'inherit' | 'direct' | 'custom',
     proxyUrl: '',
     lowQuality: false,
+    ignore429: false,
     poolId: 'default',
     temporary: false,
     description: '',
@@ -173,6 +174,7 @@ function buildChannelPayload(
     proxyMode: form.proxyMode,
     proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : '',
     lowQuality: isImages ? false : form.lowQuality,
+    ignore429: form.ignore429,
     visionCapable: supportsConversationFeatures ? form.visionCapable : false,
     poolId: form.poolId,
     excludeFromConversation: supportsConversationFeatures ? form.excludeFromConversation : false,
@@ -246,6 +248,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     form.proxyMode = channel.proxyMode || 'inherit'
     form.proxyUrl = channel.proxyUrl || ''
     form.lowQuality = currentChannelType !== 'images' && !!channel.lowQuality
+    form.ignore429 = !!channel.ignore429
     form.visionCapable = supportsConversationFeatures && !!channel.visionCapable
     form.poolId = channel.poolId
     form.excludeFromConversation = supportsConversationFeatures && !!channel.excludeFromConversation

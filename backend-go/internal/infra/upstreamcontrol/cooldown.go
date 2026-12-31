@@ -30,7 +30,7 @@ func (l *Lease) RecordResponse(status int, header http.Header) {
 		l.RecordRateLimit(header.Get("Retry-After"), time.Now(), false)
 		return
 	}
-	if !l.recovering || status < 200 || status >= 300 {
+	if l.ignore429 || !l.recovering || status < 200 || status >= 300 {
 		return
 	}
 	l.controller.mu.Lock()
@@ -42,7 +42,7 @@ func (l *Lease) RecordResponse(status int, header http.Header) {
 
 // RecordRateLimit 按响应头到达时间计时，模型满载或未分类时保留完整等待。
 func (l *Lease) RecordRateLimit(retryAfter string, now time.Time, preserveWait bool) {
-	if l == nil {
+	if l == nil || l.ignore429 {
 		return
 	}
 	until, explicit := upstreamreq.ParseRetryAfter(retryAfter, now)
@@ -145,12 +145,15 @@ func (c *Controller) queueDeadline(ctx context.Context, started time.Time) time.
 }
 
 // RetryCooldown 只预判冷却是否超出等待预算，实际发送仍须经过 FIFO 准入。
-func (c *Controller) RetryCooldown(ctx context.Context, id Identity) Cooldown {
+func (c *Controller) RetryCooldown(ctx context.Context, id Identity, ignore429 bool) Cooldown {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	state := c.entries[id]
 	if state == nil {
 		return Cooldown{Removed: true}
+	}
+	if ignore429 {
+		return Cooldown{Removed: !state.active, Source: "ignored"}
 	}
 	now := time.Now()
 	retryAt := state.cooldown

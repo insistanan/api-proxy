@@ -18,7 +18,8 @@ const AGENT_SHORT_LABELS: Record<string, string> = {
   opencode: 'OpenCode',
   pi: 'pi',
   'pi-roam': 'Pi Roam',
-  cursor: 'Cursor'
+  cursor: 'Cursor',
+  dsh: 'DSH'
 }
 
 export const sourceName = (name: string) =>

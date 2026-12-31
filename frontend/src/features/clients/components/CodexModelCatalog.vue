@@ -211,15 +211,18 @@
                 />
                 <UiButton
                   v-if="!model.builtin"
-                  icon="mdi-delete"
+                  prepend-icon="mdi-delete"
                   size="small"
-                  variant="text"
+                  variant="tonal"
                   color="error"
-                  title="删除"
+                  :aria-label="`删除模型 ${model.slug}`"
+                  title="删除自定义模型"
                   :loading="rowBusy(model, 'delete')"
                   :disabled="catalogBusy"
                   @click="deleteModel(model)"
-                />
+                >
+                  删除
+                </UiButton>
               </td>
             </tr>
             <tr v-if="!filteredModels.length">

@@ -235,7 +235,7 @@ type upstreamFailoverState struct {
 	lastError              error
 	lastFailoverError      *FailoverError
 	deprioritizeCandidates map[string]bool
-	// 本地准入、模型容量和限流沿用中性记账，普通构建失败只排除当前候选。
+	// 本地准入、模型容量和默认限流沿用中性记账，普通构建失败只排除当前候选。
 	neutralTermination bool
 }
 

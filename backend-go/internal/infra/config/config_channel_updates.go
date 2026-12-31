@@ -117,6 +117,7 @@ func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (b
 	}
 	assignWhenSet(&upstream.PromotionCount, updates.PromotionCount)
 	assignWhenSet(&upstream.LowQuality, updates.LowQuality)
+	assignWhenSet(&upstream.Ignore429, updates.Ignore429)
 	if updates.VisionCapable != nil {
 		upstream.VisionCapable = *updates.VisionCapable
 		if *updates.VisionCapable {

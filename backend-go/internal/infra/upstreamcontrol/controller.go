@@ -28,11 +28,12 @@ func IsAdmissionError(err error) bool {
 }
 
 type waiter struct {
-	ctx      context.Context
-	deadline time.Time
-	ready    chan struct{}
-	lease    *Lease
-	err      error
+	ignore429 bool
+	ctx       context.Context
+	deadline  time.Time
+	ready     chan struct{}
+	lease     *Lease
+	err       error
 }
 
 type entry struct {
@@ -86,6 +87,7 @@ type Lease struct {
 	state      *entry
 	generation uint64
 	recovering bool
+	ignore429  bool
 }
 
 // 在分配名额时固定代次，排队唤醒后可能已经有其他请求收到了 429。
@@ -117,6 +119,10 @@ func (l *Lease) Release() {
 
 // Acquire 的三十秒截止只覆盖等待阶段，不改变上游请求的 context。
 func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Duration, error) {
+	return c.acquire(ctx, id, false)
+}
+
+func (c *Controller) acquire(ctx context.Context, id Identity, ignore429 bool) (*Lease, time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -131,7 +137,7 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 		return nil, 0, ErrRemoved
 	}
 	// 无排队、有余量且无冷却的常态快路径：不调用 time.Now() 也不执行 dispatchLocked。
-	if len(state.queue) == 0 && state.running < state.limit && state.cooldown.IsZero() {
+	if len(state.queue) == 0 && state.running < state.limit && (ignore429 || state.cooldown.IsZero()) {
 		lease := c.grantLocked(id, state)
 		c.mu.Unlock()
 		return lease, 0, nil
@@ -141,14 +147,16 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 	if len(state.queue) > 0 || state.wake != nil {
 		c.dispatchLocked(id, state)
 	}
-	if len(state.queue) == 0 && state.running < state.limit && !started.Before(state.cooldown) {
-		state.cooldown = time.Time{}
+	if state.running < state.limit && (ignore429 || len(state.queue) == 0 && !started.Before(state.cooldown)) {
+		if !ignore429 {
+			state.cooldown = time.Time{}
+		}
 		lease := c.grantLocked(id, state)
 		c.mu.Unlock()
 		return lease, 0, nil
 	}
 	deadline := c.queueDeadline(ctx, started)
-	if !state.cooldown.Before(deadline) {
+	if !ignore429 && !state.cooldown.Before(deadline) {
 		err := admissionError(ErrCooldown, state, started)
 		c.mu.Unlock()
 		return nil, time.Since(started), err
@@ -158,7 +166,7 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 		c.mu.Unlock()
 		return nil, 0, err
 	}
-	w := &waiter{ctx: ctx, deadline: deadline, ready: make(chan struct{})}
+	w := &waiter{ctx: ctx, ignore429: ignore429, deadline: deadline, ready: make(chan struct{})}
 	state.queue = append(state.queue, w)
 	c.dispatchLocked(id, state)
 	c.mu.Unlock()
@@ -221,11 +229,15 @@ func (c *Controller) dispatchLocked(id Identity, state *entry) {
 		if err == nil && !now.Before(w.deadline) {
 			err = ErrQueueTimeout
 		}
-		if err == nil && !state.cooldown.Before(w.deadline) {
+		if err == nil && !w.ignore429 && !state.cooldown.Before(w.deadline) {
 			err = ErrCooldown
 		}
 		if err != nil {
 			w.err = err
+			close(w.ready)
+		} else if state.running < state.limit && (w.ignore429 || !now.Before(state.cooldown)) {
+			// 只在当前可放行的请求中按 FIFO 分配，不能清掉其他渠道的等待。
+			w.lease = c.grantLocked(id, state)
 			close(w.ready)
 		} else {
 			kept = append(kept, w)
@@ -241,14 +253,6 @@ func (c *Controller) dispatchLocked(id Identity, state *entry) {
 				c.dispatchLocked(id, state)
 			}
 		})
-		return
-	}
-	for state.active && state.running < state.limit && len(state.queue) > 0 {
-		w := state.queue[0]
-		state.queue[0] = nil
-		state.queue = state.queue[1:]
-		w.lease = c.grantLocked(id, state)
-		close(w.ready)
 	}
 	if len(state.queue) == 0 {
 		state.queue = nil

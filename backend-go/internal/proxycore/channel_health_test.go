@@ -411,6 +411,52 @@ func TestUnsupportedProtocolContinuesMappedTargets(t *testing.T) {
 	}
 }
 
+func TestChannelHealth_Ignore429(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ignore  bool
+		recover bool
+		sends   int
+		fails   int
+	}{
+		{"默认长冷却不重试", false, false, 1, 0},
+		{"无视长冷却但有重试上限", true, false, 2, 2},
+		{"重试成功仍保留首次失败", true, true, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newHealthAttemptEnv(t)
+			rs := newRecordingServerWithRetryAfter(t, "600", func(seq int, _ *http.Request, _ string) (int, string) {
+				if tc.recover && seq > 0 {
+					return http.StatusOK, `{}`
+				}
+				return http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error"}}`
+			})
+			attempt := newHealthAttempt(env, rs.server.URL, []string{"test-key"})
+			attempt.Upstream.Ignore429 = tc.ignore
+			result := attempt.TryWithModelMappingFailover()
+			require.Equal(t, tc.sends, rs.requestCount())
+			require.Equal(t, tc.recover, result.Handled)
+			require.False(t, result.AbortFailover)
+			if !tc.recover {
+				require.NotNil(t, result.FailoverError)
+				require.Equal(t, http.StatusTooManyRequests, result.FailoverError.Status)
+			}
+			switch {
+			case tc.recover:
+				require.Equal(t, channelHealthSuccess, result.Health)
+			case tc.ignore:
+				require.Equal(t, channelHealthFailure, result.Health)
+			default:
+				require.Equal(t, channelHealthNeutral, result.Health)
+			}
+			require.Equal(t, tc.ignore, len(env.cfgManager.UpstreamCooldowns()) == 0)
+			up := attempt.Upstream
+			stats := env.metricsManager.ToResponseMultiURL(0, up.GetAllBaseURLs(), up.APIKeys, 0, up.HistoricalAPIKeys)
+			require.EqualValues(t, tc.fails, stats.FailureCount)
+		})
+	}
+}
+
 func newHealthAttemptEnv(t *testing.T) *healthAttemptEnv {
 	t.Helper()
 	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))

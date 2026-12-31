@@ -55,6 +55,16 @@
         </UiButton>
       </template>
     </span>
+    <UiSwitch
+      v-if="showIgnore429"
+      :model-value="!!channel.ignore429"
+      :loading="saving429"
+      :disabled="awaitingRefresh || !channel.id"
+      label="无视 429"
+      :aria-label="`${channel.name} 无视 429`"
+      title="保存到本渠道。后续请求不等 429 冷却，仍计入失败率和熔断。"
+      @update:model-value="setIgnore429"
+    />
   </div>
 </template>
 
@@ -66,6 +76,7 @@ import type { ApiTab, Channel } from '@/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDateTime } from '@/shared/utils/datetime'
 import UiButton from '@/shared/ui/button/Button.vue'
+import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
@@ -88,6 +99,35 @@ const error = ref('')
 let submitted: number | undefined
 
 const pendingSkips = ref(new Set<string>())
+const saving429 = ref(false)
+const awaitingRefresh = ref(false)
+// 配置没变时渠道对象会被复用，仪表盘仍会替换共享并发快照。
+watch([() => props.channel, () => props.shared], () => {
+  awaitingRefresh.value = false
+})
+
+async function setIgnore429(value: boolean) {
+  const { id, index, builtinProvider } = props.channel
+  if (!id || builtinProvider || saving429.value || awaitingRefresh.value) return
+  saving429.value = true
+  try {
+    await channelApiByType(props.kind).updateChannel(index, { ignore429: value }, id)
+    emit('success', value ? '已开启无视 429' : '已恢复 429 冷却')
+  } catch (cause) {
+    if (cause instanceof Error && cause.name === 'AbortError') return
+    if (cause instanceof ApiError && !cause.committed) {
+      emit('error', cause.message)
+      if (cause.status !== 409) return
+    } else {
+      const status = cause instanceof ApiError ? '配置已写入' : '保存结果未知'
+      emit('error', `${status}，请刷新核对，勿重复提交：${apiErrorText(cause)}`)
+    }
+  } finally {
+    saving429.value = false
+  }
+  awaitingRefresh.value = true
+  emit('refresh')
+}
 
 async function skipCooldown(cooldownId?: string) {
   if (!cooldownId || pendingSkips.value.has(cooldownId)) return
@@ -121,6 +161,7 @@ function updateCooldownClock() {
   clearCooldownTimer()
   now.value = Date.now()
   if (document.hidden) return
+  if (props.channel.ignore429) return
   const remaining = (props.shared ?? [])
     .map(state => (state.cooldownUntil ?? 0) - now.value)
     .filter(duration => duration > 0)
@@ -132,7 +173,7 @@ function updateCooldownClock() {
 }
 
 onMounted(() => {
-  watch(() => (props.shared ?? []).map(state => state.cooldownUntil), updateCooldownClock, { immediate: true })
+  watch([() => props.channel.ignore429, () => props.shared], updateCooldownClock, { immediate: true })
   document.addEventListener('visibilitychange', updateCooldownClock)
 })
 onBeforeUnmount(() => {
@@ -143,7 +184,7 @@ onBeforeUnmount(() => {
 const sharedBadges = computed(() =>
   (props.shared ?? []).map(state => {
     const remainingSeconds = Math.max(0, Math.ceil(((state.cooldownUntil ?? 0) - now.value) / 1000))
-    const cooling = remainingSeconds > 0
+    const cooling = remainingSeconds > 0 && !props.channel.ignore429
     return {
       key: `${state.baseUrl}:${state.protocol}:${state.keyIndex}`,
       ...state,
@@ -152,6 +193,12 @@ const sharedBadges = computed(() =>
       title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；本地共享并发，包含同上游其他渠道及辅助调用，不代表服务商剩余容量。配置上限 ${props.channel.maxConcurrency}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 上游返回 HTTP 429，当前共享冷却至 ${formatDateTime(state.cooldownUntil)}。` : ''}`
     }
   })
+)
+
+const showIgnore429 = computed(
+  () =>
+    !props.channel.builtinProvider &&
+    (props.channel.ignore429 || sharedBadges.value.some(state => state.cooling) || saving429.value || awaitingRefresh.value)
 )
 
 watch(

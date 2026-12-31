@@ -37,6 +37,19 @@ function makeChannel(overrides: Partial<Channel> = {}): Channel {
   }
 }
 
+it('无视 429 默认关闭，编辑和复制保留设置，关闭时显式提交 false', () => {
+  const editor = useChannelEditor('messages')
+  expect(editor.form.ignore429).toBe(false)
+  const channel = makeChannel({ ignore429: true })
+  editor.loadChannelData(channel)
+  expect(editor.buildPayload(true).ignore429).toBe(true)
+  editor.loadChannelCopy(channel, 'messages')
+  expect(editor.buildPayload(false).ignore429).toBe(true)
+  editor.form.ignore429 = false
+  expect(editor.buildPayload(true).ignore429).toBe(false)
+  expect(channel.ignore429).toBe(true)
+})
+
 function setupHarness(initialProps: Partial<ChannelModalProps> = {}) {
   return scope.run(() => {
     const props = reactive<ChannelModalProps>({

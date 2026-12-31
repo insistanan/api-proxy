@@ -20,12 +20,22 @@
   <UiAccordion v-else :multiple="multiple" class="model-panels">
     <UiAccordionItem v-for="(model, index) in models" :key="modelKey ? modelKey(model) : index">
       <template #title>
-        <div class="flex items-center gap-2 overflow-hidden">
+        <span class="flex min-w-0 items-center gap-2 overflow-hidden">
           <span v-if="duplicates.has(modelId(model).trim())" class="shrink-0 text-destructive">重复标识</span>
           <span v-if="changed(model)" class="shrink-0 text-xs text-warning">未保存</span>
           <span class="font-medium truncate">{{ model.name || modelId(model) || '新模型' }}</span>
           <span v-if="modelId(model)" class="text-xs text-muted-foreground truncate">{{ modelId(model) }}</span>
-        </div>
+          <UiButton
+            icon="mdi-delete"
+            color="error"
+            variant="tonal"
+            size="small"
+            class="ml-auto cursor-pointer pointer-coarse:min-h-11"
+            title="删除模型"
+            :aria-label="`删除模型 ${modelId(model) || model.name || index + 1}`"
+            @click.stop.prevent="requestRemove(model, index)"
+          />
+        </span>
       </template>
       <div class="px-4 pb-4">
         <slot :model="model" />

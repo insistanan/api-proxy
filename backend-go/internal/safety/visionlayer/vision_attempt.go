@@ -163,6 +163,9 @@ func requestImageDescriptions(
 			if processed.err != nil {
 				processed.err = fmt.Errorf("图片理解渠道 %q 返回 HTTP %d（协议=%s，模型=%s，URL=%s）: %w",
 					upstream.Name, response.StatusCode, upstream.ServiceType, visionModel, baseURL, processed.err)
+				if response.StatusCode == http.StatusTooManyRequests && upstreamCopy.Ignore429 {
+					processed.health = visionHealthFailure
+				}
 				if processed.health == visionHealthNeutral {
 					channelScheduler.MetricsManager(channelKind).RecordRequestFinalizeNeutral(baseURL, apiKey, selection.ChannelIndex, metricsRequestID)
 				} else {
