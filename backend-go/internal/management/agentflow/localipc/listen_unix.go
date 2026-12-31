@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -93,11 +94,24 @@ func listenSocket(dir string) (_ listener, err error) {
 }
 
 func (l *socketListener) close() error {
-	return errors.Join(l.listener.Close(), l.dir.Close())
+	err := l.listener.Close()
+	if errors.Is(err, net.ErrClosed) {
+		// 取消回调可能已关闭套接字，目录锁仍由此处释放。
+		err = nil
+	}
+	return errors.Join(err, l.dir.Close())
 }
 
 func (l *socketListener) accept(ctx context.Context) (io.ReadWriteCloser, error) {
-	stop := context.AfterFunc(ctx, func() { _ = l.listener.SetDeadline(time.Now()) })
+	stop := context.AfterFunc(ctx, func() {
+		if err := l.listener.SetDeadline(time.Now()); err != nil && !errors.Is(err, net.ErrClosed) {
+			// 停机要等 AcceptUnix 返回才能释放目录锁，唤醒失败时只关闭监听套接字。
+			log.Printf("[AgentFlow] 唤醒本机监听失败，改为关闭监听套接字：%v", err)
+			if closeErr := l.listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				log.Printf("[AgentFlow] 关闭本机监听失败：%v", closeErr)
+			}
+		}
+	})
 	defer stop()
 	conn, err := l.listener.AcceptUnix()
 	if err != nil {
