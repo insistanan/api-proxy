@@ -28,6 +28,34 @@ func TestCleanupStaleKeys_PreservesPendingRequests(t *testing.T) {
 	require.Len(t, m.keyByTuple, 1)
 }
 
+func TestLoadKeyHistory_RateLimitsDoNotOpenCircuit(t *testing.T) {
+	s, err := NewSQLiteStore(&SQLiteStoreConfig{DBPath: ":memory:"})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	const base = "https://example.test"
+	m := newMetricsManager(4, 0.7)
+	for range 5 {
+		id := m.RecordRequestConnected(base, "key", 0, "model")
+		m.RecordRequestFinalizeRateLimit(base, "key", 0, id)
+	}
+	require.False(t, m.ShouldSuspendKey(base, "key", 0))
+	key := m.lookupKeyLocked(base, "key", 0)
+	require.EqualValues(t, 5, key.FailureCount)
+	require.Empty(t, key.recentResults)
+
+	record := PersistentRecord{APIType: "chat", MetricsKey: key.MetricsKey, Timestamp: time.Now(), SkipCircuit: true}
+	require.NoError(t, s.batchInsertRecords([]PersistentRecord{record, record, record}))
+	record.SkipCircuit = false
+	require.NoError(t, s.batchInsertRecords([]PersistentRecord{record}))
+	restored := newMetricsManager(4, 0.7)
+	restored.store, restored.apiType = s, "chat"
+	require.NoError(t, restored.loadFromStore())
+	history := restored.keyMetrics[key.MetricsKey]
+	require.NotNil(t, history)
+	require.EqualValues(t, 4, history.FailureCount)
+	require.Equal(t, []bool{false}, history.recentResults)
+}
+
 func TestLoadKeyHistory_AggregateBeforeTrimming(t *testing.T) {
 	if testing.Short() {
 		t.Skip("写入 12000 条历史记录")

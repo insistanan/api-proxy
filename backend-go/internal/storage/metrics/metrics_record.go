@@ -11,6 +11,14 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
+type keyOutcome uint8
+
+const (
+	keyFailed keyOutcome = iota
+	keySucceeded
+	keyRateLimited
+)
+
 func (m *MetricsManager) RecordFailure(baseURL, apiKey string, channelIndex int) {
 	m.recordDirectResult(baseURL, apiKey, channelIndex, false, nil)
 }
@@ -18,7 +26,11 @@ func (m *MetricsManager) RecordFailure(baseURL, apiKey string, channelIndex int)
 func (m *MetricsManager) recordDirectResult(baseURL, apiKey string, channelIndex int, success bool, usage *types.Usage) {
 	m.mu.Lock()
 	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
-	rec, persist := m.recordResultLocked(metrics, baseURL, -1, success, usage)
+	outcome := keyFailed
+	if success {
+		outcome = keySucceeded
+	}
+	rec, persist := m.recordResultLocked(metrics, baseURL, -1, outcome, usage)
 	store := m.store
 	m.mu.Unlock()
 	if persist && store != nil {
@@ -61,17 +73,22 @@ func (m *MetricsManager) recordRequestConnectedAt(baseURL, apiKey string, channe
 
 // RecordRequestFinalizeSuccess 回写 RecordRequestConnected 登记的请求结果。
 func (m *MetricsManager) RecordRequestFinalizeSuccess(baseURL, apiKey string, channelIndex int, requestID uint64, usage *types.Usage) {
-	m.finalizeResult(baseURL, apiKey, channelIndex, requestID, true, usage)
+	m.finalizeResult(baseURL, apiKey, channelIndex, requestID, keySucceeded, usage)
 }
 
 func (m *MetricsManager) RecordRequestFinalizeFailure(baseURL, apiKey string, channelIndex int, requestID uint64) {
-	m.finalizeResult(baseURL, apiKey, channelIndex, requestID, false, nil)
+	m.finalizeResult(baseURL, apiKey, channelIndex, requestID, keyFailed, nil)
 }
 
-func (m *MetricsManager) finalizeResult(baseURL, apiKey string, channelIndex int, requestID uint64, success bool, usage *types.Usage) {
+// RecordRequestFinalizeRateLimit 保留失败历史，但不触发或解除熔断。
+func (m *MetricsManager) RecordRequestFinalizeRateLimit(baseURL, apiKey string, channelIndex int, requestID uint64) {
+	m.finalizeResult(baseURL, apiKey, channelIndex, requestID, keyRateLimited, nil)
+}
+
+func (m *MetricsManager) finalizeResult(baseURL, apiKey string, channelIndex int, requestID uint64, outcome keyOutcome, usage *types.Usage) {
 	m.mu.Lock()
 	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
-	rec, persist := m.recordResultLocked(metrics, baseURL, takePendingRequest(metrics, requestID), success, usage)
+	rec, persist := m.recordResultLocked(metrics, baseURL, takePendingRequest(metrics, requestID), outcome, usage)
 	store := m.store
 	m.mu.Unlock()
 	if persist && store != nil {
@@ -89,7 +106,8 @@ func takePendingRequest(metrics *KeyMetrics, requestID uint64) int {
 	return -1
 }
 
-func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string, idx int, success bool, usage *types.Usage) (PersistentRecord, bool) {
+func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string, idx int, outcome keyOutcome, usage *types.Usage) (PersistentRecord, bool) {
+	success := outcome == keySucceeded
 	now := time.Now()
 	metrics.RequestCount++
 	if success {
@@ -102,16 +120,20 @@ func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string,
 		}
 	} else {
 		metrics.FailureCount++
-		metrics.ConsecutiveFailures++
+		if outcome == keyFailed {
+			metrics.ConsecutiveFailures++
+		}
 		metrics.LastFailureAt = &now
 	}
-	m.appendToWindowKey(metrics, success)
-	if !success && metrics.CircuitBrokenAt == nil && m.isKeyCircuitBroken(metrics) {
+	if outcome != keyRateLimited {
+		m.appendToWindowKey(metrics, success)
+	}
+	if outcome == keyFailed && metrics.CircuitBrokenAt == nil && m.isKeyCircuitBroken(metrics) {
 		metrics.CircuitBrokenAt = &now
 		log.Printf("[Metrics-Circuit] Key [%s] (%s) 进入熔断状态（失败率: %.1f%%）", metrics.KeyMask, upstreamreq.RedactURL(metrics.BaseURL), m.calculateKeyFailureRateInternal(metrics)*100)
 	}
 
-	record := RequestRecord{Timestamp: now, Success: success}
+	record := RequestRecord{Timestamp: now, Success: success, SkipCircuit: outcome == keyRateLimited}
 	if idx >= 0 {
 		pending := metrics.requestHistory[idx]
 		record.Timestamp, record.Model = pending.Timestamp, pending.Model
@@ -140,6 +162,7 @@ func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string,
 		Timestamp:           record.Timestamp,
 		Model:               model,
 		Success:             record.Success,
+		SkipCircuit:         record.SkipCircuit,
 		InputTokens:         record.InputTokens,
 		InputTotalTokens:    record.InputTotalTokens,
 		OutputTokens:        record.OutputTokens,

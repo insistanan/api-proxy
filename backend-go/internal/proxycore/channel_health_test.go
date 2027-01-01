@@ -420,14 +420,17 @@ func TestChannelHealth_Ignore429(t *testing.T) {
 		fails   int
 	}{
 		{"默认长冷却不重试", false, false, 1, 0},
-		{"无视长冷却但有重试上限", true, false, 2, 2},
-		{"重试成功仍保留首次失败", true, true, 2, 1},
+		{"无视长冷却直到第三次成功", true, true, 3, 2},
+		{"不可重试的配额错误不进入下一轮", true, false, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newHealthAttemptEnv(t)
 			rs := newRecordingServerWithRetryAfter(t, "600", func(seq int, _ *http.Request, _ string) (int, string) {
-				if tc.recover && seq > 0 {
+				if seq >= 2 {
 					return http.StatusOK, `{}`
+				}
+				if tc.ignore && !tc.recover {
+					return http.StatusTooManyRequests, `{"error":{"code":"insufficient_quota"}}`
 				}
 				return http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error"}}`
 			})
@@ -437,16 +440,11 @@ func TestChannelHealth_Ignore429(t *testing.T) {
 			require.Equal(t, tc.sends, rs.requestCount())
 			require.Equal(t, tc.recover, result.Handled)
 			require.False(t, result.AbortFailover)
-			if !tc.recover {
+			if tc.recover {
+				require.Equal(t, channelHealthSuccess, result.Health)
+			} else {
 				require.NotNil(t, result.FailoverError)
 				require.Equal(t, http.StatusTooManyRequests, result.FailoverError.Status)
-			}
-			switch {
-			case tc.recover:
-				require.Equal(t, channelHealthSuccess, result.Health)
-			case tc.ignore:
-				require.Equal(t, channelHealthFailure, result.Health)
-			default:
 				require.Equal(t, channelHealthNeutral, result.Health)
 			}
 			require.Equal(t, tc.ignore, len(env.cfgManager.UpstreamCooldowns()) == 0)
@@ -454,6 +452,79 @@ func TestChannelHealth_Ignore429(t *testing.T) {
 			stats := env.metricsManager.ToResponseMultiURL(0, up.GetAllBaseURLs(), up.APIKeys, 0, up.HistoricalAPIKeys)
 			require.EqualValues(t, tc.fails, stats.FailureCount)
 		})
+	}
+}
+
+func TestIgnore429_RotateBeforeRetry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("包含渠道切换和限流等待")
+	}
+	env := newHealthAttemptEnv(t)
+	rs := newRecordingServer(t, func(seq int, req *http.Request, _ string) (int, string) {
+		if seq >= 4 {
+			return http.StatusOK, `{}`
+		}
+		if req.Header.Get("x-api-key") == "exhausted" {
+			return http.StatusTooManyRequests, `{"error":{"code":"insufficient_quota"}}`
+		}
+		return http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error"}}`
+	})
+	for _, keys := range [][]string{{"exhausted", "first"}, {"second"}} {
+		up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: keys}}
+		up.Name, up.Status, up.Ignore429 = keys[0], config.ChannelStatusActive, true
+		registerHealthUpstream(t, env.cfgManager, up)
+	}
+	c := newAttemptTestContext(t.Context())
+	kind := scheduler.ChannelKindMessages
+	var success string
+	HandleMultiChannelFailover(c, &config.EnvConfig{LogLevel: "error"}, env.channelScheduler, kind, "messages", "", "test-model", true,
+		func(selection *scheduler.SelectionResult) UpstreamAttemptResult {
+			attempt := newTestUpstreamAttempt(env, selection.Upstream)
+			attempt.Context = c
+			attempt.LogContext.ChannelIndex = selection.ChannelIndex
+			return attempt.TryWithModelMappingFailover()
+		}, func(_ *scheduler.SelectionResult, result UpstreamAttemptResult) {
+			success = result.SuccessKey
+		}, func(_ *ProxyContext, _ *FailoverError, err error) {
+			t.Fatalf("应在第二轮成功: %v", err)
+		})
+	for index := range 2 {
+		require.Zero(t, env.channelScheduler.GetChannelInFlight(kind, index))
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	var keys []string
+	for _, header := range rs.headers {
+		keys = append(keys, header.Get("x-api-key"))
+	}
+	require.Len(t, keys, 5)
+	require.ElementsMatch(t, []string{"exhausted", "first", "second"}, keys[:3])
+	require.ElementsMatch(t, []string{"first", "second"}, keys[3:])
+	require.Equal(t, keys[4], success)
+}
+
+func TestIgnore429_CancelBetweenRounds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		c := newAttemptTestContext(ctx)
+		c.startRateLimitRounds()
+		rounds := c.State.rateLimits
+		rounds.schedule(rateLimitTarget{channelID: "channel"}, "key", 0)
+		require.False(t, rounds.advance(c))
+		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+	})
+}
+
+func BenchmarkIgnore429_CandidateRotation(b *testing.B) {
+	up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{APIKeys: []string{"first", "second"}}}
+	target := rateLimitTarget{channelID: "channel", model: "test-model", baseURL: "https://example.test"}
+	b.ReportAllocs()
+	for b.Loop() {
+		var rounds rateLimitRetries
+		rounds.schedule(target, "first", 0)
+		state := newCandidateRetryState(len(up.APIKeys))
+		state.restrictToRateLimited(up, target.baseURL, rounds.next[target])
 	}
 }
 

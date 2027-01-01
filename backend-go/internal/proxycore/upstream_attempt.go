@@ -307,6 +307,12 @@ func (l attemptLifecycle) finalizeFailed() {
 	l.endFailedProfile()
 }
 
+// 无视限流只保留失败统计，不污染 Key 的熔断窗口。
+func (l attemptLifecycle) finalizeRateLimited() {
+	l.metrics.RecordRequestFinalizeRateLimit(l.baseURL, l.apiKey, l.channelIndex, l.observation.RequestID)
+	l.endNeutralProfile()
+}
+
 // 传输故障影响渠道画像和地址健康，但不能触发单个 Key 的熔断。
 func (l attemptLifecycle) finalizeTransportFailure() {
 	l.metrics.RecordRequestFinalizeNeutral(l.baseURL, l.apiKey, l.channelIndex, l.observation.RequestID)

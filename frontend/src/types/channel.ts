@@ -150,7 +150,7 @@ export interface Channel {
   promotionUntil?: string // 促销期截止时间（ISO 格式）
   promotionCount?: number // 促销期剩余请求次数
   latencyTestTime?: number // 延迟测试时间戳（用于 5 分钟后自动清除显示）
-  ignore429?: boolean // 跳过本渠道的 429 冷却，失败仍计入熔断
+  ignore429?: boolean // 跳过 429 冷却并持续重试临时限流，不计入熔断
   lowQuality?: boolean // 低质量渠道标记：启用后强制本地估算 token，偏差>5%时使用本地值
   visionCapable?: boolean // 渠道是否原生支持图片理解
   excludeFromConversation?: boolean // 不参与常规对话调度

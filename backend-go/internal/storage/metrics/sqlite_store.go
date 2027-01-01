@@ -127,6 +127,7 @@ func initSchema(db *sql.DB) error {
 			key_mask TEXT NOT NULL,
 			timestamp INTEGER NOT NULL,
 			success INTEGER NOT NULL,
+			skip_circuit INTEGER NOT NULL DEFAULT 0,
 			input_tokens INTEGER DEFAULT 0,
 			input_total_tokens INTEGER NOT NULL DEFAULT 0,
 			output_tokens INTEGER DEFAULT 0,
@@ -170,6 +171,7 @@ func initSchema(db *sql.DB) error {
 	for _, col := range []struct{ name, declaration string }{
 		{"model", "TEXT NOT NULL DEFAULT ''"},
 		{"input_total_tokens", "INTEGER NOT NULL DEFAULT 0"},
+		{"skip_circuit", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if _, err := sqlitedb.EnsureColumn(context.Background(), db, "request_records", col.name, col.declaration); err != nil {
 			return fmt.Errorf("迁移指标 %s 列失败: %w", col.name, err)
@@ -259,8 +261,8 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 		stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO request_records
 		(metrics_key, base_url, key_mask, timestamp, success,
-		 input_tokens, input_total_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, api_type, model)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 input_tokens, input_total_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, api_type, model, skip_circuit)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 		if err != nil {
 			return err
@@ -274,7 +276,7 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 			}
 			_, err := stmt.ExecContext(ctx,
 				r.MetricsKey, r.BaseURL, r.KeyMask, r.Timestamp.Unix(), success,
-				r.InputTokens, r.InputTotalTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens, r.APIType, r.Model,
+				r.InputTokens, r.InputTotalTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens, r.APIType, r.Model, r.SkipCircuit,
 			)
 			if err != nil {
 				return err
@@ -541,7 +543,7 @@ func visitRecentRecordsPerKey(tx *sql.Tx, since int64, apiType string, keys map[
 		FROM request_records WHERE api_type = ? AND timestamp >= ?
 	)
 	SELECT r.metrics_key, r.base_url, r.key_mask, r.timestamp, r.success, r.input_tokens,
-	       r.input_total_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.model
+	       r.input_total_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.model, r.skip_circuit
 	FROM ranked JOIN request_records r ON r.id = ranked.id
 	WHERE ranked.position <= ? ORDER BY r.metrics_key, r.timestamp, r.id`, apiType, since, maxRequestHistoryPerKey)
 	if err != nil {
@@ -553,7 +555,7 @@ func visitRecentRecordsPerKey(tx *sql.Tx, since int64, apiType string, keys map[
 		var success int
 		var record RequestRecord
 		if err := row.Scan(&id, &url, &mask, &stamp, &success, &record.InputTokens, &record.InputTotalTokens,
-			&record.OutputTokens, &record.CacheCreationInputTokens, &record.CacheReadInputTokens, &record.Model); err != nil {
+			&record.OutputTokens, &record.CacheCreationInputTokens, &record.CacheReadInputTokens, &record.Model, &record.SkipCircuit); err != nil {
 			return err
 		}
 		record.Timestamp, record.Success = time.Unix(stamp, 0), success == 1

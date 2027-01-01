@@ -44,7 +44,7 @@ func (a UpstreamAttempt) TryWithModelMappingFailover() UpstreamAttemptResult {
 		}
 		a = prepared
 	}
-	return a.tryWithModelMappingFailover()
+	return a.runModelRounds()
 }
 
 // tryWithModelMappingFailover 在模型映射级别进行 failover。

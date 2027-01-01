@@ -41,6 +41,7 @@ type RequestState struct {
 	availability            *availabilityObservation
 	quickTest               bool
 	sawRateLimit            bool
+	rateLimits              *rateLimitRetries
 	keepalive               *cachekeepalive.Turn
 }
 

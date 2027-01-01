@@ -331,6 +331,13 @@ func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Resp
 			decision = "candidate_removed"
 		} else if cooldown.ExceedsBudget {
 			decision = "cooldown_exceeds_budget"
+		} else if step.upstream.Ignore429 && r.Context.State.rateLimits != nil && !r.isFreeAttempt() {
+			switch errorType {
+			case "rate_limit", "model_capacity", "upstream_overloaded":
+				decision = "next_round"
+			default:
+				decision = "non_retryable"
+			}
 		} else if !step.retries.CanRetryCandidate(candidate, ctx) {
 			decision = "retry_exhausted"
 		}
@@ -341,19 +348,16 @@ func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Resp
 	message := fmt.Sprintf("上游 429，分类=%s，冷却来源=%s，剩余=%ss，连续限流=%d，决策=%s",
 		errorType, cooldown.Source, failure.RetryAfter(), cooldown.Streak, decision)
 	log.Printf("[%s-RateLimit] requestId=%s %s", r.APIType, step.requestLogID, message)
-	health := channelHealthNeutral
 	if step.upstream.Ignore429 {
-		// 记录每次失败，但不写入跨请求的 Key 失败冷却。渠道许可仍只按最终结果结算一次。
-		step.lifecycle.finalizeFailed()
-		health = channelHealthFailure
+		step.lifecycle.finalizeRateLimited()
 	} else {
 		step.lifecycle.finalizeNeutral()
 	}
-	step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: errorType, errorMessage: message, retried: decision == "retry"})
+	step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: errorType, errorMessage: message, retried: decision == "retry" || decision == "next_round"})
 	if kind == upstreamreq.ErrorRequestRejected {
 		// 终止所有轮换，由入口按客户端协议和故障转移设置交付。
 		return candidateDone(UpstreamAttemptResult{
-			FailoverError: failure, LastError: errors.New(message), Health: health, AbortFailover: true,
+			FailoverError: failure, LastError: errors.New(message), Health: channelHealthNeutral, AbortFailover: true,
 		})
 	}
 	r.failover.lastError = errors.New(message)
@@ -361,7 +365,9 @@ func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Resp
 	if decision == "retry" {
 		step.retries.RecordCandidateRetry(candidate)
 	} else {
-		if health == channelHealthNeutral {
+		if decision == "next_round" {
+			r.Context.State.rateLimits.schedule(r.rateLimitTarget(step.baseURL), step.apiKey, step.retries.sameCandidateRetries[candidate])
+		} else if !step.upstream.Ignore429 {
 			r.failover.markNeutralTermination()
 		}
 		step.retries.MarkKeyFailed(step.apiKey)

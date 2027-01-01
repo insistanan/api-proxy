@@ -24,6 +24,7 @@ const (
 type RequestRecord struct {
 	Timestamp                time.Time
 	Success                  bool
+	SkipCircuit              bool
 	InputTokens              int64
 	InputTotalTokens         int64
 	OutputTokens             int64
@@ -109,6 +110,7 @@ type PersistentRecord struct {
 	Timestamp           time.Time // 请求时间
 	Model               string    // 请求的模型名称
 	Success             bool      // 是否成功
+	SkipCircuit         bool      // 仅保留统计，不回填熔断窗口
 	InputTokens         int64     // 输入 Token 数
 	InputTotalTokens    int64     // 包含缓存的输入总量
 	OutputTokens        int64     // 输出 Token 数
@@ -199,7 +201,7 @@ func (m *MetricsManager) loadFromStore() error {
 		// 从末尾收集窗口大小的近期结果，再恢复原记录顺序。
 		for i := len(metrics.requestHistory) - 1; i >= 0 && len(metrics.recentResults) < m.windowSize; i-- {
 			record := metrics.requestHistory[i]
-			if record.Timestamp.After(windowCutoff) {
+			if !record.SkipCircuit && record.Timestamp.After(windowCutoff) {
 				metrics.recentResults = append(metrics.recentResults, record.Success)
 			}
 		}

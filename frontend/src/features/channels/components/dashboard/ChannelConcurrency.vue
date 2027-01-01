@@ -62,7 +62,7 @@
       :disabled="awaitingRefresh || !channel.id"
       label="无视 429"
       :aria-label="`${channel.name} 无视 429`"
-      title="保存到本渠道。后续请求不等 429 冷却，仍计入失败率和熔断。"
+      title="跳过本渠道的 429 冷却。临时限流时持续重试，直到成功、取消或超时。429 不触发熔断。"
       @update:model-value="setIgnore429"
     />
   </div>

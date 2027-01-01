@@ -46,6 +46,9 @@ func HandleMultiChannelFailover(
 		}
 	}
 
+	c.startRateLimitRounds()
+	defer func() { c.State.rateLimits = nil }()
+	rounds := c.State.rateLimits
 	failedChannels := make(map[int]bool)
 	var lastError error
 	var lastFailoverError *FailoverError
@@ -53,7 +56,17 @@ func HandleMultiChannelFailover(
 	maxChannelAttempts := channelScheduler.GetActiveChannelCountForModel(kind, requestedModel)
 	// 容量不足与其他错误一样，只有开启故障转移才允许更换渠道。
 
-	for channelAttempt := 0; channelAttempt < maxChannelAttempts; channelAttempt++ {
+	for channelAttempt := 0; ; channelAttempt++ {
+		if channelAttempt >= maxChannelAttempts {
+			if !rounds.advance(c) {
+				break
+			}
+			// 只重新开放上一轮确实被限流的源渠道，由调度器重新校验路由和熔断许可。
+			for target := range rounds.current {
+				delete(failedChannels, target.sourceIndex)
+			}
+			channelAttempt = 0
+		}
 		// 检查客户端是否已断开连接
 		select {
 		case <-c.Request.Context().Done():
@@ -70,9 +83,11 @@ func HandleMultiChannelFailover(
 			if lastError == nil {
 				lastError = err
 			}
-			break
+			channelAttempt = maxChannelAttempts
+			continue
 		}
 
+		rounds.sourceIndex = selection.ChannelIndex
 		upstream := selection.Upstream
 		channelIndex := selection.ChannelIndex
 		// 许可限定在本轮，换渠道前归还预留，异常退出也会中性释放探测名额。
@@ -140,13 +155,14 @@ func HandleMultiChannelFailover(
 		}
 		lastFailoverError, lastError = mergeFailoverFailure(lastFailoverError, lastError, result.FailoverError, currentError)
 		if !fuzzyMode {
-			break
+			channelAttempt = maxChannelAttempts
+			continue
 		}
 
 		if result.Attempted && upstream != nil {
 			log.Printf("[%s-Failover] 警告: 渠道 [%d] %s 所有密钥都失败，尝试下一个渠道", apiType, channelIndex, upstream.Name)
 		}
-		if channelAttempt+1 < maxChannelAttempts {
+		if channelAttempt+1 < maxChannelAttempts && rounds.current == nil {
 			if !sleepWithContextJitter(c.Request.Context(), 200*time.Millisecond, 300*time.Millisecond) {
 				if envCfg.ShouldLog("info") {
 					log.Printf("[%s-Cancel] 请求已取消，停止渠道 failover", apiType)
@@ -156,6 +172,9 @@ func HandleMultiChannelFailover(
 		}
 	}
 
+	if c.Request.Context().Err() != nil {
+		return
+	}
 	log.Printf("[%s-Error] 所有渠道都失败了", apiType)
 	handleAllFailed(c, lastFailoverError, lastError)
 }
